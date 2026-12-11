@@ -1,0 +1,18 @@
+# Components are PRIVATE: a controller reaches their values (the model libraries) through these
+# headers, never their calls.
+qi_add_core_library(services src/ambient_process_service.cpp src/busy.cpp src/elevated_launch.cpp
+                    src/processes_view_setting.cpp src/restart.cpp src/shared_settings.cpp
+                    src/shell_services.cpp)
+target_link_libraries(
+  qi_services
+  PUBLIC qi::common qi::workers qi::snapshot_model qi::history_model
+  PRIVATE qi::history qi::snapshot qi::log qi::settings qi::startup qi::native qi::wil)
+
+# services_test.rc gives the executable the About string table; qi::startup gives rc.exe its ids.
+qi_add_test(services test/busy_test.cpp test/delivery_test.cpp test/elevated_launch_test.cpp
+            test/process_service_test.cpp test/processes_view_setting_test.cpp
+            test/services_test.rc test/shared_settings_test.cpp
+            test/shell_services_test.cpp)
+target_include_directories(qi_services_test PRIVATE src)
+target_link_libraries(qi_services_test PRIVATE qi::test_support qi::history qi::snapshot qi::log
+                                               qi::settings qi::startup qi::wil)

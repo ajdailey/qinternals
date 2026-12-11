@@ -1,0 +1,186 @@
+#include "gdi_settle.h"
+
+#include <gtest/gtest.h>
+#include <wil/resource.h>
+#include <windows.h>
+
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <iostream>
+#include <optional>
+#include <string>
+
+#include "gui_fixture.h"
+
+namespace qi::ui::test {
+namespace {
+
+constexpr std::chrono::milliseconds kPumpWait{10};
+constexpr std::size_t kVariableLength = 16;
+constexpr wchar_t kAsciiEnd = 0x80;
+constexpr std::size_t kClassLength = 64;
+
+// What the settle hooks saw on this thread.
+struct Seen {
+  int paints = 0;
+  int button_messages = 0;
+};
+[[nodiscard]] Seen& HooksSeen() {
+  static Seen seen;
+  return seen;
+}
+[[nodiscard]] bool IsPaint(UINT message) {
+  return message == WM_PAINT || message == WM_PRINT || message == WM_PRINTCLIENT;
+}
+[[nodiscard]] bool IsButton(HWND window) {
+  std::array<wchar_t, kClassLength> name{};
+  const int length = GetClassNameW(window, name.data(), static_cast<int>(name.size()));
+  return length > 0 && CompareStringOrdinal(name.data(), length, L"Button", -1, TRUE) == CSTR_EQUAL;
+}
+void Note(HWND window, UINT message) {
+  if (IsPaint(message)) {
+    ++HooksSeen().paints;
+  } else if (message != WM_TIMER && window != nullptr && IsButton(window)) {
+    ++HooksSeen().button_messages;
+  }
+}
+LRESULT CALLBACK OnSent(int code, WPARAM wparam, LPARAM lparam) {
+  const auto* sent = std::bit_cast<const CWPSTRUCT*>(lparam);
+  if (code == HC_ACTION && sent != nullptr) {
+    Note(sent->hwnd, sent->message);
+  }
+  return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+LRESULT CALLBACK OnRetrieved(int code, WPARAM wparam, LPARAM lparam) {
+  const auto* retrieved = std::bit_cast<const MSG*>(lparam);
+  if (code == HC_ACTION && wparam == PM_REMOVE && retrieved != nullptr) {
+    Note(retrieved->hwnd, retrieved->message);
+  }
+  return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+// QI_GUI_SETTLE_HOLD_MS, from 1 to kMaxHold ms; none when unset or not a number in that range.
+[[nodiscard]] std::optional<std::chrono::milliseconds> HoldOverride() {
+  constexpr std::uint64_t kMaxHold = 600000;
+  constexpr std::uint64_t kDecimal = 10;
+  std::array<wchar_t, kVariableLength> value{};
+  const DWORD length = GetEnvironmentVariableW(L"QI_GUI_SETTLE_HOLD_MS", value.data(),
+                                               static_cast<DWORD>(value.size()));
+  if (length == 0 || length >= value.size()) {
+    return std::nullopt;
+  }
+  std::uint64_t hold = 0;
+  for (DWORD i = 0; i < length; ++i) {
+    const wchar_t digit = value.at(i);
+    if (digit < L'0' || digit > L'9' || hold > kMaxHold) {
+      return std::nullopt;
+    }
+    hold = (hold * kDecimal) + static_cast<std::uint64_t>(digit - L'0');
+  }
+  if (hold == 0 || hold > kMaxHold) {
+    return std::nullopt;
+  }
+  return std::chrono::milliseconds(hold);
+}
+
+[[nodiscard]] std::int64_t Count(DWORD kind) {
+  return static_cast<std::int64_t>(GetGuiResources(GetCurrentProcess(), kind));
+}
+
+}  // namespace
+
+GdiSettle SettleGdi() {
+  const std::optional<std::chrono::milliseconds> hold_override = HoldOverride();
+  const std::chrono::milliseconds hold = hold_override.value_or(kSettleHold);
+  const wil::unique_hhook sent(
+      SetWindowsHookExW(WH_CALLWNDPROC, &OnSent, nullptr, GetCurrentThreadId()));
+  const wil::unique_hhook retrieved(
+      SetWindowsHookExW(WH_GETMESSAGE, &OnRetrieved, nullptr, GetCurrentThreadId()));
+  EXPECT_TRUE(sent && retrieved) << "SetWindowsHookExW: " << GetLastError();
+  HooksSeen() = Seen{};
+  GdiSettle settle;
+  const auto start = std::chrono::steady_clock::now();
+  auto since = start;
+  std::int64_t gdi = Count(GR_GDIOBJECTS);
+  std::int64_t user = Count(GR_USEROBJECTS);
+  for (;;) {
+    static_cast<void>(Pump([] { return true; }, std::chrono::milliseconds{0}));
+    const auto now = std::chrono::steady_clock::now();
+    const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(now - start);
+    const Seen seen = HooksSeen();
+    if (seen.paints != settle.paints) {
+      settle.paints = seen.paints;
+      settle.last_paint = at;
+      since = now;
+    }
+    if (seen.button_messages != settle.button_messages) {
+      settle.button_messages = seen.button_messages;
+      settle.last_button_message = at;
+      since = now;
+    }
+    const std::int64_t gdi_now = Count(GR_GDIOBJECTS);
+    const std::int64_t user_now = Count(GR_USEROBJECTS);
+    if (gdi_now != gdi || user_now != user) {
+      if (settle.changes.size() < kChangesKept) {
+        settle.changes.push_back(
+            CountChange{.at = at, .gdi = gdi_now - gdi, .user = user_now - user});
+      } else {
+        ++settle.changes_dropped;
+      }
+      if (gdi_now != gdi) {
+        since = now;
+      }
+      gdi = gdi_now;
+      user = user_now;
+    }
+    settle.waited = at;
+    if (now - since >= hold) {
+      break;
+    }
+    if (at >= hold * kSettleHolds) {
+      settle.timed_out = true;
+      break;
+    }
+    static_cast<void>(MsgWaitForMultipleObjectsEx(0, nullptr, static_cast<DWORD>(kPumpWait.count()),
+                                                  QS_ALLINPUT, MWMO_INPUTAVAILABLE));
+  }
+  if (hold_override) {
+    std::string line = "settle: ";
+    for (const wchar_t c : SettleText(settle)) {
+      line.push_back(c < kAsciiEnd ? static_cast<char>(c) : '?');
+    }
+    std::cout << line << '\n' << std::flush;
+  }
+  return settle;
+}
+
+std::wstring SettleText(const GdiSettle& settle) {
+  std::wstring text = std::format(L"GDI settle {} ms{}; paints {}", settle.waited.count(),
+                                  settle.timed_out ? L", timed out" : L"", settle.paints);
+  if (settle.last_paint) {
+    text.append(std::format(L", last at {} ms", settle.last_paint->count()));
+  }
+  text.append(std::format(L"; button messages {}", settle.button_messages));
+  if (settle.last_button_message) {
+    text.append(std::format(L", last at {} ms", settle.last_button_message->count()));
+  }
+  text.append(L"; changes: ");
+  if (settle.changes.empty()) {
+    text.append(L"none");
+  }
+  for (std::size_t i = 0; i < settle.changes.size(); ++i) {
+    const CountChange& change = settle.changes.at(i);
+    text.append(std::format(L"{}{} ms GDI {} USER {}", i == 0 ? L"" : L", ", change.at.count(),
+                            change.gdi, change.user));
+  }
+  if (settle.changes_dropped > 0) {
+    text.append(std::format(L", {} more", settle.changes_dropped));
+  }
+  return text;
+}
+
+}  // namespace qi::ui::test

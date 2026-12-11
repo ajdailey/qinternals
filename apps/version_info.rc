@@ -1,0 +1,30 @@
+// Version resource shared by the programs. The including .rc defines QI_FILE_DESCRIPTION and
+// QI_ORIGINAL_FILENAME and includes <windows.h> and "qi/common/version.h" first.
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION QI_VERSION_MAJOR, QI_VERSION_MINOR, QI_VERSION_PATCH, 0
+PRODUCTVERSION QI_VERSION_MAJOR, QI_VERSION_MINOR, QI_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Adam Dailey"
+            VALUE "FileDescription", QI_FILE_DESCRIPTION
+            VALUE "FileVersion", QI_FILE_VERSION_STRING
+            VALUE "LegalCopyright", "Copyright 2026 Adam Dailey"
+            VALUE "OriginalFilename", QI_ORIGINAL_FILENAME
+            VALUE "ProductName", "QInternals"
+            VALUE "ProductVersion", QI_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

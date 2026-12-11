@@ -1,0 +1,104 @@
+                CSwitch,  TimeStamp, New Process Name ( PID),    New TID, NPri, NQnt, TmSinceLast, WaitTime, Old Process Name ( PID),    Old TID, OPri, OQnt,        OldState,      Wait Reason, Swapable, InSwitchTime, CPU, IdealProc,  OldRemQnt, NewPriDecr, PrevCState, OldThrdBamQosLevel, NewThrdBamQosLevel
+                  Stack,  TimeStamp,   ThreadID, No.,            Address,            Image!Function
+                CSwitch,   19096088, qi_ui_gui_test.exe (4048),       9352,   11,   -1,      309133,       20,             Idle (   0),          0,    0,   -1,         Running,        Executive,  NonSwap,    214,   2,   2,          0,    2,    2,     Utility,   Important
+                  Stack,   19096088,       9352,   1, 0x0000000000000000, ntoskrnl.exe!KeExpandKernelStackAndCalloutInternal
+                  Stack,   19096088,       9352,   2, 0x0000000000000000,    ntoskrnl.exe!EtwpTraceStackWalk
+                  Stack,   19096088,       9352,   3, 0x0000000000000000, ntoskrnl.exe!EtwpStackTraceDispatcher
+                  Stack,   19096088,       9352,   4, 0x0000000000000000, ntoskrnl.exe!EtwpLogContextSwapEvent
+                  Stack,   19096088,       9352,   5, 0x0000000000000000,   ntoskrnl.exe!EtwTraceContextSwap
+                  Stack,   19096088,       9352,   6, 0x0000000000000000,           ntoskrnl.exe!SwapContext
+                  Stack,   19096088,       9352,   7, 0x0000000000000000,         ntoskrnl.exe!KiSwapContext
+                  Stack,   19096088,       9352,   8, 0x0000000000000000,          ntoskrnl.exe!KiSwapThread
+                  Stack,   19096088,       9352,   9, 0x0000000000000000,    ntoskrnl.exe!KiCommitThreadWait
+                  Stack,   19096088,       9352,  10, 0x0000000000000000, ntoskrnl.exe!KeWaitForSingleObject
+                  Stack,   19096088,       9352,  11, 0x0000000000000000, ntoskrnl.exe!KeWaitForMultipleObjects
+                  Stack,   19096088,       9352,  12, 0x0000000000000000,    dxgmms2.sys!VidSchWaitForEvents
+                  Stack,   19096088,       9352,  13, 0x0000000000000000, dxgmms2.sys!VidSchWaitForCompletionEvent
+                  Stack,   19096088,       9352,  14, 0x0000000000000000,      dxgmms2.sys!VidSchFlushDevice
+                  Stack,   19096088,       9352,  15, 0x0000000000000000, dxgmms2.sys!VIDMM_GLOBAL::WaitOnAllocationDmaReferences
+                  Stack,   19096088,       9352,  16, 0x0000000000000000, dxgmms2.sys!VidMmWaitOnAllocationDmaReferences
+                  Stack,   19096088,       9352,  17, 0x0000000000000000,  dxgkrnl.sys!DxgkpCddSyncGPUAccess
+                  Stack,   19096088,       9352,  18, 0x0000000000000000,   dxgkrnl.sys!DxgkCddSyncGPUAccess
+                  Stack,   19096088,       9352,  19, 0x0000000000000000, cdd.dll!CStagingPoolBase::AllocateRect
+                  Stack,   19096088,       9352,  20, 0x0000000000000000, cdd.dll!CStagingPool::GetGdiSurface
+                  Stack,   19096088,       9352,  21, 0x0000000000000000,               cdd.dll!BitBltBitmap
+                  Stack,   19096088,       9352,  22, 0x0000000000000000,          cdd.dll!DrvBitBltInternal
+                  Stack,   19096088,       9352,  23, 0x0000000000000000,                cdd.dll!DrvCopyBits
+                  Stack,   19096088,       9352,  24, 0x0000000000000000,            win32kfull.sys!SpBitBlt
+                  Stack,   19096088,       9352,  25, 0x0000000000000000,          win32kfull.sys!SpCopyBits
+                  Stack,   19096088,       9352,  26, 0x0000000000000000,      win32kfull.sys!GrepBitBltImpl
+                  Stack,   19096088,       9352,  27, 0x0000000000000000,         win32kfull.sys!NtGdiBitBlt
+                  Stack,   19096088,       9352,  28, 0x0000000000000000,             win32k.sys!NtGdiBitBlt
+                  Stack,   19096088,       9352,  29, 0x0000000000000000, ntoskrnl.exe!KiSystemServiceCopyEnd
+                  Stack,   19096088,       9352,  30, 0x0000000000000000,             win32u.dll!ZwGdiBitBlt
+                  Stack,   19096088,       9352,  31, 0x0000000000000000,               gdi32full.dll!BitBlt
+                  Stack,   19096088,       9352,  32, 0x0000000000000000,               gdi32.dll!BitBltStub
+                  Stack,   19096088,       9352,  33, 0x0000000000000000,     comctl32.dll!CCEndDoubleBuffer
+                  Stack,   19096088,       9352,  34, 0x0000000000000000,        comctl32.dll!_SoftFadePaint
+                  Stack,   19096088,       9352,  35, 0x0000000000000000,          comctl32.dll!_SoftFadeEnd
+                  Stack,   19096088,       9352,  36, 0x0000000000000000,       comctl32.dll!CCSoftFadeStart
+                  Stack,   19096088,       9352,  37, 0x0000000000000000,            comctl32.dll!xxxDrawSB2
+                  Stack,   19096088,       9352,  38, 0x0000000000000000,         comctl32.dll!DrawScrollBar
+                  Stack,   19096088,       9352,  39, 0x0000000000000000,  comctl32.dll!xxxEnableWndSBArrows
+                  Stack,   19096088,       9352,  40, 0x0000000000000000,       comctl32.dll!CCSetScrollInfo
+                  Stack,   19096088,       9352,  41, 0x0000000000000000,  comctl32.dll!CUxScrollBar::Attach
+                  Stack,   19096088,       9352,  42, 0x0000000000000000, uxtheme.dll!CThemeWnd::ChangeTheme
+                  Stack,   19096088,       9352,  43, 0x0000000000000000,  uxtheme.dll!OnOwpPostThemeChanged
+                  Stack,   19096088,       9352,  44, 0x0000000000000000,       uxtheme.dll!ThemePostWndProc
+                  Stack,   19096088,       9352,  45, 0x0000000000000000, user32.dll!UserCallWinProcCheckWow
+                  Stack,   19096088,       9352,  46, 0x0000000000000000,   user32.dll!DispatchClientMessage
+                  Stack,   19096088,       9352,  47, 0x0000000000000000,               user32.dll!__fnDWORD
+                  Stack,   19096088,       9352,  48, 0x0000000000000000, ntdll.dll!KiUserCallbackDispatcherContinue
+                  Stack,   19096088,       9352,  49, 0x0000000000000000,    ntoskrnl.exe!KeUserModeCallback
+                  Stack,   19096088,       9352,  50, 0x0000000000000000,            win32kfull.sys!SfnDWORD
+                  Stack,   19096088,       9352,  51, 0x0000000000000000, win32kfull.sys!xxxSendMessageToClient
+                  Stack,   19096088,       9352,  52, 0x0000000000000000, win32kfull.sys!xxxSendTransformableMessageTimeout
+                  Stack,   19096088,       9352,  53, 0x0000000000000000,  win32kfull.sys!xxxWrapSendMessage
+                  Stack,   19096088,       9352,  54, 0x0000000000000000,       win32kfull.sys!NtUserfnDWORD
+                  Stack,   19096088,       9352,  55, 0x0000000000000000,   win32kfull.sys!NtUserMessageCall
+                  Stack,   19096088,       9352,  56, 0x0000000000000000,       win32k.sys!NtUserMessageCall
+                  Stack,   19096088,       9352,  57, 0x0000000000000000, ntoskrnl.exe!KiSystemServiceCopyEnd
+                  Stack,   19096088,       9352,  58, 0x0000000000000000,       win32u.dll!NtUserMessageCall
+                  Stack,   19096088,       9352,  59, 0x0000000000000000,       user32.dll!SendMessageWorker
+                  Stack,   19096088,       9352,  60, 0x0000000000000000,     user32.dll!SendMessageInternal
+                  Stack,   19096088,       9352,  61, 0x0000000000000000,            user32.dll!SendMessageW
+                  Stack,   19096088,       9352,  62, 0x0000000000000000,         uxtheme.dll!SetWindowTheme
+                  Stack,   19096088,       9352,  63, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::Theme::ApplyControl
+                  Stack,   19096088,       9352,  64, 0x0000000000000000, qi_ui_gui_test.exe!`qi::ui::Theme::Apply'::`2'::<lambda_1>::operator()
+                  Stack,   19096088,       9352,  65, 0x0000000000000000, qi_ui_gui_test.exe!`qi::ui::Theme::Apply'::`2'::<lambda_1>::<lambda_invoker_cdecl>
+                  Stack,   19096088,       9352,  66, 0x0000000000000000,        user32.dll!EnumChildWindows
+                  Stack,   19096088,       9352,  67, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::Theme::Apply
+                  Stack,   19096088,       9352,  68, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::Dialog::ApplyTheme
+                  Stack,   19096088,       9352,  69, 0x0000000000000000, qi_ui_gui_test.exe!`qi::ui::MainWindow::SwitchTheme'::`2'::<lambda_2>::operator()
+                  Stack,   19096088,       9352,  70, 0x0000000000000000, qi_ui_gui_test.exe!std::invoke<`qi::ui::MainWindow::SwitchTheme'::`2'::<lambda_2> &>
+                  Stack,   19096088,       9352,  71, 0x0000000000000000, qi_ui_gui_test.exe!std::_Func_impl_no_alloc<`qi::ui::MainWindow::SwitchTheme'::`2'::<lambda_2>;void>::_Do_call
+                  Stack,   19096088,       9352,  72, 0x0000000000000000, qi_ui_gui_test.exe!std::_Func_class<void>::operator()
+                  Stack,   19096088,       9352,  73, 0x0000000000000000, qi_ui_gui_test.exe!`qi::ui::MainWindow::Defer'::`2'::<lambda_1>::operator()
+                  Stack,   19096088,       9352,  74, 0x0000000000000000, qi_ui_gui_test.exe!std::invoke<`qi::ui::MainWindow::Defer'::`2'::<lambda_1> &>
+                  Stack,   19096088,       9352,  75, 0x0000000000000000, qi_ui_gui_test.exe!std::_Function_inv<`qi::ui::MainWindow::Defer'::`2'::<lambda_1>;`qi::ui::MainWindow::Defer'::`2'::<lambda_1> &;1;void;0>
+                  Stack,   19096088,       9352,  76, 0x0000000000000000, qi_ui_gui_test.exe!std::_Function_call<void __cdecl(void)>::operator()
+                  Stack,   19096088,       9352,  77, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::Win32Dispatcher::RunDeferred
+                  Stack,   19096088,       9352,  78, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::detail::DispatcherProcedure
+                  Stack,   19096088,       9352,  79, 0x0000000000000000, user32.dll!UserCallWinProcCheckWow
+                  Stack,   19096088,       9352,  80, 0x0000000000000000,   user32.dll!DispatchMessageWorker
+                  Stack,   19096088,       9352,  81, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::test::`anonymous namespace'::PumpOnce
+                  Stack,   19096088,       9352,  82, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::test::Pump
+                  Stack,   19096088,       9352,  83, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::test::`anonymous namespace'::ThemeTest::Switch
+                  Stack,   19096088,       9352,  84, 0x0000000000000000, qi_ui_gui_test.exe!qi::ui::test::`anonymous namespace'::ThemeTest_FiftySwitchesLeaveGdiAndUserCountsFlat_Test::TestBody
+                  Stack,   19096088,       9352,  85, 0x0000000000000000, qi_ui_gui_test.exe!testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test;void>
+                  Stack,   19096088,       9352,  86, 0x0000000000000000, qi_ui_gui_test.exe!testing::internal::HandleExceptionsInMethodIfSupported<testing::Test;void>
+                  Stack,   19096088,       9352,  87, 0x0000000000000000, qi_ui_gui_test.exe!testing::Test::Run
+                  Stack,   19096088,       9352,  88, 0x0000000000000000, qi_ui_gui_test.exe!testing::TestInfo::Run
+                  Stack,   19096088,       9352,  89, 0x0000000000000000, qi_ui_gui_test.exe!testing::TestSuite::Run
+                  Stack,   19096088,       9352,  90, 0x0000000000000000, qi_ui_gui_test.exe!testing::internal::UnitTestImpl::RunAllTests
+                  Stack,   19096088,       9352,  91, 0x0000000000000000, qi_ui_gui_test.exe!testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl;bool>
+                  Stack,   19096088,       9352,  92, 0x0000000000000000, qi_ui_gui_test.exe!testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl;bool>
+                  Stack,   19096088,       9352,  93, 0x0000000000000000, qi_ui_gui_test.exe!testing::UnitTest::Run
+                  Stack,   19096088,       9352,  94, 0x0000000000000000,   qi_ui_gui_test.exe!RUN_ALL_TESTS
+                  Stack,   19096088,       9352,  95, 0x0000000000000000,            qi_ui_gui_test.exe!main
+                  Stack,   19096088,       9352,  96, 0x0000000000000000,     qi_ui_gui_test.exe!invoke_main
+                  Stack,   19096088,       9352,  97, 0x0000000000000000, qi_ui_gui_test.exe!__scrt_common_main_seh
+                  Stack,   19096088,       9352,  98, 0x0000000000000000, qi_ui_gui_test.exe!__scrt_common_main
+                  Stack,   19096088,       9352,  99, 0x0000000000000000,  qi_ui_gui_test.exe!mainCRTStartup
+                  Stack,   19096088,       9352, 100, 0x0000000000000000,   kernel32.dll!BaseThreadInitThunk
+                  Stack,   19096088,       9352, 101, 0x0000000000000000,       ntdll.dll!RtlUserThreadStart

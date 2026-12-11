@@ -1,0 +1,10 @@
+// The GUI test executable's resources, configured with the repository's absolute path.
+
+#include <windows.h>
+
+#include "@QI_REPO@/src/ui/ui_strings.rc"
+#include "ui_icons.rc"
+#include "@QI_REPO@/apps/about_strings.rc"
+
+1 RT_MANIFEST "@QI_REPO@/apps/qinternals/qinternals.manifest"
+1 ICON "@QI_REPO@/assets/icons/app/qinternals.ico"

@@ -1,0 +1,3 @@
+# name tag license source-archive-url source-archive-sha256
+wil v1.0.260126.7 MIT https://github.com/microsoft/wil/archive/refs/tags/v1.0.260126.7.tar.gz de9e03b38ff0ff8d22048f00b111cb631d21c550328f12530ccba71c05c9e361
+googletest v1.18.0 BSD-3-Clause https://github.com/google/googletest/archive/refs/tags/v1.18.0.tar.gz 6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5

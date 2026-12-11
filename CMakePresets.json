@@ -1,0 +1,234 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl.exe",
+        "CMAKE_CXX_COMPILER": "cl.exe",
+        "CMAKE_RC_COMPILER": "rc.exe",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "x64-debug",
+      "inherits": "base",
+      "displayName": "x64 Debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "QI_EXPECTED_ARCH": "x64"
+      }
+    },
+    {
+      "name": "x64-release",
+      "inherits": "base",
+      "displayName": "x64 Release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "QI_EXPECTED_ARCH": "x64"
+      }
+    },
+    {
+      "name": "x64-asan",
+      "inherits": "base",
+      "displayName": "x64 ASan (Debug, /fsanitize=address)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "QI_EXPECTED_ARCH": "x64",
+        "QI_SANITIZE": "address"
+      }
+    },
+    {
+      "name": "x64-fuzz",
+      "inherits": "base",
+      "displayName": "x64 Fuzz (Debug, libFuzzer instrumentation)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "QI_EXPECTED_ARCH": "x64",
+        "QI_SANITIZE": "fuzzer"
+      }
+    },
+    {
+      "name": "arm64-debug",
+      "inherits": "base",
+      "displayName": "arm64 Debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "QI_EXPECTED_ARCH": "arm64"
+      }
+    },
+    {
+      "name": "arm64-release",
+      "inherits": "base",
+      "displayName": "arm64 Release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "QI_EXPECTED_ARCH": "arm64"
+      }
+    },
+    {
+      "name": "arm64-asan",
+      "inherits": "base",
+      "displayName": "arm64 ASan (Debug, /fsanitize=address)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "QI_EXPECTED_ARCH": "arm64",
+        "QI_SANITIZE": "address"
+      }
+    },
+    {
+      "name": "arm64-fuzz",
+      "inherits": "base",
+      "displayName": "arm64 Fuzz (Debug, libFuzzer instrumentation)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "QI_EXPECTED_ARCH": "arm64",
+        "QI_SANITIZE": "fuzzer"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "x64-debug",
+      "configurePreset": "x64-debug"
+    },
+    {
+      "name": "x64-release",
+      "configurePreset": "x64-release"
+    },
+    {
+      "name": "x64-asan",
+      "configurePreset": "x64-asan"
+    },
+    {
+      "name": "x64-fuzz",
+      "configurePreset": "x64-fuzz"
+    },
+    {
+      "name": "arm64-debug",
+      "configurePreset": "arm64-debug"
+    },
+    {
+      "name": "arm64-release",
+      "configurePreset": "arm64-release"
+    },
+    {
+      "name": "arm64-asan",
+      "configurePreset": "arm64-asan"
+    },
+    {
+      "name": "arm64-fuzz",
+      "configurePreset": "arm64-fuzz"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "test-base",
+      "hidden": true,
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "default-lane",
+      "hidden": true,
+      "inherits": "test-base",
+      "filter": {
+        "exclude": {
+          "label": "^(admin|gui)$"
+        }
+      }
+    },
+    {
+      "name": "admin-lane",
+      "hidden": true,
+      "inherits": "test-base",
+      "filter": {
+        "include": {
+          "label": "^admin$"
+        }
+      }
+    },
+    {
+      "name": "gui-lane",
+      "hidden": true,
+      "inherits": "test-base",
+      "filter": {
+        "include": {
+          "label": "^gui$"
+        }
+      }
+    },
+    {
+      "name": "x64-debug",
+      "inherits": "default-lane",
+      "configurePreset": "x64-debug"
+    },
+    {
+      "name": "x64-release",
+      "inherits": "default-lane",
+      "configurePreset": "x64-release"
+    },
+    {
+      "name": "x64-asan",
+      "inherits": "default-lane",
+      "configurePreset": "x64-asan"
+    },
+    {
+      "name": "x64-fuzz",
+      "inherits": "default-lane",
+      "configurePreset": "x64-fuzz"
+    },
+    {
+      "name": "arm64-debug",
+      "inherits": "default-lane",
+      "configurePreset": "arm64-debug"
+    },
+    {
+      "name": "arm64-release",
+      "inherits": "default-lane",
+      "configurePreset": "arm64-release"
+    },
+    {
+      "name": "arm64-asan",
+      "inherits": "default-lane",
+      "configurePreset": "arm64-asan"
+    },
+    {
+      "name": "arm64-fuzz",
+      "inherits": "default-lane",
+      "configurePreset": "arm64-fuzz"
+    },
+    {
+      "name": "x64-debug-admin",
+      "inherits": "admin-lane",
+      "configurePreset": "x64-debug"
+    },
+    {
+      "name": "x64-release-admin",
+      "inherits": "admin-lane",
+      "configurePreset": "x64-release"
+    },
+    {
+      "name": "x64-debug-gui",
+      "inherits": "gui-lane",
+      "configurePreset": "x64-debug"
+    },
+    {
+      "name": "x64-release-gui",
+      "inherits": "gui-lane",
+      "configurePreset": "x64-release"
+    }
+  ]
+}

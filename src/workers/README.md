@@ -1,0 +1,209 @@
+# workers
+
+`Workers` owns every thread QInternals starts: the CPU and I/O pools, dedicated threads, the
+terminable workers and the timer thread. It runs every task inside the task wrapper, cancels
+through `std::stop_token`, and runs the ordered shutdown that is each program's only stop path.
+`Dispatcher` and `Generation` carry results back to the controller thread; `DispatchWatchdog`
+reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` fails a thread,
+`std::async`, parallel algorithm or thread-pool call anywhere outside `src/workers`.
+
+## Public interface
+
+| Header | Contents |
+|---|---|
+| `workers.h` | `Workers`, `Config`, `Pool`, `Priority`, `AtStop`, `TimerHandle` |
+| `operation.h` | `OperationHandle`, `OperationStatus` |
+| `terminable.h` | `TerminableWorker`, `InCall`, `CallOutcome` |
+| `shutdown.h` | `Trigger`, `TriggerFor`, `Phase`, `kShutdownIncompleteExitCode` |
+| `dispatcher.h` | `Dispatcher` |
+| `console_dispatcher.h` | `ConsoleDispatcher`, the dispatcher of `qi.exe` |
+| `generation.h` | `Generation` |
+| `dispatch_watchdog.h` | `DispatchWatchdog`, `WatchdogConfig` |
+
+`Workers` logs to the `qi::LogSink` (`qi/common/log_sink.h`) the program passes it, the program's
+`log::Log`, under the component name `workers`.
+
+## Threads
+
+| Thread | Started by | Ends |
+|---|---|---|
+| `qi-cpu-<n>` | `Submit(Pool::kCpu)`, up to `Config::cpu_threads` (default the logical processor count) | Shutdown step 2 |
+| `qi-io-<n>` | `Submit(Pool::kIo)`, up to `Config::io_threads` (default 4) | Shutdown step 2 |
+| `qi-<role>` | `Dedicated(role)`, for a loop that blocks, such as an ETW consumer in `ProcessTrace` | Its task returns |
+| `qi-<role>` | `DedicatedUntilRelease(role)`, for a thread the other shutdown steps log through: the log writer `qi-log` | [After step 5](#after-step-5) |
+| `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and the administrator prompt `qi-elevate` (`services`) | [After step 5](#after-step-5), or with the process |
+| `qi-<role>` | `Terminable(role)` | Shutdown step 2, or `TerminateThread` at its deadline |
+| `qi-timer` | The first `Every` | Shutdown step 1 |
+| `qi-watchdog` | `DispatchWatchdog`, in `qinternals.exe` under `-d debug` or finer | Shutdown step 2 |
+
+A pool starts a thread when its queued tasks outnumber its idle and starting threads, up to its
+size. A thread whose task returned is joined only once its handle is signaled: a join that waits on
+`DLL_THREAD_DETACH` can wait on the loader lock, and `Submit` can run on the UI thread. Each thread
+names itself with `SetThreadDescription`; threads that libraries start (COM, Winsock,
+`WinVerifyTrust`, the console control handler) carry no `qi-` name.
+
+## Tasks
+
+`Submit`, `Dedicated`, `DedicatedUntilRelease`, `DedicatedAbandonable` and `Every` take a task
+called with a `std::stop_token`. The token stops on `OperationHandle::Cancel` and on shutdown step 2
+(after step 5 for `DedicatedUntilRelease` and `DedicatedAbandonable`; never for a pool task
+submitted with `AtStop::kRun`, the settings save). A task must check it at a bounded interval. The
+task wrapper sets the `OperationStatus`:
+
+| Status | When |
+|---|---|
+| `kCanceled` | A stop was requested before the task started (it never runs), or before it returned |
+| `kSucceeded` | The task returned |
+| `kFailed` | The task threw: the exception text is in `failure()` and logged at ERROR. The thread keeps running |
+| `kRefused` | Submitted after the shutdown began |
+
+`Priority::kLazy` runs an I/O-pool task in `THREAD_MODE_BACKGROUND_BEGIN`, ended by the wrapper.
+`Every` skips a period while the previous run is queued or running.
+
+The pool queues and the `ConsoleDispatcher` queue have no bound: `Config` limits threads only, so a
+caller that submits without end must limit itself.
+
+`OperationHandle` has no wait: a result reaches the controller thread only through its
+`Dispatcher`. A controller takes a `Generation` value when it starts an operation and applies a
+dispatched result only while that value is current.
+
+`DispatchWatchdog` posts a probe through a `Dispatcher` every 250 ms from `qi-watchdog`, one at a
+time. A probe still queued after 100 ms is a stall: the watchdog captures the stack of the thread
+that drains the dispatcher while it is stalled (`native::StackCapture`) and logs it at WARN, then
+logs the delay when the probe runs.
+
+## Terminable worker
+
+`TerminableWorker::Call` runs a blocking call that cannot be canceled (`NtQueryObject` on a handle
+with pending synchronous I/O) on a dedicated thread. The call wraps the system call alone in
+`InCall::Run`; what it wraps must not throw, allocate or take a lock. `Run` runs at most once per
+call, since the deadline is armed once: a second `Run` does not run and fails the call.
+
+The deadline (default 250 ms) starts when the call enters `InCall::Run`. Past it the thread is
+ended with `TerminateThread`, a replacement thread starts, INFO is logged and the call returns
+`kAbandoned`. A call that has not entered is never ended, however long it runs: a thread in start-up
+or outside the call can hold the loader or heap lock, and ending it hangs every later thread start
+in the loader.
+
+`Run` enters and leaves with a compare-and-swap on the call state, and the caller ends the thread
+only after winning that swap. A thread that leaves after the caller won parks in `Leave` until it is
+ended, so it is never ended holding a lock. The entered and done signals are kernel events:
+`SetEvent` is one system call, so a thread ended inside it holds no user-mode lock.
+
+## Shutdown
+
+`Workers::Shutdown(trigger)` is the stop path for every trigger in `Trigger`. The first call logs
+the trigger at INFO and runs:
+
+| Step | `Workers` | Then the registered steps (`AddShutdownStep`) |
+|---|---|---|
+| 1 Stop new operations | Refuse submissions and new threads; stop the timer | `Phase::kStopNew`: disable commands, close dispatchers |
+| 2 Cancel | Stop every token but the `DedicatedUntilRelease`, `DedicatedAbandonable` and `AtStop::kRun` ones; queued tasks end `kCanceled`, but for the `AtStop::kRun` ones, which run before the join ends | `Phase::kCancel`: close what a worker blocks on (an ETW trace, a pipe) |
+| 3 Join | Wait on the handle of every thread but the `DedicatedUntilRelease` and `DedicatedAbandonable` ones, one bound for all: `Config::join_bound` (5 s) plus the longest terminable deadline | - |
+| 4 Stop sessions | - | `Phase::kStopSessions` |
+| 5 Release | - | `Phase::kRelease`; the log, registered first, runs last |
+
+Each step is logged at DEBUG. Registered steps of a phase run in reverse order of registration;
+a step that throws is logged at ERROR and the shutdown continues. A terminable call blocked at
+shutdown is ended at its own deadline by the task waiting on it, and no replacement starts; the
+join bound includes that deadline.
+
+A later `Shutdown` call on the thread running the shutdown (from a registered step) returns at
+once. A later call on another thread waits until the first has finished: a console handler and
+`WM_ENDSESSION` return only then, since the system ends the process when they return. Any
+`Shutdown` call on a `Workers` thread throws `std::logic_error`. Destroying `Workers` calls
+`Shutdown(Trigger::kFatalError)`, which runs the shutdown or waits for one in progress.
+
+### After step 5
+
+The shutdown stops the tokens of the two remaining groups in this order, and waits at most
+`Config::release_bound` (500 ms) for each group:
+
+| Order | Threads | One still running at the bound |
+|---|---|---|
+| 1 | `DedicatedAbandonable` | Logged at INFO, detached and left to end with the process; exit code unchanged |
+| 2 | `DedicatedUntilRelease` | Logged at WARN; the process ends with exit code 70 |
+
+### Abandonable threads
+
+A `DedicatedAbandonable` thread left running is blocked in a call that cannot be canceled or safely
+terminated: `LookupAccountSidW` waiting on a domain controller holds LSA RPC state, and
+`ShellExecuteExW` waits for the answer to the administrator prompt. `main` returns and the process
+exit ends the thread.
+
+The task must hold what it uses by `shared_ptr`. The thread holds the thread registry and a
+forwarding log sink the same way, so the call returning during static destruction touches no freed
+object. The shutdown detaches the forwarding sink once it has logged the INFO line: a later line,
+such as the ERROR of a task that throws, is dropped, never written to the program's `LogSink`, which
+`main` can have destroyed. A thread left running is the one `qi-` thread a test sees after `Workers`
+closes.
+
+### Join expiry
+
+The join waits on each thread's handle, not on its task returning: a thread past its task can still
+be in `DLL_THREAD_DETACH`, blocked on the loader lock. When a `qi-` thread has not exited at the
+bound, the shutdown:
+
+1. logs WARN for each survivor with its name, its task and its stack;
+2. runs steps 4 and 5;
+3. waits for the two groups as [after step 5](#after-step-5), so the log writer writes what it can
+   within 500 ms;
+4. ends the process with `TerminateProcess` and `kShutdownIncompleteExitCode` (70).
+
+A survivor is never joined. Returning from `main` would run static destructors and DLL detach while
+the survivor holds state.
+
+The bound is the sum: `Config::join_bound` (5 s), the longest terminable deadline (0 while no
+program has a terminable worker), the survivor stack captures, steps 4 and 5, and
+`Config::release_bound` (500 ms), once more while an abandonable call is blocked. The code enforces
+each part, not the total.
+
+On `CTRL_CLOSE_EVENT` the system ends the process about 5 s after the event (Documented,
+`HandlerRoutine`; not measured), so a join expiry under console close can end before its WARN
+and steps 4 and 5.
+
+### Survivor stacks
+
+`native::StackCapture` reads the stack with the survivor suspended. Between `SuspendThread` and
+`ResumeThread` it calls only `GetThreadContext` and `RtlVirtualUnwind`, into buffers allocated
+beforehand, and the walk takes no lock: a suspended thread can hold the heap lock, and an allocation
+would then deadlock. An exception during the walk (a stack or unwind data read that faults) ends it;
+the WARN then ends with "stack cut short by exception 0x..." and its code. That exception's dispatch
+runs on the capturing thread and can take the loader's function-table lock (assumed, not measured).
+
+Each frame's function table entry comes from the module list (`native::ModuleMap`) read before the
+suspend, searched by the capture itself; `RtlLookupFunctionEntry` is not used because it can take
+the loader's function-table lock (assumed, not measured). The module list is read with
+`K32EnumProcessModules`, assumed to read the loader list without the loader lock. Frames are logged
+as `module+0xoffset`, or `0x<address>` outside the module list. The walk goes on past such a frame
+only when it is the innermost, which it unwinds as a leaf.
+
+Of these assumptions, `StackCaptureLockTest` checks the module list's: it reads the list and
+captures a thread that holds the loader lock. It also captures a thread that holds the heap lock (no
+CRT allocation counted in Debug). The function-table lock is not tested. A capture that blocks fails
+the test instead of hanging it.
+
+## Testing
+
+| Test | Covers |
+|---|---|
+| `WorkersTest` | Task running: thread names, the wrapper, cancellation, pool size, refusal after shutdown, the timer |
+| `PoolTest` | A task still queued at the stop runs only with `AtStop::kRun`; a thread that cannot start neither runs a refused task later nor stops an `Every` entry |
+| `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
+| `ShutdownTest` | Step order, the same steps for every trigger, later calls, and stop during work. In a child process: Ctrl+C and Ctrl+Break, and join expiry with exit code 70 within 6 s, also with the loader lock held |
+| `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
+| `StackCaptureLockTest` | Stack capture does not wait on a heap or loader lock another thread holds, nor `Submit` on the loader lock. Allocations are counted in Debug only |
+| `DispatchWatchdogTest` | One stall gives one report, with the stack and the delay; a dispatcher drained in time gives none |
+| `GenerationTest`, `ManualDispatcherTest`, `ConsoleDispatcherTest` | Stale results, and results after the dispatcher closes, are dropped |
+| `LifecycleTest` | 1,000 create, work and shutdown cycles leave no `qi-` thread or handle |
+| `HangWatchdogTest` | In a child process, a hung test ends with exit code 71 and every thread's stack |
+
+The child-process cases run this test executable again with a `DISABLED_` test selected
+(`test_support::RunThisExecutable`), since join expiry and the watchdog end their process.
+Window close, File > Exit and `WM_ENDSESSION` are tested as `Shutdown` calls; `MainWindowTest` in
+`src/ui` covers the window procedure that makes them.
+
+`testing/` builds `qi::test_main`, the `main()` of every test executable (`QI_TEST_MAIN` in
+`qi_add_test`): GoogleTest with `HangWatchdog`, which ends a test that runs past 120 s
+(`--qi_hang_seconds=<n>`) after printing every thread's stack. It is under `src/workers` because it
+starts its own thread, outside the `Workers` the tests count.

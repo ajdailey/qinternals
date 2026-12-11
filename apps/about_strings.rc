@@ -1,0 +1,23 @@
+// The About lines (qi/startup/about_resource_ids.h). The including .rc includes <windows.h>
+// first; LoadResourceString reads English (United States).
+
+#include "qi/startup/about_resource_ids.h"
+
+STRINGTABLE
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+BEGIN
+    IDS_ABOUT_TITLE "QInternals {}"
+    IDS_ABOUT_VERSION "Version: {}"
+    IDS_ABOUT_WINDOWS "Windows: {}, build {}, {}"
+    IDS_ABOUT_PROCESS "Process: {}, {}, {}"
+    IDS_ABOUT_EMULATED "{} on {}"
+    IDS_ABOUT_ELEVATED "elevated"
+    IDS_ABOUT_NOT_ELEVATED "not elevated"
+    IDS_ABOUT_DEBUG_ENABLED "SeDebugPrivilege enabled"
+    IDS_ABOUT_DEBUG_DISABLED "SeDebugPrivilege not enabled"
+    IDS_ABOUT_DEBUG_NOT_HELD "SeDebugPrivilege not held"
+    IDS_ABOUT_SETTINGS "Settings: {} (portable {})"
+    IDS_ABOUT_ON "on"
+    IDS_ABOUT_OFF "off"
+    IDS_ABOUT_UNKNOWN "unknown"
+END

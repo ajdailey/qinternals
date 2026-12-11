@@ -1,0 +1,297 @@
+# native
+
+The native-access library: owner types for Windows resources, scoped token state, elevation,
+the Windows build, the string table reader, thread and console control calls, stack capture,
+and the probes and layout tables for the undocumented Windows interfaces QInternals uses. It is
+the only library that includes NT headers, resolves exports at run time or uses
+`reinterpret_cast`; Semgrep rules `nt-headers-in-native`,
+`nt-calls-in-native`, `dynamic-loading-in-native` and `reinterpret-cast-in-native` fail those
+anywhere else, except that the last two also allow the undocumented UI interfaces in
+[`src/ui_native`](../ui_native/README.md).
+
+## Public interface
+
+Headers under `include/qi/native/` use QInternals and standard C++ types only (Semgrep rule
+`public-headers-qinternals-types`). A failure the caller handles is a `qi::Result<T>` carrying the
+Win32 error or NTSTATUS and the call that returned it. Three calls report less: `WriteStandard`
+returns false, `QueryDriveDevices` leaves out a letter whose query fails, and `LocalTimeNow` returns
+zeros.
+
+| Header | Purpose and caller requirement |
+|---|---|
+| `elevation.h`, `windows_build.h`, `system_info.h` | Elevation, build, edition, architecture, app mode, local time, environment and executable path. `FolderOf` keeps a volume root's separator |
+| `scoped_privilege.h`, `scoped_impersonation.h` | Token state ([below](#scoped-token-state)) |
+| `etw_owners.h` | ETW session and trace owners ([below](#owner-types)) |
+| `probes.h` | The probe report ([below](#probes)); run it on a worker |
+| `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
+| `threads.h` | Thread names, listing, waits and termination, kernel events. Only `src/workers` starts threads |
+| `stack_capture.h` | Another thread's stack, read with no allocation or lock while the thread is suspended ([workers README](../workers/README.md#join-expiry)) |
+| `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
+| `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
+| `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, and ordinal comparison without case |
+| `processes.h` | Process list, system counters and `ProcessHandle`. `AccountNameOfSid` can block on a domain controller |
+| `services.h` | The active Win32 services this process may query, with their processes |
+| `restart_event.h` | The wait for an elevated instance ([below](#restart-event)) |
+| `values.h` | The value types the queries return, with no query: the one native header the model libraries include |
+| `devices.h` | Drive devices, the Windows directory, the user SID and file identity; used by [`src/paths`](../paths/README.md) |
+| `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)) |
+
+## Files and folders
+
+Files and folders refuse only name-surrogate reparse tags (junction, symbolic link, mount point),
+the rule in `IsLinkReparseTag`. Another tag, such as a OneDrive placeholder, is used in place (not
+verified on a OneDrive folder).
+
+- `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
+  link or a second hard link.
+- `WriteFileReplacing` writes a temporary file, flushes it and moves it over the target; the move is
+  tried 10 times 25 ms apart on a sharing violation or access denied. The temporary file is created
+  new, never written through a link.
+- `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point
+  and checks the final path; `FinalPath::kFollow` follows a junction, for the executable's own
+  folder. `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL
+  set on the held handle. It refuses an existing folder of another owner than that user, SYSTEM or
+  the Administrators group.
+
+While held, the folder and the folders above it refuse rename and delete. This protects against
+other users and lower-integrity processes; a process of the same user can still redirect the folder
+(a mount point set on it once emptied).
+
+`IsAtOrUnder` and `PathIsAtOrUnder` compare final paths by whole components, with no answer for a
+DOS name against a volume GUID name. Final paths compare in one form: `\\?\` dropped, `\\?\UNC\` as
+`\\`, `\\?\Volume{guid}\` kept for a volume without a drive letter.
+
+## Restart event
+
+`RestartEvent::Create` makes a manual-reset event, `Local\QInternals.Restart.<32 random hexadecimal
+digits>`. The elevated instance gets the digits on its command line and sets the event once its
+window shows. With over-the-shoulder elevation that instance runs as another account, which the
+default security descriptor refuses, so the event's own (`D:P(A;;0x2;;;BA)`) lets Administrators set
+it and grants nothing else.
+
+A process of the event's owner can rewrite that descriptor and set the event early: the old window
+then closes before the new one shows. `SignalRestart` accepts 32 hexadecimal digits only and adds
+the prefix itself, so a command line can lead an elevated instance to set another event only through
+an object-namespace link planted under that exact name. It reads nothing and waits for nothing.
+
+## Owner types
+
+Every resource has one owner, chosen by the API that returns it. A call site checks the failure
+value its API returns.
+
+| API | Owner | Failure value |
+|---|---|---|
+| `OpenProcess`, `OpenThread`, `OpenProcessToken`, `CreateEventW`, `CreateFileMappingW` | `wil::unique_handle` | null |
+| `CreateFileW` | `wil::unique_hfile` | `INVALID_HANDLE_VALUE` |
+| `CreateToolhelp32Snapshot` | `wil::unique_tool_help_snapshot` | `INVALID_HANDLE_VALUE` |
+| `FindFirstFileExW` | `wil::unique_hfind` | `INVALID_HANDLE_VALUE` |
+| `RegOpenKeyExW` | `wil::unique_hkey` | null |
+| `GetModuleHandleExW` (adds a reference) | `wil::unique_hmodule` | null |
+| `MapViewOfFile` | `wil::unique_mapview_ptr<void>` | null |
+| `LocalAlloc` and APIs that return `LocalFree` memory | `wil::unique_hlocal` | null |
+| `OpenSCManagerW`, `OpenServiceW` | `wil::unique_schandle` | null |
+| `StartTraceW` | `EtwSession`: stops the session (`ControlTraceW`) | 0 |
+| `OpenTraceW` | `EtwTrace`: `CloseTrace` | `INVALID_PROCESSTRACE_HANDLE` (all bits set) |
+
+A class in a public header cannot hold a WIL type: `ProcessHandle`, `KernelEvent`, `RestartEvent`
+and `OwnedThreadHandle` keep the handle and close it in their destructors.
+
+`wil::unique_handle` and `wil::unique_hfile` both treat null and `INVALID_HANDLE_VALUE` as empty, so
+neither releases a failed call's result; a `ptr == nullptr` check on a `CreateFileW` result still
+misses the failure. Only this library and its tests create ETW handles: `src/etw_owner_access.h`
+wraps one in its owner.
+
+`OwnersTest` checks a failed call of `OpenProcess`, `CreateFileW`, `RegOpenKeyExW`,
+`GetModuleHandleExW`, `MapViewOfFile` and `OpenServiceW`; for `CreateToolhelp32Snapshot` and the ETW
+owners it checks the failure value without a failed call, and for `OpenThread`, `OpenProcessToken`,
+`CreateEventW` and `FindFirstFileExW` nothing. It cannot tell the two HANDLE owners apart. The
+`HMODULE`, `HLOCAL` and service owners have no handle count to check after release.
+
+Core targets compile with `NOUSER`, under which WIL's `wil/resource.h` does not compile as
+shipped: it declares its window owners whenever `winuser.h` defined `_WINUSER_`, which
+`winuser.h` does under `NOUSER` too. `qi_apply_core_definitions` (`cmake/QiFlags.cmake`) defines
+`__WIL__WINUSER_` and `RESOURCE_SUPPRESS_STL` so the block is skipped. `RESOURCE_SUPPRESS_STL`
+also removes every `wil::shared_*` and `wil::weak_*` owner from core targets. COM headers
+(`combaseapi.h`) do not compile under `NOUSER`, so `wil::com_ptr` and the COM initialization
+owner are not available in a core target.
+
+## Scoped token state
+
+`ScopedPrivilege::Enable` adjusts the calling thread's impersonation token when the thread has
+one, otherwise the process token. The destructor restores the privilege's earlier state in that
+token, so it can run on any thread. A token without the privilege fails with
+`ERROR_NOT_ALL_ASSIGNED`: `AdjustTokenPrivileges` reports that through `GetLastError` while
+returning success.
+
+Scopes in one token must end in reverse order: each restores the state it found, so an outer scope
+that ends first disables the privilege under an inner one. The process token has one scope per
+privilege, held by the program's entry point for the process life (`SeDebugPrivilege`).
+`qinternals.exe` enables `SeDebugPrivilege` in its start-up task, so an elevated run opens processes
+whose security descriptor does not admit Administrators; `qi.exe` does not enable it. A narrower
+scope runs inside a `ScopedImpersonation` on its own thread.
+
+`ScopedImpersonation::Self` gives the calling thread a copy of the process token
+(`ImpersonateSelf`), so a `ScopedPrivilege` inside it changes that thread only.
+`RevertToSelf` acts on the calling thread, so the object must be destroyed on the thread that
+created it; destruction on another thread terminates the process. Nesting is not supported:
+the inner revert ends the outer impersonation.
+
+There is no WOW64 redirection scope: file system redirection applies to 32-bit processes, and
+QInternals ships x64 and ARM64 builds only.
+
+## Undocumented interfaces
+
+The first use of any undocumented interface resolves all of them from `ntdll` with `GetProcAddress`
+(`src/nt/ntdll.cpp`); an export the running build lacks stays null. The declarations in
+`src/nt/ntdll.h` are written from the System Informer NT headers (phnt, MIT, license in
+`src/nt/LICENSE-phnt.txt`), only those in use. A query whose result varies in size runs through
+`nt::QueryGrowing`, which grows a `std::vector<std::byte>` on `STATUS_INFO_LENGTH_MISMATCH`,
+`STATUS_BUFFER_OVERFLOW` or `STATUS_BUFFER_TOO_SMALL` up to 64 MiB. Results are copied out with
+`nt::ReadAt` and `nt::StringInBuffer`, which check bounds and need no alignment.
+
+### Probes
+
+`RunProbes` calls one probe per registered interface (`src/probes/probes.cpp`) and reports each
+as available or "unavailable on this Windows build" with the reason. A feature chooses its
+implementation from the report and does not call an interface the report lists as unavailable.
+`RunProbes` blocks while it walks the system handle table and loads `psapi.dll`: call it from a
+worker.
+
+A probe resolves the export, calls it on this process, a probe event or `HKLM\SOFTWARE`, and checks
+the decoded answer as the table says: against a documented API where one exists, otherwise against a
+known value or bounds (a counter never goes down between two reads, for example). The process entry
+and `CommitLimit` comparisons are retried once, since their values can change between the reads.
+
+The probe of the `SystemProcessInformation` layout compares this process's entry with documented
+calls made before and after the query. Its upper bound on `WorkingSetPrivateSize` needs
+`PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize`: 19045 accepts the structure and leaves the
+field 0, and a 0 read skips the bound, which only weakens the check.
+
+A 64-bit layout probe reads this process through its row and compares every field a reader uses
+(`src/layouts/layout_check.h`). A WOW64 layout probe only finds the row; the WOW64 check runs at the
+first WOW64 read ([Layout tables](#layout-tables)).
+
+| Interface | Checked against |
+|---|---|
+| `RtlGetVersion` | Build number not 0 |
+| `NtQuerySystemInformation(SystemExtendedHandleInformation)` | The probe event's handle, its access and a nonzero type index |
+| `NtQueryObject(ObjectTypesInformation)` | The documented `ObjectTypeInformation` name of the probe event |
+| `NtQueryObject(ObjectNameInformation)`, `NtQueryKey(KeyNameInformation)` | The name of `HKLM\SOFTWARE` |
+| `NtQueryInformationProcess(ProcessCommandLineInformation)` | `GetCommandLineW` |
+| `NtQueryVirtualMemory(MemoryMappedFilenameInformation)` | This executable's file name |
+| PEB loader and `RTL_USER_PROCESS_PARAMETERS` layouts, 64-bit and WOW64 | [Layout tables](#layout-tables) |
+| `SystemProcessInformation` layout | Documented calls on this process |
+| `SystemProcessorPerformanceInformation` and `SystemInterruptInformation` layout | Bounds, and one entry per processor of the thread's group |
+| `SystemPerformanceInformation` layout | Bounds, and `CommitLimit` from `GetPerformanceInfo` |
+
+A new undocumented interface gets an entry in `kProbes` (`src/probes/probes.cpp`) and a row here.
+
+### Layout tables
+
+A structure whose layout can differ by build has a table in `src/layouts/<structure>.cpp`: rows
+of a build range, a process width (64-bit or WOW64), the offsets, and the builds the offsets
+were verified on, per host architecture. `layouts::FindRow` returns the row for a build or
+null; with no row, the features reading that structure are unavailable on the build. The newest
+row of each width ends at `kOpenEnded` and covers every later build; the rows below it keep
+closed ranges. ARM64 rows are unverified until the hosted ARM64 runner runs the native-access
+tests.
+
+| Table | Structures | Builds | Verified |
+|---|---|---|---|
+| `peb_loader.cpp` | PEB, `PEB_LDR_DATA`, `LDR_DATA_TABLE_ENTRY`, `LDR_DDAG_NODE` | 19041 and later | x64: 19045, 20348, 26100, 26300 |
+| `process_parameters.cpp` | `PEB.ProcessParameters`, `RTL_USER_PROCESS_PARAMETERS` | 19041 and later | x64: 19045, 20348, 26100, 26300 |
+| `system_information.cpp` | The fields `winternl.h` leaves reserved in `SYSTEM_PROCESS_INFORMATION`, `SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION`, `SYSTEM_INTERRUPT_INFORMATION` and `SYSTEM_PERFORMANCE_INFORMATION`; 64-bit only (QInternals reads its own system). Entry sizes are `winternl.h`'s, not row fields | 19041 and later | None |
+
+A row is checked against a live process on every build missing from its verified list. A WOW64
+reader takes its rows from `CheckedWow64Rows`, not `FindRow`.
+
+| Width | Check | When | On a mismatch |
+|---|---|---|---|
+| 64-bit | `CheckPebLoaderRow`, `CheckLoadCountInThisProcess` and `CheckProcessParametersRow` on this process | Every startup, by the probe, verified build or not; a failed loader check runs once more, since the walk takes no loader lock | The probe reports the layout unavailable |
+| WOW64 | `CheckPebLoaderRow` and `CheckProcessParametersRow` on a 32-bit `SysWOW64\cmd.exe` started for it (`RunWow64LayoutCheck`) | The first `CheckedWow64Rows` call on a build missing from either row's verified list; the result is kept for the process. The call blocks for up to 15 s | `CheckedWow64Rows` fails, so every WOW64 read is unavailable; without `SysWOW64` it fails with `ERROR_NOT_SUPPORTED` |
+
+Each field a reader uses is compared with a documented value where one exists; the rest have
+bounds only:
+
+| Field | Compared with |
+|---|---|
+| `DllBase`, `FullDllName`, `BaseDllName`, `SizeOfImage` | `K32EnumProcessModulesEx`, `K32GetModuleFileNameExW`, `K32GetModuleInformation`; the first entry is the executable at `PEB.ImageBaseAddress` |
+| `LoadTime` | Between `GetProcessTimes` creation and now, with 1 s of slack on each side |
+| `Flags` | Bounds: `InLegacyLists`, `InIndexes` and `InExceptionTable` set, `MarkedForRemoval`, `LoadInProgress` and `ProcessAttachFailed` clear (`PlausibleLoaderFlags`) |
+| `LoadReason` | Bounds: -1 or 0 to 9 |
+| `DdagNode` | The node's `Modules` list holds the entry's `NodeModuleLink` |
+| `LDR_DDAG_NODE.LoadCount` | 64-bit: rises by one when `psapi.dll` is loaded a second time. WOW64: bounds only, nonzero |
+| `CommandLine`, `ImagePathName`, `CurrentDirectory` | `GetCommandLineW` and the other documented calls, or the values the child was started with |
+| `Environment` | Holds the `SystemRoot` value this process reports |
+| `EnvironmentSize` | Bounds: at least the block's length, at most 16 MiB, within its memory region (`VirtualQueryEx`) |
+
+`ObsoleteLoadCount` is in the loader row but read by no reader, so no check covers it. The
+child prints one line before the check reads it, so its static imports are loaded; it inherits
+only its two pipe ends (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`). The `Wow64Child` owner terminates
+the child and closes its handles on every path.
+
+### System information decoders
+
+The `system_information.cpp` rows are checked by their probes at every startup
+([Probes](#probes)). Every row field ends inside its entry (`static_assert`). The decoders
+bounds-check every entry, and a reply that breaks one of these rules fails the query with
+`ERROR_INVALID_DATA`:
+
+- A `SystemProcessInformation` entry, its name and each `NextEntryOffset` stay inside the reply. An
+  offset must be a multiple of 8 and pass the entry.
+- A process ID must fit 32 bits; the reason names `UniqueProcessId` or
+  `InheritedFromUniqueProcessId`.
+- The two processor replies must hold the same number of whole entries, so a grown entry is refused.
+
+The thread records after a process entry refuse nothing: records that do not fit the entry, or whose
+process ID is not the entry's, leave that process's `suspended` unknown. `winternl.h` declares the
+record (`SYSTEM_THREAD_INFORMATION`) but not the meaning of its state and wait reason.
+
+`SystemProcessorPerformanceInformation` returns the calling thread's processor group only: on a
+system with more than 64 logical processors the per-processor counters cover one group (assumed for
+`SystemInterruptInformation` too; not measured, since no test host has more than one group).
+
+### Reading another process
+
+`layouts::ReadFirstLoaderEntries` and `layouts::ReadProcessParameters` decode a live process
+through a row; the first follows at most the number of loader links it is given. Until the
+target's loader normalizes the parameters block, `Flags` lacks `RTL_USER_PROC_PARAMS_NORMALIZED`
+and each string's `Buffer` is an offset from the block; `ReadProcessParametersAt` adds the
+block address in that case. Memory read from another process is untrusted: `ReadProcessBytes`
+fails unless every byte is read, and every field is bounds-checked against the bytes read.
+
+## Tests
+
+| Executable | ctest label | Needs |
+|---|---|---|
+| `qi_native_test` | none | Standard user |
+| `qi_native_native_access_test` | `native-access` | Standard user |
+| `qi_native_admin_test` | `admin` | Elevated; a file symbolic link needs no developer mode there |
+
+The executable is `qi_native_test` where the area names no other.
+
+| Area | Guards |
+|---|---|
+| Owners, token state | Owner failure values and handle counts; a scope restores the state it found |
+| Files | Links and second hard links are refused; the replace leaves no temporary file |
+| `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
+| Restart event | Each way the wait ends, and the names it refuses |
+| Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache |
+| `SystemInformationTest` | A cut reply, a name outside it, a parent PID past 32 bits, and a next-entry offset that is unaligned, past the end or inside the same entry are refused |
+| `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
+| String table, text, threads, console, stack capture | Each helper's contract; the capture reads the hang watchdog's thread |
+| Layout rows, WOW64 check (`native-access`) | Each row covering the running build matches a live process, and a planted wrong offset fails |
+| Probe report (`native-access`) | Every probe is available on a build in `kVerifiedBuilds`; prints the report |
+| `SystemLayoutTest` (`native-access`) | The class 5 check refuses each offset moved by 8 bytes, naming the field. The decoder's 32-bit check refuses the shifted parent when any process on the host runs outside session 0, otherwise the Toolhelp32 comparison does |
+| `SuspendedProcessTest` (`native-access`) | The suspended state read from this build's thread records |
+| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, and the owner `CreateOwnerOnly` sets and accepts |
+
+A row test skips on a build outside its range, and the WOW64 tests skip where WOW64 is not
+installed. Each handle-count assertion follows a first run of the same calls, which opens handles
+later runs reuse (process creation does). The default test presets leave out the `admin` label;
+`scripts\gate.ps1` runs it in its `admin` step.
+
+`scripts\native-lane.ps1` runs `qi_native_native_access_test` and `qi_native_admin_test` on the
+builds other than the development host's: it builds one Hyper-V VM (19045, 20348 or 26100) from
+installation media, runs both executables elevated and the probe test as a standard user,
+copies the output out, and deletes the VM and its disk.

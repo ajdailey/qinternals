@@ -1,0 +1,11 @@
+# File extensions other than C++ allowed under src, apps, test and fuzz, one per line, exact
+# case. scripts/check-source-extensions.ps1 fails the gate on any file there whose extension is
+# in neither this list nor cmake/cpp_extensions.txt (.ixx excepted).
+.txt
+.rc
+.manifest
+.in
+.json
+.md
+.conf
+.bin

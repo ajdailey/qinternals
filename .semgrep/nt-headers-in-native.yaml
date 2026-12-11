@@ -1,0 +1,12 @@
+rules:
+  - id: nt-headers-in-native
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      NT headers (winternl.h, ntstatus.h, ntdef.h, the WDK headers, every phnt header) are
+      included only in the native-access library's sources (src/native/src), which declare each
+      undocumented interface locally. Call the native function that wraps it.
+    paths:
+      exclude:
+        - "src/native/src/**"
+    pattern-regex: '(?m)^[ \t]*#[ \t]*include[ \t]*[<"](?:[^>"\n]*/)?(?i:winternl|ntstatus|ntdef|ntifs|ntddk|wdm|phnt\w*|nt(?:afd|bcd|d3dkmt|dbg|exapi|gdi|image|intsafe|ioapi|keapi|ldr|lpcapi|misc|mmapi|nls|obapi|pebteb|pfapi|pnpapi|poapi|psapi|regapi|rtl|sam|seapi|smss|strsafe|sxs|tmapi|tp|typesafe|user|wmi|wow64|xcapi|zwapi)|smbios|subprocesstag|usermgr|winsta)\.[hH][>"]'

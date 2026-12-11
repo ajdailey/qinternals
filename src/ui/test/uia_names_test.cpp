@@ -1,0 +1,332 @@
+// The accessible names Narrator reads: each toolbar button, each tab, the status row's notice and
+// new-warnings marker, the filter and the process list, each row's description, and the rows of the
+// dialogs' lists with their check state. A client in this process runs on a worker: one on the UI
+// thread would wait on its own windows.
+
+#include <gtest/gtest.h>
+#include <objbase.h>
+#include <oleauto.h>
+#include <propvarutil.h>
+#include <uiautomation.h>
+#include <wil/com.h>
+#include <wil/resource.h>
+#include <windows.h>
+
+#include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <format>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "gui_fixture.h"
+#include "mock_processes.h"
+#include "qi/common/process_key.h"
+#include "qi/controllers/notice.h"
+#include "qi/snapshot/arranged_rows.h"
+#include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/highlight.h"
+#include "qi/ui/column_dialogs.h"
+#include "qi/ui/highlight_dialog.h"
+#include "qi/ui/main_window.h"
+#include "qi/ui/process_cells.h"
+#include "qi/ui/strings.h"
+
+namespace qi::ui::test {
+namespace {
+
+// What a client reads of one element.
+struct Element {
+  std::wstring name;
+  std::wstring full_description;  // FullDescription.
+  std::optional<bool> checked;    // Read on request; nothing when it has no check state.
+};
+enum class Checks : std::uint8_t { kLeft, kRead };
+
+struct Reading {
+  std::mutex mutex;
+  bool done = false;
+  std::vector<Element> elements;  // The window's element, then its children.
+  HRESULT failure = S_OK;
+};
+
+[[nodiscard]] std::wstring PropertyText(IUIAutomationElement* item, PROPERTYID property) {
+  wil::unique_variant value;
+  if (FAILED(item->GetCurrentPropertyValue(property, value.addressof()))) {
+    return {};
+  }
+  return VariantToStringWithDefault(value, L"");
+}
+
+// The check state of `item`: the toggle pattern's, its own or of an element in it, else the state
+// MSAA gives.
+[[nodiscard]] std::optional<bool> CheckState(IUIAutomation* automation,
+                                             IUIAutomationElement* item) {
+  constexpr LONG kUnread = -1;
+  const auto read = [](IUIAutomationElement* from, PROPERTYID property) {
+    wil::unique_variant value;
+    static_cast<void>(from->GetCurrentPropertyValue(property, value.addressof()));
+    return VariantToInt32WithDefault(value, kUnread);
+  };
+  wil::unique_variant yes;
+  wil::com_ptr_nothrow<IUIAutomationCondition> toggles;
+  wil::com_ptr_nothrow<IUIAutomationElement> box;
+  if (SUCCEEDED(InitVariantFromBoolean(TRUE, yes.addressof())) &&
+      SUCCEEDED(automation->CreatePropertyCondition(UIA_IsTogglePatternAvailablePropertyId, yes,
+                                                    toggles.put())) &&
+      SUCCEEDED(item->FindFirst(TreeScope_Subtree, toggles.get(), box.put())) && box) {
+    const LONG state = read(box.get(), UIA_ToggleToggleStatePropertyId);
+    return state == kUnread ? std::nullopt : std::optional(state == ToggleState_On);
+  }
+  const LONG state = read(item, UIA_LegacyIAccessibleStatePropertyId);
+  return state == kUnread ? std::nullopt : std::optional((state & STATE_SYSTEM_CHECKED) != 0);
+}
+
+// Reads `window`'s UI Automation element and its children's on a worker; the UI thread pumps.
+[[nodiscard]] std::vector<Element> ReadElements(workers::Workers& workers, HWND window,
+                                                Checks checks = Checks::kLeft) {
+  const auto reading = std::make_shared<Reading>();
+  static_cast<void>(workers.Submit(
+      workers::Pool::kIo, L"uia probe", [reading, window, checks](const std::stop_token& /*stop*/) {
+        std::vector<Element> read;
+        const HRESULT result = [&read, window, checks] {
+          const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+          const auto uninitialize = wil::scope_exit([initialized]() noexcept {
+            if (SUCCEEDED(initialized)) {
+              CoUninitialize();
+            }
+          });
+          wil::com_ptr_nothrow<IUIAutomation> automation;
+          RETURN_IF_FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                            IID_IUIAutomation, automation.put_void()));
+          wil::com_ptr_nothrow<IUIAutomationElement> element;
+          RETURN_IF_FAILED(automation->ElementFromHandle(window, element.put()));
+          const auto add = [&read, &automation, checks](IUIAutomationElement* item) {
+            wil::unique_bstr name;
+            if (SUCCEEDED(item->get_CurrentName(name.put()))) {
+              read.push_back({.name = name ? name.get() : L"",
+                              .full_description = PropertyText(item, UIA_FullDescriptionPropertyId),
+                              .checked = checks == Checks::kRead
+                                             ? CheckState(automation.get(), item)
+                                             : std::nullopt});
+            }
+          };
+          add(element.get());
+          wil::com_ptr_nothrow<IUIAutomationCondition> all;
+          RETURN_IF_FAILED(automation->CreateTrueCondition(all.put()));
+          wil::com_ptr_nothrow<IUIAutomationElementArray> children;
+          RETURN_IF_FAILED(element->FindAll(TreeScope_Children, all.get(), children.put()));
+          int count = 0;
+          RETURN_IF_FAILED(children->get_Length(&count));
+          for (int i = 0; i < count; ++i) {
+            wil::com_ptr_nothrow<IUIAutomationElement> child;
+            RETURN_IF_FAILED(children->GetElement(i, child.put()));
+            add(child.get());
+          }
+          return S_OK;
+        }();
+        const std::scoped_lock lock(reading->mutex);
+        reading->elements = std::move(read);
+        reading->failure = result;
+        reading->done = true;
+      }));
+  EXPECT_TRUE(Pump([&reading] {
+    const std::scoped_lock lock(reading->mutex);
+    return reading->done;
+  }));
+  const std::scoped_lock lock(reading->mutex);
+  EXPECT_EQ(reading->failure, S_OK);
+  return reading->elements;
+}
+
+[[nodiscard]] std::vector<std::wstring> ReadNames(workers::Workers& workers, HWND window) {
+  std::vector<std::wstring> names;
+  for (Element& element : ReadElements(workers, window)) {
+    names.push_back(std::move(element.name));
+  }
+  return names;
+}
+
+constexpr int kUnnamedId = static_cast<int>(CommandId::kNewWarnings) + 1;
+
+using UiaNamesTest = GuiTest;
+
+TEST_F(UiaNamesTest, ToolbarTabsAndStatusRowCarryNames) {
+  Start();
+  const std::vector<std::wstring> toolbar = ReadNames(workers(), app().window().toolbar());
+  EXPECT_EQ(toolbar, (std::vector<std::wstring>{
+                         L"", L"Open Capture", L"Save Capture", L"Start or Stop Capture",
+                         L"Autoscroll", L"Pause Updates", L"Clear", L"Filter", L"Highlight",
+                         L"Find Handle or DLL", L"Unlock", L"Properties", L"Kill"}))
+      << "the toolbar, then its buttons";
+  const std::vector<std::wstring> tabs = ReadNames(workers(), app().window().tabs());
+  ASSERT_EQ(tabs.size(), kTabCount + 1);
+  EXPECT_EQ(
+      std::vector<std::wstring>(tabs.begin() + 1, tabs.end()),
+      (std::vector<std::wstring>{L"Processes", L"Activity", L"Handles", L"Modules", L"Network"}));
+
+  app().shell().Notify(controllers::NoticeKind::kDiagnosticsSaved, L"C:\\mock\\d.zip", false);
+  log().Write(LogLevel::kWarn, L"test", L"mock warning");
+  ASSERT_TRUE(Pump([this] { return IsWindowVisible(app().window().new_warnings()) != FALSE; }));
+  const std::vector<std::wstring> notice = ReadNames(workers(), app().window().notice());
+  ASSERT_FALSE(notice.empty());
+  EXPECT_EQ(notice.front(), L"Diagnostics saved to C:\\mock\\d.zip");
+  const std::vector<std::wstring> marker = ReadNames(workers(), app().window().new_warnings());
+  ASSERT_FALSE(marker.empty());
+  EXPECT_EQ(marker.front(), L"New warnings");
+}
+
+TEST_F(UiaNamesTest, TheFilterAndTheListAreNamed) {
+  Start();
+  const std::vector<std::wstring> filter = ReadNames(workers(), page().filter());
+  ASSERT_FALSE(filter.empty());
+  EXPECT_EQ(filter.front(), L"Filter processes");
+  const std::vector<std::wstring> list = ReadNames(workers(), page().list());
+  ASSERT_FALSE(list.empty());
+  EXPECT_EQ(list.front(), L"Processes");
+}
+
+TEST_F(UiaNamesTest, TheBannerIsNamed) {
+  set_elevated(false);
+  Start();
+  const std::vector<std::wstring> banner = ReadNames(workers(), app().window().banner().hwnd());
+  ASSERT_EQ(banner.size(), 4U) << "the banner, its text and two buttons";
+  EXPECT_EQ(banner.front(), L"Not elevated");
+  EXPECT_TRUE(std::ranges::contains(banner, L"Restart as Administrator"));
+  EXPECT_TRUE(std::ranges::contains(banner, L"Hide"));
+}
+
+// Each row's description names its level in the tree, its highlight category, and why its state
+// could not be read; in a flat list, the last two.
+TEST_F(UiaNamesTest, EachRowDescribesItsDepthAndCategory) {
+  constexpr ProcessKey kParent{.pid = 800, .create_time = 200};
+  constexpr ProcessKey kChild{.pid = 900, .create_time = 300};
+  constexpr ProcessKey kDenied{.pid = 1000, .create_time = 400};
+  std::vector<MockProcess> nested(3);
+  nested.at(0).key = kParent;
+  nested.at(0).name = L"mockparent.exe";
+  nested.at(1).key = kChild;
+  nested.at(1).name = L"mockchild.exe";
+  nested.at(1).parent = kParent.pid;
+  nested.at(1).service = L"mocksvc";
+  nested.at(2).key = kDenied;
+  nested.at(2).name = L"mockdenied.exe";
+  nested.at(2).denied = true;
+  processes().Set(nested);
+  Start();
+  TakeSnapshot();
+  const auto description = [this](const std::wstring& name) -> std::wstring {
+    const std::vector<Element> elements = ReadElements(workers(), page().list());
+    const auto row = std::ranges::find(elements, name, &Element::name);
+    if (row == elements.end()) {
+      ADD_FAILURE() << "no row " << name;
+      return {};
+    }
+    return row->full_description;
+  };
+  EXPECT_EQ(description(L"mockparent.exe"), L"Tree level 1");
+  EXPECT_EQ(description(L"mockchild.exe"), L"Tree level 2, service");
+  EXPECT_EQ(description(L"mockdenied.exe"), L"Tree level 1, state not read: access denied");
+  app().processes().SortBy(snapshot::ProcessColumn::kName);
+  ASSERT_TRUE(Pump([this] { return app().processes().busy_count() == 0; }));
+  EXPECT_EQ(description(L"mockchild.exe"), L"service");
+  EXPECT_EQ(description(L"mockparent.exe"), L"");
+}
+
+// Each row of a longer list has the description of its own index: every row is one level below the
+// row above it.
+TEST_F(UiaNamesTest, RowsPastTheSixteenthHaveTheirOwnDescription) {
+  constexpr std::uint32_t kRows = 40;
+  constexpr std::uint32_t kFirstPid = 1000;
+  const auto name = [](std::uint32_t row) { return std::format(L"mockrow{:02}.exe", row); };
+  std::vector<MockProcess> chain(kRows);
+  for (std::uint32_t row = 1; row <= kRows; ++row) {
+    MockProcess& process = chain.at(row - 1);
+    process.key = {.pid = kFirstPid + row, .create_time = row};
+    process.name = name(row);
+    process.parent = row == 1 ? 0 : kFirstPid + row - 1;
+  }
+  processes().Set(chain);
+  Start();
+  TakeSnapshot();
+  app().processes().SetFilter(L"mockrow");  // Leaves the mock system's own rows out.
+  ASSERT_TRUE(Pump([this] { return page().rows() && page().rows()->filter == L"mockrow"; }));
+  ASSERT_EQ(page().rows()->rows.size(), kRows);
+  for (const std::uint32_t row : {1U, 2U, 16U, 17U, kRows}) {
+    ListView_EnsureVisible(page().list(), static_cast<int>(row) - 1, FALSE);
+    const std::vector<Element> elements = ReadElements(workers(), page().list());
+    const auto found = std::ranges::find(elements, name(row), &Element::name);
+    ASSERT_NE(found, elements.end()) << "row " << row;
+    EXPECT_EQ(found->full_description, std::format(L"Tree level {}", row));
+  }
+}
+
+// A client reads the rows of the Highlight Colors and the Columns list by their labels, each with
+// its check.
+TEST_F(UiaNamesTest, TheDialogListsHaveTheirRowsAndChecks) {
+  Start();
+  const auto open = [this](CommandId command) {
+    Command(static_cast<int>(command));
+    ASSERT_TRUE(Pump([this] { return app().window().processes_dialog() != nullptr; }));
+  };
+  const auto expect = [](const std::vector<Element>& elements, const std::wstring& label,
+                         bool checked) {
+    const auto row = std::ranges::find(elements, label, &Element::name);
+    ASSERT_NE(row, elements.end()) << label << " of " << elements.size() << " elements";
+    EXPECT_EQ(row->checked, checked) << label;
+  };
+  snapshot::HighlightPalette palette = app().processes().state().highlights;
+  for (const snapshot::HighlightCategory category : snapshot::kHighlightCategories) {
+    palette.Switch(category, category != snapshot::HighlightCategory::kJob);
+  }
+  app().processes().SetHighlights(palette);
+  ASSERT_NO_FATAL_FAILURE(open(CommandId::kHighlightColors));
+  {
+    Dialog& dialog = *app().window().processes_dialog();
+    const std::vector<Element> rows =
+        ReadElements(workers(), dynamic_cast<HighlightColorsDialog&>(dialog).list(), Checks::kRead);
+    for (const wchar_t* label : {L"Exiting", L"New", L"Suspended", L"Protected", L"Packaged",
+                                 L"In a job", L"Service", L"Own"}) {
+      ASSERT_NO_FATAL_FAILURE(expect(rows, label, std::wstring(label) != L"In a job"));
+    }
+    dialog.Close();
+  }
+  ASSERT_TRUE(Pump([this] { return app().window().processes_dialog() == nullptr; }));
+
+  ASSERT_NO_FATAL_FAILURE(open(CommandId::kColumns));
+  const HWND list = dynamic_cast<ColumnsDialog&>(*app().window().processes_dialog()).list();
+  const std::vector<Element> rows = ReadElements(workers(), list, Checks::kRead);
+  const int shown = ListView_GetCountPerPage(list);
+  ASSERT_GT(shown, static_cast<int>(snapshot::kDefaultColumnCount)) << "one not checked too";
+  for (int i = 0; i < shown; ++i) {
+    const ProcessListColumn& column = kProcessColumns.at(static_cast<std::size_t>(i));
+    ASSERT_NO_FATAL_FAILURE(
+        expect(rows, Text(column.title), app().processes().state().columns.Shows(column.column)));
+  }
+}
+
+// Planted for the probe: an unnamed toolbar button reads as an empty name, so the check above
+// fails on a button that loses its name.
+TEST_F(UiaNamesTest, AnUnnamedButtonReadsEmpty) {
+  Start();
+  const HWND toolbar = app().window().toolbar();
+  TBBUTTON button{.iBitmap = 0,
+                  .idCommand = kUnnamedId,
+                  .fsState = 0,
+                  .fsStyle = BTNS_BUTTON,
+                  .bReserved = {},
+                  .dwData = 0,
+                  .iString = -1};
+  static_cast<void>(SendMessageW(toolbar, TB_ADDBUTTONSW, 1, std::bit_cast<LPARAM>(&button)));
+  const std::vector<std::wstring> names = ReadNames(workers(), toolbar);
+  ASSERT_EQ(names.size(), kToolCount + 2);
+  EXPECT_EQ(names.back(), L"");
+}
+
+}  // namespace
+}  // namespace qi::ui::test

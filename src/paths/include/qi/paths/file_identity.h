@@ -1,0 +1,33 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+
+#include "qi/common/expected.h"
+#include "qi/native/devices.h"
+
+namespace qi::paths {
+
+// A file as the file system identifies it, plus the two fields that change when its content is
+// written. The key of enrich's caches and of unlock's holder match.
+struct FileIdentity {
+  std::uint64_t volume_serial = 0;
+  std::array<std::uint8_t, native::kFileIdBytes> file_id{};  // NTFS uses the low 64 bits, ReFS all.
+  std::uint64_t last_write = 0;                              // FILETIME units.
+  std::uint64_t size = 0;
+
+  // Same volume and file ID: one file, under any of its names (hard links).
+  [[nodiscard]] bool SameFile(const FileIdentity& other) const noexcept {
+    return volume_serial == other.volume_serial && file_id == other.file_id;
+  }
+
+  friend bool operator==(const FileIdentity&, const FileIdentity&) = default;
+};
+
+// The identity of the file or folder at `path`, opened with FILE_READ_ATTRIBUTES and every share
+// mode, so an open by another process does not block it. A replaced file (a new file moved over
+// the name) has a new file ID.
+[[nodiscard]] Result<FileIdentity> Identify(const std::wstring& path);
+
+}  // namespace qi::paths

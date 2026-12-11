@@ -1,0 +1,16 @@
+rules:
+  - id: send-message-in-ui
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      SendMessage waits for the receiving window's thread. Only ui and apps/qinternals code
+      sends, and only to its own controls; other code posts through the dispatcher.
+    paths:
+      exclude:
+        - "src/ui/**"
+        - "apps/qinternals/**"
+    patterns:
+      - pattern: $F(...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(::)?(SendMessage|SendMessageTimeout|SendMessageCallback|SendNotifyMessage|SendDlgItemMessage)[AW]?$

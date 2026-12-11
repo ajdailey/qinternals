@@ -1,0 +1,195 @@
+# services
+
+Asynchronous adapters between the controllers and the components: each method starts a component
+call on the right `Workers` pool and delivers the result to the controller thread through the
+`Dispatcher`. A core library; the one thread it asks `Workers` for is `qi-elevate` ([Elevated
+restart](#elevated-restart)).
+
+## Dependencies
+
+`services` links the components (`snapshot`, `history`, `log`, `settings`, `startup`) and `native`
+`PRIVATE`, and the model libraries (`snapshot_model`, `history_model`) `PUBLIC`, with `common` and
+`workers`. A controller can therefore use the values a component produces but cannot name a
+component call: a component header does not compile in `controllers` (planted case
+`controller-component-include`). Public headers hold no `std::future` or its relatives (Semgrep
+`controller-api-no-futures`).
+
+## Operations
+
+| Header | Contents |
+|---|---|
+| `operation.h` | `Completion<T>`, `Updates<T>`, `Ticket`, `kErrorCancelled` |
+| `busy.h` | `ActivityCounts`, `BusyGuard`, `Busy` |
+| `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
+| `log_service.h`, `about_service.h`, `settings_service.h` | `LogService`, `AboutService`, `SettingsService`: the shell's services |
+| `restart_service.h` | `RestartService`: File > Restart as Administrator |
+| `shell_services.h` | `ShellContext`, `ShellServices`, `MakeShellServices`; component types are only forward-declared |
+| `launcher.h` | `Launcher`: opens a folder or URL in the shell, or starts a program elevated; implemented by the ui library, so no core library imports `shell32` |
+
+Every method that delivers a result takes the generation the controller started the operation with
+and passes it back with the result; the controller must drop a result whose generation is not its
+current one. A one-shot operation returns a `Ticket` whose `Cancel` stops the task's
+`std::stop_token`, and its `Completion` runs exactly once on the controller thread:
+
+| Outcome | Result |
+|---|---|
+| The task returned | Its value or error |
+| The task threw | ERROR_INTERNAL_ERROR with the exception text; the task wrapper also records and logs it |
+| Canceled or refused before it ran | ERROR_CANCELLED (the task's `Delivery` was destroyed unrun) |
+| Dispatcher closed (shutdown step 1) | Never runs |
+
+A busy operation takes a `BusyGuard` from the controller's `ActivityCounts`; a continuous one may
+take a continuous guard, which raises the background count the status bar shows. The posted task
+releases the guard before it runs the completion, so the completion reads the lowered counts. When
+the Dispatcher drops the posted task, the guard is released where the task is destroyed, on a worker
+or the closing thread, so the counts are atomics. When the post itself fails (out of memory), the
+guard is released on the worker and the controller does not publish: its view keeps the busy state
+until its next publication.
+
+A continuous operation (`Watch`) calls its `Updates` with the newest value until `StopWatching`: a
+value not yet delivered is replaced by a newer one.
+
+## ProcessService
+
+`MakeAmbientProcessService` builds the `ProcessService` over `history::AmbientRefresh`. It installs
+the refresh's published listener, so one service serves one refresh.
+
+| Method | Pool | Busy | Delivers |
+|---|---|---|---|
+| `Watch` | Ambient run's thread | Continuous | Each published pair, coalesced: one delivery queued at a time, carrying the newest pair |
+| `SetInterval`, `SetColumns` | The caller's thread | - | Nothing: restart the ambient timer; give the next runs their columns |
+| `RefreshNow` | I/O | Busy | One `AmbientRefresh::RunNow`; its pair also reaches `Watch` |
+| `Arrange` | CPU | Busy or continuous, as the guard passed | The rows `snapshot::Arrange` makes of the request |
+| `ReadSystemHistory` | CPU | Continuous | A copy of the system counter history |
+| `ReadProcessHistory` | CPU | Continuous | A copy of one process's counter history; null without a ring |
+
+Queued tasks use the service and the refresh, so both, with the `Workers` and the `Dispatcher`,
+outlive `Workers::Shutdown`.
+
+## Shell services
+
+`MakeShellServices` builds the four shell services over a `ShellContext` (Workers, Dispatcher, Log,
+Launcher, the settings location and store, the program name, the probe report, the run's arguments).
+They share one settings value: each change saves on the I/O pool, one save at a time, also when the
+program closes before the save ran, and a change during a save is saved by the running task. Without
+a settings folder, saving is skipped, and attaching the debug log file, Open Log Folder and Save
+Diagnostics fail with ERROR_PATH_NOT_FOUND. A failure is logged at WARN, with three exceptions: a
+failed read of the About strings (not logged), a failed attach (logged at ERROR by the log,
+`ERROR_BUSY` not at all) and a failed app-mode read (logged at DEBUG). The services, like
+`ProcessService`, must outlive the join of `Workers::Shutdown`.
+
+| Method | Pool | Busy | Delivers |
+|---|---|---|---|
+| `LogService::ReadRecentLines` | CPU | Busy | The recent lines |
+| `LogService::WatchWarnings` | The logging thread | Continuous | The WARN and ERROR count, coalesced, now and after each such line (the log's one warning listener) |
+| `LogService::SetDebugLogFile` | I/O | Busy | The attached file's path, or none once detached; saves `log.file` |
+| `LogService::OpenLogFolder` | I/O | Busy | `logs` created owner-only, then opened through the `Launcher` |
+| `LogService::SaveDiagnostics` | I/O | Busy | The zip's path (`log::WriteDiagnostics`, after the writer drains for up to 2 s when a log file is attached) |
+| `AboutService::ReadAbout` | I/O | Busy | The About lines (`startup::FormatAbout`) |
+| `AboutService::OpenProjectPage` | I/O | Busy | `kProjectUrl` opened through the `Launcher`; no other URL |
+| `SettingsService::ReadAppMode` | I/O | Continuous | Whether Windows' app mode is dark; the read logged at DEBUG |
+| `SettingsService::SaveTheme` | I/O | Continuous | Nothing: saves `view.theme` |
+| `SettingsService::SaveProcessesView` | I/O | Continuous | Nothing: saves the `processes.` keys ([settings README](../settings/README.md)) |
+| `SettingsService::Flush` | I/O | Busy | Whether the choices are in the file ([Settings flush](#settings-flush)) |
+| `RestartService::Restart` | I/O | Busy | Success once the elevated instance's window shows ([Elevated restart](#elevated-restart)) |
+
+### Settings flush
+
+`Flush` waits for a save in progress, then writes the newest settings when a choice is not in the
+file yet. Its result does not depend on whether a queued save or the flush meets a failure first.
+
+| State | `Flush` |
+|---|---|
+| Every choice saved, or none made since the load; no settings folder | Writes nothing, succeeds |
+| A choice not saved, saving enabled | Writes, and completes with the write's result; a failure leaves the choice for the next flush to write |
+| A choice not saved, saving disabled, by this write or before it ([settings README](../settings/README.md#load-and-save)) | Fails once, then succeeds: a folder that refuses writes stops Restart as Administrator only once per unsaved choice |
+
+### Elevated restart
+
+`Restart` creates a `native::RestartEvent`, starts this executable through `Launcher::RunElevated`
+with the run's arguments and `--restart-event <name>`, and waits on its I/O worker for the event,
+the end of the new process or `kRestartBound` (10 s). Every failure, a declined prompt included, is
+logged at WARN, unless the operation was canceled or the program is shutting down.
+
+The administrator prompt holds `RunElevated` until it is answered and cannot be canceled, so the
+call runs on a thread of its own, `qi-elevate` (`Workers::DedicatedAbandonable`). The worker keeps
+the `Delivery` and waits for the answer in an `ElevatedLaunch`, which both threads hold by
+`shared_ptr` and which holds the `Launcher` the same way. Both of the worker's waits, for the answer
+and for the new window, read the stop token every 50 ms.
+
+When the window closes while the prompt is open, the worker ends within the join bound, the shutdown
+leaves `qi-elevate` behind after 500 ms ([workers
+README](../workers/README.md#abandonable-threads)), and the exit code is 0. The handle of a process
+started after that closes with the `ElevatedLaunch`. A stop requested before the thread makes the
+call opens no prompt.
+
+| Error | Meaning |
+|---|---|
+| `ERROR_CANCELLED` | The administrator prompt was declined, or the operation was canceled or the program is shutting down |
+| `ERROR_PROCESS_ABORTED` | The new instance ended before its window |
+| `ERROR_TIMEOUT` | No window within the bound; the new instance can still show one |
+
+Both instances run until the new window shows, with two effects:
+
+- With the debug log file on, the old instance holds it, so the new one logs to
+  `qinternals-<pid>.log` for its whole run.
+- A choice made in the old window after the flush is saved, but the new instance, when it has read
+  the file by then, does not show it and writes over it at its next save.
+
+A new instance under another account (over-the-shoulder elevation) reads that account's settings
+file unless the program is portable (assumed).
+
+## Busy coverage
+
+Every `Workers` submission site in `src` and `apps`, outside the test directories and the `Workers`
+implementation (`src/workers`, but for its client `DispatchWatchdog`), is in the busy coverage table
+of `BusyCoverageTest` (`src/controllers/test`), marked busy or continuous. The test scans the
+sources: a `Submit`, `Every`, `Dedicated*` or `Terminable` call is a site named by the first wide
+string literal in its arguments (the task name), prefixed with the program under `apps/<program>`. A
+services site that delivers a result states its kind in the `Delivery` it builds (`Busy::kBusy` or
+`Busy::kContinuous`), and `Delivery` throws `std::logic_error` when the controller's guard differs
+from it; `save settings` and `elevate` deliver none and state none. The test fails on a site missing
+from the table, a call with no literal name, a table row with other than one site, a row whose kind
+differs from the one its site states, a site that states both kinds, and a busy row whose site
+states none: a component's own timer or thread holds no busy guard.
+
+| Site | Busy | Call |
+|---|---|---|
+| `refresh now` | Busy | `ProcessService::RefreshNow` |
+| `arrange rows` | Busy | `ProcessService::Arrange` with a busy guard: a filter, order, row, highlight or heatmap choice |
+| `arrange new pair` | Continuous | `ProcessService::Arrange` without one: a new snapshot pair |
+| `system history` | Continuous | `ProcessService::ReadSystemHistory` |
+| `process history` | Continuous | `ProcessService::ReadProcessHistory` |
+| `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |
+| `sid` | Continuous | `AmbientRefresh`'s `qi-sid` thread |
+| `qi log` | Continuous | `qi.exe`'s log writer thread |
+| `qi startup` | Continuous | `qi --version`: `startup::Start` and the About facts |
+| `qinternals log` | Continuous | `qinternals.exe`'s log writer thread |
+| `qinternals startup` | Continuous | `qinternals.exe`'s start-up before any window ([startup README](../startup/README.md#start)) |
+| `icon cache` | Continuous | `MainWindow::RequestIcons`: the UI icons for a new DPI |
+| `image icon` | Continuous | `ui::ImageIconCache`: one program's icon, for a row on screen |
+| `recent lines` | Busy | `LogService::ReadRecentLines` |
+| `debug log file` | Busy | `LogService::SetDebugLogFile` |
+| `open log folder` | Busy | `LogService::OpenLogFolder` |
+| `save diagnostics` | Busy | `LogService::SaveDiagnostics` |
+| `about` | Busy | `AboutService::ReadAbout` |
+| `open link` | Busy | `AboutService::OpenProjectPage` |
+| `app mode` | Continuous | `SettingsService::ReadAppMode` |
+| `save settings` | Continuous | The shared settings' one save at a time |
+| `flush settings` | Busy | `SettingsService::Flush` |
+| `restart elevated` | Busy | `RestartService::Restart` |
+| `elevate` | Continuous | The `qi-elevate` thread of `RestartService::Restart`, held by the administrator prompt |
+| `qinternals restart event` | Continuous | An instance started by a restart sets its event |
+| `watchdog` | Continuous | `workers::DispatchWatchdog`'s `qi-watchdog` thread (`-d debug` or finer) |
+
+## Testing
+
+| Test | Covers |
+|---|---|
+| `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
+| `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
+| `ShellServicesTest` | The four shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder; a shutdown while the administrator prompt is open stays within the join bound |
+| `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
+| `ElevatedLaunchTest` | The prompt's answer, also after the waiting task gave up (its process is closed); no prompt after a stop |
+| `ProcessServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: coalesced publications, the busy count back to 0 on every outcome, and ERROR_CANCELLED for a refresh canceled while queued |
+| `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default |

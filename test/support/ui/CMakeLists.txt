@@ -1,0 +1,4 @@
+qi_add_ui_library(test_support_ui src/gdi_user_count_guard.cpp)
+target_link_libraries(qi_test_support_ui PRIVATE user32)
+qi_add_test(test_support_ui test/gdi_user_count_guard_test.cpp)
+target_link_libraries(qi_test_support_ui_test PRIVATE qi::wil user32 gdi32)

@@ -1,0 +1,97 @@
+# settings
+
+`qinternals.conf` and the folder it lives in. `SettingsStore` loads and saves the immutable
+`Settings` value in the folder a `SettingsLocation` names. A core library over `native` and
+`common`; load and save block and must run on a worker.
+
+## Settings location
+
+`ChooseLocation` picks one implementation at startup:
+
+| Implementation | Chosen when | Folder |
+|---|---|---|
+| `PortableLocation` | The executable's folder holds `portable.txt` or `qinternals.conf` (a file, not a folder) | The executable's folder |
+| `InstalledLocation` | Otherwise | `%LOCALAPPDATA%\QInternals` |
+
+The folder holds `qinternals.conf`, the `logs` folder and the diagnostics zip. Every read and write
+in it must run under a `Hold`, which refuses rename and delete of the folder and its ancestors while
+names in it are used. The hold protects against other users and lower-integrity processes; a process
+of the same user can still redirect the folder. Only a writer passes `Create::kIfMissing`, so a run
+that writes nothing (`qi --version` without `-l`) creates nothing.
+
+`PortableLocation::Hold` follows any junction or symbolic link, the folder itself included, and
+holds the target: whoever controls the executable's folder controls the executable. Portable mode
+writes nothing outside the executable's folder.
+
+`InstalledLocation::Hold` creates the folder with the security its parent gives it. It refuses:
+
+- a junction or symbolic link at the folder or on the way to it: the handle's final path must name
+  the folder;
+- a settings folder that is the executable's folder or inside it, where a `qinternals.conf` would be
+  the portable marker for every user of that copy. A `%LOCALAPPDATA%` at or inside the executable's
+  folder is refused before anything is created; one naming the executable's parent, once the folder
+  is held. Final paths are compared, the executable's folder followed through any junction; two in
+  different forms (a DOS name and a volume GUID name) count as inside.
+
+Without `%LOCALAPPDATA%` in the environment, installed mode fails and both programs run on defaults.
+
+## File format
+
+UTF-8 `key=value` lines, as `ParseSettings` reads them:
+
+- One leading BOM is dropped; lines end in LF or CRLF; blank lines and lines starting with `#`
+  are skipped.
+- A key is `[A-Za-z0-9._-]+`; the value is everything after the first `=`, verbatim.
+- `version=1`; a missing `version` reads as 1, so an empty portable marker is a valid file. A
+  number above 1 is a later version's file (`kNewerVersion`); anything else is malformed.
+- A list is indexed keys, `<prefix>.0`, `<prefix>.1` and so on, read up to the first missing index.
+- Refused: over 1 MiB, invalid UTF-8, a line without `=` or with a bad key, a CR inside a line, a
+  duplicate key, a `version` other than 1.
+
+`SerializeSettings` refuses what `ParseSettings` would not read back and anything over 1 MiB.
+`Settings` keeps keys this version does not read, so a save preserves them.
+
+| Key | Values | Default |
+|---|---|---|
+| `log.file` | `true`, `false` (Help > Debug Log File) | `false` |
+| `processes.column_sets.<n>` | `<columns> <name>`: a value as `processes.columns`, a space, the set's name (View > Column Sets); an unreadable set is left out, and so is a name past the 20th | None |
+| `processes.columns` | `<column>:<width>` in display order, separated by commas, the width at 96 DPI, held between 20 and 4000 (View > Columns); a column that is unknown or has no readable width is left out, and a value with none left reads as the default | The default columns |
+| `processes.heatmap` | `true`, `false` (View > Heatmap Shading) | `false` |
+| `processes.highlight.<category>` | `true`, `false`, with a category of `exiting`, `new`, `suspended`, `protected`, `packaged`, `job`, `service`, `own` (View > Highlight Colors) | `true` |
+| `processes.highlight.<category>.<theme>` | `#rrggbb`, with a theme of `light` or `dark` | The category's color for the theme |
+| `processes.interval_ms` | `500`, `1000`, `2000`, `5000`, `10000` (View > Update Interval) | `1000` |
+| `processes.order` | `tree`, or `<column>.asc` or `<column>.desc` (the Processes tab's order) | `tree` |
+| `processes.pseudo_rows` | `true`, `false` (View > Show Pseudo Rows) | `true` |
+| `view.theme` | `light`, `dark`, `system` (View > Theme) | `system` |
+
+Outside the two column keys, a value the table does not list reads as the default. A highlight
+switch or color at its default has no key, so a changed default reaches a user who did not choose.
+The column names are in `services/src/processes_view_setting.cpp`, which reads every `processes.`
+value.
+
+## Load and save
+
+`SettingsStore::Load` returns defaults when the file is missing or cannot be used, and never loses
+the file:
+
+| File | Load | Saves |
+|---|---|---|
+| Malformed or over 1 MiB | One WARN | The first copies the file to `qinternals.conf.invalid`; a failed copy disables saving with one ERROR |
+| `version` above 1 (a later QInternals) | One WARN | Disabled: the file is never overwritten |
+| Not readable (sharing, access) | One WARN | Disabled for the run, no quarantine |
+
+`Save` writes `<file>.<pid>.tmp` in the same folder and moves it over the file
+(`native::WriteFileReplacing`, tried 10 times 25 ms apart on a sharing violation or access denied).
+Access denied or a write-protected medium disables saving with one WARN; later saves fail without
+logging. The store takes one call at a time.
+
+## Testing
+
+| Test | Guards |
+|---|---|
+| `SettingsFileTest` | The format and each refusal, the cap, and `view.theme`; replays the `settings` fuzz seeds |
+| `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes |
+| `StoreTest` | The file is never lost, and a folder or file that cannot be used logs one WARN or ERROR, not one per save; the executable's folder is never written in installed mode |
+
+The `settings` fuzz target (`fuzz/settings`) checks that what parses serializes and parses back to
+the same values.

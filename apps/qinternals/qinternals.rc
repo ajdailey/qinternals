@@ -1,0 +1,29 @@
+#pragma code_page(65001)
+
+#include <windows.h>
+
+#include "qi/common/version.h"
+#include "qi/startup/usage_resource_ids.h"
+#include "../about_strings.rc"
+#include "../../src/ui/ui_strings.rc"
+// Configured into the build tree by src/ui/CMakeLists.txt.
+#include "ui_icons.rc"
+
+#define QI_FILE_DESCRIPTION "QInternals"
+#define QI_ORIGINAL_FILENAME "qinternals.exe"
+#include "../version_info.rc"
+
+1 RT_MANIFEST "qinternals.manifest"
+
+// Explorer shows the icon with the lowest ID.
+1 ICON "../../assets/icons/app/qinternals.ico"
+
+// Read by LoadResourceString, which looks up English (United States).
+STRINGTABLE
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+BEGIN
+    IDS_USAGE "usage: qinternals [-d error|warn|info|debug|trace] [-l]"
+    IDS_UNKNOWN_ARGUMENT "qinternals: unknown argument {}"
+    IDS_MISSING_LEVEL "qinternals: -d needs a level"
+    IDS_UNKNOWN_LEVEL "qinternals: unknown level {}"
+END

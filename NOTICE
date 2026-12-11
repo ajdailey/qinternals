@@ -1,0 +1,23 @@
+QInternals
+Copyright 2026 Adam Dailey
+
+This product is licensed under the Apache License, Version 2.0 (LICENSE).
+
+Third-party components, vendored under third_party/:
+
+Windows Implementation Libraries (WIL) v1.0.260126.7
+  https://github.com/microsoft/wil
+  MIT License: third_party/wil/LICENSE, with third_party/wil/ThirdPartyNotices.txt
+  Source archive SHA-256: de9e03b38ff0ff8d22048f00b111cb631d21c550328f12530ccba71c05c9e361
+
+GoogleTest v1.18.0 (test programs only; not in the shipped programs)
+  https://github.com/google/googletest
+  BSD 3-Clause License: third_party/googletest/LICENSE
+  Source archive SHA-256: 6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5
+
+NT declarations in src/native/src/nt and the layout offsets in src/native/src/layouts are written
+from the System Informer NT headers (phnt),
+commit 53fbbdc5b5d2b08761db1c7b26bfa8c820924356
+  https://github.com/winsiderss/phnt
+  MIT License, Copyright (c) 2022 Winsider Seminars & Solutions, Inc.:
+  src/native/src/nt/LICENSE-phnt.txt

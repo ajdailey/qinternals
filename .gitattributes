@@ -1,0 +1,41 @@
+# Normalize text to LF in the repository and the working tree.
+* text=auto eol=lf
+
+# Windows scripts and Visual Studio files stay CRLF.
+*.bat     text eol=crlf
+*.cmd     text eol=crlf
+*.ps1     text eol=crlf
+*.sln     text eol=crlf
+*.vcxproj text eol=crlf
+*.inf     text eol=crlf
+*.rc      text eol=crlf
+*.psm1    text eol=crlf
+*.psd1    text eol=crlf
+*.reg     text eol=crlf
+*.nsi     text eol=crlf
+*.nsh     text eol=crlf
+*.props   text eol=crlf
+*.targets text eol=crlf
+*.filters text eol=crlf
+
+# Diff drivers.
+*.cpp text diff=cpp
+*.hpp text diff=cpp
+*.h   text diff=cpp
+*.c   text diff=cpp
+*.md  text diff=markdown
+
+# Test fixtures and fuzz seed corpora are byte-exact: no end-of-line conversion.
+**/test/fixtures/** -text
+fuzz/*/corpus/** -text
+
+# Binaries.
+*.png  binary
+*.ico  binary
+*.zip  binary
+*.dll  binary
+*.exe  binary
+*.sys  binary
+*.msi  binary
+*.etl  binary
+*.pml  binary

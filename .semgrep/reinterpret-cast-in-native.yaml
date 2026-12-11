@@ -1,0 +1,13 @@
+rules:
+  - id: reinterpret-cast-in-native
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      reinterpret_cast is confined to the native-access libraries (src/native/src, and
+      src/ui_native/src for the undocumented UI interfaces). Elsewhere use std::bit_cast,
+      std::as_bytes or a native function that returns QInternals types.
+    paths:
+      exclude:
+        - "src/native/src/**"
+        - "src/ui_native/src/**"
+    pattern: reinterpret_cast<$T>($E)

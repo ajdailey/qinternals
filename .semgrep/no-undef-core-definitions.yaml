@@ -1,0 +1,20 @@
+rules:
+  - id: no-undef-core-definitions
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      Core targets compile with NOUSER, NOGDI and NOMENUS so UI declarations do not exist
+      there. An #undef restores them for the rest of the file, and a core library that only a
+      GUI executable links passes the import check. Move the UI code to a ui library.
+    paths:
+      include:
+        - "*.cpp"
+        - "*.cc"
+        - "*.cxx"
+        - "*.h"
+        - "*.hpp"
+        - "*.inl"
+        - "*.ixx"
+      exclude:
+        - "third_party/**"
+    pattern-regex: '#\s*undef\s+NO(USER|GDI|MENUS)\b'

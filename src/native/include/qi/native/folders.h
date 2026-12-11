@@ -1,0 +1,88 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "qi/common/expected.h"
+
+namespace qi::native {
+
+// How HeldDirectory::Open checks where the handle landed.
+enum class FinalPath : std::uint8_t {
+  kMustMatch,  // The final path must name the path given: no junction or link on the way.
+  kAccept,     // The final path is taken as the path; the folder itself is not a junction or link.
+  kFollow,     // Reparse points are followed, the folder itself included; the final path is
+               // taken as the path (the executable's own folder).
+};
+
+// A folder held open for the life of the object: FILE_LIST_DIRECTORY access, shared for read and
+// write but not delete. While held, the folder refuses rename and delete, and so do the folders
+// above it (NTFS refuses renaming a folder above an open handle). Except under kFollow, the open
+// does not follow a reparse point. This protects against other users and lower-integrity processes;
+// a process of the same user can still redirect the folder (a mount point set on it once emptied).
+// path() is the handle's final path (GetFinalPathNameByHandleW, normalized): the DOS form, or the
+// \\?\Volume{guid} form for a volume mounted without a drive letter. Hold the folder for as
+// long as anything under it is opened, created, renamed or deleted by name, and build those names
+// with Child.
+class HeldDirectory {
+ public:
+  // Fails with ERROR_REPARSE_POINT_ENCOUNTERED for a name-surrogate reparse point (a junction,
+  // symbolic link or mount point; never under kFollow, which follows them) or, under kMustMatch,
+  // a final path other than `path` (a junction in an earlier component); ERROR_DIRECTORY for a
+  // file. A folder with another reparse tag (a OneDrive placeholder) is held in place.
+  [[nodiscard]] static Result<HeldDirectory> Open(const std::wstring& path,
+                                                  FinalPath check = FinalPath::kMustMatch);
+
+  // Creates `parent`\`name`, or takes an existing one, and holds it with an owner-only DACL:
+  // protected from the parent's entries, one entry granting the process token's user full access,
+  // inherited by the files and folders created in it. A new folder belongs to that user. An
+  // existing folder is checked as Open does and its owner and DACL read, and the DACL set, through
+  // the held handle. Fails with ERROR_INVALID_OWNER, the folder unchanged, when its owner is not
+  // the user, SYSTEM or the Administrators group; ERROR_ACCESS_DENIED when it admits neither this
+  // user nor a read of its owner, as the folder CreateOwnerOnly made for another account does;
+  // ERROR_INVALID_SECURITY_DESCR when the DACL does not read back owner-only.
+  [[nodiscard]] static Result<HeldDirectory> CreateOwnerOnly(const HeldDirectory& parent,
+                                                             std::wstring_view name);
+
+  HeldDirectory(HeldDirectory&& other) noexcept;
+  HeldDirectory& operator=(HeldDirectory&& other) noexcept;
+  HeldDirectory(const HeldDirectory&) = delete;
+  HeldDirectory& operator=(const HeldDirectory&) = delete;
+  ~HeldDirectory();
+
+  [[nodiscard]] const std::wstring& path() const noexcept;
+  // PathIsAtOrUnder for the two final paths: nullopt when they are in different forms.
+  [[nodiscard]] std::optional<bool> IsAtOrUnder(const HeldDirectory& folder) const;
+  // path()\name.
+  [[nodiscard]] std::wstring Child(std::wstring_view name) const;
+
+ private:
+  struct State;
+  explicit HeldDirectory(std::unique_ptr<State> state) noexcept;
+
+  std::unique_ptr<State> state_;
+};
+
+// Creates `folder` with the security its parent gives it; succeeds when it exists. The parent
+// must exist.
+[[nodiscard]] Result<void> CreateDirectoryIfMissing(const std::wstring& folder);
+
+// Whether `path` is `folder` or below it, comparing whole components with case ignored; nullopt
+// when one is a \\?\Volume{guid} name and the other a DOS name, which cannot be compared. A
+// caller that guards on the answer refuses on nullopt.
+[[nodiscard]] std::optional<bool> PathIsAtOrUnder(std::wstring_view path, std::wstring_view folder);
+
+// Whether a file or folder with these attributes and reparse tag is a link QInternals refuses: a
+// reparse point with a name-surrogate tag (junction, symbolic link, mount point). Another tag (a
+// OneDrive placeholder, a deduplicated file) is used in place.
+[[nodiscard]] bool IsLinkReparseTag(std::uint32_t attributes, std::uint32_t tag) noexcept;
+
+// Whether `folder`'s DACL is protected and holds exactly one entry: an allow entry for the
+// process token's user with FILE_ALL_ACCESS, inherited by files and folders. Fails as
+// HeldDirectory::Open for a junction, a link or a file.
+[[nodiscard]] Result<bool> HasOwnerOnlyAcl(const std::wstring& folder);
+
+}  // namespace qi::native

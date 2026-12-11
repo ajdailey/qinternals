@@ -1,0 +1,59 @@
+// PE file parser: any input parses or is refused, with the parser's documented error code,
+// without a read outside it; a version resource found in an image lies inside the input.
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "qi/pe/pe_image.h"
+
+namespace qi::pe::fuzz {
+
+int HeadersOneInput(const std::uint8_t* data, std::size_t size) {
+  const std::span<const std::byte> image = std::as_bytes(std::span(data, size));
+  const Result<ImageHeaders> headers = ParseHeaders(image);
+  if (!headers) {
+    return 0;
+  }
+  if (headers->sections.size() > kMaxSections) {
+    std::abort();
+  }
+  // Each parser fails only with its documented code.
+  if (const Result<std::vector<std::string>> names = ExportNames(image, *headers);
+      !names && names.error().code() != kErrorBadExeFormat) {
+    std::abort();
+  }
+  const Result<std::span<const std::byte>> version = FindVersionResource(image, *headers);
+  if (!version) {
+    if (version.error().code() != kErrorBadExeFormat &&
+        version.error().code() != kErrorResourceTypeNotFound) {
+      std::abort();
+    }
+    return 0;
+  }
+  const auto start = std::bit_cast<std::uintptr_t>(image.data());
+  const auto found = std::bit_cast<std::uintptr_t>(version->data());
+  if (found < start || found - start > image.size() ||
+      image.size() - (found - start) < version->size()) {
+    std::abort();
+  }
+  if (const Result<VersionInfo> parsed = ParseVersionResource(*version);
+      !parsed && parsed.error().code() != kErrorInvalidData) {
+    std::abort();
+  }
+  return 0;
+}
+
+}  // namespace qi::pe::fuzz
+
+// The unit test compiles this file with QI_FUZZ_REPLAY and calls HeadersOneInput, since it links
+// both pe harnesses.
+#ifndef QI_FUZZ_REPLAY
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+  return qi::pe::fuzz::HeadersOneInput(data, size);
+}
+#endif

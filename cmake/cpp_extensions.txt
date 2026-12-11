@@ -1,0 +1,9 @@
+# C++ source extensions, one per line. The format and clang-tidy checks, the target helpers and
+# the include lists of the Semgrep regex rules use this list.
+.cpp
+.cc
+.cxx
+.h
+.hpp
+.inl
+.ixx

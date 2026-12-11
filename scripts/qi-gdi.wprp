@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Win32k GDI object create, destroy, owner and transform events with stacks, for the GUI lane's
+     trace (gui-trace.ps1 Start). Microsoft-Windows-Win32k, keyword 0x10000000000
+     (GdiHandleOperation), level 5. The collector is named as the built-in CPU profile's, so the
+     two merge into one session. -->
+<WindowsPerformanceRecorder Version="1.0" Author="QInternals" Comments="GDI handle operations">
+  <Profiles>
+    <EventCollector Id="EC_QiGdi" Name="WPR Event Collector">
+      <BufferSize Value="1024"/>
+      <Buffers Value="128"/>
+    </EventCollector>
+    <EventProvider Id="EP_Win32kGdi" Name="8c416c79-d49b-4f01-a467-e56d3aa8234c" Level="5" Stack="true">
+      <Keywords>
+        <Keyword Value="0x0000010000000000"/>
+      </Keywords>
+    </EventProvider>
+    <Profile Id="QiGdi.Verbose.File" Name="QiGdi" Description="Win32k GDI handle operations with stacks" LoggingMode="File" DetailLevel="Verbose">
+      <Collectors>
+        <EventCollectorId Value="EC_QiGdi">
+          <EventProviders>
+            <EventProviderId Value="EP_Win32kGdi"/>
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

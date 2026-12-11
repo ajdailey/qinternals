@@ -1,0 +1,22 @@
+rules:
+  - id: nolint-only-in-resource-ids
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      clang-tidy suppressions are allowed only in resource ID headers (*resource_ids.h), whose
+      #define IDs rc.exe also reads. Fix the finding instead; any other exception is a
+      decision recorded in the plan. nosemgrep suppresses nothing: the gate scans with
+      --disable-nosem.
+    paths:
+      include:
+        - "*.cpp"
+        - "*.cc"
+        - "*.cxx"
+        - "*.h"
+        - "*.hpp"
+        - "*.inl"
+        - "*.ixx"
+      exclude:
+        - "*resource_ids.h"
+        - "third_party/**"
+    pattern-regex: 'NOLINT|\b(?i:nosem(grep)?)\b'

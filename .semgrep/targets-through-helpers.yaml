@@ -1,0 +1,24 @@
+rules:
+  - id: targets-through-helpers
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      Create QInternals targets with the helpers in cmake/QiTargets.cmake (qi_add_core_library,
+      qi_add_model_library, qi_add_controller_library, qi_add_ui_library, qi_add_executable,
+      qi_add_test, qi_add_fuzz_target), which apply the flags, the MVC definitions and the format
+      dependency. cmake_language(CALL) and cmake_language(EVAL) are banned too: either can
+      call add_library or add_executable by a computed name.
+    paths:
+      include:
+        - "CMakeLists.txt"
+        - "*.cmake"
+      exclude:
+        - "cmake/QiTargets.cmake"
+        - "third_party/**"
+    patterns:
+      - pattern-either:
+          - pattern-regex: '(?i)(?<!\w)add_(library|executable)\s*\('
+          - pattern-regex: '(?i)(?<!\w)cmake_language\s*\(\s*(CALL|EVAL)\b'
+      # A line comment, or a trailing one with no quote after the #. A bracket comment
+      # (#[[...]]) is not filtered: code can follow it on the same line.
+      - pattern-not-regex: '(?m)#(?!\[=*\[)[^"\n]*$'

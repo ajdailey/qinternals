@@ -1,0 +1,6 @@
+#pragma code_page(65001)
+
+#include <windows.h>
+
+// The About string table ShellServicesTest reads.
+#include "../../../apps/about_strings.rc"

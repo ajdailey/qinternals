@@ -1,0 +1,25 @@
+rules:
+  - id: no-warning-overrides
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      A compiler option that turns a warning off or lowers the level (/wd<n>, -wd<n>, /w, /W0 to
+      /W3, /WX-, /analyze-) undoes /W4 /WX, /analyze or the UI-thread bans (C4995) for a target,
+      a source file or the whole build. Fix the code instead; an exception is a decision
+      recorded in the plan.
+    paths:
+      include:
+        - "CMakeLists.txt"
+        - "*.cmake"
+        - "CMakePresets.json"
+      exclude:
+        - "third_party/**"
+    # Any place the option text appears: target_compile_options, add_compile_options,
+    # CMAKE_CXX_FLAGS, a COMPILE_OPTIONS or COMPILE_FLAGS property, or a preset variable.
+    # The exceptions, each one exact line: /wd6326 on GoogleTest executables in qi_add_test, since
+    # GoogleTest's assertion macros expand `switch (0) case 0:`, and /wd6258 on
+    # src/native/src/threads.cpp, since only TerminateThread ends a thread blocked in a name query.
+    patterns:
+      - pattern-regex: '(?<![\w.$}])[/-](wd\d|w(?![\w:-])|W[0-3](?![\w:])|WX-|analyze-)'
+      - pattern-not-regex: '(?m)^  target_compile_options\(\$\{target\} PRIVATE \$<\$<COMPILE_LANGUAGE:CXX>:/wd6326>\)$'
+      - pattern-not-regex: '(?m)^set_source_files_properties\(src/threads\.cpp PROPERTIES COMPILE_OPTIONS /wd6258\)$'

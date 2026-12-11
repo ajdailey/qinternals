@@ -1,0 +1,262 @@
+#include "program.h"
+
+#include <wil/resource.h>
+#include <windows.h>
+
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "qi/common/exception_text.h"
+#include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
+#include "qi/history/ambient_refresh.h"
+#include "qi/log/command_line.h"
+#include "qi/log/log.h"
+#include "qi/native/console_output.h"
+#include "qi/native/elevation.h"
+#include "qi/native/probes.h"
+#include "qi/native/processes.h"
+#include "qi/native/restart_event.h"
+#include "qi/native/scoped_privilege.h"
+#include "qi/native/threads.h"
+#include "qi/services/process_service.h"
+#include "qi/services/shell_services.h"
+#include "qi/snapshot/process_snapshotter.h"
+#include "qi/snapshot/sources.h"
+#include "qi/snapshot/system_snapshotter.h"
+#include "qi/startup/startup.h"
+#include "qi/startup/usage.h"
+#include "qi/ui/app.h"
+#include "qi/ui/color_chooser.h"
+#include "qi/ui/win32_dispatcher.h"
+#include "qi/ui/win32_gui_resources.h"
+#include "qi/ui/win32_launcher.h"
+#include "qi/workers/dispatch_watchdog.h"
+#include "qi/workers/operation.h"
+#include "qi/workers/workers.h"
+
+namespace {
+
+constexpr int kExitOk = 0;
+constexpr int kExitNoWindow = 1;
+
+// What the start-up worker hands the UI thread; kept until the process returns, after the App and
+// the workers' join, since the services point into it.
+struct StartedGui {
+  // SeDebugPrivilege, enabled for the process life; first, so it outlives `ambient`.
+  std::optional<qi::native::ScopedPrivilege> debug_privilege;
+  qi::startup::Started started;
+  std::wstring probe_report;
+  qi::ui::UiProbe ui;
+  qi::ui::AppFacts facts;
+  std::unique_ptr<qi::history::AmbientRefresh> ambient;
+
+  // Makes `ambient` over the sources `report` allows; the process list chosen goes into it.
+  void MakeAmbient(qi::native::ProbeReport& report, qi::workers::Workers& workers,
+                   qi::LogSink& log) {
+    ambient = std::make_unique<qi::history::AmbientRefresh>(
+        workers, log,
+        std::make_unique<qi::snapshot::ProcessSnapshotter>(
+            qi::snapshot::ChooseProcessList(report, log),
+            qi::snapshot::ChooseProcessorSource(report),
+            std::make_unique<qi::snapshot::NativeProcessOpener>(),
+            qi::snapshot::NativeAccountLookup(), std::make_unique<qi::ui::Win32GuiResources>(),
+            std::make_unique<qi::snapshot::NativeServiceList>()),
+        std::make_unique<qi::snapshot::SystemSnapshotter>(
+            qi::snapshot::ChooseProcessorSource(report),
+            qi::snapshot::ChooseSystemIoSource(report)));
+  }
+};
+
+// SeDebugPrivilege enabled in the process token, so that an elevated run reads the processes whose
+// security descriptor does not admit it; nullopt when the token does not hold it.
+[[nodiscard]] std::optional<qi::native::ScopedPrivilege> EnableDebugPrivilege(qi::LogSink& log) {
+  qi::Result<qi::native::ScopedPrivilege> enabled =
+      qi::native::ScopedPrivilege::Enable(qi::native::Privilege::kDebug);
+  if (enabled) {
+    return *std::move(enabled);
+  }
+  // Not held is the state of every run that is not elevated.
+  const qi::LogLevel level =
+      enabled.error().code() == ERROR_NOT_ALL_ASSIGNED ? qi::LogLevel::kDebug : qi::LogLevel::kWarn;
+  if (log.Enabled(level)) {
+    log.Write(level, L"qinternals", L"SeDebugPrivilege not enabled: " + enabled.error().ToString());
+  }
+  return std::nullopt;
+}
+
+// This run's user and elevation; what cannot be read is logged and takes its default: no row is the
+// program's own, and the run counts as unelevated.
+[[nodiscard]] qi::ui::AppFacts ReadFacts(qi::LogSink& log) {
+  qi::ui::AppFacts facts;
+  if (const auto user = qi::native::ProcessHandle::Current().User()) {
+    facts.own_sid = user->text;
+  } else {
+    log.Write(qi::LogLevel::kWarn, L"qinternals", L"own user: " + user.error().ToString());
+  }
+  if (const auto elevation = qi::native::QueryElevation()) {
+    facts.elevated = elevation->elevated;
+  } else {
+    log.Write(qi::LogLevel::kWarn, L"qinternals", L"elevation: " + elevation.error().ToString());
+  }
+  return facts;
+}
+
+// What an elevated restart passes on of `arguments`: all but the event of this run's own start.
+[[nodiscard]] std::vector<std::wstring> RestartArguments(
+    std::span<const std::wstring_view> arguments) {
+  std::vector<std::wstring> kept;
+  bool name = false;  // The next one is the event's name.
+  for (const std::wstring_view argument : arguments) {
+    const bool skipped = std::exchange(name, argument == qi::log::kRestartEventOption);
+    if (!skipped && !name) {
+      kept.emplace_back(argument);
+    }
+  }
+  return kept;
+}
+
+}  // namespace
+
+int RunProgram(std::span<const std::wstring_view> arguments, int show,
+               const std::function<void()>& starting) {
+  const auto command_line = qi::log::ParseCommandLine(arguments, qi::log::Program::kQinternals);
+  if (!command_line) {
+    // A GUI program has a stderr only when its parent redirected one.
+    for (std::wstring& line : qi::startup::UsageLines(command_line.error())) {
+      line.append(L"\r\n");
+      static_cast<void>(qi::native::WriteStandard(qi::native::StandardStream::kError, line));
+    }
+    return qi::log::kUsageExitCode;
+  }
+
+  qi::log::Log log({.debug_level = command_line->debug_level});
+  qi::workers::Workers workers({}, log);
+  static_cast<void>(workers.DedicatedUntilRelease(
+      L"log", [&log](const std::stop_token& stop) { log.RunWriter(stop); }));
+  // Registered first, so it runs last in step 5.
+  workers.AddShutdownStep(qi::workers::Phase::kRelease, L"log", [&log] { log.Close(); });
+  qi::ui::Win32Dispatcher dispatcher(log);
+  workers.AddShutdownStep(qi::workers::Phase::kStopNew, L"dispatcher",
+                          [&dispatcher] { dispatcher.Close(); });
+  const auto launcher = std::make_shared<qi::ui::Win32Launcher>();
+  qi::ui::Win32ColorChooser colors;
+  std::shared_ptr<StartedGui> gui;
+  std::unique_ptr<qi::ui::App> app;
+  // Step 1 also stops the controllers, when the window did not.
+  workers.AddShutdownStep(qi::workers::Phase::kStopNew, L"controllers", [&app] {
+    if (app) {
+      app->Stop();
+    }
+  });
+  // The debug watchdog of the UI thread, under -d debug or finer.
+  std::optional<qi::workers::DispatchWatchdog> watchdog;
+  if (command_line->debug_level && *command_line->debug_level >= qi::LogLevel::kDebug) {
+    watchdog.emplace(workers, dispatcher, log, qi::native::CurrentThreadId());
+  }
+
+  // UI thread only: whether the main window opened, and why `open` failed.
+  bool opened = false;
+  std::wstring open_failure = L"the start-up did not finish";
+  // The window opens on the UI thread once start-up has run on a worker.
+  const auto open = [&](std::shared_ptr<StartedGui> started) {
+    // Without a window nothing else ends the message loop: a throw on the way there does.
+    auto quit = wil::scope_exit([]() noexcept { PostQuitMessage(0); });
+    gui = std::move(started);
+    const qi::services::ShellContext context{.workers = &workers,
+                                             .dispatcher = &dispatcher,
+                                             .log = &log,
+                                             .launcher = launcher,
+                                             .location = gui->started.location.get(),
+                                             .store = gui->started.store.get(),
+                                             .program = L"qinternals",
+                                             .probe_report = gui->probe_report,
+                                             .arguments = RestartArguments(arguments)};
+    app = std::make_unique<qi::ui::App>(
+        dispatcher, workers, qi::services::MakeShellServices(context, gui->started.settings),
+        qi::services::MakeAmbientProcessService(*gui->ambient, workers, dispatcher), colors,
+        std::move(gui->ui), std::move(gui->facts),
+        [&workers](qi::workers::Trigger trigger) { workers.Shutdown(trigger); });
+    if (!app->Open(show)) {
+      open_failure = L"the main window was not created";
+      log.Write(qi::LogLevel::kError, L"qinternals", open_failure);
+      return;
+    }
+    opened = true;
+    quit.release();
+    gui->ambient->Start(app->processes().state().interval);
+    // The first rows now, not one interval after the window.
+    app->processes().RefreshNow();
+    if (!command_line->restart_event.empty()) {
+      // The instance that started this one closes once it is told that this window shows. An event
+      // that is gone or not this user's is logged and changes nothing here.
+      static_cast<void>(workers.Submit(
+          qi::workers::Pool::kIo, L"restart event",
+          [&log, name = command_line->restart_event](const std::stop_token& /*stop*/) {
+            if (const qi::Result<void> told = qi::native::SignalRestart(name); !told) {
+              log.Write(qi::LogLevel::kInfo, L"qinternals",
+                        L"restart event not set: " + told.error().ToString());
+            }
+          }));
+    }
+  };
+  const auto start = [&](const std::stop_token& /*stop*/) {
+    // A failed start-up still ends the message loop.
+    auto quit = wil::scope_exit([&dispatcher]() noexcept {
+      try {
+        dispatcher.Post(L"quit", [] { PostQuitMessage(0); });
+      } catch (...) {
+        return;  // Out of memory: no window opens, and nothing ends the loop.
+      }
+    });
+    auto started = std::make_shared<StartedGui>();
+    started->debug_privilege = EnableDebugPrivilege(log);
+    if (starting) {
+      starting();
+    }
+    started->started =
+        qi::startup::Start(*command_line, log, L"qinternals", qi::startup::LogFileSetting::kFollow);
+    qi::native::ProbeReport report = qi::native::RunProbes();
+    started->ui = qi::ui::ProbeUi(report.build);
+    report.results.push_back(started->ui.result);
+    started->facts = ReadFacts(log);
+    started->MakeAmbient(report, workers, log);
+    started->probe_report = qi::native::FormatProbeReport(report);
+    quit.release();
+    dispatcher.Post(L"open", [&open, &open_failure, started] {
+      try {
+        open(started);
+      } catch (...) {
+        open_failure = qi::CurrentExceptionText();
+        throw;  // The dispatcher logs it.
+      }
+    });
+  };
+  const qi::workers::OperationHandle startup =
+      workers.Submit(qi::workers::Pool::kIo, L"startup", start);
+
+  MSG message{};
+  while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+    if (app && app->PreTranslate(message)) {
+      continue;
+    }
+    static_cast<void>(TranslateMessage(&message));
+    static_cast<void>(DispatchMessageW(&message));
+  }
+  workers.Shutdown(app ? app->trigger() : qi::workers::Trigger::kRunEnd);
+  if (opened) {
+    return kExitOk;
+  }
+  // The task wrapper logged the start-up's failure; the shutdown has joined its thread.
+  const std::wstring reason = startup.failure().value_or(open_failure);
+  static_cast<void>(qi::native::WriteStandard(
+      qi::native::StandardStream::kError, L"qinternals: no window opened: " + reason + L"\r\n"));
+  return kExitNoWindow;
+}

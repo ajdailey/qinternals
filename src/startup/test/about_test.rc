@@ -1,0 +1,16 @@
+#pragma code_page(65001)
+
+#include <windows.h>
+
+#include "qi/startup/usage_resource_ids.h"
+#include "../../../apps/about_strings.rc"
+
+// The usage lines UsageTest reads.
+STRINGTABLE
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+BEGIN
+    IDS_USAGE "usage: test"
+    IDS_UNKNOWN_ARGUMENT "test: unknown argument {}"
+    IDS_MISSING_LEVEL "test: -d needs a level"
+    IDS_UNKNOWN_LEVEL "test: unknown level {}"
+END

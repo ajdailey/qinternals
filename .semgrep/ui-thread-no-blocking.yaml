@@ -1,0 +1,46 @@
+rules:
+  - id: ui-thread-no-blocking
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      ui, controllers and apps/qinternals code runs on the UI thread, which never blocks: no
+      join, wait, future, sleep, file-system or other blocking call. Start the work through a
+      services adapter, which runs it on a worker and posts the result through the dispatcher.
+    paths:
+      include:
+        - "src/ui/**"
+        - "src/controllers/**"
+        - "apps/qinternals/**"
+        # The rule's own test file.
+        - "ui-thread-no-blocking.cpp"
+      exclude:
+        # Tests run on the test thread and drain a ManualDispatcher.
+        - "src/*/test/**"
+    patterns:
+      - pattern-either:
+          # Joins and waits on any object: threads, futures, condition variables, latches,
+          # barriers, atomics.
+          - pattern: $X.join()
+          - pattern: $X->join()
+          - pattern: $X.wait(...)
+          - pattern: $X->wait(...)
+          - pattern: $X.wait_for(...)
+          - pattern: $X->wait_for(...)
+          - pattern: $X.wait_until(...)
+          - pattern: $X->wait_until(...)
+          - pattern: $X.acquire()
+          - pattern: $X->acquire()
+          - pattern: $X.try_acquire_for(...)
+          - pattern: $X->try_acquire_for(...)
+          - pattern: $X.try_acquire_until(...)
+          - pattern: $X->try_acquire_until(...)
+          - pattern-regex: '\barrive_and_wait\s*\('
+          - pattern-regex: '\bstd::(filesystem|fstream|ifstream|ofstream|future|shared_future|promise|packaged_task|async|condition_variable|condition_variable_any|latch|barrier|counting_semaphore|binary_semaphore)\b'
+          - pattern-regex: '\bsleep_(for|until)\s*\('
+          # Compiled out of controllers (NOUSER) by the bans header; banned here instead.
+          - pattern-regex: '\bCoWaitForMultiple(Handles|Objects)\b'
+          - pattern-regex: '#\s*include\s*<(filesystem|fstream|future|condition_variable|latch|barrier|semaphore)>'
+      # Comments may name the banned calls: a comment line, or a trailing comment with no quote
+      # or */ after the slashes (a // inside a string or a block comment is not one).
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'

@@ -1,0 +1,16 @@
+rules:
+  - id: public-headers-qinternals-types
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      A component's public headers (src/<component>/include and src/<component>/model/include)
+      carry QInternals types only: standard C++ headers and qi/ headers, no Windows, NT, C or
+      third-party header. Windows types stop at the native-access library's sources. The ui
+      libraries are exempt.
+    paths:
+      include:
+        - "src/*/include/**"
+        - "src/*/model/include/**"
+      exclude:
+        - "src/ui*/**"
+    pattern-regex: '(?m)^[ \t]*#[ \t]*include[ \t]*(?:<[^>\n]*\.[A-Za-z]+>|"(?!qi/)[^"\n]*")'

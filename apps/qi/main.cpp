@@ -1,0 +1,148 @@
+#include <wil/resource.h>
+#include <windows.h>
+
+#include <cstddef>
+#include <expected>
+#include <format>
+#include <optional>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "qi/common/error.h"
+#include "qi/common/exception_text.h"
+#include "qi/common/expected.h"
+#include "qi/log/command_line.h"
+#include "qi/log/log.h"
+#include "qi/native/console_control.h"
+#include "qi/native/console_output.h"
+#include "qi/startup/about.h"
+#include "qi/startup/startup.h"
+#include "qi/startup/usage.h"
+#include "qi/workers/console_dispatcher.h"
+#include "qi/workers/workers.h"
+
+namespace {
+
+constexpr int kExitOk = 0;
+constexpr int kExitFailure = 1;
+constexpr std::wstring_view kComponent = L"qi";
+
+// Printed when the string table cannot supply a string, so it is not a resource.
+constexpr std::wstring_view kStringMissing = L"qi: cannot read a string resource: ";
+
+using qi::native::StandardStream;
+
+// Writes text and CRLF to stdout or stderr.
+[[nodiscard]] bool WriteLine(StandardStream stream, std::wstring text) {
+  text.append(L"\r\n");
+  return qi::native::WriteStandard(stream, text);
+}
+
+// Prints the refusal, if any, and the usage line to stderr; the exit code.
+[[nodiscard]] int Usage(const std::optional<qi::log::UsageError>& error) {
+  for (std::wstring& line : qi::startup::UsageLines(error)) {
+    // The usage line is the outcome; a failed write to stderr does not change the exit code.
+    static_cast<void>(WriteLine(StandardStream::kError, std::move(line)));
+  }
+  return qi::log::kUsageExitCode;
+}
+
+// The About lines, or the text of the failure to read their strings.
+using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
+
+[[nodiscard]] AboutText ReadAbout(const qi::startup::Started& started) {
+  const qi::Result<qi::startup::AboutStrings> strings = qi::startup::LoadAboutStrings();
+  if (!strings) {
+    return std::unexpected(std::wstring(kStringMissing) + strings.error().ToString());
+  }
+  return qi::startup::FormatAbout(qi::startup::QueryAboutInfo(started.location.get()), *strings);
+}
+
+// Runs qi --version: the start-up and the About facts on a worker, printed here.
+[[nodiscard]] int Version(const qi::log::CommandLine& command_line, qi::log::Log& log,
+                          qi::workers::Workers& workers,
+                          qi::workers::ConsoleDispatcher& dispatcher) {
+  std::optional<AboutText> about;
+  static_cast<void>(workers.Submit(
+      qi::workers::Pool::kIo, L"startup",
+      [&command_line, &log, &dispatcher, &about](const std::stop_token& /*stop*/) {
+        // Posted last, also when the task throws: Run returns once the result is applied.
+        const auto close = wil::scope_exit([&dispatcher]() noexcept {
+          try {
+            dispatcher.Post([&dispatcher] { dispatcher.Close(); });
+          } catch (...) {
+            dispatcher.Close();  // Out of memory: the result, if posted, is dropped.
+          }
+        });
+        const qi::startup::Started started =
+            qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore);
+        dispatcher.Post([&about, text = ReadAbout(started)]() mutable { about = std::move(text); });
+      }));
+  // Returns once the task's result is applied, or when a console event's shutdown closes the
+  // dispatcher.
+  dispatcher.Run();
+  if (!about) {
+    return kExitFailure;
+  }
+  if (!*about) {
+    static_cast<void>(WriteLine(StandardStream::kError, about->error()));
+    return kExitFailure;
+  }
+  for (const std::wstring& line : **about) {
+    if (!WriteLine(StandardStream::kOutput, line)) {
+      return kExitFailure;
+    }
+  }
+  return kExitOk;
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+  const std::span<wchar_t*> all(argv, static_cast<std::size_t>(argc));
+  std::vector<std::wstring_view> arguments;
+  for (const wchar_t* argument : all.subspan(all.empty() ? 0 : 1)) {
+    arguments.emplace_back(argument);
+  }
+  const auto command_line = qi::log::ParseCommandLine(arguments, qi::log::Program::kQi);
+  if (!command_line) {
+    return Usage(command_line.error());
+  }
+  if (!command_line->version) {
+    return Usage(std::nullopt);
+  }
+
+  qi::log::Log log({.debug_level = command_line->debug_level, .to_stderr = true});
+  qi::workers::Workers workers({}, log);
+  static_cast<void>(workers.DedicatedUntilRelease(
+      L"log", [&log](const std::stop_token& stop) { log.RunWriter(stop); }));
+  // Registered first, so it runs last in step 5.
+  workers.AddShutdownStep(qi::workers::Phase::kRelease, L"log", [&log] { log.Close(); });
+  qi::workers::ConsoleDispatcher dispatcher;
+  workers.AddShutdownStep(qi::workers::Phase::kStopNew, L"dispatcher",
+                          [&dispatcher] { dispatcher.Close(); });
+  // A console event runs the shutdown on the system's handler thread; the end-of-run call below
+  // then waits for it to finish.
+  const qi::Result<qi::native::ConsoleControlHandler> console =
+      qi::native::ConsoleControlHandler::Install([&workers, &log](qi::native::ConsoleEvent event) {
+        try {
+          workers.Shutdown(qi::workers::TriggerFor(event));
+        } catch (...) {
+          log.Write(qi::LogLevel::kError, kComponent,
+                    std::format(L"console control handler: the shutdown threw: {}",
+                                qi::CurrentExceptionText()));
+        }
+      });
+  int exit_code = kExitFailure;
+  if (console) {
+    exit_code = Version(*command_line, log, workers, dispatcher);
+  } else {
+    log.Write(qi::LogLevel::kError, kComponent, console.error().ToString());
+  }
+  workers.Shutdown(qi::workers::Trigger::kRunEnd);
+  return exit_code;
+}

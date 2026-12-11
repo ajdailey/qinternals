@@ -1,0 +1,62 @@
+# CMake and MSVC build output
+/build/
+/out/
+CMakeUserPresets.json
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.ipch
+*.tlog
+*.lastbuildstate
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+
+# WDK driver build output
+*.sys
+*.cat
+*.inf_
+
+# Captures and dumps
+*.etl
+*.pml
+*.dmp
+
+# Python bytecode (scripts/gui_stalls.py)
+__pycache__/
+
+# VS Code and CLion
+.vscode/
+.idea/
+cmake-build-*/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Markdown is local working material unless listed below.
+*.md
+!/README.md
+!/docs/building.md
+!/src/controllers/README.md
+!/src/history/README.md
+!/src/log/README.md
+!/src/native/README.md
+!/src/paths/README.md
+!/src/pe/README.md
+!/src/services/README.md
+!/src/settings/README.md
+!/src/snapshot/README.md
+!/src/startup/README.md
+!/src/ui/README.md
+!/src/ui_native/README.md
+!/src/workers/README.md
+
+# Packaging output
+/dist/

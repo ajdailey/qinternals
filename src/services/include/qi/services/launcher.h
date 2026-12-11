@@ -1,0 +1,34 @@
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "qi/common/expected.h"
+
+namespace qi::services {
+
+// A process's HANDLE, closed with this owner; null when Windows gave none.
+using OwnedProcess = std::unique_ptr<void, void (*)(void*)>;
+
+// Opens a folder or a URL with the program the shell associates with it, or starts a program
+// elevated. The ui library implements it (Win32Launcher), so no core library imports shell32.
+// Blocks: services call it on a worker.
+class Launcher {
+ public:
+  Launcher() = default;
+  Launcher(const Launcher&) = delete;
+  Launcher& operator=(const Launcher&) = delete;
+  Launcher(Launcher&&) = delete;
+  Launcher& operator=(Launcher&&) = delete;
+  virtual ~Launcher() = default;
+
+  [[nodiscard]] virtual Result<void> Open(const std::wstring& target) = 0;
+  // Starts `program` with `arguments` after the administrator prompt, which holds the calling
+  // thread until it is answered: ERROR_CANCELLED when it is declined. The thread can be left
+  // blocked in the call when the program ends, so it uses nothing but this object, which the
+  // caller keeps by shared_ptr.
+  [[nodiscard]] virtual Result<OwnedProcess> RunElevated(const std::wstring& program,
+                                                         const std::wstring& arguments) = 0;
+};
+
+}  // namespace qi::services

@@ -1,0 +1,48 @@
+rules:
+  - id: threads-through-workers
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Threads start only through Workers (src/workers), which names, cancels and joins them
+      at shutdown. Submit the work to a Workers pool or dedicated thread.
+    paths:
+      exclude:
+        - "src/workers/**"
+    patterns:
+      - pattern-either:
+          # A thread object constructed, declared or held in a container, under any qualifier
+          # (std::, a namespace alias of std, or none after using namespace std). A reference,
+          # pointer or member access (std::jthread&, std::thread::id) starts nothing.
+          - pattern-regex: '(?<![\w.>])(?:\w+::)*j?thread\s*[({]'
+          - pattern-regex: '(?<![\w.>])(?:\w+::)*j?thread\s+[A-Za-z_]\w*\s*[({;=\[]'
+          # A thread type as a template argument: the first one under any qualifier, a later one
+          # qualified, so a call argument named thread passes.
+          - pattern-regex: '<\s*(?:\w+::)*j?thread\s*[>,]'
+          - pattern-regex: ',\s*(?:\w+::)+j?thread\s*[>,]'
+          # Any other qualified mention (a comma list, an array, east const, a default template
+          # argument, a macro body) except member access, a reference or a pointer.
+          - pattern-regex: '(?<![\w.>])(?:\w+::)+j?thread\b(?!\s*(?:::|&|\*))'
+          # An alias of the type, which a later declaration uses under another name.
+          - pattern-regex: '\busing\s+\w+\s*=\s*(?:\w+::)*j?thread\s*;'
+          - pattern-regex: '\bstd::async\b'
+          - pattern-regex: '(?<![\w.>])(?:\w+::)*async\s*\('
+          # Parallel algorithms, PPL and the C++/WinRT and WinRT thread pools. Any mention of
+          # std::execution, so using namespace std::execution and an alias of it fire too.
+          - pattern-regex: '\bstd::execution\b'
+          - pattern-regex: '\bexecution::par(_unseq)?\b'
+          - pattern-regex: '\b[Cc]oncurrency::'
+          - pattern-regex: '\b(create_task|parallel_(for|for_each|invoke|transform|reduce|sort|buffered_sort|radix_sort))\s*\('
+          - pattern-regex: '\bThreadPool(Timer)?::(RunAsync|CreateTimer|CreatePeriodicTimer)\b'
+          - pattern-regex: '\bresume_(background|after|on_signal)\s*\('
+          - pattern-regex: '#\s*include\s*<(execution|ppl\.h|ppltasks\.h|pplawait\.h|agents\.h|concrt\.h|amp\.h)>'
+          # Win32 threads and thread pools.
+          - pattern-regex: '\b(CreateThread|_beginthread|_beginthreadex|CreateThreadpool\w*|SubmitThreadpoolWork|TrySubmitThreadpoolCallback|QueueUserWorkItem|CreateTimerQueue|CreateTimerQueueTimer|RegisterWaitForSingleObject|BindIoCompletionCallback)\s*\('
+      # <thread> also declares std::this_thread.
+      - pattern-not-regex: '#\s*include\s*<thread>'
+      # Comments may name the banned calls: a comment line, or a trailing comment with no quote
+      # or */ after the slashes (a // inside a string or a block comment is not one).
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      # Block comments and string literals, such as a log message naming a capture thread.
+      - pattern-not-regex: '(?s)/\*.*?\*/'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

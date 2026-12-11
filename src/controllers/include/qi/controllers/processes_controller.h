@@ -1,0 +1,219 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "qi/common/expected.h"
+#include "qi/common/process_key.h"
+#include "qi/controllers/controller_base.h"
+#include "qi/controllers/notice.h"
+#include "qi/history/published.h"
+#include "qi/services/busy.h"
+#include "qi/services/operation.h"
+#include "qi/services/process_service.h"
+#include "qi/services/settings_service.h"
+#include "qi/snapshot/arranged_rows.h"
+#include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/highlight.h"
+#include "qi/snapshot/process_snapshot.h"
+
+namespace qi::controllers {
+
+enum class UpdateMode : std::uint8_t { kLive, kPaused };
+
+// Every command of the Processes tab, in its enablement table (processes_controller.cpp).
+enum class ProcessCommand : std::uint8_t {
+  kRefreshNow,    // View > Refresh Now (F5).
+  kPauseUpdates,  // View > Pause Updates (Space).
+  kProcessTree,   // View > Process Tree (Ctrl+T).
+  kSort,          // A column header click.
+  kCancel,        // Stops a Refresh Now in flight.
+  kFilter,        // The filter box.
+  kPseudoRows,    // View > Show Pseudo Rows.
+  kHeatmap,       // View > Heatmap Shading.
+  kHighlights,    // View > Highlight Colors.
+  kColumns,       // View > Columns, a header drag or a width change.
+  kColumnSets,    // View > Column Sets: save, load, rename and delete.
+  kInterval,      // View > Update Interval.
+};
+inline constexpr std::size_t kProcessCommandCount = 12;
+
+using ProcessEnablement = Enablement<ProcessCommand, kProcessCommandCount>;
+
+// A system counter of the pair the list shows, as a percent.
+struct SystemFigure {
+  std::optional<double> percent;  // nullopt until known, or when the read failed.
+  std::wstring error;             // Why the read failed.
+
+  friend bool operator==(const SystemFigure&, const SystemFigure&) = default;
+};
+
+// The Processes tab's model state, which the view renders: the saved choices, and what is not
+// saved.
+struct ProcessesState : services::ProcessesViewChoice {
+  std::wstring filter;
+  std::optional<ProcessKey> selection;  // Cleared when its process leaves the snapshot.
+  UpdateMode updates = UpdateMode::kLive;
+  SystemFigure cpu;     // Busy time of every processor.
+  SystemFigure commit;  // Committed memory of the commit limit.
+  std::size_t busy_count = 0;
+  ProcessEnablement enablement;
+
+  friend bool operator==(const ProcessesState&, const ProcessesState&) = default;
+};
+
+// The Processes tab as its controller drives it. Called on the controller thread only.
+class ProcessesView {
+ public:
+  ProcessesView() = default;
+  ProcessesView(const ProcessesView&) = delete;
+  ProcessesView& operator=(const ProcessesView&) = delete;
+  ProcessesView(ProcessesView&&) = delete;
+  ProcessesView& operator=(ProcessesView&&) = delete;
+  virtual ~ProcessesView() = default;
+
+  // The rows to show: immutable, shared.
+  virtual void ShowRows(const std::shared_ptr<const snapshot::ArrangedRows>& rows) = 0;
+  // Called when any field of the state changes.
+  virtual void ShowState(const ProcessesState& state) = 0;
+};
+
+// A column set's new name.
+struct ColumnSetRename {
+  std::wstring from;
+  std::wstring to;
+};
+
+// The Processes tab's controller: has each ambient snapshot pair arranged (ordered and filtered,
+// ProcessService::Arrange) while updates are live and the tab is visible, and shows the result.
+// It holds the filter, the selection (by ProcessKey), the update mode and the saved choices
+// (services::ProcessesViewChoice: the order, the pseudo rows, the columns and their sets, the
+// highlights, the heatmap and the update interval), runs Refresh Now, and computes the enablement
+// table. It tells the service which columns the snapshots read: those the shown columns and the
+// highlights need, the user, which the filter matches, and the image path, which the filter
+// matches and the icons load from. Ambient updates never count as
+// busy; Refresh Now and an arrangement after a user change do.
+//
+// One arrangement runs at a time. A later request waits for it and takes the newest state when it
+// starts; a user change also cancels the one in flight, whose result is dropped.
+//
+// A process that joined or left since the rows shown before is marked new or exiting until the next
+// pair shows. Showing a hidden tab marks none.
+//
+// Confined to the controller thread; the services, `notices` and `view` outlive it.
+class ProcessesController final : public ControllerBase {
+ public:
+  // `names` are the pseudo rows' shown names, which the filter and the name sort read; `own_sid`
+  // is this program's user, for the own highlight, empty when it could not be read. The choices
+  // start as `settings` holds them, and each change is saved; the filter is not.
+  ProcessesController(services::ProcessService& service, services::SettingsService& settings,
+                      Notices& notices, ProcessesView& view, snapshot::PseudoRowNames names,
+                      std::wstring own_sid);
+  ProcessesController(const ProcessesController&) = delete;
+  ProcessesController& operator=(const ProcessesController&) = delete;
+  ProcessesController(ProcessesController&&) = delete;
+  ProcessesController& operator=(ProcessesController&&) = delete;
+  ~ProcessesController();
+
+  // Watches the ambient refresh and shows the initial state.
+  void Start();
+  // Shutdown step 1: every command disabled, the operations canceled, and no result applied from
+  // here on. Idempotent. Stop publishes last: state() and the view keep the busy count it
+  // published, although a canceled operation's guard still lowers busy_count().
+  void Stop();
+
+  // Commands; each does nothing while its enablement is off.
+  void RefreshNow();
+  void TogglePause();
+  void ShowTree();
+  // kName cycles ascending, descending, tree; another column sorts flat ascending, then toggles.
+  void SortBy(snapshot::ProcessColumn column);
+  void SetFilter(std::wstring filter);
+  void TogglePseudoRows();
+  void ToggleHeatmap();
+  void SetHighlights(const snapshot::HighlightPalette& highlights);
+  // Shows `columns`. The tree returns when the column the list is sorted by is not among them.
+  void SetColumns(const snapshot::ColumnLayout& columns);
+  // `name` is cleaned (snapshot::CleanSetName); an empty one, or an unknown one to load, rename or
+  // delete, does nothing. A save or a rename that is refused changes nothing and returns why.
+  snapshot::ColumnSetRefusal SaveColumnSet(const std::wstring& name);
+  void LoadColumnSet(const std::wstring& name);
+  snapshot::ColumnSetRefusal RenameColumnSet(const ColumnSetRename& rename);
+  void DeleteColumnSet(const std::wstring& name);
+  // One of services::kUpdateIntervals.
+  void SetInterval(std::chrono::milliseconds interval);
+  void Cancel();
+
+  // View input: the selected row, or none.
+  void Select(std::optional<ProcessKey> key);
+  // View input: whether the tab shows. Hidden, nothing is arranged; showing it arranges the newest
+  // pair when a request was held back.
+  void SetVisible(bool visible);
+
+  [[nodiscard]] const ProcessesState& state() const noexcept { return published_; }
+
+  // What the enablement rules (processes_controller.cpp) read.
+  struct EnablementInputs {
+    bool stopped = false;
+    bool refreshing = false;  // A Refresh Now in flight.
+    std::size_t busy = 0;
+  };
+
+ private:
+  void OnAmbient(std::uint64_t generation, const history::Latest& latest);
+  void OnRefreshed(std::uint64_t generation, Result<history::Latest> result);
+  // Keeps `latest` as the newest pair; live or with `force`, makes it the pair the list shows and
+  // requests its arrangement.
+  void Offer(const history::Latest& latest, bool force);
+  // Saves `next` and takes it: new snapshot columns go to the service, and a change the rows
+  // depend on requests a busy arrangement.
+  void Choose(services::ProcessesViewChoice next);
+  // `choice` with the tree in place of a sort by a column that does not show.
+  [[nodiscard]] static services::ProcessesViewChoice Normalized(
+      services::ProcessesViewChoice choice);
+  // The columns the snapshots read for `choice`.
+  [[nodiscard]] static snapshot::ColumnSet Requested(const services::ProcessesViewChoice& choice);
+  // Arranges pair_ with the current choices: now, after the arrangement in flight, or when the tab
+  // shows again. Busy for a user change, which supersedes the one in flight.
+  void RequestArrangement(services::Busy busy);
+  void StartArrangement(services::BusyGuard busy);
+  void OnArranged(std::uint64_t generation,
+                  Result<std::shared_ptr<const snapshot::ArrangedRows>> result);
+  // The enablement rule of `command` on the current counts, which a guard can lower between two
+  // publications.
+  [[nodiscard]] bool Enabled(ProcessCommand command) const;
+  [[nodiscard]] EnablementInputs CurrentInputs() const;
+  // Computes the state and sends it to the view when it changed.
+  void Publish();
+
+  services::ProcessService& service_;
+  services::SettingsService& settings_;
+  Notices& notices_;
+  ProcessesView& view_;
+  snapshot::PseudoRowNames names_;
+  bool started_ = false;
+  std::wstring own_sid_;
+  services::ProcessesViewChoice choice_;
+  std::wstring filter_;
+  std::optional<ProcessKey> selection_;
+  UpdateMode updates_ = UpdateMode::kLive;
+  history::Latest newest_;  // The newest pair received.
+  history::Latest pair_;    // The pair the list shows or is about to; frozen while paused.
+  // The snapshot of the rows shown, and the one they were marked new and exiting against.
+  std::shared_ptr<const snapshot::ProcessSnapshot> shown_;
+  std::shared_ptr<const snapshot::ProcessSnapshot> marked_against_;
+  services::Ticket refresh_;  // The Refresh Now in flight.
+  bool visible_ = true;
+  bool stale_ = false;                      // A request held back while hidden.
+  std::optional<std::uint64_t> arranging_;  // The generation of the arrangement in flight.
+  services::Ticket arrange_;
+  bool queued_ = false;              // Another starts when it ends.
+  services::BusyGuard queued_busy_;  // Held for a queued user change.
+  ProcessesState published_;
+};
+
+}  // namespace qi::controllers

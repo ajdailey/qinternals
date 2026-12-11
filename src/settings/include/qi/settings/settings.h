@@ -1,0 +1,67 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "qi/settings/settings_file.h"
+
+namespace qi::settings {
+
+// Keys this version reads.
+inline constexpr std::wstring_view kLogFileKey = L"log.file";
+inline constexpr std::wstring_view kThemeKey = L"view.theme";
+// The Processes tab's; services reads and writes their values (processes_view_setting.h).
+inline constexpr std::wstring_view kProcessesOrderKey = L"processes.order";
+inline constexpr std::wstring_view kProcessesPseudoRowsKey = L"processes.pseudo_rows";
+inline constexpr std::wstring_view kProcessesColumnsKey = L"processes.columns";
+inline constexpr std::wstring_view kProcessesColumnSetsKey = L"processes.column_sets";  // A list.
+inline constexpr std::wstring_view kProcessesHighlightKey = L"processes.highlight";  // <key>.<name>
+inline constexpr std::wstring_view kProcessesHeatmapKey = L"processes.heatmap";
+inline constexpr std::wstring_view kProcessesIntervalKey = L"processes.interval_ms";
+
+// View > Theme: Light, Dark, or System, which follows Windows' app mode.
+enum class ThemeSetting : std::uint8_t { kLight, kDark, kSystem };
+
+// An immutable settings value: defaults, or the keys of qinternals.conf. Keys this version does
+// not read are kept, so a save preserves them. Copies share one map. A list is stored as indexed
+// keys, <prefix>.0, <prefix>.1 and so on.
+class Settings {
+ public:
+  Settings();
+  explicit Settings(SettingsValues values);
+
+  // log.file: attach the debug log file at start (Help > Debug Log File). Default false; a
+  // value other than true or false reads as the default.
+  [[nodiscard]] bool log_file() const;
+  [[nodiscard]] Settings WithLogFile(bool attach) const;
+  // view.theme: light, dark or system. Default system; another value reads as the default.
+  [[nodiscard]] ThemeSetting theme() const;
+  [[nodiscard]] Settings WithTheme(ThemeSetting theme) const;
+
+  [[nodiscard]] std::optional<std::wstring> Value(std::wstring_view key) const;
+  // Throws std::invalid_argument for a key or value qinternals.conf cannot hold (IsValidKey,
+  // a line break, or the key version).
+  [[nodiscard]] Settings WithValue(std::wstring_view key, std::wstring_view value) const;
+  // Without `key`, which then reads as its default.
+  [[nodiscard]] Settings WithoutValue(std::wstring_view key) const;
+  // <prefix>.0, <prefix>.1 and so on, up to the first missing index.
+  [[nodiscard]] std::vector<std::wstring> List(std::wstring_view prefix) const;
+  // Replaces every <prefix>.<n> key with `values`. Throws as WithValue.
+  [[nodiscard]] Settings WithList(std::wstring_view prefix,
+                                  std::span<const std::wstring> values) const;
+
+  [[nodiscard]] const SettingsValues& values() const noexcept { return *values_; }
+
+  friend bool operator==(const Settings& a, const Settings& b) { return *a.values_ == *b.values_; }
+
+ private:
+  std::shared_ptr<const SettingsValues> values_;
+};
+
+}  // namespace qi::settings

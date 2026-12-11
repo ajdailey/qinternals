@@ -1,0 +1,6 @@
+# Replaces Semgrep's default ignore list, which skips every test/ directory.
+build/
+out/
+third_party/
+# Planted violations: the gate scans them separately and expects findings.
+test/planted/

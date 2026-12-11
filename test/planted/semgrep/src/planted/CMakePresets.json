@@ -1,0 +1,9 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "planted",
+      "cacheVariables": { "CMAKE_CXX_FLAGS": "/W3" }
+    }
+  ]
+}

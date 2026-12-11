@@ -1,0 +1,24 @@
+#pragma code_page(65001)
+
+#include <windows.h>
+
+#include "qi/common/version.h"
+#include "qi/startup/usage_resource_ids.h"
+
+#define QI_FILE_DESCRIPTION "QInternals command line"
+#define QI_ORIGINAL_FILENAME "qi.exe"
+#include "../version_info.rc"
+
+1 RT_MANIFEST "qi.manifest"
+
+// Read by LoadResourceString, which looks up English (United States).
+STRINGTABLE
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+BEGIN
+    IDS_USAGE "usage: qi [-d error|warn|info|debug|trace] [-l] --version"
+    IDS_UNKNOWN_ARGUMENT "qi: unknown argument {}"
+    IDS_MISSING_LEVEL "qi: -d needs a level"
+    IDS_UNKNOWN_LEVEL "qi: unknown level {}"
+END
+
+#include "../about_strings.rc"

@@ -1,0 +1,43 @@
+rules:
+  - id: controllers-no-blocking-calls
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Controllers run on the UI thread. The native-access library's queries, Workers'
+      Shutdown and Terminable calls, an owned Workers and ConsoleDispatcher::Run block, and
+      native's include directory reaches controllers through workers. Use native's value types
+      (qi/native/values.h) only, and start the work through a services adapter.
+    paths:
+      include:
+        - "src/controllers/**"
+        # The rule's own test file.
+        - "controllers-no-blocking-calls.cpp"
+      exclude:
+        # Tests run on the test thread and drain a ManualDispatcher.
+        - "src/*/test/**"
+    patterns:
+      - pattern-either:
+          # Any native header but the value-only one.
+          - pattern-regex: '#\s*include\s*[<"]qi/native/(?!values\.h[>"])[^>"]*[>"]'
+          # Any native name but the value types, and every way to name one unqualified.
+          - pattern-regex: '\bnative::(?!(?:IoCounters|ProcessorCounters|SystemTimes|PerformanceCounters|UserSid)\b)\w+'
+          - pattern-regex: '\busing\s+namespace\s+(?:::)?(?:qi::)?native\b'
+          - pattern-regex: '\bnamespace\s+\w+\s*=\s*(?:::)?(?:qi::)?native\b'
+          - pattern-regex: '\bnamespace\s+(?:qi\s*::\s*)?native\b'
+          # Workers' bounded join and its blocking calls, ConsoleDispatcher::Run, and a Workers
+          # the controller owns (its destructor runs the shutdown). One-line regexes: a pattern
+          # match spans a comment inside the call, which the comment filters below drop.
+          - pattern-regex: '(?:\.|->)\s*Shutdown\s*\('
+          - pattern-regex: '\bTerminable(?:Worker)?\b'
+          - pattern-regex: '\bConsoleDispatcher\b'
+          - pattern-regex: '\b(?:unique_ptr|shared_ptr|optional|make_unique|make_shared)\s*<\s*(?:const\s+)?(?:(?:::)?qi::)?(?:workers::)?Workers\s*>'
+          - pattern-regex: '\b(?:(?:::)?qi::)?(?:workers::)?Workers\s+\w+\s*[;{(=,)]'
+          # A construction (auto w = Workers(...), new Workers(...)) and an alias of the type. A
+          # reference or pointer declaration never has ( or { after the type.
+          - pattern-regex: '\b(?:(?:::)?qi::)?(?:workers::)?Workers\s*[({]'
+          - pattern-regex: '=\s*(?:(?:::)?qi::)?(?:workers::)?Workers\s*;'
+      # Not matched: a comment or a macro inside a qualified name (qi::/* */native, a #define
+      # naming the namespace). Review catches those; clang-format removes spaces around ::.
+      # A comment line, or a trailing comment with no quote or */ after the slashes.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'

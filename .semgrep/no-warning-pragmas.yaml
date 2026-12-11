@@ -1,0 +1,31 @@
+rules:
+  - id: no-warning-pragmas
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      Warning suppressions turn off /W4 /WX, /analyze, clang-tidy and the UI-thread bans (C4995)
+      for the code they cover: #pragma warning, prefast, system_header, clang or GCC diagnostic
+      (also through __pragma, _Pragma or a line continuation), and [[gsl::suppress]]. Fix the
+      code instead; an exception is a decision recorded in the plan.
+    paths:
+      include:
+        - "*.cpp"
+        - "*.cc"
+        - "*.cxx"
+        - "*.h"
+        - "*.hpp"
+        - "*.inl"
+        - "*.ixx"
+      exclude:
+        - "third_party/**"
+    # W is white space or a line continuation, between every two tokens.
+    pattern-regex: >-
+      (?x)
+      (?:\#(?:[\ \t]|\\\r?\n)*pragma
+        | \b__pragma(?:[\ \t]|\\\r?\n)*\((?:[\ \t]|\\\r?\n)*
+        | \b_Pragma(?:[\ \t]|\\\r?\n)*\((?:[\ \t]|\\\r?\n)*"(?:[\ \t]|\\\r?\n)*)
+      (?:[\ \t]|\\\r?\n)*
+      (?:warning|prefast|system_header|(?:clang|GCC)(?:[\ \t]|\\\r?\n)+(?:diagnostic|system_header))\b
+      | \[\[(?:[\ \t]|\\\r?\n)*
+        (?:(?:gsl|msvc)(?:[\ \t]|\\\r?\n)*::(?:[\ \t]|\\\r?\n)*suppress\b
+          | using(?:[\ \t]|\\\r?\n)+(?:gsl|msvc)(?:[\ \t]|\\\r?\n)*:[^\]]*\bsuppress\b)

@@ -1,0 +1,249 @@
+# snapshot
+
+Process and system snapshots: the process list with its pseudo rows, parents and deltas, the
+requested per-process columns through one cached handle per process, and the system counters. A
+core library over `native`, `workers`, `paths` and `pe`. It starts no thread; its callers run it on
+`Workers` (the ambient task in `history`).
+
+The `snapshot_model` library (`model/include`) holds the snapshot values (`process_snapshot.h`,
+`system_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`
+and `heatmap.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
+through `services`; of `native` it includes only the value-only `qi/native/values.h`. The
+snapshotters and sources are in `include`, which `services`, lower layers and the `qinternals`
+program link.
+
+## Sources
+
+Each source is a seam with one implementation per case, chosen once from the probe report
+(`Choose*`); tests substitute fakes. An `Unavailable` source fails every call with
+`ERROR_NOT_SUPPORTED`: "unavailable on this Windows build" with the probe's reason, or, from
+`UnavailableGuiResources`, "unavailable in this program".
+
+| Seam | Implementations | Chosen by the probe |
+|---|---|---|
+| `ProcessList` | `NtProcessList` (`SystemProcessInformation`, then `GetSystemTimes`), `ToolhelpProcessList` (Toolhelp32, then per-process documented calls) | `kSystemProcessProbe` |
+| `ProcessorSource` | `NtProcessorSource` (`SystemProcessorPerformanceInformation` and `SystemInterruptInformation`), `UnavailableProcessorSource` | `kProcessorCountersProbe` |
+| `SystemIoSource` | `NtSystemIoSource` (`SystemPerformanceInformation`), `UnavailableSystemIoSource` | `kSystemPerformanceProbe` |
+| `ProcessOpener` | `NativeProcessOpener` (`OpenProcess`) | - |
+| `GuiResources` | `ui::Win32GuiResources` (`GetGuiResources`), `UnavailableGuiResources` (`ERROR_NOT_SUPPORTED`) | - (the program: the call is in `user32`, which no core library imports) |
+| `ServiceList` | `NativeServiceList` (`EnumServicesStatusExW`) | - |
+
+`ChooseProcessList` takes `ToolhelpProcessList` when the probe of the `SystemProcessInformation`
+(class 5) layout is unavailable or absent, appends "; process list from Toolhelp32" to that probe's
+reason in the report, and logs the choice at INFO. Without the processor counters the process
+snapshot has no Interrupts row and the system snapshot no per-processor or interrupt figures.
+
+### Toolhelp32 list
+
+`ToolhelpProcessList` reads PID, parent PID, image name and thread count from
+`CreateToolhelp32Snapshot`, then opens each process through the handle cache
+(`ProcessHandleCache::OpenByPid`) for its create time and counters:
+
+| Field | Source |
+|---|---|
+| Key create time | `GetProcessTimes`; 0 when the open fails |
+| Kernel and user time, memory, handle count, I/O | `GetProcessTimes`, `GetProcessMemoryInfo`, `GetProcessHandleCount`, `GetProcessIoCounters`; nullopt when the open or the call fails |
+| Private working set, virtual size, session, base priority | Always nullopt |
+| Idle (PID 0) | Kernel time is `GetSystemTimes`' idle time |
+
+An open process handle keeps its PID from reuse (Community), so a PID whose handle the cache held
+before the listing names the listed process. A new open can name a process that took the PID after
+the listing. When any open in a `Take` is new, `Take` therefore reads a second listing while holding
+the new handles: each newly opened row takes its name, parent PID and thread count from it, and a
+row whose PID it lacks (the process exited) is left out. No wall-clock time is compared: a create
+time is not adjusted when the system clock is set back (assumed).
+
+A failed open is retried on every `Take`: an unelevated token pays one refused `OpenProcess` per
+inaccessible process per tick. On the Toolhelp32 list, a process that cannot be opened has create
+time 0, so a second one that takes its PID between two snapshots reads as the same process.
+
+## Process snapshot
+
+`ProcessSnapshotter::Take(columns, stop)` returns rows sorted by `ProcessKey` (PID and create
+time). Every field but the requested columns comes from the process list. The class 5 list fills
+every counter with no per-process query, so protected processes get their counters too; the
+Toolhelp32 list leaves the counters it cannot read nullopt.
+
+The Idle row (PID 0) is the list's PID 0 entry, whose kernel time is the idle time. The Interrupts
+row (`kInterruptsPid`), under System (PID 4), sums DPC and interrupt time and counts over the
+processor counters. Both carry an empty name, which the presentation supplies.
+
+A row's `parent` is the row of its parent PID only when that process was created no later than
+the row: a creator that exited may have its PID reused. A create time of 0 (a Toolhelp32 row not
+opened) gives no order, so such a row links to no parent and no row links to it: it and its children
+show as roots. A parent PID of 4 always links to System, which never exits. Idle and System are
+roots: System's parent PID is 0, which names no process.
+
+`cpu_percent` is the row's kernel plus user time since the previous snapshot over the system's
+(`GetSystemTimes` kernel plus user, idle included), so 100 is every logical processor busy. It is
+clamped at 100, since `GetSystemTimes` may cover one processor group while process times cover all
+(not verified). `io_bytes_per_second` is read, write and other bytes since the previous snapshot
+over the elapsed time. Both are nullopt, never 0, for a key the previous snapshot lacks (the first
+snapshot, a new process) or a counter either snapshot lacks. `GetSystemTimes` and process times
+advance on the clock tick (15.6 ms by default): two snapshots inside one tick read equal system
+times, and `cpu_percent` stays unknown. `io_bytes_per_second` divides by the steady clock's elapsed
+time and is known.
+
+`Take` runs one call at a time. `ResolveAccounts` and `RunAccountLookups` may run beside it.
+`ReleaseHandles` must run after the last `Take`, which would reopen what it closes: the ambient task
+calls it in shutdown step 5, after the step-3 join.
+
+`Diff` lists added, exited and changed keys; a row with any field different is changed.
+
+## Columns and the handle cache
+
+A `Column` needs a query the process list does not answer: one of the process itself, or, for
+`kServices`, one read of the service control manager for every row. It runs only while the column is
+requested, for every process and System, not for Idle and Interrupts. A failed open or query is the
+column's error; the row stays.
+
+| Column | Query | Read |
+|---|---|---|
+| `kUser` | `OpenProcessToken`, `GetTokenInformation(TokenUser)`; the account name looked up per SID | SID once per key |
+| `kImagePath` | `QueryFullProcessImageNameW`, Win32 form | Once per key |
+| `kGuiObjects` | `GuiResources::Counts` on the cached handle | Each snapshot |
+| `kJob` | `IsProcessInJob` for any job | Each snapshot: a process can join a job later |
+| `kPackage` | `GetPackageFullName`; empty for a process without a package | Once per key |
+| `kProtection` | `GetProcessInformation(ProcessProtectionLevelInfo)` | Once per key |
+| `kServices` | `ServiceList::Active`: the active Win32 services, matched by PID | One read for every row, each snapshot; opens no process |
+
+A row's `suspended` needs no column: the class 5 list reads it from the thread records of its one
+call (every thread waiting, suspended). It is nullopt from the Toolhelp32 list.
+
+`EnumServicesStatusExW` leaves out, with no error, a service this process may not query
+(Documented), so a run without administrator rights can show a process that hosts only such services
+as hosting none.
+
+`GetGuiResources` needs a process of the caller's session (Documented): `Win32GuiResources`
+compares the row's session first and gives another session's process `kErrorOtherSession` without
+the call.
+
+A failed open is also the row's `open_error`, which tells its `ERROR_INVALID_PARAMETER` (the process
+exited) from a query's.
+
+`ProcessHandleCache` keeps one handle per key, opened with `PROCESS_QUERY_LIMITED_INFORMATION` on
+first need (`PROCESS_VM_READ` added only for a caller that asks), and drops it when the key leaves
+the snapshot. Each open is checked against the key's create time: a PID reused between the snapshot
+and the open fails with `ERROR_INVALID_PARAMETER` instead of reading the new process. A failed open
+(access denied, a protected process, a reused PID) is recorded per key and access and returned on
+every later call without another open. `Retain` and `Clear` release handles outside the cache's
+lock; a caller holding a `shared_ptr` keeps its handle until it lets go.
+
+A process whose object an open handle keeps after it exits is not in either process list
+(Community), so its key leaves the snapshot and the cache closes the handle.
+
+`Take` never looks up an account name: `LookupAccountSidW` can wait on a domain controller.
+`AccountNames` queues an unknown SID and its row's name is nullopt (pending). `RunAccountLookups`,
+the loop of the `qi-sid` thread (`Workers::DedicatedAbandonable`, started by `history`'s
+`AmbientRefresh`), looks queued SIDs up, and the next snapshot carries the name or the lookup's
+error. A lookup that throws is that SID's failure, and the loop goes on. A lookup cannot be
+canceled: one blocked at shutdown is left to end with the process (workers README, "Abandonable
+threads"). Names are kept for the life of the program.
+
+The lookup covers every process's user, also with the User column hidden; on a domain member Windows
+can send it to a domain controller (Documented).
+
+## Columns, highlights and heatmap
+
+Values a controller holds and `Arrange` reads, with no query of their own.
+
+`ColumnLayout` is the shown columns, left to right, with widths at 96 DPI. The Process column is
+always shown. `Requested` gives the snapshot columns the shown ones read, so a hidden column's query
+stops at the next snapshot. `ColumnSets` are named layouts, at most 20, whose names hold at most 60
+characters and compare without case; `SaveRefusal` and `RenameRefusal` name why a set is not saved
+or renamed.
+
+`Classify` gives a row one `HighlightCategory`: the first of exiting, new, suspended, protected,
+packaged, job, service and own that holds and is switched on in the `HighlightPalette`. A value not
+read, or whose query failed, does not put the row in its category, and `ClassifyError` names the
+first failure.
+
+The palette has a switch per category and a color per category and theme, whose defaults are one
+table (`kDefaults`, `highlight.cpp`). Each default color gives its theme's text a contrast of at
+least 4.5 (`kTextContrast`); `DimmedText` moves the gray of a dimmed row toward black or white as
+far as its fill needs for that contrast.
+
+| Heatmap cell | Top of its scale |
+|---|---|
+| CPU | Every processor busy; Idle's row is not shaded, since idle time is not load |
+| Private bytes, working set | Physical memory |
+| I/O | The largest rate among the rows shown |
+
+## Arranged rows
+
+`Arrange` turns a snapshot into the rows the Processes tab shows (`ArrangedRows`). It is a pure
+function over values and runs on a worker (`services::ProcessService::Arrange`).
+
+| | Tree | Flat |
+|---|---|---|
+| Order | Children under their parent; siblings by create time, with Idle, System and Interrupts first and an unknown create time last | The column's value, names and users compared without case; a row without a value last in both directions |
+| Equal values | By `ProcessKey` | By `ProcessKey`, in both directions |
+| Filter | The matches and their ancestors, an ancestor that does not match dimmed and not counted | The matches |
+
+Against the snapshot shown before, a process it lacks is new, and one that has left since keeps its
+row and place, exiting; a child it leaves behind stays under it. An exiting row is not counted, and
+is left out while its category is off. Pseudo rows are neither new nor exiting.
+
+The filter is a case-insensitive substring of the shown name, the decimal PID, the shown user (the
+SID while the account name is pending or when its lookup failed) and the image path.
+
+Without the pseudo rows, Idle and Interrupts are left out and a child of one goes to its nearest
+shown ancestor. A chain of parents of any length is walked without recursion, and every member of a
+cycle of parent links becomes a root.
+
+## System snapshot
+
+`SystemSnapshotter::Take` reads `GetSystemTimes`, the processor counters, `GetPerformanceInfo`
+(commit, physical memory, cache, pools, counts) and the system I/O counters; each field is a
+`Result`. Three figures are deltas against the previous snapshot, nullopt on the first:
+
+- `cpu`: busy, kernel, and DPC plus interrupt percent.
+- `processor_usage`: the same per processor; a processor whose times did not advance has a nullopt
+  entry.
+- `io_rates`.
+
+`cpu.interrupt_percent` is DPC and interrupt time over the processors' elapsed time (kernel with
+idle, plus user) as their own counters measure it: nullopt when those did not advance between the
+two snapshots or the processor count changed, 0 when they advanced with no DPC or interrupt time. A
+tick can fall between `GetSystemTimes` and the processor read of one snapshot, so `cpu` can be known
+while `interrupt_percent` is not.
+
+`GetSystemTimes` and the processor counters can report idle above kernel or a time lower than the
+previous read (observed; the cause is unverified). `SystemCpuUsage` applies the first three rules
+to two `GetSystemTimes` readings:
+
+| Reading | Result |
+|---|---|
+| Idle above kernel | Clamped to kernel: all kernel time idle, busy is user time |
+| A time back by at most one default clock tick (15.625 ms) per processor it covers | No change (assumed bound: per-processor times advance on the tick) |
+| A larger move back, such as a counter reset | The figure is unknown |
+| A DPC and interrupt delta above the processors' elapsed delta (`cpu`) or the processor's kernel delta (a `processor_usage` entry) | `interrupt_percent` is unknown, so neither figure exceeds 100; the excess comes from a processor's counters read up to a tick behind |
+
+The processors a time covers are `logical_processors` for `GetSystemTimes`, the processor count for
+the DPC and interrupt sum and one for a `processor_usage` entry. The processors' elapsed sum has no
+tolerance: it must advance.
+
+Known limit: with more than 64 logical processors, the processor counters, the per-processor
+usage, the interrupt percent and the Interrupts row cover the calling thread's processor group
+only, and two snapshots taken on threads in different groups of equal size give wrong
+per-processor and interrupt deltas (unverified). The process list and per-process CPU cover
+every group.
+
+## Testing
+
+| Test | Guards |
+|---|---|
+| `ProcessArrangementTest` | The order, filter and marking rules of `Arrange`, with a 10,000-deep chain and a parent cycle |
+| `HeatmapTest` | Each scale, and unknown or too large values |
+| `ProcessHighlightTest` | Category precedence, and which columns the switched-on categories read |
+| `HighlightPaletteTest` | The text contrast of the default colors, and of dimmed text on any fill, in both themes |
+| `ColumnLayoutTest` | The requested columns, and the rules for layouts, sets and set names |
+| `HandleCacheTest` | A reused PID never read through the old key; one open per failure; a handle in use outlives `Clear` |
+| `AccountNamesTest` | A lookup that throws does not end the lookups |
+| `SnapshotterTest` | Through fakes: how often each column is read, the deltas, the parent links and the diff |
+| `GuiResourcesTest` | `UnavailableGuiResources` leaves every row in place with an error (`ui` tests the Win32 one) |
+| `ProcessSnapshotTest` | On this system: both process lists against the documented calls and each other; no process handle leaked or kept after its process exits |
+| `ProcessStateTest` | The job, package and protection columns on this system; `csrss.exe` may refuse the open |
+| `ToolhelpListTest` | Through fakes: a PID reused between the listing and the open, refused opens, and the choice of list |
+| `SystemSnapshotTest` | The delta rules above. Every wait is for the times to pass the previous snapshot by more than two ticks per processor, so that a later read inside the tolerance still advanced. Not tested: the `logical_processors` count `FillDeltas` passes to `SystemCpuUsage`, checked by reading |
+| `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads |

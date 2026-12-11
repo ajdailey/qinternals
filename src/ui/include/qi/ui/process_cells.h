@@ -1,0 +1,158 @@
+#pragma once
+
+// clang-format off
+#include <windows.h>  // First: commctrl.h needs its types.
+#include <commctrl.h>
+// clang-format on
+
+#include <array>
+#include <cstddef>
+#include <string>
+
+#include "qi/native/values.h"
+#include "qi/snapshot/arranged_rows.h"
+#include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/highlight.h"
+#include "qi/snapshot/process_snapshot.h"
+#include "qi/ui/ui_resource_ids.h"
+
+namespace qi::ui {
+
+// One list column: its header and its alignment (LVCFMT_*). The first column is left-aligned
+// whatever its format.
+struct ProcessListColumn {
+  snapshot::ProcessColumn column;
+  int title;
+  int format;
+};
+// Every column the tab offers, in ProcessColumn order.
+inline constexpr std::array<ProcessListColumn, snapshot::kProcessColumnCount> kProcessColumns{{
+    {.column = snapshot::ProcessColumn::kName, .title = IDS_COLUMN_NAME, .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kPid, .title = IDS_COLUMN_PID, .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kCpu, .title = IDS_COLUMN_CPU, .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kPrivateBytes,
+     .title = IDS_COLUMN_PRIVATE_BYTES,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kWorkingSet,
+     .title = IDS_COLUMN_WORKING_SET,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kIo, .title = IDS_COLUMN_IO, .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kUser, .title = IDS_COLUMN_USER, .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kGdiObjects,
+     .title = IDS_COLUMN_GDI_OBJECTS,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kUserObjects,
+     .title = IDS_COLUMN_USER_OBJECTS,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kImagePath,
+     .title = IDS_COLUMN_IMAGE_PATH,
+     .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kStartTime,
+     .title = IDS_COLUMN_START_TIME,
+     .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kParentPid,
+     .title = IDS_COLUMN_PARENT_PID,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kThreads,
+     .title = IDS_COLUMN_THREADS,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kHandles,
+     .title = IDS_COLUMN_HANDLES,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kSession,
+     .title = IDS_COLUMN_SESSION,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kBasePriority,
+     .title = IDS_COLUMN_BASE_PRIORITY,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kKernelTime,
+     .title = IDS_COLUMN_KERNEL_TIME,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kUserTime,
+     .title = IDS_COLUMN_USER_TIME,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kPageFaults,
+     .title = IDS_COLUMN_PAGE_FAULTS,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kPeakWorkingSet,
+     .title = IDS_COLUMN_PEAK_WORKING_SET,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kPrivateWorkingSet,
+     .title = IDS_COLUMN_PRIVATE_WORKING_SET,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kVirtualSize,
+     .title = IDS_COLUMN_VIRTUAL_SIZE,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kReadOperations,
+     .title = IDS_COLUMN_READ_OPERATIONS,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kWriteOperations,
+     .title = IDS_COLUMN_WRITE_OPERATIONS,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kOtherOperations,
+     .title = IDS_COLUMN_OTHER_OPERATIONS,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kReadBytes,
+     .title = IDS_COLUMN_READ_BYTES,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kWriteBytes,
+     .title = IDS_COLUMN_WRITE_BYTES,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kOtherBytes,
+     .title = IDS_COLUMN_OTHER_BYTES,
+     .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kJob, .title = IDS_COLUMN_JOB, .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kPackage,
+     .title = IDS_COLUMN_PACKAGE,
+     .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kProtection,
+     .title = IDS_COLUMN_PROTECTION,
+     .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kServices,
+     .title = IDS_COLUMN_SERVICES,
+     .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kSuspended,
+     .title = IDS_COLUMN_SUSPENDED,
+     .format = LVCFMT_LEFT},
+}};
+[[nodiscard]] inline const ProcessListColumn& ListColumnOf(snapshot::ProcessColumn column) {
+  return kProcessColumns.at(static_cast<std::size_t>(column));
+}
+
+// The string-table words of the process list's cells; {} is a std::format field.
+struct CellWords {
+  snapshot::PseudoRowNames names;
+  std::wstring access_denied;
+  std::wstring exited;
+  std::wstring other_session;  // GUI counts of a process in another session.
+  std::wstring
+      unavailable;      // Read by no source here: no GUI counts, a counter without its process.
+  std::wstring failed;  // {}: the error code.
+  std::wstring below_tenth;  // A CPU share above 0 that rounds to 0.0.
+  std::wstring kib;          // {}: the number.
+  std::wstring mib;
+  std::wstring gib;
+  std::wstring yes;
+  std::wstring state_unknown;  // {}: the reason.
+  // The highlight categories in order, and the protection levels from 0 up.
+  std::array<std::wstring, snapshot::kHighlightCategories.size()> categories;
+  std::array<std::wstring, static_cast<std::size_t>(native::ProtectionLevel::kApp) + 1> protections;
+
+  [[nodiscard]] static CellWords Load();
+};
+
+// The text of `row`'s cell in `column`. A CPU or I/O rate of 0, or not known yet (the first
+// snapshot, a new process), is blank, and so is what a pseudo row has no value for; a value whose
+// query failed is the reason.
+[[nodiscard]] std::wstring CellText(const snapshot::ProcessRow& row, snapshot::ProcessColumn column,
+                                    const CellWords& words);
+
+// `category`'s word; empty for kNone.
+[[nodiscard]] std::wstring CategoryWord(snapshot::HighlightCategory category,
+                                        const CellWords& words);
+// Why a value that `highlights` classifies `row` by was not read; empty when each one was.
+[[nodiscard]] std::wstring StateReason(const snapshot::ProcessRow& row,
+                                       const snapshot::HighlightPalette& highlights,
+                                       const CellWords& words);
+
+}  // namespace qi::ui

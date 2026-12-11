@@ -1,0 +1,76 @@
+// The GUI tests' process list: rows a test writes, taken by the real ambient refresh and
+// snapshotter, so the Processes tab runs on its own services.
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "qi/common/process_key.h"
+#include "qi/history/ambient_refresh.h"
+#include "qi/workers/workers.h"
+
+namespace qi::ui::test {
+
+inline constexpr std::uint32_t kMockGdiObjects = 33;
+inline constexpr std::uint32_t kMockUserObjects = 44;
+inline constexpr std::wstring_view kMockUser = L"MOCK\\operator";
+// The token user of the program under test, and of the other processes.
+inline constexpr std::wstring_view kMockOwnSid = L"S-1-5-21-0-0-0-2";
+inline constexpr std::wstring_view kMockOtherSid = L"S-1-5-21-0-0-0-1";
+
+struct MockProcess {
+  ProcessKey key;
+  std::wstring name;
+  std::uint32_t parent = 0;
+  std::wstring path;    // Its image path.
+  bool denied = false;  // Every open fails with ERROR_ACCESS_DENIED.
+  bool suspended = false;
+  bool in_job = false;
+  bool own = false;           // Its token user is kMockOwnSid.
+  std::wstring package;       // Its package full name.
+  bool is_protected = false;  // Protection level Antimalware-Light.
+  std::wstring service;       // A service it hosts.
+  double cpu_percent = 0;     // From the second snapshot on.
+  std::uint64_t private_bytes = 0;
+  std::uint64_t io_per_second = 0;
+};
+
+// The processes the next snapshot lists, beside Idle (PID 0), System (PID 4) and the Interrupts
+// row. One second passes between two snapshots. Thread-safe.
+class MockSystem {
+ public:
+  void Set(std::vector<MockProcess> processes);
+  [[nodiscard]] std::vector<MockProcess> processes();
+  // Snapshots taken.
+  [[nodiscard]] std::uint64_t takes();
+  std::uint64_t CountTake();
+
+ private:
+  std::mutex mutex_;
+  std::vector<MockProcess> processes_;
+  std::uint64_t takes_ = 0;
+};
+
+// An ambient refresh over `system`, its timer not started.
+[[nodiscard]] std::unique_ptr<history::AmbientRefresh> MockAmbient(
+    workers::Workers& workers, LogSink& log, const std::shared_ptr<MockSystem>& system);
+
+// `count` processes of mixed depth: mockproc0001.exe and so on, each tenth a root, with CPU, sizes
+// and I/O that differ, each third in a job, all with `path` as their image.
+[[nodiscard]] std::vector<MockProcess> ManyMockProcesses(std::size_t count,
+                                                         const std::wstring& path);
+
+// The PID of OnePerCategory's first process; the others follow in steps of 4.
+inline constexpr std::uint32_t kCategoryPid = 1000;
+// One process per category a snapshot can show at once, named after it (mockservice.exe), and
+// mockplain.exe.
+[[nodiscard]] std::vector<MockProcess> OnePerCategory();
+
+}  // namespace qi::ui::test

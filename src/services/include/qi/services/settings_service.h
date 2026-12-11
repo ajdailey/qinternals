@@ -1,0 +1,71 @@
+#pragma once
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+
+#include "qi/services/busy.h"
+#include "qi/services/operation.h"
+#include "qi/snapshot/arranged_rows.h"
+#include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/highlight.h"
+
+namespace qi::services {
+
+// View > Theme: Light, Dark, or System, which follows Windows' app mode.
+enum class ThemeChoice : std::uint8_t { kLight, kDark, kSystem };
+
+// View > Update Interval's choices.
+inline constexpr std::array<std::chrono::milliseconds, 5> kUpdateIntervals{
+    std::chrono::milliseconds{500}, std::chrono::milliseconds{1000},
+    std::chrono::milliseconds{2000}, std::chrono::milliseconds{5000},
+    std::chrono::milliseconds{10000}};
+inline constexpr std::chrono::milliseconds kDefaultUpdateInterval{1000};
+
+// What the Processes tab keeps between runs.
+struct ProcessesViewChoice {
+  snapshot::ProcessOrder order;
+  bool show_pseudo_rows = true;
+  snapshot::ColumnLayout columns;
+  snapshot::ColumnSets column_sets;
+  snapshot::HighlightPalette highlights;
+  bool heatmap = false;
+  std::chrono::milliseconds interval = kDefaultUpdateInterval;
+
+  friend bool operator==(const ProcessesViewChoice&, const ProcessesViewChoice&) = default;
+};
+
+// The settings the controllers change, and Windows' app mode. Called on the controller thread.
+class SettingsService {
+ public:
+  SettingsService() = default;
+  SettingsService(const SettingsService&) = delete;
+  SettingsService& operator=(const SettingsService&) = delete;
+  SettingsService(SettingsService&&) = delete;
+  SettingsService& operator=(SettingsService&&) = delete;
+  virtual ~SettingsService() = default;
+
+  // The theme qinternals.conf held at start.
+  [[nodiscard]] virtual ThemeChoice theme() const = 0;
+  // Continuous: saves `theme` as view.theme on the I/O pool. Saves run one at a time, each
+  // writing the newest settings; a failure is logged at WARN by the store.
+  virtual void SaveTheme(ThemeChoice theme) = 0;
+  // The Processes tab's choices qinternals.conf held at start.
+  [[nodiscard]] virtual ProcessesViewChoice processes_view() const = 0;
+  // Continuous: saves `choice` under the processes. keys (settings README), as SaveTheme saves.
+  virtual void SaveProcessesView(const ProcessesViewChoice& choice) = 0;
+  // Busy: writes the newest settings on the I/O pool, after a save in progress, when a choice is
+  // not in the file yet, and completes with the write's result; otherwise writes nothing and
+  // succeeds, as without a settings folder. While the store saves nothing (a folder that refuses
+  // writes, a file of a later version), a choice it did not take fails the next Flush, whichever
+  // write met it, and only that one: a caller that asks again goes on without the choice.
+  [[nodiscard]] virtual Ticket Flush(std::uint64_t generation, BusyGuard busy,
+                                     Completion<void> done) = 0;
+  // Continuous: whether Windows' app mode is dark, read on the I/O pool. `background` must not
+  // raise the busy count (Busy::kContinuous, or empty); otherwise std::logic_error and nothing
+  // runs. It is released on the controller thread before `done` runs.
+  [[nodiscard]] virtual Ticket ReadAppMode(std::uint64_t generation, BusyGuard background,
+                                           Completion<bool> done) = 0;
+};
+
+}  // namespace qi::services

@@ -1,0 +1,22 @@
+rules:
+  - id: dynamic-loading-in-native
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Run-time resolution (LoadLibrary, GetProcAddress, the ntdll Ldr functions) is confined to
+      the native-access libraries (src/native/src, and src/ui_native/src for the undocumented UI
+      interfaces), which probe each interface once at startup. Elsewhere it bypasses the import
+      checks and the NT-call rule: call the native-access function instead.
+    paths:
+      exclude:
+        - "src/native/src/**"
+        - "src/ui_native/src/**"
+    patterns:
+      # The names with or without a call: &LoadLibraryW passes the function on.
+      - pattern-regex: '\b(GetProcAddress\w*|LoadLibrary\w*|LoadPackagedLibrary|Ldr[A-Z]\w*)\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, a string
+      # literal, or the bans header's #pragma deprecated list.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
+      - pattern-not-regex: '(?m)^\s*#\s*pragma\s+deprecated\b.*$'

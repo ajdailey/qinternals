@@ -1,0 +1,25 @@
+#include "qi/startup/usage.h"
+
+#include <gtest/gtest.h>
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace qi::startup {
+namespace {
+
+TEST(UsageTest, PrintsTheRefusalThenTheUsageLine) {
+  EXPECT_EQ(UsageLines(std::nullopt), std::vector<std::wstring>{L"usage: test"});
+  EXPECT_EQ(UsageLines(
+                log::UsageError{.problem = log::UsageProblem::kUnknownArgument, .argument = L"-x"}),
+            (std::vector<std::wstring>{L"test: unknown argument -x", L"usage: test"}));
+  EXPECT_EQ(UsageLines(log::UsageError{.problem = log::UsageProblem::kMissingLevel}),
+            (std::vector<std::wstring>{L"test: -d needs a level", L"usage: test"}));
+  EXPECT_EQ(
+      UsageLines(log::UsageError{.problem = log::UsageProblem::kUnknownLevel, .argument = L"loud"}),
+      (std::vector<std::wstring>{L"test: unknown level loud", L"usage: test"}));
+}
+
+}  // namespace
+}  // namespace qi::startup

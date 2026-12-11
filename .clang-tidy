@@ -1,0 +1,15 @@
+# Run by scripts/clang-tidy.ps1 over the x64 Debug compile database with clang-tidy 22.1.3, the
+# Visual Studio Build Tools LLVM copy. Every finding is an error.
+Checks: >-
+  -*,
+  bugprone-*,
+  cppcoreguidelines-*,
+  modernize-*,
+  performance-*,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -modernize-use-trailing-return-type
+# reinterpret-cast: allowed in src/native/src; Semgrep reinterpret-cast-in-native bans it elsewhere.
+# use-trailing-return-type: Google style (.clang-format) puts the return type first.
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*'
+ExcludeHeaderFilterRegex: '[/\\]third_party[/\\]'

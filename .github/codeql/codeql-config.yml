@@ -1,0 +1,12 @@
+name: QInternals CodeQL
+
+queries:
+  - uses: security-extended
+
+# Code that never ships: vendored libraries, tests, fuzz harnesses and planted violations.
+paths-ignore:
+  - "third_party/**"
+  - "**/test/**"
+  - "test/**"
+  - "fuzz/**"
+  - ".semgrep/**"

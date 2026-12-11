@@ -1,0 +1,29 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{bat,cmd,ps1,psm1,psd1,sln,vcxproj,filters,props,targets,inf,rc,reg,nsi,nsh}]
+end_of_line = crlf
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+# clang-format, Google style: 2-space indent, 100 columns.
+[*.{cpp,hpp,h,c}]
+indent_size = 2
+max_line_length = 100
+
+# Fixtures and fuzz seed corpora are byte-exact.
+[{**/test/fixtures/**,fuzz/*/corpus/**}]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset

@@ -1,0 +1,26 @@
+rules:
+  - id: controller-api-no-futures
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Controllers include the public headers of common, workers, services, query, settings and
+      log and the model libraries, so a future declared there reaches the UI thread, where get()
+      blocks. Deliver results through the dispatcher instead.
+    paths:
+      include:
+        - "src/common/include/**"
+        - "src/workers/include/**"
+        - "src/services/include/**"
+        - "src/query/include/**"
+        - "src/settings/include/**"
+        - "src/log/include/**"
+        - "src/*/model/include/**"
+        # The rule's own test file.
+        - "controller-api-no-futures.h"
+    patterns:
+      - pattern-either:
+          - pattern-regex: '\bstd::(future|shared_future|promise|packaged_task|async)\b'
+          - pattern-regex: '#\s*include\s*<future>'
+      # A comment line, or a trailing comment with no quote or */ after the slashes.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'

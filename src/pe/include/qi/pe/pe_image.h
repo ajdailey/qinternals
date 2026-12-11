@@ -1,0 +1,124 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "qi/common/expected.h"
+
+namespace qi::pe {
+
+// Parsers over the bytes of a PE file as stored on disk (sections at their file offsets, not
+// mapped). No I/O: the caller reads or maps the file. Every offset, count and length is checked
+// against the span; a malformed image fails with an Error naming the structure and its offset,
+// never a read outside the span.
+
+inline constexpr std::uint32_t kErrorBadExeFormat = 193;           // ERROR_BAD_EXE_FORMAT
+inline constexpr std::uint32_t kErrorInvalidData = 13;             // ERROR_INVALID_DATA
+inline constexpr std::uint32_t kErrorResourceTypeNotFound = 1813;  // ERROR_RESOURCE_TYPE_NOT_FOUND
+
+inline constexpr std::uint16_t kDllCharacteristicsDynamicBase = 0x0040;
+// The section table holds at most this many entries (PE format).
+inline constexpr std::size_t kMaxSections = 96;
+
+struct DataDirectory {
+  std::uint32_t rva = 0;
+  std::uint32_t size = 0;
+};
+
+inline constexpr std::size_t kSectionNameBytes = 8;
+
+struct Section {
+  std::array<char, kSectionNameBytes> name{};  // Not NUL-terminated when all 8 bytes are used.
+  std::uint32_t virtual_address = 0;
+  std::uint32_t virtual_size = 0;
+  std::uint32_t raw_offset = 0;
+  std::uint32_t raw_size = 0;
+};
+
+struct ImageHeaders {
+  std::uint16_t machine = 0;  // IMAGE_FILE_MACHINE_*: 0x8664 x64, 0xAA64 ARM64, 0x14C x86.
+  bool pe32_plus = false;     // Optional header magic 0x20B; 0x10B is PE32.
+  std::uint64_t image_base = 0;
+  std::uint32_t size_of_image = 0;
+  std::uint32_t time_date_stamp = 0;
+  std::uint16_t characteristics = 0;
+  std::uint16_t dll_characteristics = 0;
+  DataDirectory export_directory;
+  DataDirectory resource_directory;
+  std::vector<Section> sections;
+
+  [[nodiscard]] bool dynamic_base() const noexcept {
+    return (dll_characteristics & kDllCharacteristicsDynamicBase) != 0;
+  }
+};
+
+// The DOS, file and optional headers and the section table. Fails with kErrorBadExeFormat.
+[[nodiscard]] Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image);
+
+// The names in the export table, in table order; empty when the image has no export directory.
+// Fails with kErrorBadExeFormat when the directory, the name table or a name lies outside a
+// section's file data, a name has no NUL within kMaxExportName bytes, the table has more than
+// kMaxExportNames names (ordinals are 16 bits), or the names copied pass the file's size (name
+// RVAs repeating one long name).
+inline constexpr std::size_t kMaxExportName = 4096;
+inline constexpr std::uint32_t kMaxExportNames = 65536;
+[[nodiscard]] Result<std::vector<std::string>> ExportNames(std::span<const std::byte> image,
+                                                           const ImageHeaders& headers);
+
+// The file bytes of the first RT_VERSION resource (first name, first language). Fails with
+// kErrorResourceTypeNotFound when the image has none, kErrorBadExeFormat when the resource
+// directory is malformed.
+[[nodiscard]] Result<std::span<const std::byte>> FindVersionResource(
+    std::span<const std::byte> image, const ImageHeaders& headers);
+
+// VS_FIXEDFILEINFO.
+struct FixedFileInfo {
+  std::uint64_t file_version = 0;  // MS << 32 | LS: major.minor.build.revision, 16 bits each.
+  std::uint64_t product_version = 0;
+  std::uint32_t file_flags_mask = 0;
+  std::uint32_t file_flags = 0;
+  std::uint32_t file_os = 0;
+  std::uint32_t file_type = 0;
+  std::uint32_t file_subtype = 0;
+  std::uint64_t file_date = 0;
+
+  friend bool operator==(const FixedFileInfo&, const FixedFileInfo&) = default;
+};
+
+struct VersionString {
+  std::wstring key;    // "CompanyName", "FileDescription", ...
+  std::wstring value;  // Up to its first NUL.
+
+  friend bool operator==(const VersionString&, const VersionString&) = default;
+};
+
+// One StringTable of StringFileInfo: its key "LLLLCCCC" in hex, language then code page.
+struct VersionStringTable {
+  std::uint16_t language = 0;
+  std::uint16_t code_page = 0;
+  std::vector<VersionString> strings;
+
+  friend bool operator==(const VersionStringTable&, const VersionStringTable&) = default;
+};
+
+struct VersionInfo {
+  std::optional<FixedFileInfo> fixed;      // nullopt when the root carries none.
+  std::vector<VersionStringTable> tables;  // Every language, in resource order.
+
+  friend bool operator==(const VersionInfo&, const VersionInfo&) = default;
+};
+
+// Parses a VS_VERSIONINFO resource. A block whose length runs past its parent, a key with no
+// NUL, a zero-length child or a root key other than VS_VERSION_INFO fails with
+// kErrorInvalidData. A String value's length is taken in characters as written, cut at the
+// block's end and at the first NUL, since files write it in bytes or characters, with or without
+// the NUL. A StringTable whose key is not 8 hex digits, and blocks other than StringFileInfo, are
+// skipped.
+[[nodiscard]] Result<VersionInfo> ParseVersionResource(std::span<const std::byte> resource);
+
+}  // namespace qi::pe

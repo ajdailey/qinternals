@@ -1,0 +1,16 @@
+rules:
+  - id: nt-calls-in-native
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      NT interfaces (Nt*, Zw*, Rtl*) are called only in the native-access library
+      (src/native/src), resolved at run time and probed once. Call the native function that
+      wraps it.
+    paths:
+      exclude:
+        - "src/native/src/**"
+    patterns:
+      - pattern: $F(...)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(::)?(Nt|Zw|Rtl)[A-Z]

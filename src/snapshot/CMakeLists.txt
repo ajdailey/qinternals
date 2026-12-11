@@ -1,0 +1,33 @@
+# The snapshot values (process_snapshot.h, system_snapshot.h, arranged_rows.h,
+# column_layout.h, highlight.h, heatmap.h) and the GuiResources seam are a model library of their own.
+qi_add_model_library(snapshot_model)
+target_link_libraries(qi_snapshot_model INTERFACE qi::common qi::native)
+
+qi_add_core_library(
+  snapshot
+  src/account_names.cpp
+  src/arrange.cpp
+  src/column_layout.cpp
+  src/heatmap.cpp
+  src/highlight.cpp
+  src/process_handle_cache.cpp
+  src/process_snapshotter.cpp
+  src/sources.cpp
+  src/system_snapshot.cpp
+  src/toolhelp_process_list.cpp)
+target_link_libraries(qi_snapshot PUBLIC qi::snapshot_model qi::common qi::native qi::workers
+                                         qi::paths qi::pe PRIVATE qi::wil)
+
+qi_add_test(
+  snapshot
+  test/arrange_test.cpp
+  test/column_layout_test.cpp
+  test/handle_cache_test.cpp
+  test/highlight_test.cpp
+  test/process_snapshot_test.cpp
+  test/system_snapshot_test.cpp
+  test/toolhelp_list_test.cpp)
+target_link_libraries(qi_snapshot_test PRIVATE qi::test_support qi::wil)
+# Elevated: every Toolhelp process in the process list.
+qi_add_test(snapshot LANE admin test/admin_test.cpp)
+target_link_libraries(qi_snapshot_admin_test PRIVATE qi::test_support qi::wil)

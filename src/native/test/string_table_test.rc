@@ -1,0 +1,14 @@
+#pragma code_page(65001)
+
+#include <windows.h>
+
+// Read by string_table_test.cpp: id 2 is an empty slot of the first block, ids 16 to 31 have
+// no block.
+STRINGTABLE
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+BEGIN
+    1 "first"
+    3 "third"
+    15 "last of block 1"
+    40 "in block 3"
+END

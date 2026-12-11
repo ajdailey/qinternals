@@ -1,0 +1,75 @@
+qi_add_core_library(
+  native
+  src/console_control.cpp
+  src/console_output.cpp
+  src/devices.cpp
+  src/elevation.cpp
+  src/etw_owners.cpp
+  src/files.cpp
+  src/folders.cpp
+  src/layouts/layout_check.cpp
+  src/layouts/layout_readers.cpp
+  src/layouts/peb_loader.cpp
+  src/layouts/process_parameters.cpp
+  src/layouts/system_information.cpp
+  src/layouts/wow64_check.cpp
+  src/nt/ntdll.cpp
+  src/nt/query_buffer.cpp
+  src/probes/layout_probes.cpp
+  src/probes/nt_probes.cpp
+  src/probes/probes.cpp
+  src/probes/system_probes.cpp
+  src/process_info.cpp
+  src/process_memory.cpp
+  src/processes.cpp
+  src/restart_event.cpp
+  src/scoped_impersonation.cpp
+  src/scoped_privilege.cpp
+  src/services.cpp
+  src/stack_capture.cpp
+  src/string_table.cpp
+  src/system_info.cpp
+  src/system_queries.cpp
+  src/text.cpp
+  src/threads.cpp
+  src/windows_build.cpp)
+target_include_directories(qi_native PRIVATE src)
+# C6258 (TerminateThread) on the one source that ends a thread blocked in a name query: the query
+# cannot be canceled, and nothing else ends it. Rule no-warning-overrides allows this exact line and
+# no other.
+set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
+target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32)
+
+# Default lane; string_table_test.rc gives the executable a string table.
+qi_add_test(
+  native
+  test/elevation_test.cpp
+  test/files_test.cpp
+  test/folders_test.cpp
+  test/layout_check_test.cpp
+  test/layout_table_test.cpp
+  test/owners_test.cpp
+  test/probes_test.cpp
+  test/processes_test.cpp
+  test/query_buffer_test.cpp
+  test/restart_event_test.cpp
+  test/scoped_state_test.cpp
+  test/services_test.cpp
+  test/string_table_test.cpp
+  test/string_table_test.rc
+  test/system_info_test.cpp
+  test/system_information_test.cpp
+  test/text_test.cpp
+  test/threads_test.cpp)
+# Each layout row and probe against this build.
+qi_add_test(native LANE native-access test/layout_rows_test.cpp test/probes_build_test.cpp
+            test/suspended_process_test.cpp test/system_layout_test.cpp test/wow64_check_test.cpp)
+# Elevated: SeDebugPrivilege, ETW sessions.
+qi_add_test(native LANE admin test/admin_test.cpp)
+
+# The tests reach the private headers: NT declarations, layout tables, ETW handle adoption, the
+# privilege seam.
+foreach(test qi_native_test qi_native_native_access_test qi_native_admin_test)
+  target_include_directories(${test} PRIVATE src)
+  target_link_libraries(${test} PRIVATE qi::wil qi::test_support advapi32)
+endforeach()

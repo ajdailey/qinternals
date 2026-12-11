@@ -1,0 +1,52 @@
+// SettleGdi: the GDI count tests' wait before the guard and before each asserted reading, until
+// the paint-buffer cache comctl32's buttons fill through uxtheme has had time to clear.
+
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace qi::ui::test {
+
+// SettleGdi's hold when QI_GUI_SETTLE_HOLD_MS is unset; it waits at most kSettleHolds holds.
+inline constexpr std::chrono::milliseconds kSettleHold{5000};
+inline constexpr int kSettleHolds = 3;
+// The count changes a settle keeps for its text.
+inline constexpr std::size_t kChangesKept = 50;
+
+// A change of this process's GDI or USER count during a settle, at its time from the start.
+struct CountChange {
+  std::chrono::milliseconds at{};
+  std::int64_t gdi = 0;
+  std::int64_t user = 0;
+};
+// A GDI count test's wait before each reading, for the failure detail.
+struct GdiSettle {
+  std::chrono::milliseconds waited{};
+  bool timed_out = false;
+  int paints = 0;
+  std::optional<std::chrono::milliseconds> last_paint;
+  int button_messages = 0;
+  std::optional<std::chrono::milliseconds> last_button_message;
+  std::vector<CountChange> changes;  // The first kChangesKept.
+  std::size_t changes_dropped = 0;
+};
+// Runs the message loop until, for one hold, this process's GDI count has not changed and the
+// WH_GETMESSAGE and WH_CALLWNDPROC hooks set for the settle have seen no paint (WM_PAINT, WM_PRINT
+// or WM_PRINTCLIENT to a window of this thread) and no message other than WM_TIMER to a Button
+// window; at most kSettleHolds holds. A paint can reuse a cached paint buffer with no GDI count
+// change, and a button also paints from a state change such as WM_ENABLE, outside WM_PAINT; each
+// restarts the hold. Not seen: a window of another class drawing outside a paint message, and a
+// button drawing from WM_TIMER. The hold is kSettleHold, or QI_GUI_SETTLE_HOLD_MS (milliseconds)
+// when set, and then every settle prints its SettleText. A GDI count test calls it before the guard
+// and before the reading it asserts.
+[[nodiscard]] GdiSettle SettleGdi();
+// "GDI settle <ms> ms[, timed out]; paints <n>[, last at <ms> ms]; button messages <n>[, last at
+// <ms> ms]; changes: <ms> ms GDI <d> USER <d>, ..." ("none" when no count changed).
+[[nodiscard]] std::wstring SettleText(const GdiSettle& settle);
+
+}  // namespace qi::ui::test
