@@ -9,6 +9,7 @@
 
 #include "qi/native/threads.h"
 #include "qi/test_support/child_process.h"
+#include "qi/test_support/emulation.h"
 
 namespace qi::test_main {
 namespace {
@@ -26,6 +27,13 @@ TEST(HangWatchdogTest, EndsAHungTestWithEveryThreadStack) {
   EXPECT_NE(output.find("hang watchdog: HangWatchdogChild.DISABLED_Hangs ran past 1 s"),
             std::string::npos)
       << output;
+  if (test_support::RunsEmulated()) {
+    EXPECT_NE(output.find("stack capture unavailable under emulation; use the ARM64 build"),
+              std::string::npos)
+        << output;
+    EXPECT_EQ(output.find("+0x"), std::string::npos) << output;
+    return;
+  }
   // The test's own thread is parked inside this executable.
   EXPECT_NE(output.find("qi_workers_test.exe+0x"), std::string::npos) << output;
 }

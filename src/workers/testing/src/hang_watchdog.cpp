@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <format>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -78,14 +79,15 @@ void HangWatchdog::Expire(const std::string& name) const {
                       !modules ? modules.error().ToString() : threads.error().ToString()));
     native::TerminateThisProcess(kHangExitCode);
   }
-  native::StackCapture capture;
+  const std::unique_ptr<native::StackCapture> capture = native::MakeStackCapture();
   const std::uint32_t self = native::CurrentThreadId();
   for (const native::ThreadEntry& thread : *threads) {
     if (thread.id == self) {
       continue;
     }
     std::wstring text = std::format(L"thread {} '{}':\n", thread.id, thread.name);
-    const Result<std::span<const std::uintptr_t>> frames = capture.CaptureById(thread.id, *modules);
+    const Result<std::span<const std::uintptr_t>> frames =
+        capture->CaptureById(thread.id, *modules);
     if (!frames) {
       text.append(std::format(L"  {}\n", frames.error().ToString()));
     } else {

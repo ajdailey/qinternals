@@ -43,8 +43,8 @@ namespace {
   if (!modules) {
     return modules.error().ToString();
   }
-  native::StackCapture capture;
-  const auto frames = capture.CaptureById(thread_id, *modules);
+  const std::unique_ptr<native::StackCapture> capture = native::MakeStackCapture();
+  const auto frames = capture->CaptureById(thread_id, *modules);
   if (!frames) {
     return frames.error().ToString();
   }

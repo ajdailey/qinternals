@@ -40,6 +40,8 @@ gate steps; [Continuous integration](docs/ci.md) covers what runs on hosted runn
 
 QInternals targets Windows 10 22H2 and LTSC 2021, Windows 11 and Windows Server 2022, on x64 and
 ARM64. CI runs the ARM64 tests on an ARM64 runner; the GUI and administrator lanes run on x64 only.
+The x64 build run emulated on ARM64 reports stack capture unavailable in its log; use the ARM64
+build there.
 Each program is one executable with the C++ runtime linked statically. The first release is planned
 as a portable archive and an installer for each architecture:
 
