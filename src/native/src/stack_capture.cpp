@@ -265,9 +265,9 @@ struct Probe {
 #if defined(_M_X64)
     const Result<Machine> host = QueryOsMachine();
     if (!host) {
-      return Probe{.failure = host.error()};
+      return Probe{.emulated = false, .failure = host.error()};
     }
-    return Probe{.emulated = *host == Machine::kArm64};
+    return Probe{.emulated = *host == Machine::kArm64, .failure = std::nullopt};
 #else
     return Probe{};
 #endif
