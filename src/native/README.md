@@ -50,8 +50,8 @@ The probe reads the host machine once per process with `IsWow64Process2` (`Query
 emulation is not WOW64, so the native machine is the only part that differs (Documented, "How
 emulation works on Arm"). `Workers` runs the probe at construction and logs a failure at WARN.
 Under x64 emulation the walk stops after two ntdll frames, and capturing a thread that held the
-heap lock hung the test process (both Observed on the hosted `windows-11-arm` runner; cause
-assumed: the x64 unwind cannot walk the ARM64X ntdll).
+heap lock hung the test process (both Observed on the hosted `windows-11-arm` runner; cause of
+the short walk assumed: the x64 unwind cannot walk the ARM64X ntdll; the hang not analyzed).
 
 ## Files and folders
 
