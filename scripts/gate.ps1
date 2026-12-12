@@ -5,10 +5,10 @@ The QInternals build gate.
 Runs these steps in order, each timed; the gate stops at the first failure, prints
 "FAIL <step> (<detail>) after <n> s: <reason>" and exits 1.
 
-  format      clang-format 22.1.3 check over src, apps, test and fuzz; no nested .clang-format
+  format      clang-format 22.1.8 check over src, apps, test and fuzz; no nested .clang-format
               or .clang-tidy (check-tool-config.ps1); no file there with an extension outside
               cmake\cpp_extensions.txt and cmake\other_extensions.txt (check-source-extensions.ps1)
-  clang-tidy  configure x64 Debug; clang-tidy 22.1.3 over its compile database
+  clang-tidy  configure x64 Debug; clang-tidy 22.1.8 over its compile database
   build       x64 Debug, x64 Release and ARM64 Release; ARM64 machine check
   test        x64 Debug and Release tests and qi.exe output, except the admin and gui lanes;
               ARM64 Release too on an ARM64 host
@@ -41,10 +41,9 @@ Studio developer environment captured from vcvarsall.bat: with the Spectre-mitig
 for the product builds and planted, without them for asan and fuzz, whose sanitizer runtimes
 the Spectre library directory lacks.
 .PARAMETER ClangFormat
-clang-format 22.1.3. Default: clang-format on PATH in the developer environment, the Build Tools
-LLVM copy.
+clang-format 22.1.8. Default: clang-format on PATH in the developer environment.
 .PARAMETER ClangTidy
-clang-tidy 22.1.3. Default: clang-tidy on PATH in the developer environment.
+clang-tidy 22.1.8. Default: clang-tidy on PATH in the developer environment.
 .PARAMETER Python
 x64 Python 3.12 or later for Semgrep and gui-stalls. Default: python on PATH.
 .PARAMETER Skip

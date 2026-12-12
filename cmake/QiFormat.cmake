@@ -1,12 +1,10 @@
 # The format target: clang-format -i over every C++ source under src, apps, test and fuzz. Every
 # QInternals target depends on it, so a build formats the sources before compiling them.
-# Configure fails unless clang-format is 22.1.3: another version formats the tree differently.
+# Configure fails unless clang-format is 22.1.8: another version formats the tree differently.
 # -DQI_CLANG_FORMAT=<path> selects the executable.
 
-set(QI_CLANG_FORMAT_VERSION 22.1.3)
-file(TO_CMAKE_PATH "$ENV{VCINSTALLDIR}" qi_vc_dir)
-find_program(QI_CLANG_FORMAT clang-format PATHS "${qi_vc_dir}/Tools/Llvm/x64/bin"
-             DOC "clang-format ${QI_CLANG_FORMAT_VERSION}")
+set(QI_CLANG_FORMAT_VERSION 22.1.8)
+find_program(QI_CLANG_FORMAT clang-format DOC "clang-format ${QI_CLANG_FORMAT_VERSION}")
 if(NOT QI_CLANG_FORMAT)
   message(FATAL_ERROR "clang-format not found: install clang-format ${QI_CLANG_FORMAT_VERSION} "
                       "or pass -DQI_CLANG_FORMAT=<path>.")

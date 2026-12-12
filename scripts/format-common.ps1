@@ -1,8 +1,8 @@
 # Shared by the build and gate scripts: the native command runner, tool version checks and the
 # C++ sources clang-format covers.
 
-$QiClangFormatVersion = '22.1.3'
-$QiClangTidyVersion = '22.1.3'
+$QiClangFormatVersion = '22.1.8'
+$QiClangTidyVersion = '22.1.8'
 
 # The path of a native command; throws when it is not found. Under ErrorActionPreference
 # 'Continue' a missing command only writes an error, and $LASTEXITCODE keeps the previous command's

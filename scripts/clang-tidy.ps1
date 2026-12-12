@@ -11,7 +11,7 @@ C++23 whatever its cl driver accepts.
 .PARAMETER BuildDir
 A configured build directory with compile_commands.json (CMAKE_EXPORT_COMPILE_COMMANDS).
 .PARAMETER ClangTidy
-The clang-tidy executable; it must report 22.1.3. Default: clang-tidy on PATH.
+The clang-tidy executable; it must report 22.1.8. Default: clang-tidy on PATH.
 #>
 [CmdletBinding()]
 param([Parameter(Mandatory)] [string] $BuildDir, [string] $ClangTidy = 'clang-tidy')

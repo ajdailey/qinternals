@@ -22,8 +22,8 @@ yet, and `qi.exe` prints its version only.
 
 ## Building
 
-Building needs Windows on x64, Visual Studio Build Tools 2026 with the C++ Clang tools, CMake 3.28
-or later, Ninja and Git. From a developer prompt with the Spectre-mitigated libraries:
+Building needs Windows on x64, Visual Studio Build Tools 2026, clang-format and clang-tidy 22.1.8,
+CMake 3.28 or later, Ninja and Git. From a developer prompt with the Spectre-mitigated libraries:
 
 ```powershell
 cmake --preset x64-release

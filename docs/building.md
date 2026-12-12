@@ -4,8 +4,13 @@
 
 Building needs Windows on x64 with:
 
-- Visual Studio Build Tools 2026: the x64 and ARM64 C++ build tools, their Spectre-mitigated
-  libraries, and the C++ Clang tools, whose LLVM copy supplies clang-format and clang-tidy 22.1.3
+- Visual Studio Build Tools 2026: the x64 and ARM64 C++ build tools and their Spectre-mitigated
+  libraries
+- clang-format and clang-tidy 22.1.8: `pip install clang-format==22.1.8 clang-tidy==22.1.8` into a
+  Python environment or virtual environment (not `--target`, whose wrapper executables do not run).
+  The developer environment puts the Build Tools LLVM copy, another version, first on PATH when
+  the C++ Clang tools are installed: then pass the 22.1.8 executables with `-ClangFormat` and
+  `-ClangTidy` to the scripts and `-DQI_CLANG_FORMAT=<path>` to CMake
 - CMake 3.28 or later and Ninja
 - Git, and a clone rather than a source archive (see [SourceLink](#sourcelink))
 - For the gate, x64 Python 3.12 or later, which runs Semgrep and the GUI lane's trace check
@@ -29,7 +34,7 @@ into `build\<preset>`. Run them from a developer prompt for the target architect
 
 The `fuzz` presets build only the fuzz targets. Release builds use link-time code generation.
 
-Every build first formats the C++ sources with clang-format 22.1.3; `-DQI_CLANG_FORMAT=<path>`
+Every build first formats the C++ sources with clang-format 22.1.8; `-DQI_CLANG_FORMAT=<path>`
 selects the executable. `scripts\format.ps1` formats them without building.
 
 Configure fails when:
@@ -69,7 +74,7 @@ failure. Every preset builds from an empty directory.
 
 | Step | Checks |
 |---|---|
-| `format` | clang-format 22.1.3 over `src`, `apps`, `test` and `fuzz`; no clang-format or clang-tidy configuration below the root; no file there with an extension outside `cmake/cpp_extensions.txt` and `cmake/other_extensions.txt` |
+| `format` | clang-format 22.1.8 over `src`, `apps`, `test` and `fuzz`; no clang-format or clang-tidy configuration below the root; no file there with an extension outside `cmake/cpp_extensions.txt` and `cmake/other_extensions.txt` |
 | `clang-tidy` | `.clang-tidy` over the x64 Debug compile database; every finding is an error |
 | `build` | x64 Debug, x64 Release and ARM64 Release; the ARM64 executables are ARM64 |
 | `test` | The x64 tests outside the `admin` and `gui` lanes, and the output of `qi.exe`; the ARM64 Release tests too on an ARM64 host |

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Formats every C++ source under src, apps, test and fuzz in place with clang-format 22.1.3.
+Formats every C++ source under src, apps, test and fuzz in place with clang-format 22.1.8.
 .PARAMETER ClangFormat
 The clang-format executable. Default: clang-format on PATH.
 #>
