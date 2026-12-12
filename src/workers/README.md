@@ -69,8 +69,8 @@ dispatched result only while that value is current.
 
 `DispatchWatchdog` posts a probe through a `Dispatcher` every 250 ms from `qi-watchdog`, one at a
 time. A probe still queued after 100 ms is a stall: the watchdog captures the stack of the thread
-that drains the dispatcher while it is stalled (`native::StackCapture`) and logs it at WARN, then
-logs the delay when the probe runs.
+that drains the dispatcher while it is stalled ([Survivor stacks](#survivor-stacks)) and logs it at
+WARN, then logs the delay when the probe runs.
 
 ## Terminable worker
 
@@ -164,7 +164,7 @@ and steps 4 and 5.
 
 ### Survivor stacks
 
-`native::StackCapture` reads the stack with the survivor suspended. Between `SuspendThread` and
+`native::StackWalker` reads the stack with the survivor suspended. Between `SuspendThread` and
 `ResumeThread` it calls only `GetThreadContext` and `RtlVirtualUnwind`, into buffers allocated
 beforehand, and the walk takes no lock: a suspended thread can hold the heap lock, and an allocation
 would then deadlock. An exception during the walk (a stack or unwind data read that faults) ends it;
@@ -177,6 +177,11 @@ the loader's function-table lock (assumed, not measured). The module list is rea
 `K32EnumProcessModules`, assumed to read the loader list without the loader lock. Frames are logged
 as `module+0xoffset`, or `0x<address>` outside the module list. The walk goes on past such a frame
 only when it is the innermost, which it unwinds as a leaf.
+
+The survivor WARN, the `DispatchWatchdog` stall and the test hang watchdog take their capture from
+`native::MakeStackCapture`. In an x64 build on an ARM64 host it is `UnavailableStackCapture`, and
+each prints its error in place of the frames: "stack capture unavailable under emulation; use the
+ARM64 build" ([native README](../native/README.md#stack-capture)).
 
 Of these assumptions, `StackCaptureLockTest` checks the module list's: it reads the list and
 captures a thread that holds the loader lock. It also captures a thread that holds the heap lock (no
@@ -192,11 +197,14 @@ the test instead of hanging it.
 | `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
 | `ShutdownTest` | Step order, the same steps for every trigger, later calls, and stop during work. In a child process: Ctrl+C and Ctrl+Break, and join expiry with exit code 70 within 6 s, also with the loader lock held |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
-| `StackCaptureLockTest` | Stack capture does not wait on a heap or loader lock another thread holds, nor `Submit` on the loader lock. Allocations are counted in Debug only |
+| `StackCaptureLockTest` | `native::StackWalker`, constructed directly, does not wait on a heap or loader lock another thread holds, nor `Submit` on the loader lock. Allocations are counted in Debug only |
 | `DispatchWatchdogTest` | One stall gives one report, with the stack and the delay; a dispatcher drained in time gives none |
 | `GenerationTest`, `ManualDispatcherTest`, `ConsoleDispatcherTest` | Stale results, and results after the dispatcher closes, are dropped |
 | `LifecycleTest` | 1,000 create, work and shutdown cycles leave no `qi-` thread or handle |
 | `HangWatchdogTest` | In a child process, a hung test ends with exit code 71 and every thread's stack |
+
+Under emulation (`test_support::RunsEmulated`), `ShutdownTest`, `DispatchWatchdogTest` and
+`HangWatchdogTest` assert the unavailable text and no frames.
 
 The child-process cases run this test executable again with a `DISABLED_` test selected
 (`test_support::RunThisExecutable`), since join expiry and the watchdog end their process.

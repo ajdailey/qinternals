@@ -90,7 +90,8 @@ failure. Every preset builds from an empty directory.
 
 On an ARM64 host, `clang-tidy`, `admin`, `gui`, `gui-stalls`, `asan` and `fuzz` print `x64 host
 only` and do not run: they run x64 test executables, which an ARM64 host runs emulated, and
-clang-tidy gives the same result on an x64 host. The gate there tests the ARM64 build natively.
+clang-tidy gives the same result on an x64 host. The gate there tests the ARM64 build natively. CI
+runs the x64 stack-capture tests emulated on an ARM64 runner ([Continuous integration](ci.md)).
 
 The first run downloads Semgrep from PyPI and BinSkim from NuGet into `build\tools`, each checked
 against a pinned hash.

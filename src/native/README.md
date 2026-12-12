@@ -25,7 +25,7 @@ zeros.
 | `probes.h` | The probe report ([below](#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
 | `threads.h` | Thread names, listing, waits and termination, kernel events. Only `src/workers` starts threads |
-| `stack_capture.h` | Another thread's stack, read with no allocation or lock while the thread is suspended ([workers README](../workers/README.md#join-expiry)) |
+| `stack_capture.h` | Another thread's stack ([below](#stack-capture)) |
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
 | `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, and ordinal comparison without case |
@@ -35,6 +35,22 @@ zeros.
 | `values.h` | The value types the queries return, with no query: the one native header the model libraries include |
 | `devices.h` | Drive devices, the Windows directory, the user SID and file identity; used by [`src/paths`](../paths/README.md) |
 | `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)) |
+
+## Stack capture
+
+`MakeStackCapture` returns the `StackCapture` for this process. A caller reports the `Result` it
+gets, frames or error, and never checks which implementation it holds.
+
+| Implementation | Chosen for | `Capture`, `CaptureById` |
+|---|---|---|
+| `StackWalker` | An ARM64 build; an x64 build on an x64 host or after a failed probe | The frames, read with no allocation or lock while the thread is suspended ([workers README](../workers/README.md#survivor-stacks)) |
+| `UnavailableStackCapture` | An x64 build on an ARM64 host | `ERROR_NOT_SUPPORTED` with the operation "stack capture unavailable under emulation; use the ARM64 build" |
+
+The probe reads the host machine once per process with `IsWow64Process2` (`QueryOsMachine`): x64
+emulation is not WOW64, so the native machine is the only part that differs (Documented, "How
+emulation works on Arm"). `Workers` runs the probe at construction and logs a failure at WARN.
+Under x64 emulation the walk stops after two ntdll frames (Observed on the hosted
+`windows-11-arm` runner; cause assumed: the x64 unwind cannot walk the ARM64X ntdll).
 
 ## Files and folders
 
@@ -279,7 +295,7 @@ The executable is `qi_native_test` where the area names no other.
 | Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache |
 | `SystemInformationTest` | A cut reply, a name outside it, a parent PID past 32 bits, and a next-entry offset that is unaligned, past the end or inside the same entry are refused |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
-| String table, text, threads, console, stack capture | Each helper's contract; the capture reads the hang watchdog's thread |
+| String table, text, threads, console, stack capture | Each helper's contract. `MakeStackCapture`'s choice reads the hang watchdog's thread, or under emulation fails with the unavailable text; `UnavailableStackCapture` is tested directly on every host |
 | Layout rows, WOW64 check (`native-access`) | Each row covering the running build matches a live process, and a planted wrong offset fails |
 | Probe report (`native-access`) | Every probe is available on a build in `kVerifiedBuilds`; prints the report |
 | `SystemLayoutTest` (`native-access`) | The class 5 check refuses each offset moved by 8 bytes, naming the field. The decoder's 32-bit check refuses the shifted parent when any process on the host runs outside session 0, otherwise the Toolhelp32 comparison does |
