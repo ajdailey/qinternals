@@ -1,8 +1,8 @@
-// native::StackWalker against a thread holding the process heap lock or the loader lock, and
-// thread start while the loader lock is held. Each holder lets go after kHold, and the capture
-// runs on a helper thread the test waits on with a bound, below the hang watchdog's limit, so a
-// capture that blocks ends as a test failure, not a hang. Under src/workers because the holders
-// are threads of their own.
+// native::MakeStackCapture's capture against a thread holding the process heap lock or the loader
+// lock, and thread start while the loader lock is held. Each holder lets go after kHold, and the
+// capture runs on a helper thread the test waits on with a bound, below the hang watchdog's limit,
+// so a capture that blocks ends as a test failure, not a hang. Under src/workers because the
+// holders are threads of their own.
 
 #include <crtdbg.h>
 #include <gtest/gtest.h>
@@ -24,6 +24,7 @@
 #include "qi/common/expected.h"
 #include "qi/native/stack_capture.h"
 #include "qi/native/threads.h"
+#include "qi/test_support/emulation.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/workers/workers.h"
 #include "test_util.h"
@@ -170,6 +171,19 @@ class LockedWork {
   std::jthread thread_;  // Last: starts after the members it reads.
 };
 
+// At least two frames from the walker; under emulation, no frames and the unavailable capture's
+// ERROR_NOT_SUPPORTED.
+void ExpectFramesForTheHost(const std::optional<std::size_t>& count,
+                            const std::optional<std::uint32_t>& error) {
+  if (test_support::RunsEmulated()) {
+    EXPECT_FALSE(count.has_value());
+    EXPECT_EQ(error, std::optional<std::uint32_t>(ERROR_NOT_SUPPORTED));
+    return;
+  }
+  ASSERT_TRUE(count.has_value()) << "capture error " << error.value_or(0);
+  EXPECT_GE(count.value_or(0), 2U);
+}
+
 // The holder takes HeapLock on the process heap. The module list is read and the helper started
 // before; between the holder taking the lock and the release, this thread only sets an event and
 // waits. The helper runs the capture, which must not allocate: a CRT allocation on that thread is
@@ -179,15 +193,19 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheHeapLock) {
   ASSERT_TRUE(modules.has_value()) << ::testing::PrintToString(modules.error().ToString());
   const Result<LockHold> hold = LockHold::Create(kHold);
   ASSERT_TRUE(hold.has_value());
-  native::StackWalker capture;
+  const std::unique_ptr<native::StackCapture> capture = native::MakeStackCapture();
   std::atomic<native::ThreadHandle> target{nullptr};
   std::optional<std::size_t> count;
+  std::optional<std::uint32_t> error;
   std::uint32_t allocations = 0;
-  LockedWork work([&capture, &modules, &target, &count, &allocations] {
+  LockedWork work([&capture, &modules, &target, &count, &error, &allocations] {
     const CountedScope counted;
-    const Result<std::span<const std::uintptr_t>> frames = capture.Capture(target.load(), *modules);
+    const Result<std::span<const std::uintptr_t>> frames =
+        capture->Capture(target.load(), *modules);
     if (frames) {
       count = frames->size();
+    } else {
+      error = frames.error().code();
     }
     allocations = counted.count();
   });
@@ -217,8 +235,7 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheHeapLock) {
   if constexpr (kCountsAllocations) {
     EXPECT_EQ(allocations, 0U) << "the capture allocated";
   }
-  ASSERT_TRUE(count.has_value());
-  EXPECT_GE(count.value_or(0), 2U);
+  ExpectFramesForTheHost(count, error);
 }
 
 // The holder parks in its start-up TLS callback with the loader lock held. The helper, started
@@ -228,17 +245,22 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheHeapLock) {
 TEST(StackCaptureLockTest, CapturesAThreadHoldingTheLoaderLock) {
   const Result<LockHold> park = LockHold::Create(kHold);
   ASSERT_TRUE(park.has_value());
-  native::StackWalker capture;
+  const std::unique_ptr<native::StackCapture> capture = native::MakeStackCapture();
   std::atomic<native::ThreadHandle> target{nullptr};
   bool modules_read = false;
   std::optional<std::size_t> count;
-  LockedWork work([&capture, &target, &modules_read, &count] {
+  std::optional<std::uint32_t> error;
+  LockedWork work([&capture, &target, &modules_read, &count, &error] {
     const Result<native::ModuleMap> modules = native::ModuleMap::OfThisProcess();
     modules_read = modules.has_value();
     if (modules) {
       const Result<std::span<const std::uintptr_t>> frames =
-          capture.Capture(target.load(), *modules);
-      count = frames ? std::optional(frames->size()) : std::nullopt;
+          capture->Capture(target.load(), *modules);
+      if (frames) {
+        count = frames->size();
+      } else {
+        error = frames.error().code();
+      }
     }
   });
   ASSERT_TRUE(work.started());
@@ -256,8 +278,7 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheLoaderLock) {
   ASSERT_TRUE(finished) << "the module list or capture blocked on the loader lock";
   EXPECT_FALSE(park->TimedOut()) << "the module list or capture waited for the loader lock";
   EXPECT_TRUE(modules_read);
-  ASSERT_TRUE(count.has_value());
-  EXPECT_GE(count.value_or(0), 2U);
+  ExpectFramesForTheHost(count, error);
 }
 
 // Submit starts a pool thread (_beginthreadex) while another thread holds the loader lock: the

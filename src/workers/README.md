@@ -197,14 +197,14 @@ the test instead of hanging it.
 | `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
 | `ShutdownTest` | Step order, the same steps for every trigger, later calls, and stop during work. In a child process: Ctrl+C and Ctrl+Break, and join expiry with exit code 70 within 6 s, also with the loader lock held |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
-| `StackCaptureLockTest` | `native::StackWalker`, constructed directly, does not wait on a heap or loader lock another thread holds, nor `Submit` on the loader lock. Allocations are counted in Debug only |
+| `StackCaptureLockTest` | Stack capture does not wait on a heap or loader lock another thread holds, nor `Submit` on the loader lock. Allocations are counted in Debug only |
 | `DispatchWatchdogTest` | One stall gives one report, with the stack and the delay; a dispatcher drained in time gives none |
 | `GenerationTest`, `ManualDispatcherTest`, `ConsoleDispatcherTest` | Stale results, and results after the dispatcher closes, are dropped |
 | `LifecycleTest` | 1,000 create, work and shutdown cycles leave no `qi-` thread or handle |
 | `HangWatchdogTest` | In a child process, a hung test ends with exit code 71 and every thread's stack |
 
-Under emulation (`test_support::RunsEmulated`), `ShutdownTest`, `DispatchWatchdogTest` and
-`HangWatchdogTest` assert the unavailable text and no frames.
+Under emulation (`test_support::RunsEmulated`), `ShutdownTest`, `DispatchWatchdogTest`,
+`HangWatchdogTest` and `StackCaptureLockTest` assert the unavailable result and no frames.
 
 The child-process cases run this test executable again with a `DISABLED_` test selected
 (`test_support::RunThisExecutable`), since join expiry and the watchdog end their process.
