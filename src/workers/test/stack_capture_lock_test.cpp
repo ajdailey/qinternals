@@ -171,17 +171,13 @@ class LockedWork {
   std::jthread thread_;  // Last: starts after the members it reads.
 };
 
-// At least two frames from the walker; under emulation, no frames and the unavailable capture's
-// ERROR_NOT_SUPPORTED.
-void ExpectFramesForTheHost(const std::optional<std::size_t>& count,
-                            const std::optional<std::uint32_t>& error) {
-  if (test_support::RunsEmulated()) {
-    EXPECT_FALSE(count.has_value());
-    EXPECT_EQ(error, std::optional<std::uint32_t>(ERROR_NOT_SUPPORTED));
-    return;
-  }
-  ASSERT_TRUE(count.has_value()) << "capture error " << error.value_or(0);
-  EXPECT_GE(count.value_or(0), 2U);
+// Under emulation MakeStackCapture gives the unavailable capture, which suspends nothing and
+// allocates its error, so it can wait on a held lock without deadlock: the tests then check only
+// its result, no frames and ERROR_NOT_SUPPORTED, and not the walker's lock and allocation contract.
+void ExpectUnavailable(const std::optional<std::size_t>& count,
+                       const std::optional<std::uint32_t>& error) {
+  EXPECT_FALSE(count.has_value());
+  EXPECT_EQ(error, std::optional<std::uint32_t>(ERROR_NOT_SUPPORTED));
 }
 
 // The holder takes HeapLock on the process heap. The module list is read and the helper started
@@ -231,11 +227,16 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheHeapLock) {
   hold->release.Set();
   holder.join();
   ASSERT_TRUE(finished) << "the capture blocked while the holder held the heap lock";
+  if (test_support::RunsEmulated()) {
+    ExpectUnavailable(count, error);
+    return;
+  }
   EXPECT_FALSE(hold->TimedOut()) << "the capture waited for the heap lock";
   if constexpr (kCountsAllocations) {
     EXPECT_EQ(allocations, 0U) << "the capture allocated";
   }
-  ExpectFramesForTheHost(count, error);
+  ASSERT_TRUE(count.has_value()) << "capture error " << error.value_or(0);
+  EXPECT_GE(count.value_or(0), 2U);
 }
 
 // The holder parks in its start-up TLS callback with the loader lock held. The helper, started
@@ -276,9 +277,14 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheLoaderLock) {
   park->release.Set();
   holder.join();
   ASSERT_TRUE(finished) << "the module list or capture blocked on the loader lock";
-  EXPECT_FALSE(park->TimedOut()) << "the module list or capture waited for the loader lock";
   EXPECT_TRUE(modules_read);
-  ExpectFramesForTheHost(count, error);
+  if (test_support::RunsEmulated()) {
+    ExpectUnavailable(count, error);
+    return;
+  }
+  EXPECT_FALSE(park->TimedOut()) << "the module list or capture waited for the loader lock";
+  ASSERT_TRUE(count.has_value()) << "capture error " << error.value_or(0);
+  EXPECT_GE(count.value_or(0), 2U);
 }
 
 // Submit starts a pool thread (_beginthreadex) while another thread holds the loader lock: the

@@ -44,13 +44,14 @@ gets, frames or error, and never checks which implementation it holds.
 | Implementation | Chosen for | `Capture`, `CaptureById` |
 |---|---|---|
 | `StackWalker` | An ARM64 build; an x64 build on an x64 host or after a failed probe | The frames, read with no allocation or lock while the thread is suspended ([workers README](../workers/README.md#survivor-stacks)) |
-| `UnavailableStackCapture` | An x64 build on an ARM64 host | `ERROR_NOT_SUPPORTED` with the operation "stack capture unavailable under emulation; use the ARM64 build" |
+| `UnavailableStackCapture` | An x64 build on an ARM64 host | `ERROR_NOT_SUPPORTED` with the operation "stack capture unavailable under emulation; use the ARM64 build". Suspends nothing; the error allocates |
 
 The probe reads the host machine once per process with `IsWow64Process2` (`QueryOsMachine`): x64
 emulation is not WOW64, so the native machine is the only part that differs (Documented, "How
 emulation works on Arm"). `Workers` runs the probe at construction and logs a failure at WARN.
-Under x64 emulation the walk stops after two ntdll frames (Observed on the hosted
-`windows-11-arm` runner; cause assumed: the x64 unwind cannot walk the ARM64X ntdll).
+Under x64 emulation the walk stops after two ntdll frames, and capturing a thread that held the
+heap lock hung the test process (both Observed on the hosted `windows-11-arm` runner; cause
+assumed: the x64 unwind cannot walk the ARM64X ntdll).
 
 ## Files and folders
 

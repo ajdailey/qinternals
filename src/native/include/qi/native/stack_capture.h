@@ -95,9 +95,9 @@ class StackWalker final : public StackCapture {
 };
 
 // Captures nothing: Capture and CaptureById fail with ERROR_NOT_SUPPORTED, operation "stack
-// capture unavailable under emulation; use the ARM64 build". An x64 build run emulated on ARM64
-// Windows uses it, since its unwind stops after two ntdll frames there (observed on a hosted
-// windows-11-arm runner).
+// capture unavailable under emulation; use the ARM64 build". It suspends nothing; building the
+// error allocates. An x64 build run emulated on ARM64 Windows uses it, since its unwind stops
+// after two ntdll frames there (observed on a hosted windows-11-arm runner).
 class UnavailableStackCapture final : public StackCapture {
  public:
   [[nodiscard]] Result<std::span<const std::uintptr_t>> Capture(ThreadHandle thread,
