@@ -9,14 +9,17 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "console_events.h"
 #include "qi/native/console_control.h"
 #include "qi/native/stack_capture.h"
+#include "qi/test_support/emulation.h"
 
 namespace qi::native {
 namespace {
@@ -76,8 +79,12 @@ TEST(ThreadsTest, OneConsoleControlHandlerAtATime) {
   EXPECT_TRUE(after.has_value());
 }
 
+constexpr std::wstring_view kUnavailable =
+    L"stack capture unavailable under emulation; use the ARM64 build";
+
 // The watchdog thread waits in a condition variable: its innermost frame is in ntdll and a
-// later one in this executable, which links the watchdog.
+// later one in this executable, which links the watchdog. Under emulation the capture
+// MakeStackCapture returns reports itself unavailable instead.
 TEST(StackCaptureTest, CapturesTheWatchdogThread) {
   const Result<std::vector<ThreadEntry>> threads = ListThisProcessThreads();
   ASSERT_TRUE(threads.has_value());
@@ -85,9 +92,14 @@ TEST(StackCaptureTest, CapturesTheWatchdogThread) {
   ASSERT_NE(watchdog, threads->end());
   const Result<ModuleMap> modules = ModuleMap::OfThisProcess();
   ASSERT_TRUE(modules.has_value()) << modules.error().ToString();
-  StackCapture capture;
+  const std::unique_ptr<StackCapture> capture = MakeStackCapture();
   const Result<std::span<const std::uintptr_t>> frames =
-      capture.CaptureById(watchdog->id, *modules);
+      capture->CaptureById(watchdog->id, *modules);
+  if (test_support::RunsEmulated()) {
+    ASSERT_FALSE(frames.has_value()) << frames->size() << " frames";
+    EXPECT_EQ(frames.error().operation(), kUnavailable);
+    return;
+  }
   ASSERT_TRUE(frames.has_value()) << frames.error().ToString();
   ASSERT_GE(frames->size(), 2U);
   std::vector<std::wstring> described;
@@ -100,14 +112,41 @@ TEST(StackCaptureTest, CapturesTheWatchdogThread) {
   })) << ::testing::PrintToString(described);
 }
 
-TEST(StackCaptureTest, RefusesTheCallingThread) {
+TEST(StackCaptureTest, ChoosesTheImplementationForTheHost) {
+  EXPECT_EQ(StackCaptureProbeFailure(), std::nullopt);
+  const std::unique_ptr<StackCapture> capture = MakeStackCapture();
+  if (test_support::RunsEmulated()) {
+    EXPECT_NE(dynamic_cast<UnavailableStackCapture*>(capture.get()), nullptr);
+  } else {
+    EXPECT_NE(dynamic_cast<StackWalker*>(capture.get()), nullptr);
+  }
+}
+
+TEST(StackCaptureTest, WalkerRefusesTheCallingThread) {
   const Result<ModuleMap> modules = ModuleMap::OfThisProcess();
   ASSERT_TRUE(modules.has_value());
-  StackCapture capture;
+  StackWalker capture;
   const Result<std::span<const std::uintptr_t>> frames =
       capture.CaptureById(CurrentThreadId(), *modules);
   ASSERT_FALSE(frames.has_value());
   EXPECT_EQ(frames.error().code(), static_cast<std::uint32_t>(ERROR_INVALID_PARAMETER));
+}
+
+// Constructed directly, so it runs on every host.
+TEST(StackCaptureTest, UnavailableCaptureFailsWithTheEmulationText) {
+  const Result<ModuleMap> modules = ModuleMap::OfThisProcess();
+  ASSERT_TRUE(modules.has_value());
+  UnavailableStackCapture capture;
+  const Result<std::span<const std::uintptr_t>> by_id =
+      capture.CaptureById(CurrentThreadId(), *modules);
+  ASSERT_FALSE(by_id.has_value());
+  EXPECT_EQ(by_id.error().code(), static_cast<std::uint32_t>(ERROR_NOT_SUPPORTED));
+  EXPECT_EQ(by_id.error().operation(), kUnavailable);
+  const Result<std::span<const std::uintptr_t>> by_handle =
+      capture.Capture(GetCurrentThread(), *modules);
+  ASSERT_FALSE(by_handle.has_value());
+  EXPECT_EQ(by_handle.error(), by_id.error());
+  EXPECT_EQ(capture.fault(), std::nullopt);
 }
 
 TEST(StackCaptureTest, DescribesAnAddressOutsideEveryModule) {

@@ -1,6 +1,6 @@
 // DispatchWatchdog over a ManualDispatcher the test thread drains: a probe left queued past the
-// threshold is one stall, logged with the test thread's stack, and its delay is logged when it
-// runs; a dispatcher drained in time logs nothing.
+// threshold is one stall, logged with the test thread's stack (the unavailable text under
+// emulation), and its delay is logged when it runs; a dispatcher drained in time logs nothing.
 
 #include "qi/workers/dispatch_watchdog.h"
 
@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "qi/native/threads.h"
+#include "qi/test_support/emulation.h"
 #include "qi/test_support/manual_dispatcher.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/workers/workers.h"
@@ -45,7 +46,12 @@ TEST(DispatchWatchdogTest, AQueuedProbeIsOneStallWithTheStackAndItsDelay) {
   std::this_thread::sleep_for(kThreePeriods);
   EXPECT_EQ(watchdog.stalls(), 1U);
   EXPECT_EQ(log.Count(L"dispatch stalled"), 1U);
-  EXPECT_EQ(log.Count(L".dll+0x"), 1U) << "the stack names module offsets";
+  if (test_support::RunsEmulated()) {
+    EXPECT_EQ(log.Count(L"stack capture unavailable under emulation; use the ARM64 build"), 1U);
+    EXPECT_EQ(log.Count(L"+0x"), 0U);
+  } else {
+    EXPECT_EQ(log.Count(L".dll+0x"), 1U) << "the stack names module offsets";
+  }
   EXPECT_EQ(dispatcher.Drain(), 1U);
   EXPECT_EQ(log.Count(L"dispatch delayed"), 1U);
   workers.Shutdown(Trigger::kRunEnd);

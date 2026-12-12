@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <format>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
@@ -53,7 +54,12 @@ Workers::Workers(const Config& config, LogSink& log)
                                           log)),
       io_(std::make_unique<detail::Pool>(*registry_, L"qi-io",
                                          std::max<std::size_t>(config.io_threads, 1), log)),
-      timer_(std::make_unique<detail::Timer>(*registry_, log)) {}
+      timer_(std::make_unique<detail::Timer>(*registry_, log)) {
+  if (const std::optional<Error> probe = native::StackCaptureProbeFailure()) {
+    Log(LogLevel::kWarn,
+        std::format(L"stack capture probe failed, stacks use the walker: {}", probe->ToString()));
+  }
+}
 
 Workers::~Workers() {
   // Runs the shutdown, or waits for one running on another thread before the members go.
@@ -203,7 +209,7 @@ void Workers::ReportSurvivors(std::chrono::milliseconds bound) {
   }
   // The module list is read before any thread is suspended.
   const Result<native::ModuleMap> modules = native::ModuleMap::OfThisProcess();
-  native::StackCapture capture;
+  const std::unique_ptr<native::StackCapture> capture = native::MakeStackCapture();
   for (const detail::Survivor& survivor : survivors) {
     std::wstring stack;
     if (!modules) {
@@ -211,14 +217,14 @@ void Workers::ReportSurvivors(std::chrono::milliseconds bound) {
     } else if (!survivor.handle) {
       stack = L"no thread handle";
     } else if (const Result<std::span<const std::uintptr_t>> frames =
-                   capture.Capture(survivor.handle->get(), *modules);
+                   capture->Capture(survivor.handle->get(), *modules);
                !frames) {
       stack = frames.error().ToString();
     } else {
       for (const std::uintptr_t frame : *frames) {
         stack.append(stack.empty() ? L"" : L" < ").append(modules->Describe(frame));
       }
-      if (const std::optional<std::uint32_t> fault = capture.fault()) {
+      if (const std::optional<std::uint32_t> fault = capture->fault()) {
         stack.append(std::format(L" (stack cut short by exception 0x{:08X})", *fault));
       }
     }

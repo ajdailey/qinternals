@@ -26,6 +26,7 @@
 #include "qi/native/console_control.h"
 #include "qi/native/threads.h"
 #include "qi/test_support/child_process.h"
+#include "qi/test_support/emulation.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/qi_threads.h"
 #include "qi/test_support/recording_log_sink.h"
@@ -320,10 +321,17 @@ TEST(ShutdownTest, JoinExpiryReportsTheSurvivorAndEndsTheProcess) {
   EXPECT_LT(warn, step4) << output;
   EXPECT_LT(step4, sessions) << output;
   EXPECT_LT(sessions, flushed) << output;
-  // The survivor's frames reach the task in this executable.
+  // The survivor's frames reach the task in this executable; under emulation, the unavailable
+  // capture's error stands in place of the frames.
   const std::string stack = ValueAfter(output, "task 'ignores-stop': ");
-  EXPECT_NE(stack.find("ntdll.dll+0x"), std::string::npos) << stack;
-  EXPECT_NE(stack.find("qi_workers_test.exe+0x"), std::string::npos) << stack;
+  if (test_support::RunsEmulated()) {
+    EXPECT_EQ(stack.rfind("stack capture unavailable under emulation; use the ARM64 build", 0), 0U)
+        << stack;
+    EXPECT_EQ(stack.find("+0x"), std::string::npos) << stack;
+  } else {
+    EXPECT_NE(stack.find("ntdll.dll+0x"), std::string::npos) << stack;
+    EXPECT_NE(stack.find("qi_workers_test.exe+0x"), std::string::npos) << stack;
+  }
   const std::string start = ValueAfter(output, "shutdown-start ");
   ASSERT_FALSE(start.empty()) << output;
   const std::chrono::steady_clock::time_point started{

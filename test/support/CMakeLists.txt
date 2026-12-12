@@ -3,6 +3,7 @@
 qi_add_core_library(
   test_support
   src/child_process.cpp
+  src/emulation.cpp
   src/handle_count_guard.cpp
   src/manual_dispatcher.cpp
   src/qi_threads.cpp

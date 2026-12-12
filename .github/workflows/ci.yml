@@ -2,8 +2,8 @@ name: CI
 
 # scripts/gate.ps1 -Ci on hosted Windows runners, x64 and ARM64 (every step but the GUI lane, which
 # runs locally); the native-access and admin lanes on Server 2022 and 2025 from one x64 Release
-# build; line coverage of the default tests. Jobs are described in docs/ci.md. Every job is
-# skipped in a private repository.
+# build, and its stack-capture tests emulated on ARM64; line coverage of the default tests. Jobs are
+# described in docs/ci.md. Every job is skipped in a private repository.
 on:
   push:
     branches: [main]
@@ -142,6 +142,36 @@ jobs:
           name: native-access-${{ matrix.os }}
           path: build/*.log
           if-no-files-found: ignore
+
+  # The x64 Release stack-capture tests run emulated on ARM64, where stack capture reports itself
+  # unavailable. Emulated tests run several times slower than native ones.
+  emulated-stacks:
+    name: Emulated x64 stack capture (windows-11-arm)
+    if: github.event.repository.private == false
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: x64-release
+          path: build/x64-release
+      - name: Run the stack-capture tests emulated
+        shell: powershell
+        run: |
+          $bin = 'build\x64-release\bin'
+          $process = @(& "$bin\qi.exe" --version) | Where-Object { $_ -like 'Process: *' }
+          if ($LASTEXITCODE -ne 0) { throw "qi.exe --version exited $LASTEXITCODE" }
+          Write-Host $process
+          if ("$process" -notlike 'Process: x64 on ARM64,*') { throw 'qi.exe does not run emulated' }
+          $runs = @(
+            @('qi_native_test.exe', 'StackCaptureTest.*'),
+            @('qi_workers_test.exe',
+              'HangWatchdogTest.*:ShutdownTest.JoinExpiry*:DispatchWatchdogTest.*:StackCaptureLockTest.*'))
+          foreach ($run in $runs) {
+            & "$bin\$($run[0])" "--gtest_filter=$($run[1])" --gtest_fail_if_no_test_selected
+            if ($LASTEXITCODE -ne 0) { throw "$($run[0]) exited $LASTEXITCODE" }
+          }
 
   # Line coverage of the default x64 Debug tests (scripts\coverage.ps1).
   coverage:

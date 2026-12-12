@@ -12,12 +12,14 @@
 #include <expected>
 #include <format>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "process_memory.h"
+#include "qi/native/system_info.h"
 
 namespace qi::native {
 namespace {
@@ -248,6 +250,31 @@ constexpr DWORD kFunctionLengthMask = 0x7FF;
   return true;
 }
 
+constexpr const wchar_t* kUnavailableUnderEmulation =
+    L"stack capture unavailable under emulation; use the ARM64 build";
+
+// The MakeStackCapture probe's result.
+struct Probe {
+  bool emulated = false;         // An x64 build on an ARM64 host.
+  std::optional<Error> failure;  // IsWow64Process2 failed; emulated stays false.
+};
+
+// Runs the probe on the first call. An ARM64 build never runs emulated.
+[[nodiscard]] const Probe& TheProbe() {
+  static const Probe probe = [] {
+#if defined(_M_X64)
+    const Result<Machine> host = QueryOsMachine();
+    if (!host) {
+      return Probe{.failure = host.error()};
+    }
+    return Probe{.emulated = *host == Machine::kArm64};
+#else
+    return Probe{};
+#endif
+  }();
+  return probe;
+}
+
 }  // namespace
 
 struct ModuleMap::State {
@@ -302,24 +329,22 @@ std::wstring ModuleMap::Describe(std::uintptr_t address) const {
 // The CONTEXT has an allocation of its own: its 16-byte alignment would pad State (C4324 on
 // ARM64). Both are allocated at construction, so nothing is allocated while the thread is
 // suspended.
-struct StackCapture::State {
+struct StackWalker::State {
   std::unique_ptr<CONTEXT> context = std::make_unique<CONTEXT>();
   std::array<std::uintptr_t, StackCapture::kMaxFrames> frames{};
   DWORD fault_code = 0;
   bool faulted = false;  // The last walk ended at an exception, fault_code.
 };
 
-StackCapture::StackCapture() : state_(std::make_unique<State>()) {}
-StackCapture::StackCapture(StackCapture&& other) noexcept = default;
-StackCapture& StackCapture::operator=(StackCapture&& other) noexcept = default;
-StackCapture::~StackCapture() = default;
+StackWalker::StackWalker() : state_(std::make_unique<State>()) {}
+StackWalker::~StackWalker() = default;
 
-std::optional<std::uint32_t> StackCapture::fault() const noexcept {
+std::optional<std::uint32_t> StackWalker::fault() const noexcept {
   return state_->faulted ? std::optional<std::uint32_t>(state_->fault_code) : std::nullopt;
 }
 
-Result<std::span<const std::uintptr_t>> StackCapture::Capture(ThreadHandle thread,
-                                                              const ModuleMap& modules) {
+Result<std::span<const std::uintptr_t>> StackWalker::Capture(ThreadHandle thread,
+                                                             const ModuleMap& modules) {
   state_->faulted = false;
   state_->fault_code = 0;
   if (GetThreadId(thread) == GetCurrentThreadId()) {
@@ -344,8 +369,8 @@ Result<std::span<const std::uintptr_t>> StackCapture::Capture(ThreadHandle threa
   return std::span<const std::uintptr_t>(state_->frames.begin(), end);
 }
 
-Result<std::span<const std::uintptr_t>> StackCapture::CaptureById(std::uint32_t thread_id,
-                                                                  const ModuleMap& modules) {
+Result<std::span<const std::uintptr_t>> StackWalker::CaptureById(std::uint32_t thread_id,
+                                                                 const ModuleMap& modules) {
   const wil::unique_handle opened(
       OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION,
                  FALSE, thread_id));
@@ -354,5 +379,28 @@ Result<std::span<const std::uintptr_t>> StackCapture::CaptureById(std::uint32_t 
   }
   return Capture(opened.get(), modules);
 }
+
+Result<std::span<const std::uintptr_t>> UnavailableStackCapture::Capture(
+    ThreadHandle /*thread*/, const ModuleMap& /*modules*/) {
+  return std::unexpected(Error::Win32(ERROR_NOT_SUPPORTED, kUnavailableUnderEmulation));
+}
+
+Result<std::span<const std::uintptr_t>> UnavailableStackCapture::CaptureById(
+    std::uint32_t /*thread_id*/, const ModuleMap& /*modules*/) {
+  return std::unexpected(Error::Win32(ERROR_NOT_SUPPORTED, kUnavailableUnderEmulation));
+}
+
+std::optional<std::uint32_t> UnavailableStackCapture::fault() const noexcept {
+  return std::nullopt;
+}
+
+std::unique_ptr<StackCapture> MakeStackCapture() {
+  if (TheProbe().emulated) {
+    return std::make_unique<UnavailableStackCapture>();
+  }
+  return std::make_unique<StackWalker>();
+}
+
+std::optional<Error> StackCaptureProbeFailure() { return TheProbe().failure; }
 
 }  // namespace qi::native

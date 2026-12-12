@@ -1,4 +1,4 @@
-// native::StackCapture against a thread holding the process heap lock or the loader lock, and
+// native::StackWalker against a thread holding the process heap lock or the loader lock, and
 // thread start while the loader lock is held. Each holder lets go after kHold, and the capture
 // runs on a helper thread the test waits on with a bound, below the hang watchdog's limit, so a
 // capture that blocks ends as a test failure, not a hang. Under src/workers because the holders
@@ -179,7 +179,7 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheHeapLock) {
   ASSERT_TRUE(modules.has_value()) << ::testing::PrintToString(modules.error().ToString());
   const Result<LockHold> hold = LockHold::Create(kHold);
   ASSERT_TRUE(hold.has_value());
-  native::StackCapture capture;
+  native::StackWalker capture;
   std::atomic<native::ThreadHandle> target{nullptr};
   std::optional<std::size_t> count;
   std::uint32_t allocations = 0;
@@ -228,7 +228,7 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheHeapLock) {
 TEST(StackCaptureLockTest, CapturesAThreadHoldingTheLoaderLock) {
   const Result<LockHold> park = LockHold::Create(kHold);
   ASSERT_TRUE(park.has_value());
-  native::StackCapture capture;
+  native::StackWalker capture;
   std::atomic<native::ThreadHandle> target{nullptr};
   bool modules_read = false;
   std::optional<std::size_t> count;
