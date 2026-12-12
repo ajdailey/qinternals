@@ -8,10 +8,11 @@ Runs these steps in order, each timed; the gate stops at the first failure, prin
   format      clang-format 22.1.8 check over src, apps, test and fuzz; no nested .clang-format
               or .clang-tidy (check-tool-config.ps1); no file there with an extension outside
               cmake\cpp_extensions.txt and cmake\other_extensions.txt (check-source-extensions.ps1)
-  clang-tidy  configure x64 Debug; clang-tidy 22.1.8 over its compile database
+  clang-tidy  configure x64 Debug and ARM64 Debug; clang-tidy 22.1.8 over each compile database,
+              for its target triple
   build       x64 Debug, x64 Release and ARM64 Release; ARM64 machine check
-  test        x64 Debug and Release tests and qi.exe output, except the admin and gui lanes;
-              ARM64 Release too on an ARM64 host
+  test        x64 Debug and Release tests and qi.exe output, except the admin and gui lanes; on
+              an ARM64 host, the ARM64 Release tests and qi.exe output instead
   admin       the admin lane (ctest label admin), x64 Debug and Release; needs an elevated shell
   gui         the GUI lane (ctest label gui), x64 Debug and Release: windows on this session's
               interactive desktop, ModalStackingCheck, theme switches with a modal open, GDI and
@@ -40,6 +41,10 @@ Every preset builds from an empty build\<preset> directory. Compiling steps run 
 Studio developer environment captured from vcvarsall.bat: with the Spectre-mitigated libraries
 for the product builds and planted, without them for asan and fuzz, whose sanitizer runtimes
 the Spectre library directory lacks.
+
+On an ARM64 host, clang-tidy, admin, gui, gui-stalls, asan and fuzz print "x64 host only" and do
+not run: they run x64 test executables, which an ARM64 host runs emulated, and clang-tidy names its
+target triple, so an x64 host gives the same result. The gate there tests the ARM64 build natively.
 .PARAMETER ClangFormat
 clang-format 22.1.8. Default: clang-format on PATH in the developer environment.
 .PARAMETER ClangTidy
@@ -67,6 +72,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'format-common.ps1')
 . (Join-Path $PSScriptRoot 'display-common.ps1')
+. (Join-Path $PSScriptRoot 'vs-common.ps1')
 
 $repo = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $repo 'build\tools'
@@ -77,6 +83,9 @@ $script:Detail = ''
 $script:StepWatch = [System.Diagnostics.Stopwatch]::StartNew()
 $script:Timings = @()
 $script:Skipped = @()
+$script:OnX64Host = @()
+$armHost = $false
+$x64HostSteps = @('clang-tidy', 'admin', 'gui', 'gui-stalls', 'asan', 'fuzz')
 $script:SemgrepExe = $null
 
 # powershell -File passes 'asan,fuzz' as one string: split comma lists.
@@ -99,6 +108,11 @@ function Invoke-Step([string] $Name, [scriptblock] $Body) {
         $script:Skipped += $Name
         return
     }
+    if ($armHost -and $x64HostSteps -contains $Name) {
+        Write-Host "== $Name (x64 host only)"
+        $script:OnX64Host += $Name
+        return
+    }
     $script:Step = $Name
     $script:Detail = ''
     Write-Host "== $Name"
@@ -113,64 +127,6 @@ function Invoke-Step([string] $Name, [scriptblock] $Body) {
 function Set-Detail([string] $Text) {
     $script:Detail = $Text
     Write-Host "-- $Text"
-}
-
-$vsInstaller = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
-
-# The installation path of the newest Visual Studio or Build Tools with the x64 and ARM64 C++
-# tools and their Spectre-mitigated libraries.
-function Get-VsInstallPath {
-    $vswhere = Join-Path $vsInstaller 'vswhere.exe'
-    if (-not (Test-Path $vswhere)) { throw "vswhere not found at $vswhere" }
-    $path = Invoke-QiNative $vswhere @('-latest', '-products', '*', '-property',
-        'installationPath', '-requires',
-        'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
-        'Microsoft.VisualStudio.Component.VC.Tools.ARM64',
-        'Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre',
-        'Microsoft.VisualStudio.Component.VC.Runtimes.ARM64.Spectre')
-    Assert-QiExitCode 'vswhere'
-    if (-not $path) {
-        throw 'no Visual Studio installation with the x64 and ARM64 C++ tools and Spectre libraries'
-    }
-    @($path)[0]
-}
-
-# The environment vcvarsall.bat sets for the target architecture (x64 or arm64, x64 host), as a
-# name-to-value table; with the Spectre-mitigated libraries unless -Standard.
-function Get-DevEnvironment([string] $VsPath, [string] $Arch, [switch] $Standard) {
-    $vcvars = Join-Path $VsPath 'VC\Auxiliary\Build\vcvarsall.bat'
-    $target = @{ x64 = 'amd64'; arm64 = 'amd64_arm64' }[$Arch]
-    $spectre = if ($Standard) { '' } else { ' -vcvars_spectre_libs=spectre' }
-    # vcvarsall.bat runs vswhere.exe from PATH.
-    $env:PATH = "$vsInstaller;$env:PATH"
-    # cmd.exe cannot start in a UNC working directory.
-    Push-Location $env:SystemRoot
-    try {
-        $lines = Invoke-QiNative cmd.exe @('/d', '/c', "`"$vcvars`" $target$spectre >nul && set")
-        Assert-QiExitCode 'vcvarsall.bat'
-    } finally {
-        Pop-Location
-    }
-    $table = @{}
-    foreach ($line in $lines) {
-        if ($line -match '^([^=]+)=(.*)$') { $table[$Matches[1]] = $Matches[2] }
-    }
-    if (-not $table.ContainsKey('VCToolsInstallDir')) {
-        throw "vcvarsall.bat $target set no VC tools"
-    }
-    $table
-}
-
-# Replaces the process environment with the given table.
-function Set-ProcessEnvironment([hashtable] $Table) {
-    foreach ($name in @(Get-ChildItem env: | ForEach-Object { $_.Name })) {
-        if (-not $Table.ContainsKey($name)) {
-            [Environment]::SetEnvironmentVariable($name, $null, 'Process')
-        }
-    }
-    foreach ($name in $Table.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $Table[$name], 'Process')
-    }
 }
 
 # Configures a preset from an empty binary directory.
@@ -380,13 +336,20 @@ try {
         }
     }
 
-    # clang-tidy reads the x64 Debug compile database, so it configures that preset.
+    # clang-tidy reads the x64 and ARM64 Debug compile databases, so it configures those presets.
     $script:DebugConfigured = $false
     Invoke-Step 'clang-tidy' {
         Invoke-Configure 'x64-debug'
         $script:DebugConfigured = $true
+        Set-Detail 'clang-tidy x64-debug'
         Invoke-Check 'clang-tidy.ps1' @('-BuildDir', (Join-Path $repo 'build\x64-debug'),
-            '-ClangTidy', $ClangTidy) | Out-Null
+            '-Arch', 'x64', '-ClangTidy', $ClangTidy) | Out-Null
+        Set-ProcessEnvironment $envArm64
+        Invoke-Configure 'arm64-debug'
+        Set-Detail 'clang-tidy arm64-debug'
+        Invoke-Check 'clang-tidy.ps1' @('-BuildDir', (Join-Path $repo 'build\arm64-debug'),
+            '-Arch', 'arm64', '-ClangTidy', $ClangTidy) | Out-Null
+        Set-ProcessEnvironment $envX64
     }
 
     # Every skippable step but gui skipped, and both GUI test executables present: build brings
@@ -424,13 +387,14 @@ try {
     }
 
     Invoke-Step 'test' {
-        foreach ($preset in 'x64-debug', 'x64-release') {
-            Invoke-Tests $preset
-            Test-QiOutput $preset $version 'x64'
-        }
         if ($armHost) {
             Invoke-Tests 'arm64-release'
             Test-QiOutput 'arm64-release' $version 'arm64'
+        } else {
+            foreach ($preset in 'x64-debug', 'x64-release') {
+                Invoke-Tests $preset
+                Test-QiOutput $preset $version 'x64'
+            }
         }
     }
 
@@ -568,6 +532,9 @@ try {
     Pop-Location
 }
 $script:Timings | ForEach-Object { Write-Host ('{0,-12} {1,7} s' -f $_.Step, $_.Seconds) }
+if ($script:OnX64Host.Count -gt 0) {
+    Write-Host "ARM64 host: $($script:OnX64Host -join ', ') run on an x64 host"
+}
 if ($Ci) {
     Write-Host 'PASS gate, without the GUI lane'
     exit 0

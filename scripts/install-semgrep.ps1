@@ -37,14 +37,15 @@ if (-not (Test-Semgrep)) {
     $found = Get-Command $Python -ErrorAction SilentlyContinue
     if (-not $found) { throw "Python not found: $Python" }
     $info = (Invoke-QiNative $found.Source @('-c',
-            'import platform, sys; print(sys.version_info[0], sys.version_info[1], platform.machine())')) -join ' '
+            'import sys, sysconfig; print(sys.version_info[0], sys.version_info[1], sysconfig.get_platform())')) -join ' '
     Assert-QiExitCode $found.Source
-    $major, $minor, $machine = $info.Trim() -split ' '
+    $major, $minor, $platform = $info.Trim() -split ' '
     if ([int] $major -ne 3 -or [int] $minor -lt 12) {
         throw "$($found.Source) is Python $major.$minor; Semgrep $SemgrepVersion needs 3.12 or later"
     }
-    if ($machine -ne 'AMD64') {
-        throw "$($found.Source) is a $machine Python; Semgrep publishes Windows wheels for x64 only"
+    # The interpreter's own build: platform.machine() names the host, ARM64 under emulation too.
+    if ($platform -ne 'win-amd64') {
+        throw "$($found.Source) is a $platform Python; Semgrep publishes Windows wheels for x64 only"
     }
     if (Test-Path -LiteralPath $venv) { Remove-Item -LiteralPath $venv -Recurse -Force }
     Invoke-QiNative $found.Source @('-m', 'venv', $venv) | Out-Host

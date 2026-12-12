@@ -8,6 +8,7 @@
 #include <exception>
 #include <format>
 #include <random>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -24,10 +25,26 @@ constexpr int kAttempts = 16;
   return next++;
 }
 
+// `path` with each 8.3 short component expanded (GetLongPathNameW), the form the product reports.
+// A hosted runner's temp directory is a short path (RUNNER~1).
+[[nodiscard]] std::filesystem::path LongPath(const std::filesystem::path& path) {
+  const std::wstring& name = path.native();
+  const DWORD needed = GetLongPathNameW(name.c_str(), nullptr, 0);
+  std::wstring result(needed, L'\0');
+  const DWORD length = needed == 0 ? 0 : GetLongPathNameW(name.c_str(), result.data(), needed);
+  if (length == 0 || length >= needed) {
+    throw std::filesystem::filesystem_error(
+        "GetLongPathNameW", path,
+        std::error_code(static_cast<int>(GetLastError()), std::system_category()));
+  }
+  result.resize(length);
+  return result;
+}
+
 }  // namespace
 
 ScopedTempDir::ScopedTempDir() {
-  const std::filesystem::path root = std::filesystem::temp_directory_path();
+  const std::filesystem::path root = LongPath(std::filesystem::temp_directory_path());
   std::random_device random;
   for (int attempt = 0; attempt < kAttempts; ++attempt) {
     std::filesystem::path candidate =

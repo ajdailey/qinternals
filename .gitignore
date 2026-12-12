@@ -44,6 +44,7 @@ desktop.ini
 *.md
 !/README.md
 !/docs/building.md
+!/docs/ci.md
 !/src/controllers/README.md
 !/src/history/README.md
 !/src/log/README.md

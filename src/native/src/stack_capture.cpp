@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <expected>
 #include <format>
 #include <iterator>
@@ -138,17 +139,23 @@ constexpr DWORD kIndirectEntry = 0x1;
 
 constexpr DWORD kInstructionSize = 4;
 constexpr DWORD kXdataFunctionLength = 0x3FFFF;  // Bits 0-17 of the first .xdata word.
+// The second word of an entry, a union: Flag in bits 0-1, FunctionLength in bits 2-12; with Flag 0
+// the whole word is the .xdata RVA (UnwindData). Decoded by mask, not through the union.
+constexpr DWORD kFlagMask = 0x3;
+constexpr int kFunctionLengthShift = 2;
+constexpr DWORD kFunctionLengthMask = 0x7FF;
 
 // An ARM64 entry holds the function length packed (Flag 1 or 2) or in its .xdata record
 // (Flag 0), in instructions.
 [[nodiscard]] bool Contains(const Module& module, const RUNTIME_FUNCTION& function,
                             DWORD rva) noexcept {
+  const DWORD packed = std::get<1>(std::bit_cast<std::array<DWORD, 2>>(function));
   DWORD length = 0;
-  if (function.Flag != 0) {
-    length = function.FunctionLength * kInstructionSize;
+  if ((packed & kFlagMask) != 0) {
+    length = ((packed >> kFunctionLengthShift) & kFunctionLengthMask) * kInstructionSize;
   } else {
-    const DWORD header = *std::bit_cast<const DWORD*>(
-        module.base + static_cast<std::uintptr_t>(function.UnwindData));
+    const DWORD header =
+        *std::bit_cast<const DWORD*>(module.base + static_cast<std::uintptr_t>(packed));
     length = (header & kXdataFunctionLength) * kInstructionSize;
   }
   return rva - function.BeginAddress < length;
@@ -159,12 +166,21 @@ constexpr DWORD kXdataFunctionLength = 0x3FFFF;  // Bits 0-17 of the first .xdat
   return &function;
 }
 
+// CONTEXT declares Lr (X30) in a union with the X array: read it by offset instead.
+[[nodiscard]] DWORD64 LinkRegister(const CONTEXT& context) noexcept {
+  std::array<std::byte, sizeof(DWORD64)> bytes{};
+  std::ranges::copy(
+      std::as_bytes(std::span(&context, 1)).subspan(offsetof(CONTEXT, Lr), bytes.size()),
+      bytes.begin());
+  return std::bit_cast<DWORD64>(bytes);
+}
+
 // Only the innermost frame can be a leaf: its return address is in the link register.
 [[nodiscard]] bool UnwindLeaf(CONTEXT& context, bool innermost) noexcept {
   if (!innermost) {
     return false;
   }
-  context.Pc = context.Lr;
+  context.Pc = LinkRegister(context);
   return true;
 }
 

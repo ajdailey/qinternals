@@ -125,8 +125,24 @@ void ExpectBetweenDocumentedReads(const ProcessRow& row, const DocumentedReads& 
   return row == snapshot.rows.end() ? nullptr : &*row;
 }
 
-// A child the snapshotter over `list` opened exits with no other handle open: the next Take has
-// no row for its key, and the cache drops the handle it held.
+// Takes snapshots until `key` has no row or kTickBound passes, and returns the last. A process
+// whose wait has returned can stay in the system process list for a short time (observed once,
+// hosted Server 2025 runner under ASan), so a test does not read only the next snapshot.
+[[nodiscard]] Result<std::shared_ptr<const ProcessSnapshot>> TakeUntilGone(
+    ProcessSnapshotter& snapshotter, const ColumnSet& columns, const ProcessKey& key) {
+  const auto deadline = std::chrono::steady_clock::now() + kTickBound;
+  while (true) {
+    Result<std::shared_ptr<const ProcessSnapshot>> taken =
+        snapshotter.Take(columns, std::stop_token());
+    if (!taken || (*taken)->Find(key) == nullptr || std::chrono::steady_clock::now() > deadline) {
+      return taken;
+    }
+    std::this_thread::yield();
+  }
+}
+
+// A child the snapshotter over `list` opened exits with no other handle open: within kTickBound a
+// Take has no row for its key, and the cache drops the handle it held.
 void ExpectAnExitedChildLeaves(std::unique_ptr<ProcessList> list) {
   SuspendedChild child;
   ASSERT_TRUE(child.started()) << GetLastError();
@@ -141,9 +157,10 @@ void ExpectAnExitedChildLeaves(std::unique_ptr<ProcessList> list) {
   const ProcessKey key = row->key;
   child.End();
   const Result<std::shared_ptr<const ProcessSnapshot>> after =
-      snapshotter->Take(user, std::stop_token());
+      TakeUntilGone(*snapshotter, user, key);
   ASSERT_TRUE(after) << after.error().ToString();
-  EXPECT_EQ((*after)->Find(key), nullptr);
+  const ProcessRow* left = (*after)->Find(key);
+  EXPECT_EQ(left, nullptr) << "threads " << (left != nullptr ? left->thread_count : 0U);
   EXPECT_FALSE(snapshotter->holds(key));
 }
 
@@ -299,10 +316,14 @@ TEST(ProcessSnapshotTest, TheCacheReleasesTheChildsHandleWhenItExits) {
     const std::unique_ptr<ProcessSnapshotter> snapshotter =
         RealSnapshotter(std::make_unique<OneProcessList>(child.id()));
     const ColumnSet user = ColumnSet().With(Column::kUser);
-    ASSERT_TRUE(ValueOf(snapshotter->Take(user, std::stop_token())));
+    const auto before = ValueOf(snapshotter->Take(user, std::stop_token()));
+    ASSERT_TRUE(before && *before);
+    const ProcessRow* row = RowOfPid(**before, child.id());
+    ASSERT_NE(row, nullptr);
+    const ProcessKey key = row->key;
     EXPECT_EQ(snapshotter->cached_handles(), 1U);
     child.End();
-    ASSERT_TRUE(ValueOf(snapshotter->Take(user, std::stop_token())));
+    ASSERT_TRUE(ValueOf(TakeUntilGone(*snapshotter, user, key)));
     EXPECT_EQ(snapshotter->cached_handles(), 0U);
   }
   EXPECT_EQ(guard.Delta(), kUnchanged);

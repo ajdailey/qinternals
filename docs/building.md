@@ -75,9 +75,9 @@ failure. Every preset builds from an empty directory.
 | Step | Checks |
 |---|---|
 | `format` | clang-format 22.1.8 over `src`, `apps`, `test` and `fuzz`; no clang-format or clang-tidy configuration below the root; no file there with an extension outside `cmake/cpp_extensions.txt` and `cmake/other_extensions.txt` |
-| `clang-tidy` | `.clang-tidy` over the x64 Debug compile database; every finding is an error |
+| `clang-tidy` | `.clang-tidy` over the x64 and ARM64 Debug compile databases, each parsed for its own target (`scripts\clang-tidy.ps1 -Arch`), so every host checks both the `_M_X64` and `_M_ARM64` code; every finding is an error |
 | `build` | x64 Debug, x64 Release and ARM64 Release; the ARM64 executables are ARM64 |
-| `test` | The x64 tests outside the `admin` and `gui` lanes, and the output of `qi.exe`; the ARM64 Release tests too on an ARM64 host |
+| `test` | The x64 tests outside the `admin` and `gui` lanes, and the output of `qi.exe`; on an ARM64 host, the ARM64 Release tests and `qi.exe` output instead |
 | `admin` | The `admin` lane, x64 Debug and Release; fails when the shell is not elevated |
 | `gui` | The `gui` lane, x64 Debug and Release ([GUI lane](#gui-lane)) |
 | `gui-stalls` | The stalls and GDI counts of a traced GUI lane ([Traced GUI lane](#traced-gui-lane)) |
@@ -88,6 +88,10 @@ failure. Every preset builds from an empty directory.
 | `fuzz` | Each fuzz target runs for 60 s |
 | `binskim` | No BinSkim error or warning in `qi.exe` and `qinternals.exe`, x64 and ARM64 Release |
 
+On an ARM64 host, `clang-tidy`, `admin`, `gui`, `gui-stalls`, `asan` and `fuzz` print `x64 host
+only` and do not run: they run x64 test executables, which an ARM64 host runs emulated, and
+clang-tidy gives the same result on an x64 host. The gate there tests the ARM64 build natively.
+
 The first run downloads Semgrep from PyPI and BinSkim from NuGet into `build\tools`, each checked
 against a pinned hash.
 
@@ -95,7 +99,7 @@ against a pinned hash.
 |---|---|
 | `-ClangFormat`, `-ClangTidy`, `-Python` | Select the tools |
 | `-Skip <step>` | Leaves steps out for local iteration; the gate then ends with `INCOMPLETE` instead of `PASS` |
-| `-Ci` | The form the CI workflow runs: every step but the GUI lane. Refuses `-Skip` |
+| `-Ci` | The form the CI workflow runs ([Continuous integration](ci.md)): every step but the GUI lane. Refuses `-Skip` |
 
 When every step but `gui` is skipped and `build\x64-debug` and `build\x64-release` both hold
 `qi_ui_gui_test.exe`, `build` brings those two builds up to date without configuring them and prints

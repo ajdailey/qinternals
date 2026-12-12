@@ -6,6 +6,7 @@
 # QInternals
 
 [![CI](https://github.com/ajdailey/qinternals/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ajdailey/qinternals/actions/workflows/ci.yml)
+[![Coverage](https://raw.githubusercontent.com/ajdailey/qinternals/badges/coverage.svg)](https://github.com/ajdailey/qinternals/actions/workflows/ci.yml?query=branch%3Amain)
 [![CodeQL](https://github.com/ajdailey/qinternals/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ajdailey/qinternals/security/code-scanning)
 [![License](https://img.shields.io/github/license/ajdailey/qinternals)](LICENSE)
 
@@ -33,14 +34,14 @@ ctest --preset x64-release
 
 `scripts\gate.ps1` runs every check: formatting, static analysis, builds, tests, sanitizers and
 fuzzing. [Building QInternals](docs/building.md) covers the requirements, presets, test lanes and
-gate steps.
+gate steps; [Continuous integration](docs/ci.md) covers what runs on hosted runners.
 
 ## Targets
 
 QInternals targets Windows 10 22H2 and LTSC 2021, Windows 11 and Windows Server 2022, on x64 and
-ARM64. The gate builds the ARM64 programs; they have not been run on ARM64 hardware. Each program is
-one executable with the C++ runtime linked statically. The first release is planned as a portable
-archive and an installer for each architecture:
+ARM64. CI runs the ARM64 tests on an ARM64 runner; the GUI and administrator lanes run on x64 only.
+Each program is one executable with the C++ runtime linked statically. The first release is planned
+as a portable archive and an installer for each architecture:
 
 | Target | Portable archive | Installer |
 |---|---|---|
@@ -82,5 +83,6 @@ archive and an installer for each architecture:
 | Document | Covers |
 |---|---|
 | [`docs/building.md`](docs/building.md) | Requirements, presets, test lanes and the gate |
+| [`docs/ci.md`](docs/ci.md) | CI jobs, runners, coverage and reruns |
 | [`LICENSE`](LICENSE) | The Apache License 2.0 |
 | [`NOTICE`](NOTICE) | Copyright and licenses of third-party components |

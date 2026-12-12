@@ -1,5 +1,5 @@
-# Run by scripts/clang-tidy.ps1 over the x64 Debug compile database with clang-tidy 22.1.8, the
-# Visual Studio Build Tools LLVM copy. Every finding is an error.
+# Run by scripts/clang-tidy.ps1 with clang-tidy 22.1.8 over the x64 and ARM64 Debug compile
+# databases, each for its own target. Every finding is an error.
 Checks: >-
   -*,
   bugprone-*,
