@@ -172,8 +172,9 @@ class LockedWork {
 };
 
 // Under emulation MakeStackCapture gives the unavailable capture, which suspends nothing and
-// allocates its error, so it can wait on a held lock without deadlock: the tests then check only
-// its result, no frames and ERROR_NOT_SUPPORTED, and not the walker's lock and allocation contract.
+// allocates its error, so it can wait on the heap lock without deadlock: the heap-lock test then
+// checks only its result, no frames and ERROR_NOT_SUPPORTED, and not the walker's allocation and
+// timing contract. Its allocation takes no loader lock, so the loader-lock timing check stands.
 void ExpectUnavailable(const std::optional<std::size_t>& count,
                        const std::optional<std::uint32_t>& error) {
   EXPECT_FALSE(count.has_value());
@@ -277,12 +278,12 @@ TEST(StackCaptureLockTest, CapturesAThreadHoldingTheLoaderLock) {
   park->release.Set();
   holder.join();
   ASSERT_TRUE(finished) << "the module list or capture blocked on the loader lock";
+  EXPECT_FALSE(park->TimedOut()) << "the module list or capture waited for the loader lock";
   EXPECT_TRUE(modules_read);
   if (test_support::RunsEmulated()) {
     ExpectUnavailable(count, error);
     return;
   }
-  EXPECT_FALSE(park->TimedOut()) << "the module list or capture waited for the loader lock";
   ASSERT_TRUE(count.has_value()) << "capture error " << error.value_or(0);
   EXPECT_GE(count.value_or(0), 2U);
 }
