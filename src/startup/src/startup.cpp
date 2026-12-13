@@ -1,6 +1,9 @@
 #include "qi/startup/startup.h"
 
+#include <cstdint>
 #include <format>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 #include "qi/common/version.h"
@@ -51,6 +54,22 @@ Started Start(const log::CommandLine& command_line, log::Log& log, std::wstring_
                         location->portable() ? L"on" : L"off"));
   started.location = std::move(location);
   return started;
+}
+
+std::optional<native::ScopedPrivilege> EnableDebugPrivilege(LogSink& log,
+                                                            std::wstring_view component) {
+  Result<native::ScopedPrivilege> enabled =
+      native::ScopedPrivilege::Enable(native::Privilege::kDebug);
+  if (enabled) {
+    return *std::move(enabled);
+  }
+  constexpr std::uint32_t kErrorNotAllAssigned = 1300;  // ERROR_NOT_ALL_ASSIGNED
+  const LogLevel level =
+      enabled.error().code() == kErrorNotAllAssigned ? LogLevel::kDebug : LogLevel::kWarn;
+  if (log.Enabled(level)) {
+    log.Write(level, component, L"SeDebugPrivilege not enabled: " + enabled.error().ToString());
+  }
+  return std::nullopt;
 }
 
 }  // namespace qi::startup

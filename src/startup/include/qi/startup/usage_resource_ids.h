@@ -9,6 +9,7 @@
 #define IDS_UNKNOWN_ARGUMENT 2  // {}: the argument.
 #define IDS_MISSING_LEVEL 3
 #define IDS_UNKNOWN_LEVEL 4  // {}: the level given.
+#define IDS_MISSING_VALUE 5  // {}: the option.
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

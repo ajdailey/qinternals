@@ -1,11 +1,13 @@
 // Probes of the ntdll information classes: each calls the class on this process, on a probe
-// event or on HKLM\SOFTWARE and checks the decoded answer against a documented API.
+// event, on HKLM\SOFTWARE or on the Windows directory and checks the decoded answer against a
+// documented API.
 
 #include <wil/resource.h>
 #include <windows.h>
 // winternl.h needs windows.h first.
 #include <winternl.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -23,6 +25,9 @@
 #include "nt/query_buffer.h"
 #include "probes/probe_list.h"
 #include "process_info.h"
+#include "qi/native/devices.h"
+#include "qi/native/handles.h"
+#include "qi/native/text.h"
 #include "qi/native/windows_build.h"
 
 namespace qi::native::probes {
@@ -316,6 +321,43 @@ Outcome ProbeMappedFileName(const Context& /*context*/) {
   const std::wstring_view expected = FileNamePart(*path);
   if (!name || !EqualsIgnoringCase(FileNamePart(*name), expected)) {
     return Mismatch(L"the file mapped at this executable's base", name.value_or(L""), expected);
+  }
+  return {};
+}
+
+Outcome ProbeVolumeNameInformation(const Context& /*context*/) {
+  if (nt::Ntdll().query_information_file == nullptr) {
+    return MissingExport(L"NtQueryInformationFile");
+  }
+  const Result<std::wstring> windows = WindowsDirectory();
+  if (!windows || windows->empty()) {
+    return Unavailable(windows ? std::wstring(L"GetWindowsDirectoryW is empty")
+                               : windows.error().ToString());
+  }
+  const std::wstring_view letter(windows->data(), 1);
+  const std::vector<DriveDevice> drives = QueryDriveDevices();
+  const auto drive = std::ranges::find_if(drives, [letter](const DriveDevice& entry) {
+    return EqualsIgnoringCase(std::wstring_view(&entry.letter, 1), letter);
+  });
+  if (drive == drives.end()) {
+    return Unavailable(std::format(L"QueryDosDeviceW gives no device for '{}'", *windows));
+  }
+  const wil::unique_hfile directory(
+      CreateFileW(windows->c_str(), FILE_READ_ATTRIBUTES,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                  FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  if (!directory) {
+    const DWORD error = GetLastError();
+    return Unavailable(Error::Win32(error, L"CreateFileW(Windows directory)").ToString());
+  }
+  DeviceNameQuery query;
+  query.Run(directory.get());
+  const Result<std::wstring> name = query.Name();
+  if (!name) {
+    return Unavailable(name.error().ToString());
+  }
+  if (!EqualsIgnoringCase(*name, drive->target)) {
+    return Mismatch(L"the device of the Windows directory", *name, drive->target);
   }
   return {};
 }

@@ -12,18 +12,17 @@
 #include <utility>
 #include <vector>
 
+#include "probe_choice.h"
 #include "qi/native/probes.h"
 #include "qi/native/processes.h"
 
 namespace qi::snapshot {
 namespace {
 
-constexpr std::wstring_view kComponent = L"snapshot";
+using detail::Unavailable;
+using native::UnavailableReason;
 
-[[nodiscard]] Error Unavailable(std::wstring_view what, std::wstring_view reason) {
-  return Error::Win32(kErrorNotSupported,
-                      std::format(L"{}: unavailable on this Windows build: {}", what, reason));
-}
+constexpr std::wstring_view kComponent = L"snapshot";
 
 class NativeOpenedProcess final : public OpenedProcess {
  public:
@@ -57,20 +56,16 @@ class NativeOpenedProcess final : public OpenedProcess {
   native::ProcessHandle handle_;
 };
 
-// The probe's reason when `name` is unavailable; nullopt when it is available.
-[[nodiscard]] std::optional<std::wstring> UnavailableReason(const native::ProbeReport& report,
-                                                            std::wstring_view name) {
-  const native::ProbeResult* result = native::FindProbe(report, name);
-  if (result == nullptr) {
-    return std::wstring(L"not probed");
-  }
-  if (result->status != native::ProbeStatus::kAvailable) {
-    return result->reason;
-  }
-  return std::nullopt;
+}  // namespace
+
+namespace detail {
+
+Error Unavailable(std::wstring_view what, std::wstring_view reason) {
+  return Error::Win32(kErrorNotSupported,
+                      std::format(L"{}: unavailable on this Windows build: {}", what, reason));
 }
 
-}  // namespace
+}  // namespace detail
 
 ProcessRow RowOfRecord(const native::SystemProcessRecord& record) {
   ProcessRow row;

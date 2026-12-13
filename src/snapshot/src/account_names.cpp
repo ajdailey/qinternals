@@ -40,6 +40,22 @@ std::optional<Result<std::wstring>> AccountNames::Find(const native::UserSid& si
   return name;
 }
 
+std::optional<Result<std::wstring>> AccountNames::WaitFor(const native::UserSid& sid,
+                                                          const std::stop_token& stop) {
+  if (std::optional<Result<std::wstring>> known = Find(sid)) {
+    return known;
+  }
+  std::unique_lock lock(mutex_);
+  const auto found = [this, &sid] {
+    const auto entry = names_.find(sid.text);
+    return entry != names_.end() && entry->second.has_value();
+  };
+  if (!resolved_.wait(lock, stop, found)) {
+    return std::nullopt;
+  }
+  return names_.at(sid.text);
+}
+
 bool AccountNames::HasPending() {
   const std::scoped_lock lock(mutex_);
   return !pending_.empty();
@@ -71,8 +87,11 @@ void AccountNames::ResolvePending(const std::stop_token& stop) {
             Error::Win32(kErrorLookupThrew, L"LookupAccountSidW: " + CurrentExceptionText()));
       }
     }();
-    const std::scoped_lock lock(mutex_);
-    names_.insert_or_assign(queued.at(next).text, std::move(name));
+    {
+      const std::scoped_lock lock(mutex_);
+      names_.insert_or_assign(queued.at(next).text, std::move(name));
+    }
+    resolved_.notify_all();
   }
 }
 

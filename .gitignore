@@ -45,12 +45,15 @@ desktop.ini
 !/README.md
 !/docs/building.md
 !/docs/ci.md
+!/src/cli/README.md
 !/src/controllers/README.md
 !/src/history/README.md
 !/src/log/README.md
+!/src/names/README.md
 !/src/native/README.md
 !/src/paths/README.md
 !/src/pe/README.md
+!/src/query/README.md
 !/src/services/README.md
 !/src/settings/README.md
 !/src/snapshot/README.md

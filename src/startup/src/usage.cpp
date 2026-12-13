@@ -37,6 +37,9 @@ std::vector<std::wstring> UsageLines(const std::optional<log::UsageError>& error
       case log::UsageProblem::kUnknownLevel:
         lines.push_back(Line(IDS_UNKNOWN_LEVEL, error->argument));
         break;
+      case log::UsageProblem::kMissingValue:
+        lines.push_back(Line(IDS_MISSING_VALUE, error->argument));
+        break;
     }
   }
   lines.push_back(Line(IDS_USAGE, {}));

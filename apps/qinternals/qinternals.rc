@@ -26,4 +26,5 @@ BEGIN
     IDS_UNKNOWN_ARGUMENT "qinternals: unknown argument {}"
     IDS_MISSING_LEVEL "qinternals: -d needs a level"
     IDS_UNKNOWN_LEVEL "qinternals: unknown level {}"
+    IDS_MISSING_VALUE "qinternals: {} needs a value"
 END

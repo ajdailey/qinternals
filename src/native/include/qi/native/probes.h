@@ -33,14 +33,25 @@ inline constexpr std::wstring_view kProcessorCountersProbe =
     L"layout";
 inline constexpr std::wstring_view kSystemPerformanceProbe =
     L"NtQuerySystemInformation(SystemPerformanceInformation) layout";
+inline constexpr std::wstring_view kHandleTableProbe =
+    L"NtQuerySystemInformation(SystemExtendedHandleInformation)";
+inline constexpr std::wstring_view kObjectTypesProbe = L"NtQueryObject(ObjectTypesInformation)";
+inline constexpr std::wstring_view kObjectNameProbe = L"NtQueryObject(ObjectNameInformation)";
+inline constexpr std::wstring_view kKeyNameProbe = L"NtQueryKey(KeyNameInformation)";
+inline constexpr std::wstring_view kVolumeNameProbe =
+    L"NtQueryInformationFile(FileVolumeNameInformation)";
 
 // The result for the interface named `name`; null when the report has none.
 [[nodiscard]] const ProbeResult* FindProbe(const ProbeReport& report, std::wstring_view name);
+// Why the interface named `name` is unavailable, "not probed" when the report has no result for it;
+// nullopt when it is available.
+[[nodiscard]] std::optional<std::wstring> UnavailableReason(const ProbeReport& report,
+                                                            std::wstring_view name);
 
 // Probes every registered undocumented interface: resolves its ntdll export and calls it on
-// this process or on HKLM\SOFTWARE, or checks a layout table row against this process. A
-// feature built on an interface the report lists as unavailable reports "unavailable on this
-// Windows build". Blocks while it walks the system handle table and loads and frees psapi.dll:
+// this process, HKLM\SOFTWARE or the Windows directory, or checks a layout table row against this
+// process. A feature built on an interface the report lists as unavailable reports "unavailable on
+// this Windows build". Blocks while it walks the system handle table and loads and frees psapi.dll:
 // run it once at startup from a worker.
 [[nodiscard]] ProbeReport RunProbes();
 

@@ -33,6 +33,50 @@ std::wstring JoinArguments(std::span<const std::wstring> arguments) {
   return line;
 }
 
+namespace {
+
+[[nodiscard]] UsageError Unknown(std::wstring_view argument) {
+  return UsageError{.problem = UsageProblem::kUnknownArgument, .argument = std::wstring(argument)};
+}
+
+// One argument after "handles" at `it`, which may take the next as its value. False when it is
+// not one of the command's.
+[[nodiscard]] std::expected<bool, UsageError> ParseHandlesArgument(
+    std::span<const std::wstring_view>::iterator& it,
+    std::span<const std::wstring_view>::iterator end, HandlesArguments& handles) {
+  const std::wstring_view argument = *it;
+  const auto value = [&it, end, argument](std::wstring& into) -> std::expected<bool, UsageError> {
+    if (std::next(it) == end) {
+      return std::unexpected(
+          UsageError{.problem = UsageProblem::kMissingValue, .argument = std::wstring(argument)});
+    }
+    into = *++it;
+    return true;
+  };
+  if (argument == L"-r") {
+    handles.regex = true;
+  } else if (argument == L"-a") {
+    handles.unnamed = true;
+  } else if (argument == L"-n") {
+    handles.nt_paths = true;
+  } else if (argument == L"-v") {
+    handles.csv = true;
+  } else if (argument == L"-p") {
+    return value(handles.process);
+  } else if (argument == L"-t") {
+    return value(handles.type);
+  } else if (argument == L"--" && handles.pattern.empty()) {
+    return value(handles.pattern);  // A pattern that starts with '-'.
+  } else if (!argument.starts_with(L'-') && handles.pattern.empty() && !argument.empty()) {
+    handles.pattern = argument;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 std::expected<CommandLine, UsageError> ParseCommandLine(
     std::span<const std::wstring_view> arguments, Program program) {
   CommandLine line;
@@ -50,14 +94,24 @@ std::expected<CommandLine, UsageError> ParseCommandLine(
       }
     } else if (argument == L"-l") {
       line.log_file = true;
-    } else if (argument == L"--version" && program == Program::kQi) {
+    } else if (line.handles) {
+      const std::expected<bool, UsageError> parsed =
+          ParseHandlesArgument(it, arguments.end(), *line.handles);
+      if (!parsed) {
+        return std::unexpected(parsed.error());
+      }
+      if (!*parsed) {
+        return std::unexpected(Unknown(argument));
+      }
+    } else if (argument == L"--version" && program == Program::kQi && !line.handles) {
       line.version = true;
+    } else if (argument == L"handles" && program == Program::kQi && !line.version) {
+      line.handles.emplace();
     } else if (argument == kRestartEventOption && program == Program::kQinternals &&
                std::next(it) != arguments.end()) {
       line.restart_event = *++it;
     } else {
-      return std::unexpected(UsageError{.problem = UsageProblem::kUnknownArgument,
-                                        .argument = std::wstring(argument)});
+      return std::unexpected(Unknown(argument));
     }
   }
   return line;

@@ -8,6 +8,7 @@ qi_add_core_library(
   src/account_names.cpp
   src/arrange.cpp
   src/column_layout.cpp
+  src/handle_snapshotter.cpp
   src/heatmap.cpp
   src/highlight.cpp
   src/process_handle_cache.cpp
@@ -23,6 +24,7 @@ qi_add_test(
   test/arrange_test.cpp
   test/column_layout_test.cpp
   test/handle_cache_test.cpp
+  test/handle_snapshot_test.cpp
   test/highlight_test.cpp
   test/process_snapshot_test.cpp
   test/system_snapshot_test.cpp

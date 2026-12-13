@@ -7,6 +7,7 @@ qi_add_core_library(
   src/etw_owners.cpp
   src/files.cpp
   src/folders.cpp
+  src/handles.cpp
   src/layouts/layout_check.cpp
   src/layouts/layout_readers.cpp
   src/layouts/peb_loader.cpp
@@ -32,6 +33,7 @@ qi_add_core_library(
   src/system_queries.cpp
   src/text.cpp
   src/threads.cpp
+  src/token_info.cpp
   src/windows_build.cpp)
 target_include_directories(qi_native PRIVATE src)
 # C6258 (TerminateThread) on the one source that ends a thread blocked in a name query: the query
@@ -46,6 +48,7 @@ qi_add_test(
   test/elevation_test.cpp
   test/files_test.cpp
   test/folders_test.cpp
+  test/handles_test.cpp
   test/layout_check_test.cpp
   test/layout_table_test.cpp
   test/owners_test.cpp

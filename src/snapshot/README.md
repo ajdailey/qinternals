@@ -1,9 +1,10 @@
 # snapshot
 
-Process and system snapshots: the process list with its pseudo rows, parents and deltas, the
-requested per-process columns through one cached handle per process, and the system counters. A
-core library over `native`, `workers`, `paths` and `pe`. It starts no thread; its callers run it on
-`Workers` (the ambient task in `history`).
+Process, system and handle snapshots: the process list with its pseudo rows, parents and deltas,
+the requested per-process columns through one cached handle per process, the system counters, and
+the system handle table joined with the process list. A core library over `native`, `workers`,
+`paths` and `pe`. It starts no thread; its callers run it on `Workers` (the ambient task in
+`history`, the handle search in `services`).
 
 The `snapshot_model` library (`model/include`) holds the snapshot values (`process_snapshot.h`,
 `system_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`
@@ -22,6 +23,7 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | Seam | Implementations | Chosen by the probe |
 |---|---|---|
 | `ProcessList` | `NtProcessList` (`SystemProcessInformation`, then `GetSystemTimes`), `ToolhelpProcessList` (Toolhelp32, then per-process documented calls) | `kSystemProcessProbe` |
+| `HandleTable` | `NtHandleTable` (`SystemExtendedHandleInformation`), `UnavailableHandleTable` | `kHandleTableProbe` |
 | `ProcessorSource` | `NtProcessorSource` (`SystemProcessorPerformanceInformation` and `SystemInterruptInformation`), `UnavailableProcessorSource` | `kProcessorCountersProbe` |
 | `SystemIoSource` | `NtSystemIoSource` (`SystemPerformanceInformation`), `UnavailableSystemIoSource` | `kSystemPerformanceProbe` |
 | `ProcessOpener` | `NativeProcessOpener` (`OpenProcess`) | - |
@@ -138,10 +140,24 @@ the loop of the `qi-sid` thread (`Workers::DedicatedAbandonable`, started by `hi
 `AmbientRefresh`), looks queued SIDs up, and the next snapshot carries the name or the lookup's
 error. A lookup that throws is that SID's failure, and the loop goes on. A lookup cannot be
 canceled: one blocked at shutdown is left to end with the process (workers README, "Abandonable
-threads"). Names are kept for the life of the program.
+threads"). Names are kept for the life of the program. `WaitFor` queues a SID and waits for its
+result until a stop token is requested: the handle search's token names (`services`).
 
 The lookup covers every process's user, also with the User column hidden; on a domain member Windows
 can send it to a domain controller (Documented).
+
+## Handle snapshot
+
+`HandleSnapshotter::Take` reads the handle table, then the process list. Each `HandleRow` carries
+the holder's `ProcessKey`, the handle value, object address, granted access, type index and
+attributes, sorted by PID and handle value; `processes` holds one entry per PID, the newest when a
+PID is listed twice. A row whose PID the list lacks (the holder exited between the two reads) is
+not `listed` and has create time 0; a row of the Toolhelp32 list can be `listed` with create time 0.
+A process started between the reads has no rows. The table buffer starts at 1 MiB and
+grows on `STATUS_INFO_LENGTH_MISMATCH` up to 64 MiB (`nt::kMaxQueryBuffer`), about 1.67 million
+handles; past that `Take` fails with that status. `Take` may run on several threads at once: the
+process lists keep no state of their own, and the handle cache serves the Toolhelp32 list's opens.
+Names are read by `src/names`.
 
 ## Columns, highlights and heatmap
 
@@ -246,4 +262,5 @@ every group.
 | `ProcessStateTest` | The job, package and protection columns on this system; `csrss.exe` may refuse the open |
 | `ToolhelpListTest` | Through fakes: a PID reused between the listing and the open, refused opens, and the choice of list |
 | `SystemSnapshotTest` | The delta rules above. Every wait is for the times to pass the previous snapshot by more than two ticks per processor, so that a later read inside the tolerance still advanced. Not tested: the `logical_processors` count `FillDeltas` passes to `SystemCpuUsage`, checked by reading |
+| `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error |
 | `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads |

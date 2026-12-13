@@ -130,6 +130,31 @@ guard lowers `busy_count()`.
 A rule (`kRules` in `processes_controller.cpp`) reads the live counts, so a guard released between
 two publications takes effect on the next command.
 
+## HandlesController
+
+Behind `HandlesView`, which receives `ClearRows` when a search starts, `AppendRows` for each batch,
+and the state (`HandlesState`) whenever a field of it changes. It drives the Handles tab and `qi
+handles` ([cli README](../cli/README.md)).
+
+- The query (pattern, regular expression, type, unnamed, process) is model state; each change to the
+  pattern or the regular-expression switch is checked through `HandleService::CheckPattern`, and a
+  refused pattern disables Search.
+- Search is busy and runs one at a time: a search started over another cancels it and drops its
+  batches and result. Cancel keeps the rows found so far.
+- The state carries the progress (`done` of `total`), the rows found, the names that hit the
+  deadline, the snapshot's time, the type names for the Type list, and the failure's text.
+- Show NT Paths is view state only: each row carries both forms.
+
+| Command | Enabled when |
+|---|---|
+| Search | Not stopped, the pattern accepted |
+| Cancel | Not stopped, a search in flight |
+| Every other command | Not stopped |
+
+In `qi.exe` the controller lives on the main thread, which drains the `ConsoleDispatcher`. A console
+event runs the shutdown on the system's handler thread, whose step 1 closes the dispatcher; the main
+thread then calls `Stop` itself.
+
 ## Testing
 
 Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. The fakes
@@ -139,6 +164,7 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | Test | Guards |
 |---|---|
 | `ProcessesControllerTest` | The `ProcessesController` contract above, in three source files; also a submission that throws after its task was queued, a closed Dispatcher and a controller destroyed with results queued |
+| `HandlesControllerTest` | The `HandlesController` contract above: batches appended, a replaced search dropped, cancel, failure, a refused pattern, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |
 | `ShellControllerTest` | The elevated restart: nothing starts before the settings are written, and the window closes only once the new instance shows |
 | `ThreadCheckTest` | The off-thread detection of the fakes |

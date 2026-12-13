@@ -16,10 +16,26 @@ inline constexpr int kUsageExitCode = 2;
 
 enum class Program : std::uint8_t { kQi, kQinternals };
 
+// qi handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [[--] <pattern>]: after "--" the
+// next argument is the pattern, also when it starts with '-'.
+struct HandlesArguments {
+  std::wstring pattern{};  // Substring of the name, or a regular expression with -r.
+  bool regex = false;      // -r
+  std::wstring process{};  // -p: a PID, or a prefix of the process name.
+  std::wstring type{};     // -t: one object type.
+  bool unnamed = false;    // -a: also handles without a name.
+  bool nt_paths = false;   // -n: NT paths instead of drive letters.
+  bool csv = false;        // -v: CSV with a header line.
+
+  friend bool operator==(const HandlesArguments&, const HandlesArguments&) = default;
+};
+
 struct CommandLine {
   std::optional<LogLevel> debug_level{};  // -d <level>
   bool log_file = false;                  // -l: attach the debug log file for this run.
   bool version = false;                   // --version (qi.exe only)
+  // The handles command and its options (qi.exe only): the arguments after "handles" are its own.
+  std::optional<HandlesArguments> handles{};
   // --restart-event <name> (qinternals.exe only): the instance given it sets the event of that name
   // once its window shows (native::SignalRestart). The one it replaces, which passed it, waits for
   // the event and then closes.
@@ -30,11 +46,14 @@ enum class UsageProblem : std::uint8_t {
   kUnknownArgument,  // Not an option of this program, or a value where none is taken.
   kMissingLevel,     // -d last, without its level.
   kUnknownLevel,     // -d followed by a word ParseLevel does not know.
+  kMissingValue,     // An option of qi handles last, without its value; `argument` is the option.
 };
 
 struct UsageError {
   UsageProblem problem = UsageProblem::kUnknownArgument;
   std::wstring argument{};  // The argument refused; empty for kMissingLevel.
+
+  friend bool operator==(const UsageError&, const UsageError&) = default;
 };
 
 inline constexpr std::wstring_view kRestartEventOption = L"--restart-event";
@@ -44,8 +63,9 @@ inline constexpr std::wstring_view kRestartEventOption = L"--restart-event";
 [[nodiscard]] std::wstring JoinArguments(std::span<const std::wstring> arguments);
 
 // Parses the arguments after the program name. Both programs take -d <level> and -l; qi.exe
-// also takes --version, and qinternals.exe --restart-event <name>, any name. A repeated option
-// takes its last value.
+// also takes --version or the handles command, and qinternals.exe --restart-event <name>, any name.
+// After "handles" come its options, then -d and -l still, and one pattern. A repeated option takes
+// its last value.
 [[nodiscard]] std::expected<CommandLine, UsageError> ParseCommandLine(
     std::span<const std::wstring_view> arguments, Program program);
 

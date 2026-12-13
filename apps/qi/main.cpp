@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <expected>
 #include <format>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -12,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "qi/cli/handles_command.h"
+#include "qi/cli/handles_output.h"
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
@@ -19,6 +22,9 @@
 #include "qi/log/log.h"
 #include "qi/native/console_control.h"
 #include "qi/native/console_output.h"
+#include "qi/native/probes.h"
+#include "qi/native/scoped_privilege.h"
+#include "qi/services/handle_service.h"
 #include "qi/startup/about.h"
 #include "qi/startup/startup.h"
 #include "qi/startup/usage.h"
@@ -100,6 +106,66 @@ using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
   return kExitOk;
 }
 
+// What qi handles keeps until the workers' join: the services' queued tasks use it.
+struct HandlesRun {
+  std::optional<qi::native::ScopedPrivilege> debug_privilege;
+  qi::native::ProbeReport report;
+  std::unique_ptr<qi::services::HandleService> service;
+  std::optional<qi::cli::HandlesCommand> command;
+};
+
+// Runs qi handles: the start-up, SeDebugPrivilege, the probes and the service on a worker, then the
+// search on this thread until it ends or a console event's shutdown closes the dispatcher.
+[[nodiscard]] int Handles(const qi::log::CommandLine& command_line, qi::log::Log& log,
+                          qi::workers::Workers& workers, qi::workers::ConsoleDispatcher& dispatcher,
+                          HandlesRun& run) {
+  static_cast<void>(workers.Submit(
+      qi::workers::Pool::kIo, L"handles startup",
+      [&command_line, &log, &workers, &dispatcher, &run](const std::stop_token& /*stop*/) {
+        bool started = false;
+        // Without a started search nothing else closes the dispatcher: a failure or a throw does.
+        const auto close = wil::scope_exit([&dispatcher, &started]() noexcept {
+          if (!started) {
+            try {
+              dispatcher.Post([&dispatcher] { dispatcher.Close(); });
+            } catch (...) {
+              dispatcher.Close();
+            }
+          }
+        });
+        static_cast<void>(
+            qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore));
+        qi::Result<qi::cli::HandleTexts> texts = qi::cli::LoadHandleTexts();
+        if (!texts) {
+          static_cast<void>(WriteLine(StandardStream::kError,
+                                      std::wstring(kStringMissing) + texts.error().ToString()));
+          return;
+        }
+        run.debug_privilege = qi::startup::EnableDebugPrivilege(log, kComponent);
+        run.report = qi::native::RunProbes();
+        std::unique_ptr<qi::services::HandleService> service = qi::services::MakeHandleService(
+            {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &run.report});
+        dispatcher.Post([&command_line, &dispatcher, &run, service = std::move(service),
+                         words = *std::move(texts)]() mutable {
+          run.service = std::move(service);
+          const auto write = [](StandardStream stream) {
+            return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
+          };
+          run.command.emplace(*command_line.handles, std::move(words),
+                              write(StandardStream::kOutput), write(StandardStream::kError));
+          run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
+        });
+        started = true;
+      }));
+  dispatcher.Run();
+  if (!run.command) {
+    return kExitFailure;
+  }
+  // Also after Ctrl+C: the controller stops on this thread, its own.
+  run.command->Finish();
+  return run.command->exit_code();
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -112,7 +178,7 @@ int wmain(int argc, wchar_t** argv) {
   if (!command_line) {
     return Usage(command_line.error());
   }
-  if (!command_line->version) {
+  if (!command_line->version && !command_line->handles) {
     return Usage(std::nullopt);
   }
 
@@ -138,8 +204,10 @@ int wmain(int argc, wchar_t** argv) {
         }
       });
   int exit_code = kExitFailure;
+  HandlesRun handles;
   if (console) {
-    exit_code = Version(*command_line, log, workers, dispatcher);
+    exit_code = command_line->handles ? Handles(*command_line, log, workers, dispatcher, handles)
+                                      : Version(*command_line, log, workers, dispatcher);
   } else {
     log.Write(qi::LogLevel::kError, kComponent, console.error().ToString());
   }

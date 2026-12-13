@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "qi/common/expected.h"
 
@@ -34,5 +35,10 @@ enum class InvalidText : std::uint8_t {
 // Whether `text` holds `part` under the same comparison (FindStringOrdinal); true for an empty
 // `part`.
 [[nodiscard]] bool ContainsIgnoringCase(std::wstring_view text, std::wstring_view part) noexcept;
+
+// The upper case of each UTF-16 code unit under the invariant locale (LCMapStringEx,
+// LCMAP_UPPERCASE), indexed by code unit: 65,536 entries. A surrogate, and a code unit whose upper
+// case is not one code unit, maps to itself.
+[[nodiscard]] std::vector<wchar_t> UpperCaseTable();
 
 }  // namespace qi::native

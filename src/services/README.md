@@ -2,17 +2,17 @@
 
 Asynchronous adapters between the controllers and the components: each method starts a component
 call on the right `Workers` pool and delivers the result to the controller thread through the
-`Dispatcher`. A core library; the one thread it asks `Workers` for is `qi-elevate` ([Elevated
-restart](#elevated-restart)).
+`Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
+restart](#elevated-restart)), `qi-names` and `qi-token-sid` ([HandleService](#handleservice)).
 
 ## Dependencies
 
-`services` links the components (`snapshot`, `history`, `log`, `settings`, `startup`) and `native`
-`PRIVATE`, and the model libraries (`snapshot_model`, `history_model`) `PUBLIC`, with `common` and
-`workers`. A controller can therefore use the values a component produces but cannot name a
-component call: a component header does not compile in `controllers` (planted case
-`controller-component-include`). Public headers hold no `std::future` or its relatives (Semgrep
-`controller-api-no-futures`).
+`services` links the components (`snapshot`, `history`, `names`, `paths`, `query`, `log`,
+`settings`, `startup`) and `native` `PRIVATE`, and the model libraries (`snapshot_model`,
+`history_model`, `names_model`, `query_model`) `PUBLIC`, with `common` and `workers`. A controller
+can therefore use the values a component produces but cannot name a component call: a component
+header does not compile in `controllers` (planted case `controller-component-include`). Public
+headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futures`).
 
 ## Operations
 
@@ -21,6 +21,7 @@ component call: a component header does not compile in `controllers` (planted ca
 | `operation.h` | `Completion<T>`, `Updates<T>`, `Ticket`, `kErrorCancelled` |
 | `busy.h` | `ActivityCounts`, `BusyGuard`, `Busy` |
 | `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
+| `handle_service.h` | `HandleService`, `HandleQuery`, `FoundHandle`, `HandleBatch`, `HandleSearchResult`, `MakeHandleService` |
 | `log_service.h`, `about_service.h`, `settings_service.h` | `LogService`, `AboutService`, `SettingsService`: the shell's services |
 | `restart_service.h` | `RestartService`: File > Restart as Administrator |
 | `shell_services.h` | `ShellContext`, `ShellServices`, `MakeShellServices`; component types are only forward-declared |
@@ -65,6 +66,31 @@ the refresh's published listener, so one service serves one refresh.
 
 Queued tasks use the service and the refresh, so both, with the `Workers` and the `Dispatcher`,
 outlive `Workers::Shutdown`.
+
+## HandleService
+
+`MakeHandleService` builds the service over this system's sources: the handle table, process list
+and name sources the probe report allows, the path map and the invariant upper-case table. Building
+the last two blocks, so a program calls it from a worker. It asks `Workers` for the terminable
+`qi-names` thread and the abandonable `qi-token-sid` thread (`TokenAccounts`), which looks up
+token users' account names with `snapshot::AccountNames`. A search waits for an account name until
+its stop token is requested, then names the token by its SID: a lookup blocked on an unreachable
+domain controller holds neither the search nor the shutdown's join, and is left to end with the
+process ([workers README](../workers/README.md#abandonable-threads)).
+
+| Method | Pool | Busy | Delivers |
+|---|---|---|---|
+| `CheckPattern` | The caller's thread | - | The refusal of a regular expression; compiling is bounded by the pattern length limit ([query README](../query/README.md)) |
+| `Search` | I/O, then `qi-names` for each name query | Busy | Batches of matching rows with the progress, at least every 100 ms or 4,096 rows; then the result |
+
+A search takes one handle snapshot, keeps the rows of the query's processes (PID, or a prefix of the
+image name) and type, and names each through a `names::NameResolver`, tokens last inside
+`native::BackgroundModeScope` as part of the same busy search. A row's `name` is the path map's
+display form of the NT name, which `nt_name` keeps. The pattern is a substring (`FindStringOrdinal`
+without case) or a `query::Regex` over the upper-case table, matched against both forms. A row
+without a name, with or without a reason, shows only with `HandleQuery::unnamed`, and the pattern
+does not filter it. A refused pattern fails with `ERROR_INVALID_PARAMETER`; a canceled search with
+`ERROR_CANCELLED`, after any batch already posted.
 
 ## Shell services
 
@@ -160,10 +186,14 @@ states none: a component's own timer or thread holds no busy guard.
 | `arrange new pair` | Continuous | `ProcessService::Arrange` without one: a new snapshot pair |
 | `system history` | Continuous | `ProcessService::ReadSystemHistory` |
 | `process history` | Continuous | `ProcessService::ReadProcessHistory` |
+| `handle search` | Busy | `HandleService::Search` |
+| `names` | Continuous | `HandleService`'s terminable `qi-names` thread |
+| `token-sid` | Continuous | `HandleService`'s `qi-token-sid` thread: token account lookups |
 | `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |
 | `sid` | Continuous | `AmbientRefresh`'s `qi-sid` thread |
 | `qi log` | Continuous | `qi.exe`'s log writer thread |
 | `qi startup` | Continuous | `qi --version`: `startup::Start` and the About facts |
+| `qi handles startup` | Continuous | `qi handles`: `startup::Start`, the probes and `MakeHandleService` |
 | `qinternals log` | Continuous | `qinternals.exe`'s log writer thread |
 | `qinternals startup` | Continuous | `qinternals.exe`'s start-up before any window ([startup README](../startup/README.md#start)) |
 | `icon cache` | Continuous | `MainWindow::RequestIcons`: the UI icons for a new DPI |
@@ -191,5 +221,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `ShellServicesTest` | The four shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder; a shutdown while the administrator prompt is open stays within the join bound |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
 | `ElevatedLaunchTest` | The prompt's answer, also after the waiting task gave up (its process is closed); no prompt after a stop |
+| `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
+| `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
+| `TokenAccountsTest` | A shutdown while an account lookup blocks ends inside the join bound with no WARN, and the waiting search gets no name |
 | `ProcessServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: coalesced publications, the busy count back to 0 on every outcome, and ERROR_CANCELLED for a refresh canceled while queued |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default |

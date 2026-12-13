@@ -19,6 +19,9 @@ TEST(UsageTest, PrintsTheRefusalThenTheUsageLine) {
   EXPECT_EQ(
       UsageLines(log::UsageError{.problem = log::UsageProblem::kUnknownLevel, .argument = L"loud"}),
       (std::vector<std::wstring>{L"test: unknown level loud", L"usage: test"}));
+  EXPECT_EQ(
+      UsageLines(log::UsageError{.problem = log::UsageProblem::kMissingValue, .argument = L"-p"}),
+      (std::vector<std::wstring>{L"test: -p needs a value", L"usage: test"}));
 }
 
 }  // namespace

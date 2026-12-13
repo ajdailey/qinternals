@@ -31,8 +31,8 @@ reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` 
 | `qi-io-<n>` | `Submit(Pool::kIo)`, up to `Config::io_threads` (default 4) | Shutdown step 2 |
 | `qi-<role>` | `Dedicated(role)`, for a loop that blocks, such as an ETW consumer in `ProcessTrace` | Its task returns |
 | `qi-<role>` | `DedicatedUntilRelease(role)`, for a thread the other shutdown steps log through: the log writer `qi-log` | [After step 5](#after-step-5) |
-| `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and the administrator prompt `qi-elevate` (`services`) | [After step 5](#after-step-5), or with the process |
-| `qi-<role>` | `Terminable(role)` | Shutdown step 2, or `TerminateThread` at its deadline |
+| `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and `qi-token-sid` (`services`, the handle search's token names), and the administrator prompt `qi-elevate` (`services`) | [After step 5](#after-step-5), or with the process |
+| `qi-<role>` | `Terminable(role)`, for a call that can block without end: the name queries `qi-names` (`services`) | Shutdown step 2, or `TerminateThread` at its deadline |
 | `qi-timer` | The first `Every` | Shutdown step 1 |
 | `qi-watchdog` | `DispatchWatchdog`, in `qinternals.exe` under `-d debug` or finer | Shutdown step 2 |
 
@@ -153,8 +153,8 @@ bound, the shutdown:
 A survivor is never joined. Returning from `main` would run static destructors and DLL detach while
 the survivor holds state.
 
-The bound is the sum: `Config::join_bound` (5 s), the longest terminable deadline (0 while no
-program has a terminable worker), the survivor stack captures, steps 4 and 5, and
+The bound is the sum: `Config::join_bound` (5 s), the longest terminable deadline (250 ms with
+`qi-names`, 0 without a terminable worker), the survivor stack captures, steps 4 and 5, and
 `Config::release_bound` (500 ms), once more while an abandonable call is blocked. The code enforces
 each part, not the total.
 

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "qi/common/version.h"
+#include "qi/cli/cli_resource_ids.h"
 #include "qi/startup/usage_resource_ids.h"
 
 #define QI_FILE_DESCRIPTION "QInternals command line"
@@ -15,10 +16,32 @@
 STRINGTABLE
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 BEGIN
-    IDS_USAGE "usage: qi [-d error|warn|info|debug|trace] [-l] --version"
+    IDS_USAGE "usage: qi [-d error|warn|info|debug|trace] [-l] --version | handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [<pattern>]"
     IDS_UNKNOWN_ARGUMENT "qi: unknown argument {}"
     IDS_MISSING_LEVEL "qi: -d needs a level"
     IDS_UNKNOWN_LEVEL "qi: unknown level {}"
+    IDS_MISSING_VALUE "qi: {} needs a value"
+    IDS_HANDLES_LINE "{0:<24} pid: {1:<6} type: {2:<16} {3:X}: {4}"
+    IDS_HANDLES_CSV_HEADER "Process,PID,Handle,Type,Access,Object,Name"
+    IDS_HANDLES_FAILED "qi: handle search failed: {}"
+    IDS_PATTERN_INVALID "qi: invalid regular expression at character {1}: {0}"
+    IDS_REASON_PENDING_IO "(name unavailable: pending synchronous I/O)"
+    IDS_REASON_PROTECTED "(name unavailable: protected process)"
+    IDS_REASON_ACCESS_DENIED "(name unavailable: access denied)"
+    IDS_REASON_UNAVAILABLE "(name unavailable on this Windows build)"
+    IDS_REASON_EXITED "(name unavailable: process exited)"
+    IDS_REASON_CLOSED "(name unavailable: handle closed)"
+    IDS_REASON_NOT_DUPLICABLE "(name unavailable: object cannot be duplicated)"
+    IDS_REASON_FAILED "(name unavailable: {})"
+    IDS_PATTERN_PARENTHESIS "unbalanced parenthesis"
+    IDS_PATTERN_BRACKET "unbalanced bracket"
+    IDS_PATTERN_NOTHING_TO_REPEAT "nothing to repeat"
+    IDS_PATTERN_REPEAT "malformed or too large repeat count (at most 100)"
+    IDS_PATTERN_ESCAPE "unknown escape"
+    IDS_PATTERN_RANGE "range out of order"
+    IDS_PATTERN_GROUP "unsupported group (only ( ) and (?: ))"
+    IDS_PATTERN_DEPTH "groups nested deeper than 32"
+    IDS_PATTERN_SIZE "pattern too large"
 END
 
 #include "../about_strings.rc"

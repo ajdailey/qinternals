@@ -106,6 +106,7 @@ struct ProcessMemory {
 enum class ProcessAccess : std::uint8_t {
   kQueryLimited,           // PROCESS_QUERY_LIMITED_INFORMATION
   kQueryLimitedAndVmRead,  // Adds PROCESS_VM_READ, for reads of the process's memory.
+  kDuplicateHandles,       // Adds PROCESS_DUP_HANDLE, for DuplicatedHandle (handles.h).
 };
 
 // A process handle (OpenProcess), closed on destruction.

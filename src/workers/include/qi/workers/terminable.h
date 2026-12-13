@@ -90,6 +90,8 @@ class TerminableWorker {
   // Calls abandoned so far.
   [[nodiscard]] std::uint64_t abandoned() const noexcept { return abandoned_.load(); }
   [[nodiscard]] std::chrono::milliseconds deadline() const noexcept { return deadline_; }
+  // Whether a call is inside InCall::Run now: from here its deadline runs.
+  [[nodiscard]] bool in_call() const noexcept { return state_.load() == CallState::kInCall; }
   // Threads started so far, replacements included.
   [[nodiscard]] std::uint64_t threads_started() const noexcept { return started_.load(); }
 

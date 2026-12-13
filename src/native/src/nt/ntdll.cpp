@@ -24,6 +24,7 @@ template <typename Function>
       .query_information_process =
           Resolve<NtQueryInformationProcessFn>(ntdll, "NtQueryInformationProcess"),
       .query_virtual_memory = Resolve<NtQueryVirtualMemoryFn>(ntdll, "NtQueryVirtualMemory"),
+      .query_information_file = Resolve<NtQueryInformationFileFn>(ntdll, "NtQueryInformationFile"),
       .get_version = Resolve<RtlGetVersionFn>(ntdll, "RtlGetVersion"),
   };
 }

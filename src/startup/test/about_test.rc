@@ -13,4 +13,5 @@ BEGIN
     IDS_UNKNOWN_ARGUMENT "test: unknown argument {}"
     IDS_MISSING_LEVEL "test: -d needs a level"
     IDS_UNKNOWN_LEVEL "test: unknown level {}"
+    IDS_MISSING_VALUE "test: {} needs a value"
 END

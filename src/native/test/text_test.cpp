@@ -6,6 +6,7 @@
 #include <compare>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "qi/test_support/result_value.h"
 
@@ -48,6 +49,18 @@ TEST(TextTest, OrdersAndFindsIgnoringCase) {
   EXPECT_FALSE(ContainsIgnoringCase(L"", L"a"));
   EXPECT_FALSE(ContainsIgnoringCase(L"abc", L"abcd"));
   EXPECT_FALSE(ContainsIgnoringCase(L"abc", L"ac"));
+}
+
+TEST(TextTest, TheUpperCaseTableMapsEachCodeUnit) {
+  const std::vector<wchar_t> table = UpperCaseTable();
+  ASSERT_EQ(table.size(), 0x10000U);
+  EXPECT_EQ(table.at(L'a'), L'A');
+  EXPECT_EQ(table.at(L'A'), L'A');
+  EXPECT_EQ(table.at(L'1'), L'1');
+  EXPECT_EQ(table.at(0x00E9), static_cast<wchar_t>(0x00C9));
+  EXPECT_EQ(table.at(0x0434), static_cast<wchar_t>(0x0414));
+  EXPECT_EQ(table.at(0xD800), static_cast<wchar_t>(0xD800));
+  EXPECT_EQ(table.at(0), L'\0');
 }
 
 }  // namespace

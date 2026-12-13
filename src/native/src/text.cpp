@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <expected>
 #include <limits>
+#include <string>
+#include <vector>
 
 namespace qi::native {
 
@@ -98,6 +100,45 @@ bool ContainsIgnoringCase(std::wstring_view text, std::wstring_view part) noexce
   }
   return FindStringOrdinal(FIND_FROMSTART, text.data(), static_cast<int>(text.size()), part.data(),
                            static_cast<int>(part.size()), TRUE) >= 0;
+}
+
+namespace {
+
+// Maps code units [first, last] of `table` to their upper case in one LCMapStringEx call, or one
+// call per code unit when the call does not keep the length.
+void MapUpperCase(std::vector<wchar_t>& table, std::size_t first, std::size_t last) {
+  const std::wstring source(table.begin() + static_cast<std::ptrdiff_t>(first),
+                            table.begin() + static_cast<std::ptrdiff_t>(last) + 1);
+  std::wstring upper(source.size(), L'\0');
+  const int size = static_cast<int>(source.size());
+  if (LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, source.data(), size, upper.data(), size,
+                    nullptr, nullptr, 0) == size) {
+    std::ranges::copy(upper, table.begin() + static_cast<std::ptrdiff_t>(first));
+    return;
+  }
+  for (std::size_t unit = first; unit <= last; ++unit) {
+    wchar_t mapped = L'\0';
+    const wchar_t original = table.at(unit);
+    if (LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, &original, 1, &mapped, 1, nullptr,
+                      nullptr, 0) == 1) {
+      table.at(unit) = mapped;
+    }
+  }
+}
+
+}  // namespace
+
+std::vector<wchar_t> UpperCaseTable() {
+  constexpr std::size_t kUnits = 0x10000;
+  constexpr std::size_t kFirstSurrogate = 0xD800;
+  constexpr std::size_t kLastSurrogate = 0xDFFF;
+  std::vector<wchar_t> table(kUnits);
+  for (std::size_t unit = 0; unit < kUnits; ++unit) {
+    table.at(unit) = static_cast<wchar_t>(unit);
+  }
+  MapUpperCase(table, 1, kFirstSurrogate - 1);
+  MapUpperCase(table, kLastSurrogate + 1, kUnits - 1);
+  return table;
 }
 
 }  // namespace qi::native

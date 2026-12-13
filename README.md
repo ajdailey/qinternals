@@ -18,8 +18,8 @@ needs no kernel driver, has no telemetry and needs no account.
 
 QInternals is written in C++23. No release exists yet. The Processes tab
 works: the process tree with a filter, highlights, columns and live counters.
-Capture, handles, modules, the network list and file unlocking are not built
-yet, and `qi.exe` prints its version only.
+`qi.exe` searches the open handles of every process (`qi handles`). Capture, the
+Handles tab, modules, the network list and file unlocking are not built yet.
 
 ## Building
 
@@ -35,6 +35,33 @@ ctest --preset x64-release
 `scripts\gate.ps1` runs every check: formatting, static analysis, builds, tests, sanitizers and
 fuzzing. [Building QInternals](docs/building.md) covers the requirements, presets, test lanes and
 gate steps; [Continuous integration](docs/ci.md) covers what runs on hosted runners.
+
+## Command line
+
+```
+qi [-d error|warn|info|debug|trace] [-l] --version
+qi [-d ...] [-l] handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [[--] <pattern>]
+```
+
+`qi handles` lists the handles whose name contains `<pattern>`, compared without case, or every
+named handle without one. File names show drive letters and registry keys `HKLM`, `HKCU`, `HKCR` or
+`HKU`; the pattern matches either that form or the NT form.
+
+| Option | Effect |
+|---|---|
+| `-p <pid or name>` | One process: a PID, or a prefix of the process name, as `handle.exe -p` |
+| `-t <type>` | One object type, such as `File`, `Key` or `Section` |
+| `-r` | `<pattern>` is a regular expression (linear time, at most 1,024 characters; no back-references or look-around) |
+| `--` | The next argument is the pattern, also when it starts with `-` |
+| `-a` | Also the handles without a name, with the reason where the name could not be read, as `handle.exe -a` lists every type |
+| `-n` | NT paths (`\Device\HarddiskVolume3\...`) instead of drive letters |
+| `-v` | CSV with a header line, as `handle.exe -v` |
+
+Each row is the process, PID, type, handle value and name. A handle whose name cannot be read shows
+the reason: pending synchronous I/O, a protected process, access denied, a process that exited or a
+handle closed since the snapshot. Run elevated to read other users' processes. The exit code is 0
+when the search ends, 1 when it fails or Ctrl+C stops it, and 2 for a refused command line or
+pattern.
 
 ## Targets
 
@@ -62,11 +89,14 @@ as a portable archive and an installer for each architecture:
 | [`src/settings/`](src/settings/README.md) | Settings file and its location |
 | [`src/startup/`](src/startup/README.md) | The start-up sequence both programs share |
 | [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers |
+| [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
 | [`src/paths/`](src/paths/README.md) | NT path translation and file identity |
-| [`src/snapshot/`](src/snapshot/README.md) | Process and system snapshots, with the process handle cache |
+| [`src/snapshot/`](src/snapshot/README.md) | Process, system and handle snapshots, with the process handle cache |
+| [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
+| [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |
 | [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, theme, icons, dispatcher, modal dialogs |
 | [`src/ui_native/`](src/ui_native/README.md) | The undocumented UI interfaces that dark mode and the row descriptions use |
 | `src/ui_thread_bans/` | A header force-included into UI and controller sources, where the blocking Win32 calls it lists fail to compile |

@@ -42,8 +42,9 @@ struct RawProcesses {
   std::size_t buffer_bytes = 0;  // The class 5 buffer; 0 from Toolhelp32.
 };
 
-// The process list. Take runs one call at a time; `handles` is the snapshotter's handle cache, for
-// a list that reads counters through a process handle.
+// The process list; `handles` is the snapshotter's handle cache, for a list that reads counters
+// through a process handle. Take may run on several threads at once: the implementations keep no
+// state of their own, and the cache is thread-safe.
 class ProcessList {
  public:
   ProcessList() = default;

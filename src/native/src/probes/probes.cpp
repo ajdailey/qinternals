@@ -2,6 +2,7 @@
 
 #include <array>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,14 +22,13 @@ struct ProbeDefinition {
 // Every undocumented interface the native-access library uses, in report order.
 constexpr std::array kProbes = {
     ProbeDefinition{.interface_name = L"RtlGetVersion", .run = probes::ProbeRtlGetVersion},
-    ProbeDefinition{.interface_name = L"NtQuerySystemInformation(SystemExtendedHandleInformation)",
+    ProbeDefinition{.interface_name = kHandleTableProbe,
                     .run = probes::ProbeExtendedHandleInformation},
-    ProbeDefinition{.interface_name = L"NtQueryObject(ObjectTypesInformation)",
+    ProbeDefinition{.interface_name = kObjectTypesProbe,
                     .run = probes::ProbeObjectTypesInformation},
-    ProbeDefinition{.interface_name = L"NtQueryObject(ObjectNameInformation)",
-                    .run = probes::ProbeObjectNameInformation},
-    ProbeDefinition{.interface_name = L"NtQueryKey(KeyNameInformation)",
-                    .run = probes::ProbeKeyNameInformation},
+    ProbeDefinition{.interface_name = kObjectNameProbe, .run = probes::ProbeObjectNameInformation},
+    ProbeDefinition{.interface_name = kKeyNameProbe, .run = probes::ProbeKeyNameInformation},
+    ProbeDefinition{.interface_name = kVolumeNameProbe, .run = probes::ProbeVolumeNameInformation},
     ProbeDefinition{.interface_name = L"NtQueryInformationProcess(ProcessCommandLineInformation)",
                     .run = probes::ProbeProcessCommandLine},
     ProbeDefinition{.interface_name = L"NtQueryVirtualMemory(MemoryMappedFilenameInformation)",
@@ -78,6 +78,17 @@ const ProbeResult* FindProbe(const ProbeReport& report, std::wstring_view name) 
     }
   }
   return nullptr;
+}
+
+std::optional<std::wstring> UnavailableReason(const ProbeReport& report, std::wstring_view name) {
+  const ProbeResult* result = FindProbe(report, name);
+  if (result == nullptr) {
+    return std::wstring(L"not probed");
+  }
+  if (result->status != ProbeStatus::kAvailable) {
+    return result->reason;
+  }
+  return std::nullopt;
 }
 
 std::vector<std::wstring_view> RegisteredInterfaces() {

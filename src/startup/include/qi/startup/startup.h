@@ -6,8 +6,10 @@
 #include <string>
 #include <string_view>
 
+#include "qi/common/log_sink.h"
 #include "qi/log/command_line.h"
 #include "qi/log/log.h"
+#include "qi/native/scoped_privilege.h"
 #include "qi/settings/location.h"
 #include "qi/settings/settings.h"
 #include "qi/settings/store.h"
@@ -38,5 +40,12 @@ enum class LogFileSetting : std::uint8_t { kFollow, kIgnore };
 [[nodiscard]] Started Start(const log::CommandLine& command_line, log::Log& log,
                             std::wstring_view program, LogFileSetting setting,
                             std::unique_ptr<settings::SettingsLocation> location);
+
+// SeDebugPrivilege enabled in the process token for the life of the returned scope, so that an
+// elevated run opens the processes whose security descriptor does not admit it; nullopt when the
+// token does not hold it (every run that is not elevated; logged at DEBUG under `component`) or
+// the enable fails (logged at WARN).
+[[nodiscard]] std::optional<native::ScopedPrivilege> EnableDebugPrivilege(
+    LogSink& log, std::wstring_view component);
 
 }  // namespace qi::startup

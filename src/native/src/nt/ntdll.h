@@ -18,6 +18,10 @@ namespace qi::native::nt {
 inline constexpr NTSTATUS kStatusInfoLengthMismatch = std::bit_cast<NTSTATUS>(0xC0000004U);
 inline constexpr NTSTATUS kStatusBufferOverflow = std::bit_cast<NTSTATUS>(0x80000005U);
 inline constexpr NTSTATUS kStatusBufferTooSmall = std::bit_cast<NTSTATUS>(0xC0000023U);
+inline constexpr NTSTATUS kStatusInvalidDeviceRequest = std::bit_cast<NTSTATUS>(0xC0000010U);
+inline constexpr NTSTATUS kStatusObjectNameInvalid = std::bit_cast<NTSTATUS>(0xC0000033U);
+inline constexpr NTSTATUS kStatusObjectPathInvalid = std::bit_cast<NTSTATUS>(0xC0000039U);
+inline constexpr NTSTATUS kStatusNotSupported = std::bit_cast<NTSTATUS>(0xC00000BBU);
 
 // Information classes. ProcessBasicInformation and ProcessWow64Information
 // (NtQueryInformationProcess), ObjectTypeInformation (NtQueryObject) and the four system classes
@@ -36,6 +40,7 @@ inline constexpr ULONG kProcessBasicInformation = 0;                // PROCESSIN
 inline constexpr ULONG kProcessWow64Information = 26;               // PROCESSINFOCLASS
 inline constexpr ULONG kProcessCommandLineInformation = 60;         // PROCESSINFOCLASS
 inline constexpr ULONG kMemoryMappedFilenameInformation = 2;        // MEMORY_INFORMATION_CLASS
+inline constexpr ULONG kFileVolumeNameInformation = 58;             // FILE_INFORMATION_CLASS
 
 // SYSTEM_HANDLE_INFORMATION_EX: this header, then number_of_handles entries.
 struct SystemHandleInformationEx {
@@ -93,6 +98,11 @@ struct KeyNameInformation {
   ULONG name_length;
 };
 
+// FILE_VOLUME_NAME_INFORMATION: device_name_length bytes of UTF-16 follow, not terminated.
+struct FileVolumeNameInformation {
+  ULONG device_name_length;
+};
+
 // The 64-bit sizes of the structures above.
 inline constexpr std::size_t kSystemHandleInformationExSize = 16;
 inline constexpr std::size_t kSystemHandleTableEntryInfoExSize = 40;
@@ -113,6 +123,9 @@ using NtQueryInformationProcessFn = NTSTATUS(NTAPI*)(HANDLE process, ULONG infor
 using NtQueryVirtualMemoryFn = NTSTATUS(NTAPI*)(HANDLE process, void* base_address,
                                                 ULONG information_class, void* information,
                                                 SIZE_T length, SIZE_T* return_length);
+using NtQueryInformationFileFn = NTSTATUS(NTAPI*)(HANDLE file, IO_STATUS_BLOCK* io_status,
+                                                  void* information, ULONG length,
+                                                  ULONG information_class);
 using RtlGetVersionFn = NTSTATUS(NTAPI*)(RTL_OSVERSIONINFOW* version);
 
 // The ntdll exports QInternals calls; an export this Windows build lacks is null.
@@ -122,6 +135,7 @@ struct NtdllExports {
   NtQueryKeyFn query_key = nullptr;
   NtQueryInformationProcessFn query_information_process = nullptr;
   NtQueryVirtualMemoryFn query_virtual_memory = nullptr;
+  NtQueryInformationFileFn query_information_file = nullptr;
   RtlGetVersionFn get_version = nullptr;
 };
 

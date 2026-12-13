@@ -90,6 +90,53 @@ TEST(CommandLineTest, RefusesUnknownArgumentsAndLevels) {
   EXPECT_EQ(level.error().argument, L"-l");
 }
 
+TEST(CommandLineTest, ParsesTheHandlesCommand) {
+  const auto parsed =
+      ParseCommandLine(Arguments{L"-d", L"info", L"handles", L"-p", L"explorer", L"-t", L"File",
+                                 L"-r", L"-a", L"-n", L"-v", L"System32", L"-l"},
+                       Program::kQi);
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(parsed->debug_level, LogLevel::kInfo);
+  EXPECT_TRUE(parsed->log_file);
+  EXPECT_FALSE(parsed->version);
+  EXPECT_EQ(parsed->handles, (HandlesArguments{.pattern = L"System32",
+                                               .regex = true,
+                                               .process = L"explorer",
+                                               .type = L"File",
+                                               .unnamed = true,
+                                               .nt_paths = true,
+                                               .csv = true}));
+  const auto dashed = ParseCommandLine(Arguments{L"handles", L"--", L"-mock"}, Program::kQi);
+  ASSERT_TRUE(dashed);
+  EXPECT_EQ(dashed->handles.value_or(HandlesArguments{}).pattern, L"-mock");
+  const auto bare = ParseCommandLine(Arguments{L"handles"}, Program::kQi);
+  ASSERT_TRUE(bare);
+  EXPECT_EQ(bare->handles, HandlesArguments{});
+}
+
+TEST(CommandLineTest, RefusesWhatTheHandlesCommandDoesNotTake) {
+  const auto refused = [](Arguments arguments, Program program) {
+    const auto parsed = ParseCommandLine(arguments, program);
+    return parsed ? UsageError{} : parsed.error();
+  };
+  EXPECT_EQ(refused({L"handles", L"--"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kMissingValue, .argument = L"--"}));
+  EXPECT_EQ(refused({L"handles", L"-p"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kMissingValue, .argument = L"-p"}));
+  EXPECT_EQ(refused({L"handles", L"a", L"b"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"b"}));
+  EXPECT_EQ(refused({L"handles", L"-x"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"-x"}));
+  EXPECT_EQ(refused({L"handles", L"--version"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"--version"}));
+  EXPECT_EQ(refused({L"--version", L"handles"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"handles"}));
+  EXPECT_EQ(refused({L"-p", L"4", L"handles"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"-p"}));
+  EXPECT_EQ(refused({L"handles"}, Program::kQinternals),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"handles"}));
+}
+
 // Each seed of the cmdline fuzz target, run through the harness, and its outcome for qi.exe.
 TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
   using Outcome = std::optional<UsageProblem>;  // nullopt: parses.
@@ -97,6 +144,8 @@ TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
       {L"all.bin", std::nullopt},
       {L"debug.bin", std::nullopt},
       {L"file.bin", std::nullopt},
+      {L"handles.bin", std::nullopt},
+      {L"handles_missing_value.bin", UsageProblem::kMissingValue},
       {L"missing_level.bin", UsageProblem::kMissingLevel},
       {L"unknown.bin", UsageProblem::kUnknownArgument},
       {L"unknown_level.bin", UsageProblem::kUnknownLevel},

@@ -4,15 +4,18 @@ qi_add_controller_library(
   controllers
   src/about_controller.cpp
   src/controller_base.cpp
+  src/handles_controller.cpp
   src/log_controller.cpp
   src/processes_choices.cpp
   src/processes_controller.cpp
   src/shell_controller.cpp)
-target_link_libraries(qi_controllers PUBLIC qi::common qi::services qi::history_model)
+target_link_libraries(qi_controllers PUBLIC qi::common qi::services qi::history_model
+                                             qi::names_model qi::query_model)
 
 qi_add_test(
   controllers
   test/busy_coverage_test.cpp
+  test/handles_controller_test.cpp
   test/processes_arrangement_test.cpp
   test/processes_choices_test.cpp
   test/processes_controller_test.cpp

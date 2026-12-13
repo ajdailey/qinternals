@@ -4,10 +4,9 @@
 
 #include <wil/resource.h>
 #include <windows.h>
-// appmodel.h, psapi.h, sddl.h and tlhelp32.h need windows.h first.
+// appmodel.h, psapi.h and tlhelp32.h need windows.h first.
 #include <appmodel.h>
 #include <psapi.h>
-#include <sddl.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -20,6 +19,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "token_info.h"
 
 namespace qi::native {
 namespace {
@@ -38,9 +39,15 @@ constexpr DWORD kMaxPathChars = 32768;
 }
 
 [[nodiscard]] DWORD AccessMask(ProcessAccess access) noexcept {
-  return access == ProcessAccess::kQueryLimitedAndVmRead
-             ? PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ
-             : PROCESS_QUERY_LIMITED_INFORMATION;
+  switch (access) {
+    case ProcessAccess::kQueryLimitedAndVmRead:
+      return PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ;
+    case ProcessAccess::kDuplicateHandles:
+      return PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE;
+    case ProcessAccess::kQueryLimited:
+      break;
+  }
+  return PROCESS_QUERY_LIMITED_INFORMATION;
 }
 
 }  // namespace
@@ -240,33 +247,7 @@ Result<UserSid> ProcessHandle::User() const {
   if (OpenProcessToken(handle_, TOKEN_QUERY, token.put()) == FALSE) {
     return std::unexpected(LastError(L"OpenProcessToken(TOKEN_QUERY)"));
   }
-  DWORD size = 0;
-  static_cast<void>(GetTokenInformation(token.get(), TokenUser, nullptr, 0, &size));
-  const DWORD sizing = GetLastError();
-  if (sizing != ERROR_INSUFFICIENT_BUFFER || size < sizeof(TOKEN_USER)) {
-    return std::unexpected(Error::Win32(sizing, L"GetTokenInformation(TokenUser)"));
-  }
-  // TOKEN_USER holds a pointer: the buffer is pointer-aligned.
-  std::vector<void*> buffer((size + sizeof(void*) - 1) / sizeof(void*));
-  if (GetTokenInformation(token.get(), TokenUser, static_cast<void*>(buffer.data()), size, &size) ==
-      FALSE) {
-    return std::unexpected(LastError(L"GetTokenInformation(TokenUser)"));
-  }
-  const auto* user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
-  PSID const sid = user->User.Sid;
-  if (sid == nullptr || IsValidSid(sid) == FALSE) {
-    return std::unexpected(Error::Win32(ERROR_INVALID_SID, L"GetTokenInformation(TokenUser)"));
-  }
-  const DWORD length = GetLengthSid(sid);
-  UserSid result;
-  result.binary.resize(length);
-  std::memcpy(result.binary.data(), sid, length);
-  wil::unique_hlocal_string text;
-  if (ConvertSidToStringSidW(sid, text.put()) == FALSE) {
-    return std::unexpected(LastError(L"ConvertSidToStringSidW"));
-  }
-  result.text = text.get();
-  return result;
+  return ReadTokenUser(token.get());
 }
 
 Result<bool> ProcessHandle::InJob() const {

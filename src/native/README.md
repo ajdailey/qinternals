@@ -28,8 +28,9 @@ zeros.
 | `stack_capture.h` | Another thread's stack ([below](#stack-capture)) |
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
-| `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, and ordinal comparison without case |
+| `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, ordinal comparison without case, and the invariant upper-case table of every UTF-16 code unit |
 | `processes.h` | Process list, system counters and `ProcessHandle`. `AccountNameOfSid` can block on a domain controller |
+| `handles.h` | The system handle table, the object types, `DuplicatedHandle` (another process's handle, opened with `ProcessAccess::kDuplicateHandles`), `ObjectNameQuery` and `DeviceNameQuery` (no allocation or lock in `Run`, for the terminable worker; block on pending synchronous I/O), key names, and the targets of process, thread and token handles |
 | `services.h` | The active Win32 services this process may query, with their processes |
 | `restart_event.h` | The wait for an elevated instance ([below](#restart-event)) |
 | `values.h` | The value types the queries return, with no query: the one native header the model libraries include |
@@ -174,10 +175,11 @@ implementation from the report and does not call an interface the report lists a
 `RunProbes` blocks while it walks the system handle table and loads `psapi.dll`: call it from a
 worker.
 
-A probe resolves the export, calls it on this process, a probe event or `HKLM\SOFTWARE`, and checks
-the decoded answer as the table says: against a documented API where one exists, otherwise against a
-known value or bounds (a counter never goes down between two reads, for example). The process entry
-and `CommitLimit` comparisons are retried once, since their values can change between the reads.
+A probe resolves the export, calls it on this process, a probe event, `HKLM\SOFTWARE` or the Windows
+directory, and checks the decoded answer as the table says: against a documented API where one
+exists, otherwise against a known value or bounds (a counter never goes down between two reads, for
+example). The process entry and `CommitLimit` comparisons are retried once, since their values can
+change between the reads.
 
 The probe of the `SystemProcessInformation` layout compares this process's entry with documented
 calls made before and after the query. Its upper bound on `WorkingSetPrivateSize` needs
@@ -194,6 +196,7 @@ first WOW64 read ([Layout tables](#layout-tables)).
 | `NtQuerySystemInformation(SystemExtendedHandleInformation)` | The probe event's handle, its access and a nonzero type index |
 | `NtQueryObject(ObjectTypesInformation)` | The documented `ObjectTypeInformation` name of the probe event |
 | `NtQueryObject(ObjectNameInformation)`, `NtQueryKey(KeyNameInformation)` | The name of `HKLM\SOFTWARE` |
+| `NtQueryInformationFile(FileVolumeNameInformation)` | The Windows directory's device: `QueryDosDeviceW` of its drive |
 | `NtQueryInformationProcess(ProcessCommandLineInformation)` | `GetCommandLineW` |
 | `NtQueryVirtualMemory(MemoryMappedFilenameInformation)` | This executable's file name |
 | PEB loader and `RTL_USER_PROCESS_PARAMETERS` layouts, 64-bit and WOW64 | [Layout tables](#layout-tables) |
@@ -296,6 +299,7 @@ The executable is `qi_native_test` where the area names no other.
 | Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache |
 | `SystemInformationTest` | A cut reply, a name outside it, a parent PID past 32 bits, and a next-entry offset that is unaligned, past the end or inside the same entry are refused |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
+| `HandlesTest` | This process's handles in the table (grown from one byte) with their types; named and unnamed objects, a key, the devices of the pipe root and `NUL`, and process, thread and token targets read through duplicates; a closed handle value refused |
 | String table, text, threads, console, stack capture | Each helper's contract. `MakeStackCapture`'s choice reads the hang watchdog's thread, or under emulation fails with the unavailable text; `UnavailableStackCapture` is tested directly on every host |
 | Layout rows, WOW64 check (`native-access`) | Each row covering the running build matches a live process, and a planted wrong offset fails |
 | Probe report (`native-access`) | Every probe is available on a build in `kVerifiedBuilds`; prints the report |

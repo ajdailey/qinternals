@@ -75,23 +75,6 @@ struct StartedGui {
   }
 };
 
-// SeDebugPrivilege enabled in the process token, so that an elevated run reads the processes whose
-// security descriptor does not admit it; nullopt when the token does not hold it.
-[[nodiscard]] std::optional<qi::native::ScopedPrivilege> EnableDebugPrivilege(qi::LogSink& log) {
-  qi::Result<qi::native::ScopedPrivilege> enabled =
-      qi::native::ScopedPrivilege::Enable(qi::native::Privilege::kDebug);
-  if (enabled) {
-    return *std::move(enabled);
-  }
-  // Not held is the state of every run that is not elevated.
-  const qi::LogLevel level =
-      enabled.error().code() == ERROR_NOT_ALL_ASSIGNED ? qi::LogLevel::kDebug : qi::LogLevel::kWarn;
-  if (log.Enabled(level)) {
-    log.Write(level, L"qinternals", L"SeDebugPrivilege not enabled: " + enabled.error().ToString());
-  }
-  return std::nullopt;
-}
-
 // This run's user and elevation; what cannot be read is logged and takes its default: no row is the
 // program's own, and the run counts as unelevated.
 [[nodiscard]] qi::ui::AppFacts ReadFacts(qi::LogSink& log) {
@@ -217,7 +200,7 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
       }
     });
     auto started = std::make_shared<StartedGui>();
-    started->debug_privilege = EnableDebugPrivilege(log);
+    started->debug_privilege = qi::startup::EnableDebugPrivilege(log, L"qinternals");
     if (starting) {
       starting();
     }
