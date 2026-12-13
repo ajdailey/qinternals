@@ -1,6 +1,7 @@
 #include "qi/cli/handles_command.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -40,16 +41,23 @@ class HandlesCommand::Output final : public controllers::HandlesView {
   Output(HandleTexts texts, LineWriter out, LineWriter err, bool csv)
       : texts_(std::move(texts)), out_(std::move(out)), err_(std::move(err)), csv_(csv) {}
 
-  void ClearRows() override {}
-
-  void AppendRows(const std::vector<services::FoundHandle>& rows) override {
-    for (const services::FoundHandle& row : rows) {
+  // Prints the rows not printed yet: a search appends to the same vector.
+  void ShowRows(const std::shared_ptr<const std::vector<services::FoundHandle>>& rows) override {
+    if (rows != shown_) {
+      shown_ = rows;
+      printed_ = 0;
+    }
+    for (; shown_ && printed_ < shown_->size(); ++printed_) {
+      const services::FoundHandle& row = shown_->at(printed_);
       if (!write_failed_ &&
           !out_(csv_ ? CsvRow(row, nt_paths_, texts_) : FormatRow(row, nt_paths_, texts_))) {
         WriteFailed();
       }
     }
   }
+
+  // qi handles prints in the order found and never sorts.
+  void ShowOrder(const std::vector<std::uint32_t>& /*order*/) override {}
 
   void ShowState(const controllers::HandlesState& state) override {
     nt_paths_ = state.nt_paths;
@@ -98,6 +106,8 @@ class HandlesCommand::Output final : public controllers::HandlesView {
   LineWriter err_;
   bool csv_;
   bool nt_paths_ = false;
+  std::shared_ptr<const std::vector<services::FoundHandle>> shown_;
+  std::size_t printed_ = 0;
   bool searched_ = false;
   bool reported_ = false;
   bool write_failed_ = false;

@@ -179,8 +179,8 @@ TEST_F(MainWindowTest, TheChromeHasItsTabsToolbarMenusAndIcons) {
   ASSERT_EQ(SendMessageW(window.toolbar(), TB_BUTTONCOUNT, 0, 0), static_cast<LRESULT>(kToolCount));
   for (int i = IdOf(CommandId::kOpenCapture); i <= IdOf(CommandId::kKill); ++i) {
     EXPECT_EQ(SendMessageW(window.toolbar(), TB_ISBUTTONENABLED, static_cast<WPARAM>(i), 0) != 0,
-              i == IdOf(CommandId::kPauseUpdates))
-        << "toolbar command " << i << ": only Pause Updates is implemented";
+              i == IdOf(CommandId::kPauseUpdates) || i == IdOf(CommandId::kFindHandle))
+        << "toolbar command " << i << ": only Pause Updates and Find Handle are implemented";
   }
   EXPECT_NE(SendMessageW(window.hwnd(), WM_GETICON, ICON_SMALL, 0), 0);
   EXPECT_NE(SendMessageW(window.hwnd(), WM_GETICON, ICON_BIG, 0), 0);

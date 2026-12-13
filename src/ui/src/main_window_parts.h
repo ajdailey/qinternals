@@ -96,7 +96,7 @@ struct MenuItem {
   bool check;
 };
 
-inline constexpr std::array<MenuItem, 24> kMenuItems{{
+inline constexpr std::array<MenuItem, 30> kMenuItems{{
     {.id = CommandId::kRestartAsAdministrator,
      .text = IDS_MENU_RESTART_ADMIN,
      .icon = UiIcon::kShield,
@@ -167,6 +167,30 @@ inline constexpr std::array<MenuItem, 24> kMenuItems{{
      .text = IDS_MENU_PAUSE_UPDATES,
      .icon = UiIcon::kUnchecked,
      .check = true},
+    {.id = CommandId::kShowLowerPane,
+     .text = IDS_MENU_SHOW_LOWER_PANE,
+     .icon = UiIcon::kUnchecked,
+     .check = true},
+    {.id = CommandId::kLowerHandles,
+     .text = IDS_MENU_LOWER_HANDLES,
+     .icon = UiIcon::kUnchecked,
+     .check = true},
+    {.id = CommandId::kLowerModules,
+     .text = IDS_MENU_LOWER_MODULES,
+     .icon = UiIcon::kUnchecked,
+     .check = true},
+    {.id = CommandId::kLowerThreads,
+     .text = IDS_MENU_LOWER_THREADS,
+     .icon = UiIcon::kUnchecked,
+     .check = true},
+    {.id = CommandId::kShowNtPaths,
+     .text = IDS_MENU_SHOW_NT_PATHS,
+     .icon = UiIcon::kUnchecked,
+     .check = true},
+    {.id = CommandId::kFindHandle,
+     .text = IDS_MENU_FIND_HANDLE,
+     .icon = UiIcon::kFind,
+     .check = false},
     {.id = CommandId::kShowLog, .text = IDS_MENU_SHOW_LOG, .icon = UiIcon::kHelp, .check = false},
     {.id = CommandId::kDebugLogFile,
      .text = IDS_MENU_DEBUG_LOG_FILE,
@@ -190,10 +214,13 @@ inline constexpr std::array<int, kTabCount> kTabNames{
 
 // The shortcuts other than the tabs' Ctrl+1 to Ctrl+5. Space yields to a text field or button with
 // the focus (MainWindow::FocusTakes).
-inline constexpr std::array<ACCEL, 3> kShortcuts{{
+inline constexpr std::array<ACCEL, 6> kShortcuts{{
     {.fVirt = FVIRTKEY, .key = VK_F5, .cmd = Id(CommandId::kRefreshNow)},
     {.fVirt = FVIRTKEY, .key = VK_SPACE, .cmd = Id(CommandId::kPauseUpdates)},
     {.fVirt = FCONTROL | FVIRTKEY, .key = L'T', .cmd = Id(CommandId::kProcessTree)},
+    {.fVirt = FCONTROL | FVIRTKEY, .key = L'L', .cmd = Id(CommandId::kShowLowerPane)},
+    {.fVirt = FCONTROL | FVIRTKEY, .key = L'H', .cmd = Id(CommandId::kLowerHandles)},
+    {.fVirt = FCONTROL | FSHIFT | FVIRTKEY, .key = L'F', .cmd = Id(CommandId::kFindHandle)},
 }};
 
 }  // namespace qi::ui::detail

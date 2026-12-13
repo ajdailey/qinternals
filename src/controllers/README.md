@@ -115,7 +115,10 @@ is saved before it is taken; the filter is not saved.
 - A column set saved under a new name past 20 (`snapshot::kMostColumnSets`), or renamed to another
   set's name, changes nothing; the call returns why.
 - The selection clears when its process leaves the snapshot shown; a row the filter leaves out
-  stays selected.
+  stays selected. `snapshot` is the number (`history::Latest::ticks`) of the pair shown, which the
+  lower pane follows.
+- Show Lower Pane toggles the saved `lower_pane`; Show Handles and Lower Pane > Handles only show
+  it. Neither arranges the rows.
 
 `Stop` (shutdown step 1) disables every command and makes later results and input no-ops. It
 publishes last: the view and `state()` keep the busy count it published while a canceled operation's
@@ -132,28 +135,73 @@ two publications takes effect on the next command.
 
 ## HandlesController
 
-Behind `HandlesView`, which receives `ClearRows` when a search starts, `AppendRows` for each batch,
-and the state (`HandlesState`) whenever a field of it changes. It drives the Handles tab and `qi
-handles` ([cli README](../cli/README.md)).
+Behind `HandlesView`, which receives the rows (`ShowRows`: the controller's vector, shared, again
+after each batch appended to it, and another vector for a new result), `ShowOrder` for a sort, and
+the state (`HandlesState`) whenever a field of it changes. A replaced result goes to
+`HandleService::Discard`, so its rows are freed on a worker. It drives
+the Handles tab and `qi handles` ([cli README](../cli/README.md)).
 
 - The query (pattern, regular expression, type, unnamed, process) is model state; each change to the
   pattern or the regular-expression switch is checked through `HandleService::CheckPattern`, and a
   refused pattern disables Search.
-- Search is busy and runs one at a time: a search started over another cancels it and drops its
-  batches and result. Cancel keeps the rows found so far.
+- Searches run one at a time: a search started over another cancels it and drops its batches and
+  result. Cancel keeps the rows found so far.
+- The first batch reserves room for every handle the search names (`HandleBatch::total`), so no
+  append moves the rows on the controller thread. A completed result of at most 8192 rows gives the
+  room back.
+- Search runs the query being edited, Refresh the query of the rows shown; both are busy and append
+  rows as they arrive.
+- Auto-refresh (off, 5, 10, 30 or 60 s; `kAutoRefreshIntervals`) runs the rows' query through
+  `HandleService::RunEvery` while the tab is visible (`SetVisible`), and once when the tab shows
+  again. Each run is continuous, skipped while a search runs, and its rows replace the shown ones
+  when it completes, so the list does not empty between runs. Hiding the tab cancels a run in
+  flight; the rows shown stay.
+- `SortBy` sets the order (a second click on the column descends); `HandleService::Sort` orders the
+  rows on a worker: at once, unless a busy search runs, whose rows it sorts when it completes; and
+  again after an Auto-refresh or a Show NT Paths change under a Name sort. A sort is busy, but for
+  the one after an Auto-refresh. A sort result of rows a new result replaced is dropped. Under a
+  sort, an Auto-refresh's rows show only with their order, in one task; an Auto-refresh leaves a
+  sort of the shown rows running.
 - The state carries the progress (`done` of `total`), the rows found, the names that hit the
-  deadline, the snapshot's time, the type names for the Type list, and the failure's text.
-- Show NT Paths is view state only: each row carries both forms.
+  deadline, the snapshot's time, the type names for the Type list, the interval, the order, the
+  background count (an Auto-refresh search or its sort) and the failure's text.
+- Show NT Paths is view state for the cells: each row carries both forms.
 
 | Command | Enabled when |
 |---|---|
 | Search | Not stopped, the pattern accepted |
 | Cancel | Not stopped, a search in flight |
+| Refresh | Not stopped, a search has started |
 | Every other command | Not stopped |
 
 In `qi.exe` the controller lives on the main thread, which drains the `ConsoleDispatcher`. A console
 event runs the shutdown on the system's handler thread, whose step 1 closes the dispatcher; the main
-thread then calls `Stop` itself.
+thread then calls `Stop` itself. `qi.exe` never makes it visible, sorts or sets an interval.
+
+## ProcessHandlesController
+
+Behind `ProcessHandlesView`, which receives the rows (shared, immutable) and the state
+(`ProcessHandlesState`). It drives the lower pane's Handles view, view-bound and continuous:
+
+- `Follow` takes the selection, the snapshot number and the selection's handle count;
+  `SetVisible` whether the pane shows (the Processes tab selected, the pane on, the window not
+  minimized). While visible, a query (`HandleService::Search` for the PID, unnamed handles
+  included) runs when the process changes.
+- The same process is queried again only when its handle count differs from the one at the last
+  query, and only after a rest: as many snapshots as arrived during that query, plus one. The rest
+  is at least as long as the query took, so the pane's name calls, which share the `qi-names`
+  worker with a Handles tab search one call at a time, take at most half of its time. A change
+  during a query waits.
+- One query runs at a time; a process change cancels it, drops its result and clears the rows at
+  once.
+- Hidden, nothing starts; shown again, it queries under the same rules. A canceled query is queried
+  again at the next change or show.
+- The rows of a query replace the shown ones when it completes. A row of another process with the
+  same PID (create times known and different) is left out.
+
+| Command | Enabled when |
+|---|---|
+| Copy Name | Not stopped |
 
 ## Testing
 
@@ -164,7 +212,8 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | Test | Guards |
 |---|---|
 | `ProcessesControllerTest` | The `ProcessesController` contract above, in three source files; also a submission that throws after its task was queued, a closed Dispatcher and a controller destroyed with results queued |
-| `HandlesControllerTest` | The `HandlesController` contract above: batches appended, a replaced search dropped, cancel, failure, a refused pattern, `Stop` |
+| `HandlesControllerTest` | The `HandlesController` contract above: batches appended, a replaced search dropped, cancel, failure, a refused pattern, Refresh, Auto-refresh, the sort, a sort of replaced rows dropped, an Auto-refresh's rows shown with their order and leaving a sort running, hiding stopping an Auto-refresh, `Stop`, batches appended without moving the rows, a small result giving back its room |
+| `ProcessHandlesControllerTest` | The `ProcessHandlesController` contract above: a query per selection while visible, the handle-count condition and the rest as long as the query, a hidden pane querying the newest selection when shown, a process change canceling with the stale batch and result dropped by generation alone, a PID reuse left out, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |
 | `ShellControllerTest` | The elevated restart: nothing starts before the settings are written, and the window closes only once the new instance shows |
 | `ThreadCheckTest` | The off-thread detection of the fakes |

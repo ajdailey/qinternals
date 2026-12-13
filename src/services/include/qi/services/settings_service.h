@@ -31,6 +31,7 @@ struct ProcessesViewChoice {
   snapshot::HighlightPalette highlights;
   bool heatmap = false;
   std::chrono::milliseconds interval = kDefaultUpdateInterval;
+  bool lower_pane = true;  // View > Show Lower Pane.
 
   friend bool operator==(const ProcessesViewChoice&, const ProcessesViewChoice&) = default;
 };

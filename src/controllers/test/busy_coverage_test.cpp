@@ -34,19 +34,24 @@ using Table = std::map<std::string, Busy>;
 // The busy coverage table: the task name of every submission site.
 const Table& CoverageTable() {
   static const Table kTable{
-      {"refresh now", Busy::kBusy},               // ProcessService::RefreshNow, View > Refresh Now.
-      {"arrange rows", Busy::kBusy},              // ProcessService::Arrange after a user change.
-      {"arrange new pair", Busy::kContinuous},    // ProcessService::Arrange after an ambient pair.
-      {"system history", Busy::kContinuous},      // ProcessService::ReadSystemHistory, graphs.
-      {"process history", Busy::kContinuous},     // ProcessService::ReadProcessHistory, graphs.
-      {"handle search", Busy::kBusy},             // HandleService::Search.
-      {"names", Busy::kContinuous},               // HandleService's qi-names terminable worker.
-      {"token-sid", Busy::kContinuous},           // HandleService's token account lookups.
-      {"ambient refresh", Busy::kContinuous},     // AmbientRefresh's Every: the ambient tick.
-      {"sid", Busy::kContinuous},                 // AmbientRefresh's qi-sid account lookups.
-      {"qi log", Busy::kContinuous},              // The log writer thread.
-      {"qi startup", Busy::kContinuous},          // qi --version: Start and the About facts.
-      {"qi handles startup", Busy::kContinuous},  // qi handles: Start, probes, the service.
+      {"refresh now", Busy::kBusy},             // ProcessService::RefreshNow, View > Refresh Now.
+      {"arrange rows", Busy::kBusy},            // ProcessService::Arrange after a user change.
+      {"arrange new pair", Busy::kContinuous},  // ProcessService::Arrange after an ambient pair.
+      {"system history", Busy::kContinuous},    // ProcessService::ReadSystemHistory, graphs.
+      {"process history", Busy::kContinuous},   // ProcessService::ReadProcessHistory, graphs.
+      {"handle search", Busy::kBusy},           // HandleService::Search: Search, Refresh.
+      {"handle refresh", Busy::kContinuous},    // Search: Auto-refresh, the lower pane.
+      {"handle sort", Busy::kBusy},             // HandleService::Sort: a header click.
+      {"handle resort", Busy::kContinuous},     // Sort after an Auto-refresh.
+      {"handle discard", Busy::kContinuous},    // HandleService::Discard: a replaced result.
+      {"handle auto-refresh", Busy::kContinuous},  // HandleService::RunEvery: the interval.
+      {"names", Busy::kContinuous},                // HandleService's qi-names terminable worker.
+      {"token-sid", Busy::kContinuous},            // HandleService's token account lookups.
+      {"ambient refresh", Busy::kContinuous},      // AmbientRefresh's Every: the ambient tick.
+      {"sid", Busy::kContinuous},                  // AmbientRefresh's qi-sid account lookups.
+      {"qi log", Busy::kContinuous},               // The log writer thread.
+      {"qi startup", Busy::kContinuous},           // qi --version: Start and the About facts.
+      {"qi handles startup", Busy::kContinuous},   // qi handles: Start, probes, the service.
       {"qinternals log", Busy::kContinuous},
       {"qinternals startup", Busy::kContinuous},  // Start, probes and UI icons, before any window.
       {"icon cache", Busy::kContinuous},     // MainWindow::RequestIcons: the icons for a new DPI.

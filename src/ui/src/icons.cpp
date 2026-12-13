@@ -138,6 +138,7 @@ IconCache::IconCache(int side) : side_(side) {
 void IconCache::Prepare() {
   for (const bool dark : {false, true}) {
     static_cast<void>(StateImages(dark));
+    static_cast<void>(HandleImages(dark));
     for (const bool faded : {false, true}) {
       static_cast<void>(ToolbarImages(dark, faded));
       for (std::size_t i = 0; i < kUiIconCount; ++i) {
@@ -210,6 +211,24 @@ HIMAGELIST IconCache::StateImages(bool dark) {
   return ink.state_images.get();
 }
 
+HIMAGELIST IconCache::HandleImages(bool dark) {
+  Ink& ink = InkFor(dark);
+  if (ink.handle_images || prepared_) {
+    return ink.handle_images.get();
+  }
+  ink.handle_images.reset(
+      ImageList_Create(side_, side_, ILC_COLOR32, static_cast<int>(kHandleIconCount), 0));
+  if (ink.handle_images) {
+    constexpr auto kFirst = static_cast<std::size_t>(UiIcon::kHandleFile);
+    for (std::size_t i = kFirst; i < kFirst + kHandleIconCount; ++i) {
+      // As in StateImages: an icon that did not load leaves its place to the generic one.
+      const HICON icon = ink.icons.at(i) ? ink.icons.at(i).get() : Icon(UiIcon::kProgram, dark);
+      static_cast<void>(ImageList_ReplaceIcon(ink.handle_images.get(), -1, icon));
+    }
+  }
+  return ink.handle_images.get();
+}
+
 std::size_t IconCache::handles() const noexcept {
   std::size_t count = 0;
   for (const Ink* ink : {&light_, &dark_}) {
@@ -219,8 +238,8 @@ std::size_t IconCache::handles() const noexcept {
         std::ranges::count_if(ink->bitmaps, [](const auto& h) { return static_cast<bool>(h); }));
     count += static_cast<std::size_t>(std::ranges::count_if(
         ink->faded_bitmaps, [](const auto& h) { return static_cast<bool>(h); }));
-    count +=
-        (ink->images ? 1U : 0U) + (ink->faded_images ? 1U : 0U) + (ink->state_images ? 1U : 0U);
+    count += (ink->images ? 1U : 0U) + (ink->faded_images ? 1U : 0U) +
+             (ink->state_images ? 1U : 0U) + (ink->handle_images ? 1U : 0U);
   }
   return count;
 }

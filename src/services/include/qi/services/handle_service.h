@@ -3,8 +3,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +83,25 @@ struct HandleSearchResult {
 
 inline constexpr std::uint32_t kErrorInvalidParameter = 87;  // ERROR_INVALID_PARAMETER
 
+// A column of the handle lists, for their sort.
+enum class HandleColumn : std::uint8_t { kProcess, kPid, kHandle, kType, kName, kAccess, kObject };
+
+struct HandleOrder {
+  HandleColumn column = HandleColumn::kProcess;
+  bool descending = false;
+  bool nt_paths = false;  // kName compares FoundHandle::nt_name.
+
+  friend bool operator==(const HandleOrder&, const HandleOrder&) = default;
+};
+
+// The indexes of `rows` in `order`: text without case (CompareIgnoringCase), numbers by value, an
+// empty text first; stable, so equal rows keep the order found.
+[[nodiscard]] std::vector<std::uint32_t> SortHandles(std::span<const FoundHandle> rows,
+                                                     const HandleOrder& order);
+
+// One period of HandleService::RunEvery, on the controller thread.
+using Tick = std::move_only_function<void(std::uint64_t generation)>;
+
 // The handle search, for the controllers. Called on the controller thread; every result arrives
 // there through the Dispatcher.
 class HandleService {
@@ -96,15 +117,27 @@ class HandleService {
   // substring. On the calling thread: compiling is bounded by the pattern limits.
   [[nodiscard]] virtual std::optional<query::RegexError> CheckPattern(std::wstring_view pattern,
                                                                       bool regex) const = 0;
-  // Busy: a handle snapshot on the I/O pool, then a name for each handle of the query's processes
-  // and type, tokens last in background mode. Matching rows arrive in batches through `batches`,
-  // at least every 100 ms with the progress, before `done`. `busy` must raise the busy count,
-  // otherwise std::logic_error and nothing runs. Fails with ERROR_INVALID_PARAMETER for a refused
-  // pattern, the snapshot's error, or ERROR_CANCELLED after Cancel; a batch already posted still
-  // arrives.
+  // A handle snapshot on the I/O pool, then a name for each handle of the query's processes and
+  // type, tokens last in background mode. Busy when `busy` raises the busy count (Search, Refresh),
+  // continuous when it does not or is empty (Auto-refresh, the lower pane). Matching rows arrive in
+  // batches through `batches`, at least every 100 ms with the progress, before `done`. Fails with
+  // ERROR_INVALID_PARAMETER for a refused pattern, the snapshot's error, or ERROR_CANCELLED after
+  // Cancel; a batch already posted still arrives.
   [[nodiscard]] virtual Ticket Search(HandleQuery query, std::uint64_t generation, BusyGuard busy,
                                       Updates<HandleBatch> batches,
                                       Completion<HandleSearchResult> done) = 0;
+  // SortHandles over `rows` on the CPU pool. Busy when `busy` raises the busy count, continuous
+  // otherwise, as Search.
+  [[nodiscard]] virtual Ticket Sort(std::shared_ptr<const std::vector<FoundHandle>> rows,
+                                    HandleOrder order, std::uint64_t generation, BusyGuard busy,
+                                    Completion<std::vector<std::uint32_t>> done) = 0;
+  // Continuous: drops `rows` on the CPU pool, so the last reference to a large result is not
+  // released on the controller thread. A refused task (shutdown) drops them on the caller's thread.
+  virtual void Discard(std::shared_ptr<const std::vector<FoundHandle>> rows) = 0;
+  // Continuous: runs `tick` through the Dispatcher every `period` until the ticket cancels it. A
+  // period is skipped while the previous one's post is still being made (Workers::Every).
+  [[nodiscard]] virtual Ticket RunEvery(std::chrono::milliseconds period, std::uint64_t generation,
+                                        Tick tick) = 0;
 };
 
 // What the handle service uses; each pointer outlives the service.

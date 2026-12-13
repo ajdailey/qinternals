@@ -8,11 +8,14 @@
 #include <string>
 
 #include "qi/controllers/about_controller.h"
+#include "qi/controllers/handles_controller.h"
 #include "qi/controllers/log_controller.h"
+#include "qi/controllers/process_handles_controller.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/controllers/shell_controller.h"
 #include "qi/native/probes.h"
 #include "qi/native/windows_build.h"
+#include "qi/services/handle_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
 #include "qi/ui/accessible_names.h"
@@ -61,16 +64,17 @@ struct AppFacts {
 };
 
 // The GUI of qinternals.exe: the theme, the modal register, the busy cursor, the main window and
-// the shell, processes, log and About controllers over their services. Created on the UI thread
-// after start-up; destroyed after Workers' shutdown, since queued tasks use the services. UI thread
-// only.
+// the shell, processes, handles, lower pane, log and About controllers over their services. Created
+// on the UI thread after start-up; destroyed after Workers' shutdown, since queued tasks use the
+// services. UI thread only.
 class App {
  public:
   // `dispatcher`, `worker_pool` and `colors` outlive the App; `end_session` runs the ordered
   // shutdown under WM_ENDSESSION.
   App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool, services::ShellServices services,
-      std::unique_ptr<services::ProcessService> process_service, ColorChooser& colors,
-      UiProbe probe, AppFacts facts, std::function<void(workers::Trigger)> end_session);
+      std::unique_ptr<services::ProcessService> process_service,
+      std::unique_ptr<services::HandleService> handle_service, ColorChooser& colors, UiProbe probe,
+      AppFacts facts, std::function<void(workers::Trigger)> end_session);
   App(const App&) = delete;
   App& operator=(const App&) = delete;
   App(App&&) = delete;
@@ -90,6 +94,10 @@ class App {
   [[nodiscard]] controllers::LogController& log() noexcept { return log_; }
   [[nodiscard]] controllers::AboutController& about() noexcept { return about_; }
   [[nodiscard]] controllers::ProcessesController& processes() noexcept { return processes_; }
+  [[nodiscard]] controllers::HandlesController& handles() noexcept { return handles_; }
+  [[nodiscard]] controllers::ProcessHandlesController& process_handles() noexcept {
+    return process_handles_;
+  }
   [[nodiscard]] ModalShells& modals() noexcept { return modals_; }
   [[nodiscard]] BusyCursor& busy() noexcept { return busy_; }
   [[nodiscard]] Theme& theme() noexcept { return theme_; }
@@ -98,6 +106,7 @@ class App {
   wil::unique_mta_usage_cookie annotations_;  // First: outlives the window's AccessibleNames.
   services::ShellServices services_;
   std::unique_ptr<services::ProcessService> process_service_;
+  std::unique_ptr<services::HandleService> handle_service_;
   std::unique_ptr<ui_native::DarkMode> dark_mode_;
   bool dark_available_;
   Theme theme_;
@@ -108,6 +117,8 @@ class App {
   controllers::LogController log_;
   controllers::AboutController about_;
   controllers::ProcessesController processes_;
+  controllers::HandlesController handles_;
+  controllers::ProcessHandlesController process_handles_;
   bool stopped_ = false;
 };
 

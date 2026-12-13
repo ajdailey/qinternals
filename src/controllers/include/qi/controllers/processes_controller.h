@@ -39,8 +39,9 @@ enum class ProcessCommand : std::uint8_t {
   kColumns,       // View > Columns, a header drag or a width change.
   kColumnSets,    // View > Column Sets: save, load, rename and delete.
   kInterval,      // View > Update Interval.
+  kLowerPane,     // View > Show Lower Pane, View > Lower Pane > Handles, Show Handles.
 };
-inline constexpr std::size_t kProcessCommandCount = 12;
+inline constexpr std::size_t kProcessCommandCount = 13;
 
 using ProcessEnablement = Enablement<ProcessCommand, kProcessCommandCount>;
 
@@ -57,6 +58,9 @@ struct SystemFigure {
 struct ProcessesState : services::ProcessesViewChoice {
   std::wstring filter;
   std::optional<ProcessKey> selection;  // Cleared when its process leaves the snapshot.
+  std::uint64_t snapshot = 0;  // The number (history::Latest::ticks) of the pair the list shows.
+  // The selection's handle count in that pair; nullopt when unknown.
+  std::optional<std::uint32_t> selected_handles;
   UpdateMode updates = UpdateMode::kLive;
   SystemFigure cpu;     // Busy time of every processor.
   SystemFigure commit;  // Committed memory of the commit limit.
@@ -146,6 +150,10 @@ class ProcessesController final : public ControllerBase {
   void DeleteColumnSet(const std::wstring& name);
   // One of services::kUpdateIntervals.
   void SetInterval(std::chrono::milliseconds interval);
+  // View > Show Lower Pane.
+  void ToggleLowerPane();
+  // Shows the lower pane: View > Lower Pane > Handles and the Process menu's Show Handles.
+  void ShowLowerPane();
   void Cancel();
 
   // View input: the selected row, or none.

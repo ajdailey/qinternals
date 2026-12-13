@@ -120,7 +120,7 @@ bool MainWindow::CreateMenus() {
   column_sets_ = sets.get();
   append(view.get(), {CommandId::kColumns});
   attach(view.get(), sets, IDS_MENU_COLUMN_SETS);
-  append(view.get(), {CommandId::kHighlightColors, CommandId::kHeatmap});
+  append(view.get(), {CommandId::kHighlightColors, CommandId::kHeatmap, CommandId::kShowNtPaths});
   static_cast<void>(AppendMenuW(view.get(), MF_SEPARATOR, 0, nullptr));
   append(view.get(), {CommandId::kRefreshNow, CommandId::kPauseUpdates});
   attach(view.get(), interval, IDS_MENU_UPDATE_INTERVAL);
@@ -131,6 +131,7 @@ bool MainWindow::CreateMenus() {
   static_cast<void>(AppendMenuW(help.get(), MF_STRING, Id(CommandId::kAbout), about.c_str()));
   attach(bar.get(), file, IDS_MENU_FILE);
   attach(bar.get(), view, IDS_MENU_VIEW);
+  AddHandlesMenus(bar.get());
   attach(bar.get(), help, IDS_MENU_HELP);
   if (SetMenu(hwnd(), bar.get()) == 0) {
     return false;
@@ -178,6 +179,7 @@ void MainWindow::ApplyIcons() {
   const bool dark = context_.dialogs.theme->dark();
   processes_page_.SetProgramIcon(icons_->Icon(UiIcon::kProgram, dark));
   processes_page_.SetStateImages(icons_->StateImages(dark));
+  ApplyHandleIcons(dark);
   static_cast<void>(SendMessageW(toolbar_, TB_SETIMAGELIST, 0,
                                  std::bit_cast<LPARAM>(icons_->ToolbarImages(dark, false))));
   static_cast<void>(SendMessageW(toolbar_, TB_SETDISABLEDIMAGELIST, 0,
@@ -286,6 +288,7 @@ void MainWindow::ShowShellState(const controllers::ShellState& state) {
       SetTool(tool.id, on.enabled(*tool.command));
     }
   }
+  SetMenuItem(CommandId::kFindHandle, on.enabled(ShellCommand::kFindHandle), std::nullopt);
   if (dark_ != state.dark) {
     SwitchTheme(state.dark);
   }
@@ -361,8 +364,10 @@ void MainWindow::ShowNotice(const std::optional<controllers::Notice>& notice) {
 
 void MainWindow::UpdateCounts() {
   context_.dialogs.busy->SetCount(shell_state_.busy_count + log_state_.busy_count +
-                                  about_state_.busy_count + processes_state_.busy_count);
-  const std::size_t background = shell_state_.background_count + log_state_.background_count;
+                                  about_state_.busy_count + processes_state_.busy_count +
+                                  handles_state_.busy_count);
+  const std::size_t background = shell_state_.background_count + log_state_.background_count +
+                                 handles_state_.background_count + lower_background_;
   const std::wstring text = background > 0 ? Format(IDS_STATUS_BACKGROUND, background) : L"";
   static_cast<void>(SetWindowTextW(background_, text.c_str()));
 }

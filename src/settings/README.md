@@ -60,6 +60,7 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 | `processes.highlight.<category>` | `true`, `false`, with a category of `exiting`, `new`, `suspended`, `protected`, `packaged`, `job`, `service`, `own` (View > Highlight Colors) | `true` |
 | `processes.highlight.<category>.<theme>` | `#rrggbb`, with a theme of `light` or `dark` | The category's color for the theme |
 | `processes.interval_ms` | `500`, `1000`, `2000`, `5000`, `10000` (View > Update Interval) | `1000` |
+| `processes.lower_pane` | `true`, `false` (View > Show Lower Pane) | `true` |
 | `processes.order` | `tree`, or `<column>.asc` or `<column>.desc` (the Processes tab's order) | `tree` |
 | `processes.pseudo_rows` | `true`, `false` (View > Show Pseudo Rows) | `true` |
 | `view.theme` | `light`, `dark`, `system` (View > Theme) | `system` |

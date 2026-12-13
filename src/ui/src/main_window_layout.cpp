@@ -73,8 +73,11 @@ void MainWindow::Layout() {
 void MainWindow::SelectTab(int index) {
   static_cast<void>(TabCtrl_SetCurSel(tabs_, index));
   if (HWND& page = pages_.at(static_cast<std::size_t>(index)); page == nullptr) {
-    page = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT, 0, 0, 0, 0, hwnd(), nullptr,
-                           GetModuleHandleW(nullptr), nullptr);
+    page = index == kHandlesTab ? CreateHandlesPage() : nullptr;
+    if (page == nullptr) {
+      page = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT, 0, 0, 0, 0, hwnd(), nullptr,
+                             GetModuleHandleW(nullptr), nullptr);
+    }
     Layout();
   }
   for (std::size_t i = 0; i < kTabCount; ++i) {
@@ -93,8 +96,10 @@ void MainWindow::SelectTab(int index) {
   if (GetFocus() == hwnd()) {
     static_cast<void>(RestoreFocus());  // Shown again with its page.
   }
+  tab_ = index;
   if (processes_ != nullptr) {
-    processes_->SetVisible(index == 0);
+    processes_->SetVisible(index == kProcessesTab);
+    ShowHandleViews();
   }
 }
 
@@ -114,6 +119,12 @@ void MainWindow::OnDpiChanged(UINT dpi, const RECT& suggested) {
     const RedrawPause pause(processes_page_.hwnd());
     SetChildFonts(hwnd(), metrics_.font.get());
     processes_page_.SetMetrics(metrics_);
+    if (handles_page_.hwnd() != nullptr) {
+      handles_page_.SetMetrics(metrics_);
+    }
+    if (lower_pane_.hwnd() != nullptr) {
+      lower_pane_.SetMetrics(metrics_);
+    }
     if (banner_.hwnd() != nullptr) {
       banner_.SetMetrics(metrics_);
     }

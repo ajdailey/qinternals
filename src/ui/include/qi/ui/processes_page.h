@@ -30,7 +30,9 @@ class Workers;
 namespace qi::ui {
 
 // The Processes tab's page: the filter row (label, edit, Clear, row count) over a virtual list
-// (LVS_OWNERDATA) of the rows ProcessesController has arranged. It renders the controller's rows
+// (LVS_OWNERDATA) of the rows ProcessesController has arranged, and the lower pane under it, which
+// takes 40% of the height below the filter row while shown. The Process context menu holds Show
+// Handles. It renders the controller's rows
 // and state and forwards input: the filter text, a header click, drag or width, the selected row.
 // A cell's text, icons, indent and colors are looked up while the list paints; nothing is loaded
 // then.
@@ -68,6 +70,9 @@ class ProcessesPage final : public Window, public controllers::ProcessesView {
   void SetStateImages(HIMAGELIST images);
   // The window ends: the icon loads are canceled and no input reaches the controller any more.
   void Close() noexcept;
+  // `pane`, a child of the page, shows under the list while `shown`; the page places it. A null
+  // `pane` (not made yet) keeps its share empty.
+  void SetLowerPane(HWND pane, bool shown);
 
   // controllers::ProcessesView.
   void ShowRows(const std::shared_ptr<const snapshot::ArrangedRows>& rows) override;
@@ -89,6 +94,8 @@ class ProcessesPage final : public Window, public controllers::ProcessesView {
   void CreateList();
   void Layout();
   void OnCommand(int id, int code);
+  // The Process context menu at `screen` (-1, -1: the keyboard's, under the selected row).
+  void OnContextMenu(POINT screen);
   // `lparam` is the WM_NOTIFY parameter: an NMHDR at the start of the list's structure.
   [[nodiscard]] LRESULT OnListNotify(LPARAM lparam);
   void OnDisplayInfo(LVITEMW& item) const;
@@ -127,6 +134,8 @@ class ProcessesPage final : public Window, public controllers::ProcessesView {
   HWND clear_ = nullptr;
   HWND count_ = nullptr;
   HWND list_ = nullptr;
+  HWND lower_ = nullptr;  // The lower pane.
+  bool lower_shown_ = false;
   UINT dpi_ = 0;
   int text_ = 0;
   int gap_ = 0;

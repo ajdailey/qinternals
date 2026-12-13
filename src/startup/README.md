@@ -31,8 +31,8 @@ does not hold it (every run that is not elevated) is logged at DEBUG, another fa
 
 `qinternals.exe` runs these in one I/O-pool task: the enabling of `SeDebugPrivilege`, `Start`,
 `native::RunProbes`, the GUI's probe and loads (`ui::ProbeUi`: the UI and window icons, the fonts
-and `oleacc.dll`), the reads of its user and elevation, and the construction of its
-`AmbientRefresh`. It then opens its window on the UI thread through its `Win32Dispatcher` ([ui
+and `oleacc.dll`), the reads of its user and elevation, `services::MakeHandleService` over a copy
+of the probe report, and the construction of its `AmbientRefresh`. It then opens its window on the UI thread through its `Win32Dispatcher` ([ui
 README](../ui/README.md)). A failed start-up ends the message loop: the process exits with 1 and
 writes the reason to stderr when its parent redirected one.
 

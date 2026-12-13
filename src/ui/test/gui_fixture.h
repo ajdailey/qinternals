@@ -30,6 +30,7 @@
 #include "mock_processes.h"
 #include "qi/history/ambient_refresh.h"
 #include "qi/log/log.h"
+#include "qi/services/handle_service.h"
 #include "qi/services/launcher.h"
 #include "qi/services/shell_services.h"
 #include "qi/settings/location.h"
@@ -223,6 +224,7 @@ class GuiTest : public ::testing::Test {
   std::shared_ptr<MockSystem> mock_system_ = std::make_shared<MockSystem>();
   std::unique_ptr<history::AmbientRefresh> ambient_;
   std::shared_ptr<UiProbe> probe_;  // Once the worker's probe ended; the App takes its contents.
+  std::unique_ptr<services::HandleService> handles_;  // Likewise; the App takes it.
   std::unique_ptr<App> app_;
   std::unique_ptr<ModalStackingCheck> stacking_;
   std::vector<workers::Trigger> end_sessions_;

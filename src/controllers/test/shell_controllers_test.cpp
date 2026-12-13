@@ -180,9 +180,11 @@ TEST_F(ShellControllersTest, ExitClosesTheWindowAndStopDisablesEveryShellCommand
   FakeRestartService restart(check());
   ShellController controller(service, restart, view, {.dark_available = true, .elevated = true});
   controller.Start();
-  // Exit and the three themes on; the toolbar's commands wait for their batches.
+  // Exit, the three themes and Find Handle or DLL on; the other toolbar commands wait for their
+  // batches.
   std::vector<bool> expected(kShellCommandCount, false);
   expected.at(0) = expected.at(1) = expected.at(2) = expected.at(3) = true;
+  expected.at(static_cast<std::size_t>(ShellCommand::kFindHandle)) = true;
   EXPECT_EQ((EnabledOf<ShellState, ShellCommand, kShellCommandCount>(controller.state())),
             expected);
   controller.Exit();

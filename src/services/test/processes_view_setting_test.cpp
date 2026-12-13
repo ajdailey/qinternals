@@ -1,6 +1,6 @@
 // The Processes tab's choices through the settings value and the settings file: every order, the
-// columns, the column sets, the highlights, the heatmap and the interval, and what an unreadable
-// value gives.
+// columns, the column sets, the highlights, the heatmap, the interval and the lower pane, and what
+// an unreadable value gives.
 
 #include "processes_view_setting.h"
 
@@ -78,6 +78,7 @@ TEST(ProcessesViewSettingTest, TheColumnsAndHighlightsReadBack) {
   choice.highlights.SetColor(HighlightCategory::kOwn, false, kLight);
   choice.highlights.SetColor(HighlightCategory::kExiting, true, kDark);
   choice.heatmap = true;
+  choice.lower_pane = false;
   for (const std::chrono::milliseconds interval : kUpdateIntervals) {
     choice.interval = interval;
     EXPECT_EQ(ReadBack(choice), choice) << interval.count();
@@ -153,6 +154,7 @@ TEST(ProcessesViewSettingTest, AnUnreadableValueReadsAsTheDefault) {
   EXPECT_EQ(with(L"processes.highlight.new", L"no"), ProcessesViewChoice{});
   EXPECT_EQ(with(L"processes.pseudo_rows", L"no"), ProcessesViewChoice{});
   EXPECT_EQ(with(L"processes.heatmap", L"yes"), ProcessesViewChoice{});
+  EXPECT_EQ(with(L"processes.lower_pane", L"no"), ProcessesViewChoice{});
   for (const wchar_t* bad : {L"", L"0", L"250", L"1000ms"}) {
     EXPECT_EQ(with(L"processes.interval_ms", bad), ProcessesViewChoice{}) << std::wstring(bad);
   }

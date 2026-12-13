@@ -14,6 +14,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -81,7 +82,8 @@ ImageIconCache::ImageIconCache(workers::Workers& workers, Win32Dispatcher& dispa
       loader_(std::move(loader)),
       limits_(limits) {}
 
-wil::unique_himagelist ImageIconCache::Reset(int side, HICON generic) {
+wil::unique_himagelist ImageIconCache::Reset(int side, HICON generic,
+                                             std::span<const HICON> fixed) {
   wil::unique_himagelist images(ImageList_Create(side, side, ILC_COLOR32 | ILC_MASK, kGrow, kGrow));
   std::swap(images, images_);
   side_ = side;
@@ -91,7 +93,28 @@ wil::unique_himagelist ImageIconCache::Reset(int side, HICON generic) {
   wanted_.clear();
   visible_.clear();
   SetGeneric(generic);
+  fixed_ = 0;
+  if (images_) {
+    for (const HICON icon : fixed) {
+      // An icon that did not load keeps its place with the generic one, so the others keep theirs.
+      const HICON placed = icon != nullptr ? icon : LoadIconW(nullptr, IDI_APPLICATION);
+      static_cast<void>(ImageList_ReplaceIcon(images_.get(), -1, placed));
+      ++fixed_;
+    }
+  }
   return images;
+}
+
+void ImageIconCache::SetFixed(std::span<const HICON> fixed) {
+  if (!images_) {
+    return;
+  }
+  for (std::size_t i = 0; i < fixed.size() && i < fixed_; ++i) {
+    const HICON icon = *(fixed.begin() + static_cast<std::ptrdiff_t>(i));
+    if (icon != nullptr) {
+      static_cast<void>(ImageList_ReplaceIcon(images_.get(), FixedIndex(i), icon));
+    }
+  }
 }
 
 void ImageIconCache::SetGeneric(HICON generic) {

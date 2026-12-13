@@ -17,11 +17,16 @@ qi_add_ui_library(
   src/column_dialogs.cpp
   src/dialog.cpp
   src/elevation_banner.cpp
+  src/handle_cells.cpp
+  src/handles_page.cpp
+  src/handles_page_rows.cpp
   src/highlight_dialog.cpp
   src/icons.cpp
   src/image_icons.cpp
   src/list_columns.cpp
+  src/lower_pane.cpp
   src/main_window.cpp
+  src/main_window_handles.cpp
   src/main_window_layout.cpp
   src/main_window_processes.cpp
   src/main_window_view.cpp
@@ -57,6 +62,7 @@ qi_add_test(
   test/elevation_banner_test.cpp
   test/gdi_settle.cpp
   test/gui_fixture.cpp
+  test/handles_tab_test.cpp
   test/highlight_dialog_test.cpp
   test/icon_swaps_test.cpp
   test/image_icons_test.cpp

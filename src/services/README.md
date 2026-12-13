@@ -81,7 +81,10 @@ process ([workers README](../workers/README.md#abandonable-threads)).
 | Method | Pool | Busy | Delivers |
 |---|---|---|---|
 | `CheckPattern` | The caller's thread | - | The refusal of a regular expression; compiling is bounded by the pattern length limit ([query README](../query/README.md)) |
-| `Search` | I/O, then `qi-names` for each name query | Busy | Batches of matching rows with the progress, at least every 100 ms or 4,096 rows; then the result |
+| `Search` | I/O, then `qi-names` for each name query | Busy or continuous, as the guard passed | Batches of matching rows with the progress, at least every 100 ms or 4,096 rows; then the result |
+| `Sort` | CPU | Busy or continuous, as the guard passed | `SortHandles` over the rows passed: their indexes in the order |
+| `Discard` | CPU | Nothing: drops the rows passed, so a large result is not freed on the controller thread |
+| `RunEvery` | CPU (`Workers::Every`), then the Dispatcher | Continuous | A tick every period until the ticket cancels the timer |
 
 A search takes one handle snapshot, keeps the rows of the query's processes (PID, or a prefix of the
 image name) and type, and names each through a `names::NameResolver`, tokens last inside
@@ -91,6 +94,9 @@ without case) or a `query::Regex` over the upper-case table, matched against bot
 without a name, with or without a reason, shows only with `HandleQuery::unnamed`, and the pattern
 does not filter it. A refused pattern fails with `ERROR_INVALID_PARAMETER`; a canceled search with
 `ERROR_CANCELLED`, after any batch already posted.
+
+`SortHandles` compares text without case (`native::CompareIgnoringCase`), numbers by value and the
+name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows keep the order found.
 
 ## Shell services
 
@@ -186,7 +192,12 @@ states none: a component's own timer or thread holds no busy guard.
 | `arrange new pair` | Continuous | `ProcessService::Arrange` without one: a new snapshot pair |
 | `system history` | Continuous | `ProcessService::ReadSystemHistory` |
 | `process history` | Continuous | `ProcessService::ReadProcessHistory` |
-| `handle search` | Busy | `HandleService::Search` |
+| `handle search` | Busy | `HandleService::Search` with a busy guard: Search, Refresh |
+| `handle refresh` | Continuous | `HandleService::Search` without one: Auto-refresh, the lower pane |
+| `handle sort` | Busy | `HandleService::Sort` with a busy guard: a header click, Show NT Paths |
+| `handle resort` | Continuous | `HandleService::Sort` without one: after an Auto-refresh |
+| `handle discard` | Continuous | `HandleService::Discard`: a replaced result, dropped off the controller thread |
+| `handle auto-refresh` | Continuous | `HandleService::RunEvery`: the Auto-refresh interval |
 | `names` | Continuous | `HandleService`'s terminable `qi-names` thread |
 | `token-sid` | Continuous | `HandleService`'s `qi-token-sid` thread: token account lookups |
 | `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |

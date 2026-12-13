@@ -247,6 +247,7 @@ ProcessesViewChoice ProcessesViewOf(const Settings& settings) {
   choice.highlights = HighlightsOf(settings);
   choice.heatmap = text(settings::kProcessesHeatmapKey) == kTrue;
   choice.interval = IntervalOf(text(settings::kProcessesIntervalKey));
+  choice.lower_pane = text(settings::kProcessesLowerPaneKey) != kFalse;
   return choice;
 }
 
@@ -262,7 +263,8 @@ Settings WithProcessesView(const Settings& settings, const ProcessesViewChoice& 
           .WithValue(settings::kProcessesColumnsKey, TextOf(choice.columns))
           .WithList(settings::kProcessesColumnSetsKey, sets)
           .WithValue(settings::kProcessesHeatmapKey, choice.heatmap ? kTrue : kFalse)
-          .WithValue(settings::kProcessesIntervalKey, std::to_wstring(choice.interval.count())),
+          .WithValue(settings::kProcessesIntervalKey, std::to_wstring(choice.interval.count()))
+          .WithValue(settings::kProcessesLowerPaneKey, choice.lower_pane ? kTrue : kFalse),
       choice.highlights);
 }
 

@@ -65,6 +65,17 @@ MainWindow::MainWindow(MainWindowContext context)
       processes_page_(
           context_.dialogs, *context_.workers, context_.columns,
           [this](const controllers::ProcessesState& state) { ShowProcessesState(state); }),
+      handles_page_(
+          context_.dialogs, *context_.workers,
+          [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; },
+          [this](const controllers::HandlesState& state) { ShowHandlesState(state); }),
+      lower_pane_(
+          context_.dialogs,
+          [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; },
+          [this](const controllers::ProcessHandlesState& state) {
+            lower_background_ = state.background_count;
+            UpdateCounts();
+          }),
       banner_(context_.dialogs, {.restart =
                                      [this] {
                                        if (shell_ != nullptr) {
@@ -121,12 +132,17 @@ bool MainWindow::Create() {
 
 void MainWindow::Attach(controllers::ShellController& shell, controllers::LogController& log,
                         controllers::AboutController& about,
-                        controllers::ProcessesController& processes) {
+                        controllers::ProcessesController& processes,
+                        controllers::HandlesController& handles,
+                        controllers::ProcessHandlesController& process_handles) {
   shell_ = &shell;
   log_ = &log;
   about_controller_ = &about;
   processes_ = &processes;
+  handles_ = &handles;
+  process_handles_ = &process_handles;
   processes_page_.Attach(processes);
+  handles_page_.Attach(handles);
   dialogs_.Attach(processes, hwnd());
 }
 
@@ -134,8 +150,19 @@ void MainWindow::Show(int show_command) {
   NoteFocus(processes_page_.list());  // The first activation gives it the focus.
   ShowTopLevel(show_command);
   static_cast<void>(UpdateWindow(hwnd()));
-  // Nothing reads them before the window shows, and the window does not wait for them.
-  Defer(L"accessible names", [this] { processes_page_.NameControls(); });
+  // Made after the first show, each in a task of its own, so the open stays under the UI task
+  // limit: the lower pane, then the names, which nothing reads before the window shows.
+  Defer(L"lower pane", [this] {
+    first_shown_ = true;
+    if (Accepting()) {
+      PlaceLowerPane();
+    }
+  });
+  Defer(L"accessible names", [this] {
+    processes_page_.NameControls();
+    handles_page_.NameControls();
+    lower_pane_.NameControls();
+  });
 }
 
 void MainWindow::CreateChildren() {
@@ -183,6 +210,9 @@ bool MainWindow::PreTranslate(MSG& message) {
     return false;
   }
   const HWND root = GetAncestor(message.hwnd, GA_ROOT);
+  if (root == hwnd() && handles_page_.PreTranslate(message)) {
+    return true;
+  }
   if (root == hwnd() && !FocusTakes(message) &&
       (RepeatsShortcut(message) ||
        TranslateAcceleratorW(hwnd(), accelerators_.get(), &message) != 0)) {
@@ -214,15 +244,19 @@ void MainWindow::Quit(workers::Trigger trigger) {
     log_->Stop();
     about_controller_->Stop();
     processes_->Stop();
+    handles_->Stop();
+    process_handles_->Stop();
   }
   processes_page_.Close();
+  handles_page_.Close();
+  lower_pane_.Close();
   dialogs_.Close();
   about_.reset();
   log_window_.reset();
 }
 
 void MainWindow::OnCommand(CommandId id) {
-  if (shell_ == nullptr || OnProcessesCommand(id)) {
+  if (shell_ == nullptr || OnProcessesCommand(id) || OnHandlesCommand(id)) {
     return;
   }
   switch (id) {
@@ -331,6 +365,10 @@ LRESULT MainWindow::Handle(UINT message, WPARAM wparam, LPARAM lparam) {
   switch (message) {
     case WM_SIZE: {
       const UiTask timed(dispatcher, L"WM_SIZE");
+      if (const bool minimized = wparam == SIZE_MINIMIZED; minimized != minimized_) {
+        minimized_ = minimized;
+        ShowHandleViews();
+      }
       Layout();
       return 0;
     }

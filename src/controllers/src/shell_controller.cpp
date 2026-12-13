@@ -49,7 +49,7 @@ constexpr std::array<Rule, kShellCommandCount> kRules{{
     {.command = ShellCommand::kClear, .enabled = [](const Inputs&) { return kNotYet; }},
     {.command = ShellCommand::kFilter, .enabled = [](const Inputs&) { return kNotYet; }},
     {.command = ShellCommand::kHighlight, .enabled = [](const Inputs&) { return kNotYet; }},
-    {.command = ShellCommand::kFindHandle, .enabled = [](const Inputs&) { return kNotYet; }},
+    {.command = ShellCommand::kFindHandle, .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = ShellCommand::kUnlock, .enabled = [](const Inputs&) { return kNotYet; }},
     {.command = ShellCommand::kProperties, .enabled = [](const Inputs&) { return kNotYet; }},
     {.command = ShellCommand::kKill, .enabled = [](const Inputs&) { return kNotYet; }},

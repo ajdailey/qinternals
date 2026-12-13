@@ -17,7 +17,9 @@
 #include <vector>
 
 #include "qi/controllers/about_controller.h"
+#include "qi/controllers/handles_controller.h"
 #include "qi/controllers/log_controller.h"
+#include "qi/controllers/process_handles_controller.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/controllers/shell_controller.h"
 #include "qi/snapshot/column_layout.h"
@@ -26,7 +28,9 @@
 #include "qi/ui/color_chooser.h"
 #include "qi/ui/dialog.h"
 #include "qi/ui/elevation_banner.h"
+#include "qi/ui/handles_page.h"
 #include "qi/ui/icons.h"
+#include "qi/ui/lower_pane.h"
 #include "qi/ui/metrics.h"
 #include "qi/ui/modal_shells.h"
 #include "qi/ui/processes_dialogs.h"
@@ -84,10 +88,17 @@ enum class CommandId : WORD {
   kInterval3,
   kInterval4,
   kInterval5,
+  kShowLowerPane,       // View > Show Lower Pane (Ctrl+L).
+  kLowerHandles,        // View > Lower Pane > Handles (Ctrl+H).
+  kLowerModules,        // Disabled until the module list exists.
+  kLowerThreads,        // Disabled until the thread list exists.
+  kShowNtPaths,         // View > Show NT Paths.
   kColumnSet1 = 41000,  // View > Column Sets: the saved sets, at most snapshot::kMostColumnSets.
 };
 inline constexpr std::size_t kToolCount = 12;
 inline constexpr std::size_t kTabCount = 5;
+inline constexpr int kProcessesTab = 0;  // Tab indexes.
+inline constexpr int kHandlesTab = 2;
 // Pixels around a toolbar icon at 96 DPI: a button is as high as the icon side plus this, scaled.
 inline constexpr int kToolPadding = 6;
 // A notice stays this long unless a later one replaces it.
@@ -110,14 +121,15 @@ struct MainWindowContext {
 
 // The main window: the menu bar (drawn dark through chrome_paint), the toolbar (icon-only, a
 // tooltip with the shortcut and an accessible name per button), the tab strip over five pages (the
-// first a ProcessesPage) with the banner of an unelevated run between, and the status row (CPU and
-// Commit, notice, Paused, background-task count, new-warnings marker). It renders the shell,
-// processes, log and About controllers' state and forwards every command to them; it decides no
-// enabled state. An icon cache for a new DPI (start-up icons of another side, WM_DPICHANGED) is
-// built and prepared on a CPU worker and swapped in when it arrives; a result older than the latest
-// request, or arriving after the window ended, is destroyed unused. Window close, File > Exit and
-// WM_ENDSESSION cancel unfinished icon builds and stop the controllers first, then end the run (the
-// message loop's WM_QUIT, or the shutdown itself under WM_ENDSESSION). UI thread only.
+// first a ProcessesPage with its LowerPane, the third a HandlesPage) with the banner of an
+// unelevated run between, and the status row (CPU and Commit, notice, Paused, background-task
+// count, new-warnings marker). It renders the shell, processes, handles, lower pane, log and About
+// controllers' state and forwards every command to them; it decides no enabled state. An icon cache
+// for a new DPI (start-up icons of another side, WM_DPICHANGED) is built and prepared on a CPU
+// worker and swapped in when it arrives; a result older than the latest request, or arriving after
+// the window ended, is destroyed unused. Window close, File > Exit and WM_ENDSESSION cancel
+// unfinished icon builds and stop the controllers first, then end the run (the message loop's
+// WM_QUIT, or the shutdown itself under WM_ENDSESSION). UI thread only.
 class MainWindow final : public Window,
                          public controllers::ShellView,
                          public controllers::LogView,
@@ -134,7 +146,9 @@ class MainWindow final : public Window,
   [[nodiscard]] bool Create();
   // The controllers it renders and forwards to; set before Show.
   void Attach(controllers::ShellController& shell, controllers::LogController& log,
-              controllers::AboutController& about, controllers::ProcessesController& processes);
+              controllers::AboutController& about, controllers::ProcessesController& processes,
+              controllers::HandlesController& handles,
+              controllers::ProcessHandlesController& process_handles);
   void Show(int show_command);
   // The message loop's hook, before TranslateMessage: the accelerators and the dialog keys of
   // the main window and its dialogs. True when `message` was handled.
@@ -156,6 +170,10 @@ class MainWindow final : public Window,
 
   // The Processes tab, the view of ProcessesController.
   [[nodiscard]] ProcessesPage& processes_page() noexcept { return processes_page_; }
+  // The Handles tab, the view of HandlesController.
+  [[nodiscard]] HandlesPage& handles_page() noexcept { return handles_page_; }
+  // The lower pane's Handles view, the view of ProcessHandlesController.
+  [[nodiscard]] LowerPane& lower_pane() noexcept { return lower_pane_; }
 
   // For the GUI tests.
   [[nodiscard]] HWND toolbar() const noexcept { return toolbar_; }
@@ -216,8 +234,28 @@ class MainWindow final : public Window,
   void ShowCounters();
   void ShowCountersTip(std::wstring reasons);
   void CreateCounters();
+  // The Handles tab's and the lower pane's commands and state (main_window_handles.cpp).
+  // Runs `id` when it is a command of HandlesController or ProcessHandlesController; false leaves
+  // it.
+  bool OnHandlesCommand(CommandId id);
+  void ShowHandlesState(const controllers::HandlesState& state);
+  // The lower pane's controller follows the selection and whether the pane shows.
+  void FollowSelection();
+  // The type icons of both handle lists and the Handles tab's generic icon, in the theme's ink.
+  void ApplyHandleIcons(bool dark);
+  // View > Show Lower Pane and Lower Pane, and the Find menu, into the menu bar `bar`, whose last
+  // menu is View.
+  void AddHandlesMenus(HMENU bar);
+  // Whether each handle view shows: its tab selected, the lower pane on, the window not minimized.
+  void ShowHandleViews();
+  // The Handles page, made when its tab is first selected, in the theme and metrics of the moment;
+  // null on failure.
+  [[nodiscard]] HWND CreateHandlesPage();
+  // Shows or hides the lower pane as the state says; after the first show, a pane shown that is not
+  // made yet is made first.
+  void PlaceLowerPane();
   // True for a key the focused control takes before the accelerators: Space in a text field or on
-  // a button.
+  // a button, Ctrl+H in a text field.
   [[nodiscard]] static bool FocusTakes(const MSG& message);
   // True for the auto-repeat of a held shortcut (detail::kShortcuts), which runs once per press:
   // the message is dropped.
@@ -246,7 +284,10 @@ class MainWindow final : public Window,
   int tool_button_ = 0;  // The toolbar button height ApplyIcons set.
   HWND tabs_ = nullptr;
   ProcessesPage processes_page_;
-  // processes_page_'s window, then each tab's without content, made when first selected.
+  HandlesPage handles_page_;
+  LowerPane lower_pane_;
+  // processes_page_'s window; every other tab's page, the Handles page included, is made when its
+  // tab is first selected.
   std::array<HWND, kTabCount> pages_{};
   ElevationBanner banner_;
   HWND counters_ = nullptr;
@@ -263,11 +304,19 @@ class MainWindow final : public Window,
   controllers::LogController* log_ = nullptr;
   controllers::AboutController* about_controller_ = nullptr;
   controllers::ProcessesController* processes_ = nullptr;
+  controllers::HandlesController* handles_ = nullptr;
+  controllers::ProcessHandlesController* process_handles_ = nullptr;
   controllers::ShellState shell_state_;
   controllers::LogState log_state_;
   controllers::AboutState about_state_;
   controllers::ProcessesState processes_state_;
-  std::optional<bool> dark_;  // The theme applied; none before the first state.
+  controllers::HandlesState handles_state_;
+  std::size_t lower_background_ = 0;  // The lower pane's query, while it runs.
+  int tab_ = 0;                       // The tab selected.
+  bool minimized_ = false;
+  bool first_shown_ = false;  // The first show's deferred task ran: the lower pane can be made.
+  bool lower_pane_failed_ = false;  // Its creation failed and was logged: not tried again.
+  std::optional<bool> dark_;        // The theme applied; none before the first state.
   std::uintptr_t notice_timer_ = 0;
   std::uint64_t icon_generation_ = 0;                  // The latest RequestIcons.
   std::vector<workers::OperationHandle> icon_builds_;  // Unfinished RequestIcons; Quit cancels.

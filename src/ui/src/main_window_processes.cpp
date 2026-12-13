@@ -119,6 +119,12 @@ bool MainWindow::OnProcessesCommand(CommandId id) {
     case CommandId::kShowPseudoRows:
       processes_->TogglePseudoRows();
       return true;
+    case CommandId::kShowLowerPane:
+      processes_->ToggleLowerPane();
+      return true;
+    case CommandId::kLowerHandles:
+      processes_->ShowLowerPane();
+      return true;
     default:
       return false;
   }
@@ -134,7 +140,8 @@ void MainWindow::ShowProcessesState(const controllers::ProcessesState& state) {
   const bool menus_changed = sets_changed || paused_changed ||
                              state.enablement != before.enablement || state.order != before.order ||
                              state.heatmap != before.heatmap || state.interval != before.interval ||
-                             state.show_pseudo_rows != before.show_pseudo_rows;
+                             state.show_pseudo_rows != before.show_pseudo_rows ||
+                             state.lower_pane != before.lower_pane;
   processes_state_ = state;
   if (menus_changed) {
     ShowProcessesMenus(state, sets_changed);
@@ -144,6 +151,7 @@ void MainWindow::ShowProcessesState(const controllers::ProcessesState& state) {
     Layout();
   }
   dialogs_.ShowState(state);
+  FollowSelection();
   ShowCounters();
   UpdateCounts();
 }
@@ -168,6 +176,11 @@ void MainWindow::ShowProcessesMenus(const controllers::ProcessesState& state,
               std::nullopt);
   SetMenuItem(CommandId::kHighlightColors, on.enabled(ProcessCommand::kHighlights), std::nullopt);
   SetMenuItem(CommandId::kHeatmap, on.enabled(ProcessCommand::kHeatmap), state.heatmap);
+  SetMenuItem(CommandId::kShowLowerPane, on.enabled(ProcessCommand::kLowerPane), state.lower_pane);
+  // Handles is the one view until the module and thread lists exist.
+  SetMenuItem(CommandId::kLowerHandles, on.enabled(ProcessCommand::kLowerPane), true);
+  SetMenuItem(CommandId::kLowerModules, false, false);
+  SetMenuItem(CommandId::kLowerThreads, false, false);
   for (std::size_t i = 0; i < services::kUpdateIntervals.size(); ++i) {
     SetMenuItem(static_cast<CommandId>(Id(CommandId::kInterval1) + i),
                 on.enabled(ProcessCommand::kInterval),
@@ -231,12 +244,16 @@ void MainWindow::ShowCountersTip(std::wstring reasons) {
 }
 
 bool MainWindow::FocusTakes(const MSG& message) {
-  if ((message.message != WM_KEYDOWN && message.message != WM_KEYUP) ||
-      message.wParam != VK_SPACE) {
+  if (message.message != WM_KEYDOWN && message.message != WM_KEYUP) {
+    return false;
+  }
+  // Ctrl+H is a text field's backspace.
+  const bool backspace = message.wParam == L'H' && GetKeyState(VK_CONTROL) < 0;
+  if (message.wParam != VK_SPACE && !backspace) {
     return false;
   }
   const LRESULT code = SendMessageW(message.hwnd, WM_GETDLGCODE, 0, 0);
-  return (code & (DLGC_HASSETSEL | DLGC_BUTTON)) != 0;
+  return (code & (backspace ? DLGC_HASSETSEL : DLGC_HASSETSEL | DLGC_BUTTON)) != 0;
 }
 
 bool MainWindow::RepeatsShortcut(const MSG& message) {

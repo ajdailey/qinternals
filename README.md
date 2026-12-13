@@ -17,9 +17,11 @@ and a command-line program, `qi.exe`. Both present the same core. QInternals
 needs no kernel driver, has no telemetry and needs no account.
 
 QInternals is written in C++23. No release exists yet. The Processes tab
-works: the process tree with a filter, highlights, columns and live counters.
-`qi.exe` searches the open handles of every process (`qi handles`). Capture, the
-Handles tab, modules, the network list and file unlocking are not built yet.
+works: the process tree with a filter, highlights, columns and live counters,
+and a lower pane with the selected process's handles. The Handles tab
+searches the open handles of every process by name and type; `qi.exe`
+(`qi handles`) also by process. Capture, modules, the network list and file
+unlocking are not built yet.
 
 ## Building
 
@@ -97,7 +99,7 @@ as a portable archive and an installer for each architecture:
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |
-| [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, theme, icons, dispatcher, modal dialogs |
+| [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, Processes and Handles tabs, theme, icons, dispatcher, modal dialogs |
 | [`src/ui_native/`](src/ui_native/README.md) | The undocumented UI interfaces that dark mode and the row descriptions use |
 | `src/ui_thread_bans/` | A header force-included into UI and controller sources, where the blocking Win32 calls it lists fail to compile |
 | `cmake/` | Target helpers, the MVC dependency check, and compiler and linker flags |
@@ -107,7 +109,7 @@ as a portable archive and an installer for each architecture:
 | `test/support/` | Shared test helpers |
 | `test/planted/` | Planted violations, one per check, built and scanned only by the gate |
 | `test/fixtures/` | Byte-exact test inputs |
-| `assets/icons/` | Application and UI icons: SVG sources and rendered `.ico` files |
+| `assets/icons/` | Application, UI and handle type icons: SVG sources and rendered `.ico` files |
 | `third_party/` | WIL and GoogleTest at pinned releases (`VERSIONS.txt`) |
 
 ## Documents

@@ -1,5 +1,6 @@
 // The HandleService on Workers with a ManualDispatcher and this system's sources: batches then one
-// completion, the busy count back to 0, cancel and a refused pattern; and HandleFilter's rules.
+// completion, the busy count back to 0, cancel and a refused pattern; HandleFilter's rules; and
+// SortHandles.
 
 #include "qi/services/handle_service.h"
 
@@ -15,6 +16,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "handle_filter.h"
@@ -228,6 +230,41 @@ TEST(HandleFilterTest, ARegularExpressionMatchesTheNtForm) {
   EXPECT_FALSE(detail::HandleFilter::Make(
       {.pattern = L"[", .regex = true, .type = {}, .unnamed = false, .pid = {}, .process = {}},
       nullptr));
+}
+
+[[nodiscard]] FoundHandle SortRow(std::uint32_t pid, std::wstring name, std::wstring nt_name) {
+  FoundHandle row;
+  row.process = {.pid = pid, .create_time = 1};
+  row.process_name = L"mock.exe";
+  row.name = std::move(name);
+  row.nt_name = std::move(nt_name);
+  return row;
+}
+
+// Text without case, numbers by value, the form Show NT Paths picks, and equal rows in the order
+// found in both directions.
+TEST(SortHandlesTest, OrdersByTheColumnAndKeepsEqualRowsInTheOrderFound) {
+  constexpr std::uint32_t kLow = 8;
+  constexpr std::uint32_t kMiddle = 40;
+  constexpr std::uint32_t kHigh = 120;
+  const std::vector<FoundHandle> rows{SortRow(kMiddle, L"b", L"\\z"), SortRow(kLow, L"A", L"\\y"),
+                                      SortRow(kHigh, L"", L"\\x"), SortRow(kLow, L"a", L"\\w")};
+  EXPECT_EQ(
+      SortHandles(rows, {.column = HandleColumn::kName, .descending = false, .nt_paths = false}),
+      (std::vector<std::uint32_t>{2, 1, 3, 0}));
+  EXPECT_EQ(
+      SortHandles(rows, {.column = HandleColumn::kName, .descending = true, .nt_paths = false}),
+      (std::vector<std::uint32_t>{0, 1, 3, 2}));
+  EXPECT_EQ(
+      SortHandles(rows, {.column = HandleColumn::kName, .descending = false, .nt_paths = true}),
+      (std::vector<std::uint32_t>{3, 2, 1, 0}));
+  EXPECT_EQ(
+      SortHandles(rows, {.column = HandleColumn::kPid, .descending = false, .nt_paths = false}),
+      (std::vector<std::uint32_t>{1, 3, 0, 2}));
+  EXPECT_EQ(
+      SortHandles(rows, {.column = HandleColumn::kProcess, .descending = true, .nt_paths = false}),
+      (std::vector<std::uint32_t>{0, 1, 2, 3}));
+  EXPECT_TRUE(SortHandles({}, {}).empty());
 }
 
 }  // namespace

@@ -1,6 +1,6 @@
 // ProcessesController's saved choices beyond the order: the columns and their sets, the
-// highlights, the heatmap and the update interval; the marks of new and exiting rows; the CPU and
-// commit figures.
+// highlights, the heatmap, the update interval and the lower pane; the snapshot number and the
+// selection's handle count; the marks of new and exiting rows; the CPU and commit figures.
 
 #include <gtest/gtest.h>
 
@@ -167,6 +167,55 @@ TEST_F(ProcessesControllerTest, UpdateIntervalRestartsTheTimerAndIsSaved) {
   controller().SetInterval(kThree);
   EXPECT_EQ(service().intervals().size(), 1U) << "the same one, and one not offered";
   EXPECT_EQ(service().arranging(), 0U);
+}
+
+// Show Lower Pane toggles and is saved; Show Handles only shows. Neither rearranges the rows.
+TEST_F(ProcessesControllerTest, TheLowerPaneIsSavedAndShowHandlesShowsIt) {
+  controller().Start();
+  EXPECT_TRUE(controller().state().lower_pane) << "shown at first launch";
+  controller().ShowLowerPane();
+  EXPECT_TRUE(controller().state().lower_pane);
+  controller().ToggleLowerPane();
+  EXPECT_FALSE(controller().state().lower_pane);
+  EXPECT_FALSE(settings().processes_view().lower_pane);
+  controller().ShowLowerPane();
+  EXPECT_TRUE(controller().state().lower_pane);
+  EXPECT_TRUE(settings().processes_view().lower_pane);
+  EXPECT_EQ(service().arranging(), 0U);
+}
+
+// The snapshot number is the one of the pair the list shows, frozen while paused.
+TEST_F(ProcessesControllerTest, TheSnapshotNumberFollowsThePairShown) {
+  constexpr std::uint64_t kFirst = 1;
+  constexpr std::uint64_t kSecond = 2;
+  controller().Start();
+  ShowPair(Pair(kFirst, {kMockProcess}));
+  EXPECT_EQ(controller().state().snapshot, kFirst);
+  controller().TogglePause();
+  service().Publish(Pair(kSecond, {kMockProcess}));
+  dispatcher().Drain();
+  EXPECT_EQ(controller().state().snapshot, kFirst);
+  controller().TogglePause();
+  EXPECT_TRUE(service().CompleteArrange());
+  dispatcher().Drain();
+  EXPECT_EQ(controller().state().snapshot, kSecond);
+}
+
+// The selection's handle count is the one in the pair the list shows.
+TEST_F(ProcessesControllerTest, TheSelectedHandleCountFollowsThePair) {
+  constexpr std::uint32_t kHandles = 42;
+  controller().Start();
+  history::Latest first = Pair(1, {kMockProcess});
+  ShowPair(first);
+  EXPECT_FALSE(controller().state().selected_handles) << "nothing selected";
+  controller().Select(kMockProcess);
+  EXPECT_FALSE(controller().state().selected_handles) << "the pair has no count";
+  history::Latest second = Pair(2, {kMockProcess});
+  auto processes = std::make_shared<snapshot::ProcessSnapshot>(*second.processes);
+  processes->rows.front().handle_count = kHandles;
+  second.processes = processes;
+  ShowPair(second);
+  EXPECT_EQ(controller().state().selected_handles, kHandles);
 }
 
 // Each pair is marked against the one shown before it; a choice on the pair shown keeps its marks,

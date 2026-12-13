@@ -111,13 +111,7 @@ void Theme::Apply(HWND top) {
   static_cast<void>(
       DwmSetWindowAttribute(top, DWMWA_USE_IMMERSIVE_DARK_MODE, &immersive, sizeof(immersive)));
   RedrawFrame(top);
-  static_cast<void>(EnumChildWindows(
-      top,
-      [](HWND child, LPARAM self) -> BOOL {
-        std::bit_cast<Theme*>(self)->ApplyControl(child);
-        return TRUE;
-      },
-      std::bit_cast<LPARAM>(this)));
+  ApplyChildren(top);
   // Tooltips are top-level windows owned by the window whose tools they show.
   static_cast<void>(EnumThreadWindows(
       GetCurrentThreadId(),
@@ -131,6 +125,16 @@ void Theme::Apply(HWND top) {
       std::bit_cast<LPARAM>(this)));
   static_cast<void>(RedrawWindow(top, nullptr, nullptr,
                                  RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN));
+}
+
+void Theme::ApplyChildren(HWND parent) {
+  static_cast<void>(EnumChildWindows(
+      parent,
+      [](HWND child, LPARAM self) -> BOOL {
+        std::bit_cast<Theme*>(self)->ApplyControl(child);
+        return TRUE;
+      },
+      std::bit_cast<LPARAM>(this)));
 }
 
 void Theme::ApplyTooltip(HWND tooltip) {
@@ -176,6 +180,10 @@ void Theme::ApplyControl(HWND control) {
     ListView_SetTextColor(control, palette_.text);
     SetHeaderTextColor(control, chrome());
     SetScrollCorner(control, chrome());
+    // A top-level window: Apply's tooltip pass misses a list made after it.
+    if (const HWND tip = ListView_GetToolTips(control); tip != nullptr) {
+      ApplyTooltip(tip);
+    }
   } else if (name.Is(L"systabcontrol32")) {
     SetTabStripColors(control, chrome());
     return;

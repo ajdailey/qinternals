@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,11 +74,19 @@ class ImageIconCache {
   ImageIconCache& operator=(ImageIconCache&&) = delete;
   ~ImageIconCache() { Close(); }
 
-  // Starts an empty image list of `side` pixels with `generic` at index 0 (null: the system's
-  // application icon) and returns the old list, to destroy once no control uses it.
-  [[nodiscard]] wil::unique_himagelist Reset(int side, HICON generic);
+  // Starts an image list of `side` pixels with `generic` at index 0 (null: the system's
+  // application icon) and the `fixed` icons after it (FixedIndex), and returns the old list, to
+  // destroy once no control uses it.
+  [[nodiscard]] wil::unique_himagelist Reset(int side, HICON generic,
+                                             std::span<const HICON> fixed = {});
   // Replaces the generic icon (a theme switch).
   void SetGeneric(HICON generic);
+  // Replaces the fixed icons (a theme switch), as many as Reset placed.
+  void SetFixed(std::span<const HICON> fixed);
+  // The index of fixed icon `i` in images().
+  [[nodiscard]] static constexpr int FixedIndex(std::size_t i) noexcept {
+    return 1 + static_cast<int>(i);
+  }
   // The image paths of the rows on screen; an empty one has no icon.
   void Show(const std::vector<std::wstring>& paths);
   // Cancels the loads and starts no more. Idempotent.
@@ -118,6 +127,7 @@ class ImageIconCache {
   ImageIconLoader loader_;
   ImageIconLimits limits_;
   int side_ = 0;
+  std::size_t fixed_ = 0;  // Fixed icons Reset placed.
   wil::unique_himagelist images_;
   std::map<std::wstring, Entry, std::less<>> entries_;
   std::vector<int> free_;  // Slots of evicted entries.

@@ -40,11 +40,13 @@ UiProbe ProbeUi(std::optional<native::WindowsBuild> build) {
 
 App::App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool,
          services::ShellServices services,
-         std::unique_ptr<services::ProcessService> process_service, ColorChooser& colors,
+         std::unique_ptr<services::ProcessService> process_service,
+         std::unique_ptr<services::HandleService> handle_service, ColorChooser& colors,
          UiProbe probe, AppFacts facts, std::function<void(workers::Trigger)> end_session)
     : annotations_(std::move(probe.annotations)),
       services_(std::move(services)),
       process_service_(std::move(process_service)),
+      handle_service_(std::move(handle_service)),
       dark_mode_(std::move(probe.dark_mode)),
       dark_available_(probe.result.status == native::ProbeStatus::kAvailable),
       theme_(*dark_mode_, dispatcher),
@@ -67,7 +69,9 @@ App::App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool,
       about_(*services_.about, window_, shell_),
       processes_(*process_service_, *services_.settings, shell_, window_.processes_page(),
                  {.idle = Text(IDS_PSEUDO_IDLE), .interrupts = Text(IDS_PSEUDO_INTERRUPTS)},
-                 std::move(facts.own_sid)) {}
+                 std::move(facts.own_sid)),
+      handles_(*handle_service_, window_.handles_page()),
+      process_handles_(*handle_service_, window_.lower_pane()) {}
 
 App::~App() { Stop(); }
 
@@ -75,16 +79,18 @@ bool App::Open(int show_command) {
   const INITCOMMONCONTROLSEX classes{.dwSize = sizeof(INITCOMMONCONTROLSEX),
                                      .dwICC = ICC_BAR_CLASSES | ICC_TAB_CLASSES |
                                               ICC_LISTVIEW_CLASSES | ICC_LINK_CLASS |
-                                              ICC_STANDARD_CLASSES};
+                                              ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS};
   static_cast<void>(InitCommonControlsEx(&classes));
   if (!window_.Create()) {
     return false;
   }
-  window_.Attach(shell_, log_, about_, processes_);
+  window_.Attach(shell_, log_, about_, processes_, handles_, process_handles_);
   shell_.Start();
   log_.Start();
   about_.Start();
   processes_.Start();
+  handles_.Start();
+  process_handles_.Start();
   busy_.Hold(kLaunchHold);
   window_.Show(show_command);
   return true;
@@ -99,6 +105,8 @@ void App::Stop() {
   log_.Stop();
   about_.Stop();
   processes_.Stop();
+  handles_.Stop();
+  process_handles_.Stop();
 }
 
 }  // namespace qi::ui

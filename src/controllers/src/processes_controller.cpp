@@ -63,6 +63,8 @@ constexpr std::array<Rule, kProcessCommandCount> kRules{{
     {.command = ProcessCommand::kColumnSets,
      .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = ProcessCommand::kInterval, .enabled = [](const Inputs& in) { return !in.stopped; }},
+    {.command = ProcessCommand::kLowerPane,
+     .enabled = [](const Inputs& in) { return !in.stopped; }},
 }};
 
 [[nodiscard]] consteval bool RulesFollowTheCommands() {
@@ -395,6 +397,11 @@ void ProcessesController::Publish() {
   static_cast<services::ProcessesViewChoice&>(state) = choice_;
   state.filter = filter_;
   state.selection = selection_;
+  state.snapshot = pair_.ticks;
+  if (const snapshot::ProcessRow* selected =
+          selection_ && pair_.processes ? pair_.processes->Find(*selection_) : nullptr) {
+    state.selected_handles = selected->handle_count;
+  }
   state.updates = updates_;
   if (pair_.system) {
     state.cpu = CpuOf(*pair_.system);

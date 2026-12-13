@@ -29,6 +29,9 @@ class AccessibleNames {
   ~AccessibleNames();
 
   void Name(HWND window, const std::wstring& name);
+  // Makes `window` a polite live region (UI Automation LiveSetting): after its text changes, the
+  // caller raises EVENT_OBJECT_LIVEREGIONCHANGED and a screen reader reads the new text.
+  void Live(HWND window);
   // Asks `describe` for a row's text (its index from 0, which can be past the last row; empty for
   // none) when a client reads the row's UI Automation FullDescription. Nothing is computed for a
   // row no client reads.
@@ -40,6 +43,7 @@ class AccessibleNames {
   struct Services;
   std::unique_ptr<Services> services_;  // Null without the annotation service.
   std::vector<HWND> named_;
+  std::vector<HWND> live_;
   HWND list_ = nullptr;
 };
 

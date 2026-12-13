@@ -6,6 +6,7 @@ qi_add_core_library(
   src/busy.cpp
   src/elevated_launch.cpp
   src/handle_filter.cpp
+  src/handle_order.cpp
   src/handle_service.cpp
   src/processes_view_setting.cpp
   src/restart.cpp

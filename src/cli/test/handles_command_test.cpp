@@ -81,6 +81,20 @@ class FakeService final : public services::HandleService {
     }
     return services::Ticket([this] { ++cancels_; });
   }
+  // qi handles neither sorts nor refreshes.
+  services::Ticket Sort(std::shared_ptr<const std::vector<services::FoundHandle>> /*rows*/,
+                        services::HandleOrder /*order*/, std::uint64_t /*generation*/,
+                        services::BusyGuard /*busy*/,
+                        services::Completion<std::vector<std::uint32_t>> /*done*/) override {
+    ADD_FAILURE() << "qi handles sorted";
+    return {};
+  }
+  void Discard(std::shared_ptr<const std::vector<services::FoundHandle>> /*rows*/) override {}
+  services::Ticket RunEvery(milliseconds /*period*/, std::uint64_t /*generation*/,
+                            services::Tick /*tick*/) override {
+    ADD_FAILURE() << "qi handles started a timer";
+    return {};
+  }
 
   [[nodiscard]] const services::HandleQuery& query() const noexcept { return query_; }
   [[nodiscard]] std::thread::id search_thread() const noexcept { return search_thread_; }

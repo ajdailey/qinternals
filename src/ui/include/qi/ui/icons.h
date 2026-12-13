@@ -46,9 +46,22 @@ enum class UiIcon : std::uint8_t {
   kStateJob,
   kStateService,
   kStateOwn,
+  kHandleFile,  // The handle types' icons (assets/icons/handle): one hue per theme each, not the
+                // ink.
+  kHandleDirectory,
+  kHandleKey,
+  kHandleProcess,
+  kHandleThread,
+  kHandleEvent,
+  kHandleMutant,
+  kHandleSection,
+  kHandleToken,
+  kHandleAlpcPort,
+  kHandleOther,  // Every other type.
 };
-inline constexpr std::size_t kUiIconCount = 30;
+inline constexpr std::size_t kUiIconCount = 41;
 inline constexpr std::size_t kStateIconCount = 8;
+inline constexpr std::size_t kHandleIconCount = 11;
 
 // A window's UI icons at one side in pixels, both inks, loaded from the executable's resources
 // once (LoadIconWithScaleDown). The menu bitmaps (32-bit premultiplied, plain and faded) and the
@@ -81,6 +94,8 @@ class IconCache {
   // The state icons alone, in order: a process list's state image list, whose image i + 1 is icon
   // i.
   [[nodiscard]] HIMAGELIST StateImages(bool dark);
+  // The handle type icons alone, in order from kHandleFile: image i is icon i.
+  [[nodiscard]] HIMAGELIST HandleImages(bool dark);
   // Handles the cache holds now: icons, menu bitmaps and image lists.
   [[nodiscard]] std::size_t handles() const noexcept;
 
@@ -92,6 +107,7 @@ class IconCache {
     wil::unique_himagelist images;
     wil::unique_himagelist faded_images;
     wil::unique_himagelist state_images;
+    wil::unique_himagelist handle_images;
   };
   [[nodiscard]] Ink& InkFor(bool dark) noexcept { return dark ? dark_ : light_; }
 

@@ -61,6 +61,8 @@ class Theme {
   // Restyles the top-level window `top` in place: the title bar, the menu bar, every child
   // control by class, the tooltips it owns, then a repaint.
   void Apply(HWND top);
+  // Styles every child control of `parent`, a window made after the last Apply, by class.
+  void ApplyChildren(HWND parent);
   // The theme of one tooltip made after Apply.
   void ApplyTooltip(HWND tooltip);
   // The WM_CTLCOLOR* reply of a window drawn in this theme; nullopt leaves the light default.

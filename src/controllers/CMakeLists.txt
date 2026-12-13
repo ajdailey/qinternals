@@ -6,6 +6,7 @@ qi_add_controller_library(
   src/controller_base.cpp
   src/handles_controller.cpp
   src/log_controller.cpp
+  src/process_handles_controller.cpp
   src/processes_choices.cpp
   src/processes_controller.cpp
   src/shell_controller.cpp)
@@ -16,6 +17,7 @@ qi_add_test(
   controllers
   test/busy_coverage_test.cpp
   test/handles_controller_test.cpp
+  test/process_handles_controller_test.cpp
   test/processes_arrangement_test.cpp
   test/processes_choices_test.cpp
   test/processes_controller_test.cpp

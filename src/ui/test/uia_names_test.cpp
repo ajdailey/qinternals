@@ -1,6 +1,7 @@
 // The accessible names Narrator reads: each toolbar button, each tab, the status row's notice and
-// new-warnings marker, the filter and the process list, each row's description, and the rows of the
-// dialogs' lists with their check state. A client in this process runs on a worker: one on the UI
+// new-warnings marker, the filter and the process list, each row's description, the Handles tab's
+// Find bar and list with a nameless row's reason, and the rows of the dialogs' lists with their
+// check state. A client in this process runs on a worker: one on the UI
 // thread would wait on its own windows.
 
 #include <gtest/gtest.h>
@@ -28,10 +29,13 @@
 #include "mock_processes.h"
 #include "qi/common/process_key.h"
 #include "qi/controllers/notice.h"
+#include "qi/names/handle_name.h"
+#include "qi/services/handle_service.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/highlight.h"
 #include "qi/ui/column_dialogs.h"
+#include "qi/ui/handles_page.h"
 #include "qi/ui/highlight_dialog.h"
 #include "qi/ui/main_window.h"
 #include "qi/ui/process_cells.h"
@@ -189,6 +193,47 @@ TEST_F(UiaNamesTest, TheFilterAndTheListAreNamed) {
   const std::vector<std::wstring> list = ReadNames(workers(), page().list());
   ASSERT_FALSE(list.empty());
   EXPECT_EQ(list.front(), L"Processes");
+}
+
+// The Find bar's controls and both handle lists are named; a row whose name could not be read
+// describes why.
+TEST_F(UiaNamesTest, TheHandlesControlsAreNamedAndANamelessRowSaysWhy) {
+  Start();
+  SendCommand(static_cast<int>(CommandId::kTab3));  // The Handles page is made with its tab.
+  HandlesPage& handles = app().window().handles_page();
+  ASSERT_TRUE(Pump([&handles] { return handles.named(); }));
+  const auto first = [this](HWND window) {
+    const std::vector<std::wstring> names = ReadNames(workers(), window);
+    return names.empty() ? std::wstring() : names.front();
+  };
+  EXPECT_EQ(first(handles.find()), L"Find handle name");
+  EXPECT_EQ(first(handles.regex()), L"Regular expression");
+  EXPECT_EQ(first(handles.type()), L"Handle type");
+  EXPECT_EQ(first(handles.auto_refresh()), L"Auto-refresh interval");
+  EXPECT_EQ(first(handles.list()), L"Handles found");
+  EXPECT_EQ(first(app().window().lower_pane().list()), L"Handles of the selected process");
+
+  services::FoundHandle denied;
+  constexpr ProcessKey kHolder{.pid = 1300, .create_time = 700};
+  denied.process = kHolder;
+  denied.process_name = L"mockholder.exe";
+  denied.type = L"File";
+  denied.reason = names::NameReason::kAccessDenied;
+  services::FoundHandle named = denied;
+  named.process_name = L"mocknamed.exe";
+  named.reason = names::NameReason::kNone;
+  named.name = L"C:\\mock\\a.txt";
+  named.nt_name = named.name;
+  // The view alone: no search runs.
+  handles.ShowRows(std::make_shared<const std::vector<services::FoundHandle>>(
+      std::vector<services::FoundHandle>{denied, named}));
+  const std::vector<Element> rows = ReadElements(workers(), handles.list());
+  const auto row = [&rows](const std::wstring& name) {
+    const auto found = std::ranges::find(rows, name, &Element::name);
+    return found == rows.end() ? std::wstring(L"(no row)") : found->full_description;
+  };
+  EXPECT_EQ(row(L"mockholder.exe"), L"(name unavailable: access denied)");
+  EXPECT_EQ(row(L"mocknamed.exe"), L"");
 }
 
 TEST_F(UiaNamesTest, TheBannerIsNamed) {

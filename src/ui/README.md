@@ -1,8 +1,9 @@
 # ui
 
-The Win32 views of `qinternals.exe` (layer 9): the main window, the Processes tab, the dialogs, the
-theme, the UI icons, the Win32 dispatcher, `ModalShells` and the busy cursor. The views render
-controller state and forward input to the controllers (`ShellController`, `ProcessesController`,
+The Win32 views of `qinternals.exe` (layer 9): the main window, the Processes tab with its lower
+pane, the Handles tab, the dialogs, the theme, the UI icons, the Win32 dispatcher, `ModalShells` and
+the busy cursor. The views render controller state and forward input to the controllers
+(`ShellController`, `ProcessesController`, `HandlesController`, `ProcessHandlesController`,
 `LogController`, `AboutController`); they decide no enabled state and hold no domain state. A ui
 library: the UI-thread bans (`qi/ui_thread_bans.h`) and Semgrep `ui-thread-no-blocking` apply to
 every source. It is the one target allowed to link [`ui_native`](../ui_native/README.md).
@@ -16,6 +17,8 @@ every source. It is the one target allowed to link [`ui_native`](../ui_native/RE
 | `window.h`, `dialog.h` | `Window`; `Dialog`, the base of every dialog and owned window |
 | `main_window.h` | `MainWindow`, `CommandId` |
 | `processes_page.h`, `process_cells.h` | `ProcessesPage`, the Processes tab; its columns and each cell's text |
+| `lower_pane.h` | `LowerPane`, the Processes tab's lower pane (Handles) |
+| `handles_page.h`, `handle_cells.h` | `HandlesPage`, the Handles tab; both handle lists' columns, cell texts, type icons and the Handle context menu |
 | `list_columns.h`, `row_colors.h`, `redraw_pause.h` | The list's columns and colors; `RedrawPause` draws a change of several steps once |
 | `processes_dialogs.h`, `column_dialogs.h`, `highlight_dialog.h`, `check_list.h`, `color_chooser.h` | The tab's dialogs; `ColorChooser`, a seam over `ChooseColorW` |
 | `elevation_banner.h` | `ElevationBanner`: what an unelevated run lacks |
@@ -61,13 +64,15 @@ handles, is one UI task timed by `UiTask` under its name: the `TaskName` the cal
 
 Not timed:
 
-- a message that runs a modal loop (a menu, a window drag): its time is the user's;
-- the process list's `LVN_GETDISPINFOW`, `NM_CUSTOMDRAW` and `LVN_ODCACHEHINT`, which the list sends
-  inside its paint, once per cell or row;
+- a message that runs a modal loop (a menu, `WM_CONTEXTMENU` with its context menu, a window drag):
+  its time is the user's; the command chosen from a context menu is a task (`Copy Name`, `Show
+  Handles`);
+- the lists' `LVN_GETDISPINFOW`, `NM_CUSTOMDRAW` and `LVN_ODCACHEHINT`, which a list sends inside its
+  paint, once per cell or row;
 - the list header's drag and width notices, which only defer the `list columns` task.
 
 The process list's `LVN_ITEMCHANGED`, `LVN_COLUMNCLICK` and `LVN_ODFINDITEMW` are tasks under the
-notice's name.
+notice's name, as is Enter in the Handles tab's Find (`Enter in Find`).
 
 A task's first `ShowWindow` of a top-level window (`Window::ShowTopLevel`) is left out of its time:
 it creates the window's DWM redirection bitmap, whose GPU allocation waited up to 492 ms after an
@@ -88,11 +93,21 @@ Under `-d debug` or finer, `workers::DispatchWatchdog` logs the UI thread's stac
 
 ## Main window
 
-Menu bar, toolbar, tab strip, five pages and the status row, top to bottom; a tab without content
-gets its page when first selected. The menus hold the implemented commands and the toolbar a fixed
-set of twelve (`kMenuItems` and `kTools` in `main_window_parts.h`). Pause Updates follows
-`ProcessesController` and stays pressed while paused; `ShellController` keeps each other button
-disabled until its command is implemented.
+Menu bar, toolbar, tab strip, five pages and the status row, top to bottom. The menus hold the
+implemented commands and the toolbar a fixed set of twelve (`kMenuItems` and `kTools` in
+`main_window_parts.h`). Pause Updates follows `ProcessesController` and stays pressed while paused;
+`ShellController` keeps each button other than Find Handle or DLL disabled until its command is
+implemented.
+
+| Menu | Items |
+|---|---|
+| File | Restart as Administrator, Exit |
+| View | Show Lower Pane, Lower Pane (Handles; Modules and Threads disabled, the reason in their text), Process Tree, Show Pseudo Rows, Columns, Column Sets, Highlight Colors, Heatmap Shading, Show NT Paths, Refresh Now, Pause Updates, Update Interval, Theme |
+| Find | Find Handle or DLL: the Handles tab with the focus in Find |
+| Help | Show Log, Debug Log File, Open Log Folder, Save Diagnostics, About |
+
+Show NT Paths sets the form of every handle view: `MainWindow` passes it to `HandlesController` and
+`ProcessHandlesController`.
 
 Enablement is set from controller state on every change, never in `WM_INITMENUPOPUP`, so an
 accelerator sends no disabled command.
@@ -101,16 +116,37 @@ accelerator sends no disabled command.
 |---|---|
 | Ctrl+1 to Ctrl+5 | Select a tab |
 | Ctrl+T | Process Tree |
+| Ctrl+L | Show Lower Pane |
+| Ctrl+H | Lower Pane: Handles, unless a text field has the focus, where it is the backspace |
+| Ctrl+Shift+F | Find Handle or DLL |
 | F5 | Refresh Now |
 | Space | Pause Updates, unless a text field or a button has the focus (`WM_GETDLGCODE`), which then gets the key |
 
-A held F5, Space or Ctrl+T acts once (`MainWindow::RepeatsShortcut`).
+A held shortcut of the table but Ctrl+1 to Ctrl+5 acts once (`MainWindow::RepeatsShortcut`). Enter
+in the Handles tab's Find runs Search (`HandlesPage::PreTranslate`).
 
 Every menu command but a saved column set, and every toolbar button, takes its icon from the
 window's `IconCache`, faded while disabled. A check or radio item shows its state as the checked or
 unchecked icon, and sets `MFS_CHECKED` for screen readers. The pop-up menus must keep the default
 style, which draws the icon in the check column: `MNS_NOCHECK` would draw no icon, and with it no
 check state, and `MNS_CHECKORBMP` the system's check mark in place of a checked item's icon.
+
+### Creation order
+
+The open (the dispatched task `open`) makes what the first show draws: the window, its menus, the
+toolbar, the tab strip, the Processes page and the status row. Every other view is made later, so
+the open stays under the UI task limit, in the theme, fonts and metrics of that moment
+(`Theme::ApplyChildren`). Each creation is timed under its own name inside the task that selects or
+shows the view, whose time includes it:
+
+| View | Made |
+|---|---|
+| Lower pane | After the first show (deferred task `lower pane`), or when first shown (`create lower pane`); the Processes page keeps its share empty until then |
+| Accessible names | After the lower pane (deferred task `accessible names`); a view made later names its controls in a deferred task of its own |
+| Handles page | When its tab is first selected (`create Handles page`) |
+| The other tabs' pages | When first selected |
+
+A view not made yet keeps the rows and state its controller shows and renders them when made.
 
 ### Toolbar
 
@@ -152,6 +188,20 @@ Typing in the list selects the next row whose name starts with the text (`LVN_OD
 | Kernel Time, User Time | `h:mm:ss.fff` |
 | A value whose query failed | The reason: access denied, process exited (only where `OpenProcess` gave `ERROR_INVALID_PARAMETER`), other session (GUI counts), unavailable, or the error code |
 | Idle, Interrupts | Their names from the string table; blank where the row has no such value |
+
+### Lower pane
+
+`ProcessesPage` places the `LowerPane` under the list, 40% of the height below the filter row, while
+the state's `lower_pane` is on (View > Show Lower Pane, saved). `MainWindow` passes the selection
+and the snapshot number (`ProcessesState::snapshot`) to `ProcessHandlesController`, which queries
+while the pane shows on the Processes tab and the window is not minimized. The pane's title names the process and the
+query's state; its columns are Handle, Type with the type icon, Name, Access and Object (an object
+address the system withholds reads "(withheld)"). The pane has no splitter: its share is fixed.
+
+The Process context menu holds Show Handles (`ProcessesController::ShowLowerPane`); a right click
+selects the row first. The Handle context menu, in the pane and on the Handles tab, holds Copy Name:
+the name or reason as the row shows it. The other items of both menus arrive with their commands and
+are not shown before.
 
 ### Columns
 
@@ -213,6 +263,38 @@ The start-up worker loads `oleacc.dll`, which serves the annotations, and a cook
 multithreaded apartment keeps COM from freeing it. The page sets the annotations in a task of its
 own after the window's first show and must remove them while the controls exist (`WM_DESTROY`).
 
+## Handles tab
+
+`HandlesPage` is the third tab's page, made when the tab is first selected: the Find bar (Find, the
+`.*` toggle, Type, Unnamed, Search, Cancel), the snapshot row (Refresh, the snapshot's time,
+Auto-refresh, the row count, and the reason a regular expression is refused, as typed), an
+`LVS_OWNERDATA` list and the progress row. Its columns are Process with the executable's icon, PID,
+Handle, Type with the type icon, and Name.
+
+- Rows: the page shows the controller's vector and keeps no copy; a batch only sets the item count.
+  The list shows the rows in the order found until `ShowOrder`, the sort `HandleService::Sort` made
+  on a worker, gives each display row its row. Rows appended after a sort follow it in the order
+  found.
+- Selection and scroll: `HandleListAnchor` keeps the selected and the top row by identity (holder,
+  handle value, object) across a sort, an Auto-refresh, a Search or Refresh and the lower pane's
+  requery. A new result sets the new count directly, without a pass through no rows. A Search or
+  Refresh starts empty: the identities it lacks are restored as its rows arrive, until it ends or
+  the user selects a row. Without an object address (the system withholds it from an unelevated
+  run), a handle value reused by another object keeps the selection.
+- A header click sorts (`HandlesController::SortBy`); a sort in flight shows the busy cursor.
+- Process icons: the page looks a row's process up in the snapshot the Processes tab last arranged
+  for its image path, and `ImageIconCache` loads the icons on screen. A process missing from that
+  snapshot keeps the generic icon.
+- Type icons: the page's image list holds the generic icon, then the eleven type icons
+  (`ImageIconCache::FixedIndex`), then the executables'. A theme switch replaces the type icons in
+  place.
+- Names: the drive form, or the NT form under Show NT Paths; a row without a name shows its reason
+  in the Name cell, and that reason is its UI Automation description.
+- Accessible names: Find, the `.*` toggle, Type, Auto-refresh, the progress bar and the list. The
+  pattern's refusal is a polite live region (`AccessibleNames::Live`), announced as it changes.
+- Auto-refresh runs only while the tab shows and the window is not minimized.
+- The Type and Auto-refresh lists are set only when their value changes, and not while open.
+
 ## Theme
 
 `ShellController` resolves Light, Dark or System (Windows' app mode, read on a worker at start and
@@ -253,6 +335,12 @@ The UI icons are SVGs in `assets/icons/ui/`. `scripts/render-icons.sh` (Linux, I
 renders each in a Light and a Dark ink at 16 to 48 px (100% to 300%) into
 `assets/icons/ui/rendered/`; the rendered files are committed, so the build needs no renderer.
 `ui_icons.rc.in` embeds them with LICENSE and NOTICE.
+
+The handle type icons are SVGs in `assets/icons/handle/`, one shape per type (File, Directory, Key,
+Process, Thread, Event, Mutant, Section, Token, ALPC Port, other). The script renders each in its
+type's hue for each theme, from the table in the script, and fails when a hue has under 3:1 contrast
+on its theme's list background. `IconCache` keeps them in its inks as `UiIcon::kHandleFile` on, with
+their own image list (`HandleImages`) for the lower pane.
 
 `IconCache` holds both inks at one icon size, with the menu bitmaps and image lists made from them.
 Once prepared it creates nothing on use, so the UI thread only swaps handles:
@@ -400,6 +488,7 @@ is assumed, not measured.
 | `ElevationBannerTest` | The banner by elevation; one whose buttons cannot be made takes no place |
 | `WindowFocusTest` | The focus across activation, tabs and a disabled page |
 | `ProcessesTabTest` | Rows and cell texts, sort, filter, pause, selection, shortcuts and a hidden tab |
+| `HandlesTabTest` | Over the real handle service: a search finding this process's file by name; Cancel; a refused pattern's reason as typed; a theme switch with rows shown; GDI and USER counts over 50 tab switches with rows shown; two searches with Unnamed and an Auto-refresh over the whole system with no UI task over 100 ms; Find Handle or DLL; the lower pane following the selection and hidden by Show Lower Pane; the three context menus held open 150 ms, with Copy Name and Show Handles chosen, the menu key's menu, and GDI and USER counts; the selection kept across two sorts, a Refresh and an Auto-refresh; no lower-pane query while minimized; both handle views made after the first show (a hook refuses them while the window is hidden), in a theme set before |
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
@@ -409,6 +498,6 @@ is assumed, not measured.
 | `RowColorsTest`, `CellTextTest` | Dimmed text's contrast on every fill; a failed query's reason, with `ERROR_INVALID_PARAMETER` read as an exited process only where the open gave it |
 | `GuiResourcesTest` | The counts equal `GetGuiResources`; another session's process is refused before the call |
 | `ThemeTest` | The main window, About and Show Log follow a switch, also the owner a modal disabled; the app-mode read; GDI and USER counts and the icon cache over 50 switches |
-| `UiaNamesTest` | The names and row descriptions a UI Automation client reads, also past the sixteenth row; a planted unnamed button reads empty |
+| `UiaNamesTest` | The names and row descriptions a UI Automation client reads, also past the sixteenth row, the Handles tab's controls and a nameless row's reason; a planted unnamed button reads empty |
 | `UiStringsTest` | Every `IDS_` id loads and is not empty |
 | `IconSwapsTest` | Disabled, run by name: prints the GDI and USER counts after each of ten icon swaps |

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "qi/common/process_key.h"
+#include "qi/ui/handle_cells.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/theme.h"
 #include "qi/ui/ui_resource_ids.h"
@@ -43,6 +44,9 @@ constexpr unsigned kHighWordShift = 16;
 // The filter row's fixed widths, in text heights.
 constexpr int kClearWidth = 4;
 constexpr int kCountWidth = 8;
+constexpr int kLowerPercent = 40;  // The lower pane's share of the height under the filter row.
+constexpr int kPercent = 100;
+constexpr int kShowHandlesId = 1;  // The Process context menu's item.
 
 [[nodiscard]] HMENU ControlId(int id) noexcept {
   return std::bit_cast<HMENU>(static_cast<std::intptr_t>(id));
@@ -151,6 +155,21 @@ void ProcessesPage::Close() noexcept {
   icons_.Close();
 }
 
+void ProcessesPage::SetLowerPane(HWND pane, bool shown) {
+  if (pane == lower_ && shown == lower_shown_) {
+    return;
+  }
+  lower_ = pane;
+  lower_shown_ = shown;
+  if (!shown && IsChild(lower_, GetFocus()) != FALSE) {
+    static_cast<void>(SetFocus(list_));  // The focus moves on, so Tab keeps working.
+  }
+  if (lower_ != nullptr) {
+    static_cast<void>(ShowWindow(lower_, shown ? SW_SHOWNA : SW_HIDE));
+  }
+  Layout();
+}
+
 void ProcessesPage::Layout() {
   RECT client{};
   static_cast<void>(GetClientRect(hwnd(), &client));
@@ -182,8 +201,37 @@ void ProcessesPage::Layout() {
   left += clear + gap_;
   static_cast<void>(MoveWindow(count_, left, top, count, row_, TRUE));
   const int list_top = top + row_ + gap_;
-  static_cast<void>(MoveWindow(list_, 0, list_top, width,
-                               std::max(0, static_cast<int>(client.bottom) - list_top), TRUE));
+  const int below = std::max(0, static_cast<int>(client.bottom) - list_top);
+  // The pane's share is kept before the pane is made, so the list keeps its height.
+  const int lower = lower_shown_ ? below * kLowerPercent / kPercent : 0;
+  static_cast<void>(MoveWindow(list_, 0, list_top, width, std::max(0, below - lower), TRUE));
+  if (lower > 0 && lower_ != nullptr) {
+    static_cast<void>(MoveWindow(lower_, 0, list_top + below - lower + gap_, width,
+                                 std::max(0, lower - gap_), TRUE));
+  }
+}
+
+void ProcessesPage::OnContextMenu(POINT screen) {
+  if (controller_ == nullptr) {
+    return;
+  }
+  const int index = ContextMenuRow(list_, screen);  // Selects the row: the selection follows.
+  if (ProcessAt(index) == nullptr) {
+    return;
+  }
+  const wil::unique_hmenu menu(CreatePopupMenu());
+  if (!menu) {
+    return;
+  }
+  const bool enabled = state_.enablement.enabled(controllers::ProcessCommand::kLowerPane);
+  static_cast<void>(AppendMenuW(menu.get(), MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED),
+                                kShowHandlesId, Text(IDS_MENU_SHOW_HANDLES).c_str()));
+  if (TrackPopupMenuEx(menu.get(), TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, hwnd(),
+                       nullptr) == kShowHandlesId &&
+      controller_ != nullptr) {
+    const UiTask timed(*context_.dispatcher, L"Show Handles");  // The command, not the menu.
+    controller_->ShowLowerPane();
+  }
 }
 
 void ProcessesPage::ShowRows(const std::shared_ptr<const snapshot::ArrangedRows>& rows) {
@@ -397,6 +445,13 @@ LRESULT ProcessesPage::Handle(UINT message, WPARAM wparam, LPARAM lparam) {
       }
       break;
     }
+    case WM_CONTEXTMENU:
+      if (std::bit_cast<HWND>(wparam) == list_) {
+        // Not timed: the menu's modal loop runs inside.
+        OnContextMenu(ContextMenuPoint(lparam));
+        return 0;
+      }
+      break;
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORBTN: {

@@ -151,7 +151,7 @@ class ToolbarTest : public GuiTest {
     int largest = 0;
     for (int i = 0; std::cmp_less(i, kToolCount); ++i) {
       const CommandId command = kTips.at(static_cast<std::size_t>(i)).first;
-      const bool on = command == CommandId::kPauseUpdates;
+      const bool on = command == CommandId::kPauseUpdates || command == CommandId::kFindHandle;
       EXPECT_EQ(SendMessageW(toolbar, TB_ISBUTTONENABLED, static_cast<WPARAM>(command), 0) != 0, on)
           << "button " << i;
       RECT item{};

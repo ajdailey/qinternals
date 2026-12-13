@@ -125,6 +125,18 @@ void AccessibleNames::Name(HWND window, const std::wstring& name) {
       window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_NAME, name.c_str()));
 }
 
+void AccessibleNames::Live(HWND window) {
+  if (!services_) {
+    return;
+  }
+  live_.push_back(window);
+  wil::unique_variant polite;
+  if (SUCCEEDED(InitVariantFromInt32(Polite, polite.addressof()))) {
+    static_cast<void>(services_->annotation->SetHwndProp(
+        window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, LiveSetting_Property_GUID, polite));
+  }
+}
+
 void AccessibleNames::DescribeRows(HWND list, std::function<std::wstring(int row)> describe) {
   if (!services_ || services_->rows) {
     return;
@@ -149,6 +161,11 @@ void AccessibleNames::Clear() noexcept {
         window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, &PROPID_ACC_NAME, 1));
   }
   named_.clear();
+  for (const HWND window : live_) {
+    static_cast<void>(services_->annotation->ClearHwndProps(
+        window, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, &LiveSetting_Property_GUID, 1));
+  }
+  live_.clear();
   if (services_->rows) {
     services_->rows->Stop();
     static_cast<void>(services_->annotation->ClearHwndProps(

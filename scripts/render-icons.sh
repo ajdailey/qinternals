@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Renders the committed icons: assets/icons/app/qinternals.ico (16 to 256 px) from qinternals.svg,
-# qinternals-light.ico (48 to 144 px) for About under Light, and
+# qinternals-light.ico (48 to 144 px) for About under Light,
 # assets/icons/ui/rendered/<name>-<theme>.ico for each UI icon, one per theme ink (light
-# #303030, dark #e6e6e6) at 16 to 48 px (100% to 300% of 16 px). Needs ImageMagick 6 (convert);
-# the build reads the committed .ico files and needs neither.
+# #303030, dark #e6e6e6), and assets/icons/handle/rendered/<type>-<theme>.ico for each handle type
+# in its hue per theme (the table below), all at 16 to 48 px (100% to 300% of 16 px). Fails when a
+# handle hue has under 3:1 contrast against its theme's list background (light #ffffff, dark
+# #2b2b2b). Needs ImageMagick 6 (convert); the build reads the committed .ico files and needs
+# neither.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -54,3 +57,43 @@ for svg in "$ui"/*.svg; do
         pack "$ui/rendered/$name-${theme%%:*}.ico" 16 20 24 28 32 40 48
     done
 done
+
+# <type> <light hue> <dark hue>: one hue per handle type, so color is never the only cue (each
+# shape differs too).
+handle=assets/icons/handle
+hues="file #9a6700 #e3b341
+directory #b35900 #f0883e
+key #0969da #58a6ff
+process #cf222e #ff7b72
+thread #bf3989 #f778ba
+event #1a7f37 #3fb950
+mutant #8250df #bc8cff
+section #0a7a7a #2fc4c4
+token #5f7a00 #a5c400
+alpc-port #00739e #40c4f0
+other #6e7781 #a0a8b0"
+python3 - "$hues" <<'PY'
+import sys
+def luminance(hex_color):
+    def channel(c):
+        c = int(c, 16) / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (channel(hex_color[i:i + 2]) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+def contrast(a, b):
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+for line in sys.argv[1].splitlines():
+    name, light, dark = line.split()
+    for hue, background in ((light, "#ffffff"), (dark, "#2b2b2b")):
+        if contrast(hue, background) < 3:
+            sys.exit(f"{name}: {hue} on {background} is under 3:1")
+PY
+mkdir -p "$handle/rendered"
+while read -r name light dark; do
+    for theme in "light:$light" "dark:$dark"; do
+        sed "s/currentColor/${theme#*:}/g" "$handle/$name.svg" > "$work/inked.svg"
+        pngs "$work/inked.svg" 16 20 24 28 32 40 48
+        pack "$handle/rendered/$name-${theme%%:*}.ico" 16 20 24 28 32 40 48
+    done
+done <<< "$hues"

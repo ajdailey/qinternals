@@ -103,6 +103,20 @@ void ProcessesController::SetInterval(std::chrono::milliseconds interval) {
   service_.SetInterval(interval);
 }
 
+void ProcessesController::ToggleLowerPane() {
+  if (Enabled(ProcessCommand::kLowerPane)) {
+    services::ProcessesViewChoice next = choice_;
+    next.lower_pane = !choice_.lower_pane;
+    Choose(std::move(next));
+  }
+}
+
+void ProcessesController::ShowLowerPane() {
+  if (Enabled(ProcessCommand::kLowerPane) && !choice_.lower_pane) {
+    ToggleLowerPane();
+  }
+}
+
 void ProcessesController::Choose(services::ProcessesViewChoice next) {
   next = Normalized(std::move(next));
   if (next == choice_) {

@@ -210,22 +210,71 @@ class SystemHandleService final : public HandleService {
     return compiled ? std::nullopt : std::optional<query::RegexError>(compiled.error());
   }
 
-  // The Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
+  // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket Search(HandleQuery query, std::uint64_t generation, BusyGuard busy,
                 Updates<HandleBatch> batches, Completion<HandleSearchResult> done) override {
-    auto updates = std::make_shared<Updates<HandleBatch>>(std::move(batches));
+    auto work = [sources = sources_, input = std::move(query), generation,
+                 updates = std::make_shared<Updates<HandleBatch>>(std::move(batches))](
+                    const std::stop_token& stop) {
+      return RunSearch(*sources, input, generation, updates, stop);
+    };
+    if (busy.raises_busy()) {
+      return TicketOf(workers_->Submit(
+          workers::Pool::kIo, L"handle search",
+          DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+                         std::move(work))));
+    }
     return TicketOf(workers_->Submit(
-        workers::Pool::kIo, L"handle search",
+        workers::Pool::kIo, L"handle refresh",
         DeliveringTask(
-            std::make_unique<detail::Delivery<HandleSearchResult>>(
-                *sources_->dispatcher, generation, std::move(busy), Busy::kBusy, std::move(done)),
-            [sources = sources_, input = std::move(query), generation,
-             updates = std::move(updates)](const std::stop_token& stop) {
-              return RunSearch(*sources, input, generation, updates, stop);
-            })));
+            MakeDelivery(generation, std::move(busy), Busy::kContinuous, std::move(done)),
+            std::move(work))));
+  }
+
+  Ticket Sort(std::shared_ptr<const std::vector<FoundHandle>> rows, HandleOrder order,
+              std::uint64_t generation, BusyGuard busy,
+              Completion<std::vector<std::uint32_t>> done) override {
+    auto work = [input = std::move(rows), order](const std::stop_token& /*stop*/) {
+      return Result<std::vector<std::uint32_t>>(SortHandles(*input, order));
+    };
+    if (busy.raises_busy()) {
+      return TicketOf(workers_->Submit(
+          workers::Pool::kCpu, L"handle sort",
+          DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+                         std::move(work))));
+    }
+    return TicketOf(workers_->Submit(
+        workers::Pool::kCpu, L"handle resort",
+        DeliveringTask(
+            MakeDelivery(generation, std::move(busy), Busy::kContinuous, std::move(done)),
+            std::move(work))));
+  }
+
+  void Discard(std::shared_ptr<const std::vector<FoundHandle>> rows) override {
+    static_cast<void>(workers_->Submit(
+        workers::Pool::kCpu, L"handle discard",
+        [held = std::move(rows)](const std::stop_token& /*stop*/) mutable { held.reset(); }));
+  }
+
+  Ticket RunEvery(std::chrono::milliseconds period, std::uint64_t generation, Tick tick) override {
+    const workers::TimerHandle timer = workers_->Every(
+        period, workers::Pool::kCpu, L"handle auto-refresh",
+        [dispatcher = sources_->dispatcher, shared = std::make_shared<Tick>(std::move(tick)),
+         generation](const std::stop_token& /*stop*/) {
+          dispatcher->Post([shared, generation] { (*shared)(generation); });
+        });
+    return Ticket([timer] { timer.Cancel(); });
   }
 
  private:
+  template <typename T>
+  [[nodiscard]] std::unique_ptr<detail::Delivery<T>> MakeDelivery(std::uint64_t generation,
+                                                                  BusyGuard busy, Busy stated,
+                                                                  Completion<T> done) {
+    return std::make_unique<detail::Delivery<T>>(*sources_->dispatcher, generation, std::move(busy),
+                                                 stated, std::move(done));
+  }
+
   workers::Workers* workers_;
   std::shared_ptr<HandleSources> sources_;
 };
