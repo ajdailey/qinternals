@@ -23,6 +23,8 @@ template <typename Function>
       .query_key = Resolve<NtQueryKeyFn>(ntdll, "NtQueryKey"),
       .query_information_process =
           Resolve<NtQueryInformationProcessFn>(ntdll, "NtQueryInformationProcess"),
+      .query_information_thread =
+          Resolve<NtQueryInformationThreadFn>(ntdll, "NtQueryInformationThread"),
       .query_virtual_memory = Resolve<NtQueryVirtualMemoryFn>(ntdll, "NtQueryVirtualMemory"),
       .query_information_file = Resolve<NtQueryInformationFileFn>(ntdll, "NtQueryInformationFile"),
       .get_version = Resolve<RtlGetVersionFn>(ntdll, "RtlGetVersion"),

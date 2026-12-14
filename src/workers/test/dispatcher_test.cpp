@@ -26,10 +26,10 @@ using test_support::RecordingLogSink;
 TEST(ManualDispatcherTest, RunsTasksInOrderOnTheDrainingThread) {
   ManualDispatcher dispatcher;
   std::vector<int> order;
-  dispatcher.Post([&order] { order.push_back(1); });
-  dispatcher.Post([&order, &dispatcher] {
+  dispatcher.Post(L"mock task", [&order] { order.push_back(1); });
+  dispatcher.Post(L"mock task", [&order, &dispatcher] {
     order.push_back(2);
-    dispatcher.Post([&order] { order.push_back(3); });  // Waits for the next drain.
+    dispatcher.Post(L"mock task", [&order] { order.push_back(3); });  // Waits for the next drain.
   });
   EXPECT_EQ(dispatcher.Drain(), 2U);
   EXPECT_EQ(order, (std::vector<int>{1, 2}));
@@ -40,9 +40,9 @@ TEST(ManualDispatcherTest, RunsTasksInOrderOnTheDrainingThread) {
 TEST(ManualDispatcherTest, DropsQueuedAndLaterTasksAfterClose) {
   ManualDispatcher dispatcher;
   int ran = 0;
-  dispatcher.Post([&ran] { ++ran; });
+  dispatcher.Post(L"mock task", [&ran] { ++ran; });
   dispatcher.Close();
-  dispatcher.Post([&ran] { ++ran; });
+  dispatcher.Post(L"mock task", [&ran] { ++ran; });
   EXPECT_EQ(dispatcher.Drain(), 0U);
   EXPECT_EQ(ran, 0);
 }
@@ -50,8 +50,8 @@ TEST(ManualDispatcherTest, DropsQueuedAndLaterTasksAfterClose) {
 TEST(ManualDispatcherTest, ATaskThatClosesDropsTheRestOfTheDrain) {
   ManualDispatcher dispatcher;
   int ran = 0;
-  dispatcher.Post([&dispatcher] { dispatcher.Close(); });
-  dispatcher.Post([&ran] { ++ran; });
+  dispatcher.Post(L"mock task", [&dispatcher] { dispatcher.Close(); });
+  dispatcher.Post(L"mock task", [&ran] { ++ran; });
   EXPECT_EQ(dispatcher.Drain(), 1U);
   EXPECT_EQ(ran, 0);
 }
@@ -81,7 +81,7 @@ class FakeController {
     const std::uint64_t generation = generation_.Next();
     workers_->Submit(Pool::kIo, L"fake",
                      [this, generation, value](const std::stop_token& /*stop*/) {
-                       dispatcher_->Post([this, generation, value] {
+                       dispatcher_->Post(L"mock task", [this, generation, value] {
                          if (generation_.IsCurrent(generation)) {
                            applied_.push_back(value);
                          }
@@ -131,10 +131,11 @@ TEST(ConsoleDispatcherTest, RunsPostedTasksUntilClose) {
   std::vector<int> order;
   workers.Submit(Pool::kIo, L"post", [&dispatcher, &order](const std::stop_token& /*stop*/) {
     for (int i = 1; i <= 3; ++i) {
-      dispatcher.Post([&order, i] { order.push_back(i); });
+      dispatcher.Post(L"mock task", [&order, i] { order.push_back(i); });
     }
-    dispatcher.Post([&dispatcher] { dispatcher.Close(); });
-    dispatcher.Post([&order] { order.push_back(4); });  // Dropped by the Close before it.
+    dispatcher.Post(L"mock task", [&dispatcher] { dispatcher.Close(); });
+    dispatcher.Post(L"mock task",
+                    [&order] { order.push_back(4); });  // Dropped by the Close before it.
   });
   dispatcher.Run();
   EXPECT_EQ(order, (std::vector<int>{1, 2, 3}));

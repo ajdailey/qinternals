@@ -235,44 +235,66 @@ void ProcessesPage::OnContextMenu(POINT screen) {
 }
 
 void ProcessesPage::ShowRows(const std::shared_ptr<const snapshot::ArrangedRows>& rows) {
+  Win32Dispatcher& dispatcher = *context_.dispatcher;
+  const UiSpan shown(dispatcher, L"ShowRows");
   const bool filtered = rows && rows->filter != (rows_ ? rows_->filter : std::wstring());
   rows_ = rows;
   const std::size_t matches = rows_ ? rows_->matches : 0;
-  const std::wstring count =
-      Format(matches == 1 ? IDS_PROCESS_COUNT_ONE : IDS_PROCESS_COUNT, matches);
-  static_cast<void>(SetWindowTextW(count_, count.c_str()));
   {
+    const UiSpan step(dispatcher, L"ShowRows count text");
+    const std::wstring count =
+        Format(matches == 1 ? IDS_PROCESS_COUNT_ONE : IDS_PROCESS_COUNT, matches);
+    static_cast<void>(SetWindowTextW(count_, count.c_str()));
+  }
+  const int count = rows_ ? static_cast<int>(rows_->rows.size()) : 0;
+  // Sent only for a new count: the message can wait hundreds of ms for the GPU.
+  if (count != ListView_GetItemCount(list_)) {
+    const UiSpan step(dispatcher, L"ShowRows LVM_SETITEMCOUNT");
     // The list keeps its selected index across a count change, which then names another row.
     syncing_ = true;
     const auto synced = wil::scope_exit([this]() noexcept { syncing_ = false; });
-    static_cast<void>(SendMessageW(list_, LVM_SETITEMCOUNT, rows_ ? rows_->rows.size() : 0,
+    static_cast<void>(SendMessageW(list_, LVM_SETITEMCOUNT, static_cast<WPARAM>(count),
                                    LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL));
   }
-  SyncSelection();
+  {
+    const UiSpan step(dispatcher, L"ShowRows SyncSelection");
+    SyncSelection();
+  }
   if (filtered && !rows_->rows.empty()) {
+    const UiSpan step(dispatcher, L"ShowRows EnsureVisible");
     // Another filter: from the top, or at the selected row when it still shows.
     static_cast<void>(ListView_EnsureVisible(
         list_, std::max(ListView_GetNextItem(list_, -1, LVNI_SELECTED), 0), FALSE));
   }
-  static_cast<void>(InvalidateRect(list_, nullptr, TRUE));
+  {
+    const UiSpan step(dispatcher, L"ShowRows InvalidateRect");
+    static_cast<void>(InvalidateRect(list_, nullptr, TRUE));
+  }
+  const UiSpan step(dispatcher, L"ShowRows RequestIcons");
   RequestIcons();
 }
 
 void ProcessesPage::ShowState(const controllers::ProcessesState& state) {
+  Win32Dispatcher& dispatcher = *context_.dispatcher;
+  const UiSpan shown(dispatcher, L"ProcessesPage::ShowState");
   const bool order_changed = state.order != state_.order;
   const bool selection_changed = state.selection != state_.selection;
   const bool columns_changed = state.columns != state_.columns;
   state_ = state;
   if (columns_changed) {
+    const UiSpan step(dispatcher, L"ProcessesPage::ShowState columns");
     columns_.Apply(list_, state_.columns, dpi_);
   }
   if (order_changed || columns_changed) {
+    const UiSpan step(dispatcher, L"ProcessesPage::ShowState sort arrow");
     ShowSortArrow();
   }
   if (selection_changed) {
+    const UiSpan step(dispatcher, L"ProcessesPage::ShowState SyncSelection");
     SyncSelection();
   }
   if (state_changed_) {
+    const UiSpan step(dispatcher, L"ProcessesPage state_changed_");
     state_changed_(state_);
   }
 }

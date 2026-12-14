@@ -39,6 +39,7 @@ inline constexpr ULONG kKeyNameInformation = 3;                     // KEY_INFOR
 inline constexpr ULONG kProcessBasicInformation = 0;                // PROCESSINFOCLASS
 inline constexpr ULONG kProcessWow64Information = 26;               // PROCESSINFOCLASS
 inline constexpr ULONG kProcessCommandLineInformation = 60;         // PROCESSINFOCLASS
+inline constexpr ULONG kThreadQuerySetWin32StartAddress = 9;        // THREADINFOCLASS
 inline constexpr ULONG kMemoryMappedFilenameInformation = 2;        // MEMORY_INFORMATION_CLASS
 inline constexpr ULONG kFileVolumeNameInformation = 58;             // FILE_INFORMATION_CLASS
 
@@ -120,6 +121,9 @@ using NtQueryKeyFn = NTSTATUS(NTAPI*)(HANDLE key, ULONG information_class, void*
 using NtQueryInformationProcessFn = NTSTATUS(NTAPI*)(HANDLE process, ULONG information_class,
                                                      void* information, ULONG length,
                                                      ULONG* return_length);
+using NtQueryInformationThreadFn = NTSTATUS(NTAPI*)(HANDLE thread, ULONG information_class,
+                                                    void* information, ULONG length,
+                                                    ULONG* return_length);
 using NtQueryVirtualMemoryFn = NTSTATUS(NTAPI*)(HANDLE process, void* base_address,
                                                 ULONG information_class, void* information,
                                                 SIZE_T length, SIZE_T* return_length);
@@ -134,6 +138,7 @@ struct NtdllExports {
   NtQueryObjectFn query_object = nullptr;
   NtQueryKeyFn query_key = nullptr;
   NtQueryInformationProcessFn query_information_process = nullptr;
+  NtQueryInformationThreadFn query_information_thread = nullptr;
   NtQueryVirtualMemoryFn query_virtual_memory = nullptr;
   NtQueryInformationFileFn query_information_file = nullptr;
   RtlGetVersionFn get_version = nullptr;

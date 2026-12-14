@@ -8,12 +8,12 @@
 
 namespace qi::workers {
 
-// The Dispatcher of qi.exe: tasks run on the thread that calls Run.
+// The Dispatcher of qi.exe: tasks run on the thread that calls Run. Task names are not used.
 class ConsoleDispatcher final : public Dispatcher {
  public:
   ConsoleDispatcher() = default;
 
-  void Post(DispatchTask task) override;
+  void Post(TaskName name, DispatchTask task) override;
   void Close() override;
 
   // Runs posted tasks in order on the calling thread until Close; returns at once after it.

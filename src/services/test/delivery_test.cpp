@@ -38,7 +38,8 @@ class DeliveryTest : public ::testing::Test {
  protected:
   [[nodiscard]] std::unique_ptr<detail::Delivery<int>> Make() {
     return std::make_unique<detail::Delivery<int>>(
-        dispatcher_, kGeneration, ActivityCounts::Enter(counts_, 0, Busy::kBusy), Busy::kBusy,
+        dispatcher_, workers::TaskName(L"mock result"), kGeneration,
+        ActivityCounts::Enter(counts_, 0, Busy::kBusy), Busy::kBusy,
         [this](std::uint64_t generation, Result<int> result) {
           ++seen_.calls;
           seen_.generation = generation;
@@ -50,7 +51,7 @@ class DeliveryTest : public ::testing::Test {
   // A Delivery of `guard` for a site that states `stated`, with a completion that counts calls.
   void MakeStated(BusyGuard guard, Busy stated) {
     static_cast<void>(std::make_unique<detail::Delivery<int>>(
-        dispatcher_, kGeneration, std::move(guard), stated,
+        dispatcher_, workers::TaskName(L"mock result"), kGeneration, std::move(guard), stated,
         [this](std::uint64_t /*generation*/, const Result<int>& /*result*/) { ++seen_.calls; }));
   }
 

@@ -2,35 +2,46 @@
 
 The GUI tests run under QI_GUI_STALLS write a clock mark, each stall and each GDI count that moved
 to the stall file (src/ui/test/stall_file.h). For each test process with a stall or a drift, this
-script dumps the process's lifetime from the trace (xperf dumper, -stacktimeshifting), then:
+script dumps from the trace (xperf dumper, -stacktimeshifting) the start of the process, in 5 s
+pieces up to 30 s, until one holds the first mark, then each stall and each drift's guard-to-reading
+span with 1 s on both sides, overlapping spans in one dump, so dump size grows with the stalls and
+drifts, not with the run. Then:
 
 - From each stall it subtracts the UI thread's off-CPU time in GPU waits outside the stall's
   left-out spans (each first show's span less the UI tasks inside it), whose time the test already
-  took off. A GPU wait is a switch-in whose blocking
-  stack holds VIDMM_GLOBAL::WaitForFences under DxgkCddCreateAllocation (a GPU allocation), or
-  VidSchFlushDevice or DxgkpCddSyncGPUAccess under DxgkCddSyncGPUAccess (a GDI copy through the
-  display driver waiting for queued GPU work or for a lock of the graphics kernel). A remainder
-  over 100 ms fails and prints the stall, the remainder and the longest other wait's stack.
-- For each drift it follows the Win32k GdiHandleOperation events from the process's start to the
+  took off. A GPU wait is a switch-in whose blocking stack holds VIDMM_GLOBAL::WaitForFences
+  under DxgkCddCreateAllocation (a GPU allocation), or VidSchFlushDevice or DxgkpCddSyncGPUAccess
+  under DxgkCddSyncGPUAccess (a GDI copy through the display driver waiting for queued GPU work or
+  for a lock of the graphics kernel). Parts of a lock or surface wait count by the thread that
+  readied the UI thread (gui_stalls_chain.py). A remainder over 100 ms fails and prints the stall,
+  the remainder, and the longest other wait's stack and readier. A stall with a GPU wait, passing
+  or failing, also prints the time in each form and each part counted by its readier.
+- For each drift it follows the Win32k GdiHandleOperation events from the dump's start to the
   failing reading and lists each object whose ownership by the process changed between the guard
   and the reading (created, destroyed, moved in or out by UpdateHandleOwner), with its handle,
   type, owner and stack, and the net change beside the test's delta. The model, assumed and not
   documented: GR_GDIOBJECTS counts the objects whose OwnerProcessId is the process, so an
   owner-0 (public) object does not count, and UpdateHandleOwner's OwnerProcessId is the new
-  owner. An object first seen in an UpdateHandleOwner was not the process's: the dump starts at
-  the process's start.
+  owner. An object first seen in an UpdateHandleOwner is taken as not the process's before it,
+  and an object the process held before the dump is missed when only another process logs its
+  change. Both are assumed.
 
 In the dumper output a Stack row belongs to the event row above it. A CSwitch row's stack is
 the incoming thread's blocking stack; TmSinceLast is its off-CPU time, so the wait ran from the
-row's time less TmSinceLast to the row's time. The mark's Sleep is the UI thread's switch-in
-under KeDelayExecutionThread whose off-CPU time is closest to the mark's length; its start minus
-the mark's start is the steady clock's offset into trace time. A process ID the trace reuses has
-one lifetime per process; the one whose dump holds the mark is used.
+row's time less TmSinceLast to the row's time. The Sleep of the process's first mark is the UI
+thread's switch-in under KeDelayExecutionThread whose off-CPU time is closest to the mark's
+length; its start minus the mark's start is the steady clock's offset into trace time. A process
+ID the trace reuses has one lifetime per process; the one whose start holds the mark is used.
 
-A dump is deleted once its stalls pass and it has no drift; xperf's stderr goes to <dump>.err.
+The mark's dumps are deleted once it is placed, a stall's dump once its stalls pass within 100 ms
+without the parts counted by their readier and it has no drift; xperf's stderr goes to <dump>.err.
 
 Usage: gui_stalls.py --stalls FILE --etl TRACE --xperf XPERF --work DIR [--dropped N]
+       [--max-seconds S]
 --dropped is the count wpr -stop reported; with events dropped, a GDI listing can miss an object.
+With events dropped or --dropped absent, no part of a wait counts by its readier.
+--max-seconds bounds the trace time dumped in all (about 0.3 GB a second); a stall or drift whose
+dump would pass it prints "not placed: outside the dumped windows", and such a stall fails.
 Exit code: 0 every stall within 100 ms, 1 a stall over it or not placed in the trace, 2 an error.
 A drift leaves it unchanged: its test has already failed.
 """
@@ -47,24 +58,20 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from gui_stalls_chain import (FORMS, Chain, Part, Span, SwitchIn, chained_lines, describe_chain,
+                              follow, gpu_wait_form, inner_frames, read_threads)
+
 LIMIT_US = 100_000
 TEST_IMAGE = "qi_ui_gui_test.exe"
-# GPU waits: the waiting frame and the display-driver call it sits under.
-GPU_WAITS = (
-    ("VIDMM_GLOBAL::WaitForFences", "DxgkCddCreateAllocation"),
-    ("VidSchFlushDevice", "DxgkCddSyncGPUAccess"),
-    ("DxgkpCddSyncGPUAccess", "DxgkCddSyncGPUAccess"),
-)
 SLEEP = "KeDelayExecutionThread"
 GDI_EVENT = "Microsoft-Windows-Win32k/GdiHandleOperation/"
-# Leading frames of every CSwitch stack: the stack walk and the switch itself.
-_WALK = re.compile(
-    r"^ntoskrnl\.exe!(Etw\w*|KeExpandKernelStackAndCalloutInternal|SwapContext|KiSwapContext"
-    r"|KiSwapThread|KiCommitThreadWait)$"
-)
 _STACK_FRAMES = 25
 _GDI_FRAMES = 60
 _HANDLE_BITS = 0xFFFF_FFFF
+# Dumped trace around each stall and drift; the mark search's piece and its bound.
+MARGIN_US = 1_000_000
+MARK_CHUNK_US = 5_000_000
+MARK_SEARCH_US = 30_000_000
 
 # Runs xperf with the arguments, its output to the file.
 Runner = Callable[[list[str], Path], None]
@@ -107,17 +114,6 @@ class StallFile:
 
 
 @dataclasses.dataclass
-class SwitchIn:
-    time: int
-    off_cpu: int
-    stack: list[str] = dataclasses.field(default_factory=list)
-
-    @property
-    def wait(self) -> tuple[int, int]:
-        return (self.time - self.off_cpu, self.time)
-
-
-@dataclasses.dataclass
 class GdiEvent:
     kind: str
     time: int
@@ -141,6 +137,15 @@ class Result:
     remainder: int
     top: SwitchIn | None
     top_off_cpu: int
+    forms: dict[str, int] = dataclasses.field(default_factory=dict)  # GPU wait time by form
+    # Each subtracted part of a wait counted by its readier, with its time inside the stall.
+    parts: list[tuple[SwitchIn, Part, int]] = dataclasses.field(default_factory=list)
+    top_chain: Chain | None = None
+    chains_off: bool = False  # readier-counted waits not subtracted
+
+    @property
+    def chained(self) -> int:
+        return sum(time for _, _, time in self.parts)
 
     @property
     def passed(self) -> bool:
@@ -148,13 +153,13 @@ class Result:
 
 
 def read_stall_file(lines: Iterable[str]) -> StallFile:
-    """The marks by process and UI thread id, the stalls and the drifts, from the file's lines."""
+    """The first mark by process and UI thread id, the stalls and the drifts, from the lines."""
     data = StallFile({}, [], [])
     for line in lines:
         fields = line.rstrip("\r\n").split("\t")
         if fields[0] == "mark" and len(fields) == 6:
-            data.marks[(int(fields[2]), int(fields[3]))] = Mark(int(fields[3]), int(fields[4]),
-                                                                 int(fields[5]))
+            data.marks.setdefault((int(fields[2]), int(fields[3])),
+                                  Mark(int(fields[3]), int(fields[4]), int(fields[5])))
         elif fields[0] == "stall" and len(fields) == 9:
             shows = []
             if fields[8] != "-":
@@ -185,23 +190,7 @@ def process_ranges(lines: Iterable[str], pid: int) -> list[tuple[int, int]]:
 
 def switch_ins(lines: Iterable[str], tid: int) -> list[SwitchIn]:
     """Every CSwitch row that switches `tid` in, with the Stack rows under it."""
-    found: list[SwitchIn] = []
-    current: SwitchIn | None = None
-    for line in lines:
-        fields = line.split(",")
-        if len(fields) < 2 or fields[1].strip() == "TimeStamp":
-            current = None
-            continue
-        kind = fields[0].strip()
-        if kind == "Stack":
-            if current is not None and len(fields) >= 6:
-                current.stack.append(",".join(fields[5:]).strip())
-            continue
-        current = None
-        if kind == "CSwitch" and len(fields) > 7 and fields[3].strip() == str(tid):
-            current = SwitchIn(int(fields[1]), int(fields[6]))
-            found.append(current)
-    return found
+    return read_threads(lines, {tid}).switches.get(tid, [])
 
 
 def _handle(text: str) -> int:
@@ -293,16 +282,6 @@ def ownership(events: list[GdiEvent], pid: int,
             sum(int(owned[key]) - int(before[key]) for key in changed))
 
 
-def is_gpu_wait(switch: SwitchIn) -> bool:
-    """True when the blocking stack holds a GPU wait with its display-driver call below it."""
-    for wait, caller in GPU_WAITS:
-        waits = [i for i, frame in enumerate(switch.stack) if frame.endswith(wait)]
-        callers = [i for i, frame in enumerate(switch.stack) if frame.endswith(caller)]
-        if waits and callers and min(waits) < max(callers):
-            return True
-    return False
-
-
 def clock_offset(switches: list[SwitchIn], mark: Mark) -> int | None:
     """Trace time minus steady-clock time, from the mark's Sleep; None when it is not found."""
     length = mark.end - mark.start
@@ -314,36 +293,57 @@ def clock_offset(switches: list[SwitchIn], mark: Mark) -> int | None:
     return best.wait[0] - mark.start
 
 
-def _overlap(a: tuple[int, int], b: tuple[int, int]) -> int:
+def _overlap(a: Span, b: Span) -> int:
     return max(0, min(a[1], b[1]) - max(a[0], b[0]))
 
 
-def attribute(stall: Stall, switches: list[SwitchIn], offset: int) -> Result:
-    """`stall` less its GPU waits outside its left-out spans, with `offset` into trace time."""
+def _outside(part: Span, span: Span, shows: list[Span]) -> int:
+    """The time of `part` inside `span` and outside the left-out `shows`."""
+    inside = (max(part[0], span[0]), min(part[1], span[1]))
+    if inside[1] <= inside[0]:
+        return 0
+    return inside[1] - inside[0] - sum(_overlap(inside, show) for show in shows)
+
+
+def attribute(stall: Stall, switches: list[SwitchIn], offset: int,
+              chain: Callable[[SwitchIn], Chain] | None = None, chains_off: bool = False) -> Result:
+    """`stall` less its GPU waits outside its left-out spans, with `offset` into trace time;
+    `chain` gives the subtracted parts of each other wait (gui_stalls_chain.follow), not
+    subtracted with `chains_off`."""
     span = (stall.start + offset, stall.end + offset)
     shows = [(first + offset, last + offset) for first, last in stall.shows]
     gpu = 0
+    forms: dict[str, int] = {}
     top: SwitchIn | None = None
     top_off_cpu = 0
+    top_chain: Chain | None = None
+    parts: list[tuple[SwitchIn, Part, int]] = []
     for switch in switches:
-        clipped = (max(switch.wait[0], span[0]), min(switch.wait[1], span[1]))
-        if clipped[1] <= clipped[0]:
+        outside = _outside(switch.wait, span, shows)
+        if outside <= 0:
             continue
-        outside = (clipped[1] - clipped[0]) - sum(_overlap(clipped, show) for show in shows)
-        if is_gpu_wait(switch):
+        form = gpu_wait_form(switch)
+        if form is not None:
             gpu += outside
-        elif outside > top_off_cpu:
-            top, top_off_cpu = switch, outside
+            forms[form] = forms.get(form, 0) + outside
+            continue
+        found = chain(switch) if chain else None
+        for part in found.parts if found is not None and not chains_off else []:
+            time = _outside(part.span, span, shows)
+            if time > 0:
+                parts.append((switch, part, time))
+                forms[part.form] = forms.get(part.form, 0) + time
+                outside -= time
+                gpu += time
+        if outside > top_off_cpu:
+            top, top_off_cpu, top_chain = switch, outside, found
     remainder = (stall.end - stall.start) - stall.shown - gpu
-    return Result(stall, gpu, remainder, top, top_off_cpu)
+    return Result(stall, gpu, remainder, top, top_off_cpu, forms, parts, top_chain, chains_off)
 
 
 def blocking_frames(switch: SwitchIn) -> str:
     """The blocking stack without the stack walk's frames, innermost first."""
-    frames = list(switch.stack)
-    while frames and _WALK.match(frames[0]):
-        frames.pop(0)
-    return " < ".join(frames[:_STACK_FRAMES])
+    return " < ".join(inner_frames(switch.stack)[:_STACK_FRAMES])
 
 
 def _ms(us: int) -> str:
@@ -351,19 +351,30 @@ def _ms(us: int) -> str:
 
 
 def describe(result: Result) -> list[str]:
-    """The stall's line, and for a failure the longest other wait's stack."""
+    """The stall's line, its GPU wait time by form and each chained wait's readiers, and for a
+    failure the longest other wait's stack and readier."""
     stall = result.stall
     ms = _ms
     lines = [
         f"{'PASS' if result.passed else 'FAIL'} {stall.test} pid {stall.pid} tid {stall.tid} "
         f"{stall.task}: {ms(stall.end - stall.start)} ms, left out {ms(stall.shown)} ms, "
         f"GPU wait {ms(result.gpu)} ms, remainder {ms(result.remainder)} ms"]
+    forms = [f"{form} {ms(result.forms[form])} ms" for form in FORMS
+             if result.forms.get(form, 0) > 0]
+    if forms:
+        lines.append(f"  GPU waits: {', '.join(forms)}")
+        lines.extend(chained_lines(result.parts))
     if not result.passed:
         if result.top is None:
             lines.append("  no wait in the remainder: on CPU")
         else:
             lines.append(f"  top blocking stack, {ms(result.top_off_cpu)} ms off CPU: "
                          f"{blocking_frames(result.top)}")
+            top_chain = result.top_chain
+            if top_chain is not None:
+                verdict = ("dropped events not ruled out" if result.chains_off and top_chain.parts
+                           else top_chain.verdict)
+                lines.append(f"  {verdict}, not subtracted: {describe_chain(top_chain)}")
     return lines
 
 
@@ -389,7 +400,7 @@ def describe_drift(drift: Drift, events: list[GdiEvent], offset: int,
 
 
 def _dropped(dropped: int | None) -> str:
-    return "WPR dropped events not reported" if dropped is None else f"WPR dropped {dropped} events"
+    return "WPR dropped event count unknown" if dropped is None else f"WPR dropped {dropped} events"
 
 
 def _lines(path: Path) -> Iterable[str]:
@@ -412,75 +423,136 @@ def _remove(dump: Path) -> None:
     dump.with_name(dump.name + ".err").unlink(missing_ok=True)
 
 
-def _place(run: Runner, etl: Path, work: Path, processes: Path, pid: int,
-           mark: Mark | None) -> tuple[Path, list[SwitchIn], int] | str:
-    """The dump holding the mark, the UI thread's switch-ins and the clock offset, or why not."""
-    if mark is None:
-        return "no clock mark"
-    lifetimes = process_ranges(_lines(processes), pid)
-    if not lifetimes:
-        return "process not in the trace"
-    dumps = []
-    for first, last in lifetimes:
-        dump = work / (f"dump_{pid}.csv" if not dumps else f"dump_{pid}_{len(dumps)}.csv")
-        dumps.append(dump)
+class _Dumper:
+    """Runs the dumper over trace ranges, keeping the total dumped trace time within `budget`."""
+
+    def __init__(self, run: Runner, etl: Path, work: Path, budget: int | None) -> None:
+        self.run, self.etl, self.work, self.budget, self.used = run, etl, work, budget, 0
+
+    def dump(self, name: str, first: int, last: int) -> Path | None:
+        """The dump of `first`-`last` in trace microseconds; None when it exceeds the budget."""
+        if self.budget is not None and self.used + (last - first) > self.budget:
+            return None
+        self.used += last - first
+        dump = self.work / name
         started = time.monotonic()
-        run(["-i", str(etl), "-tle", "-tti", "-quiet", "-symbols", "-a", "dumper", "-range",
-             str(first), str(last), "-stacktimeshifting", "-add_inline"], dump)
+        self.run(["-i", str(self.etl), "-tle", "-tti", "-quiet", "-symbols", "-a", "dumper",
+                  "-range", str(first), str(last), "-stacktimeshifting", "-add_inline"], dump)
         print(f"dump {dump.name}: {dump.stat().st_size / 2**20:.0f} MB in "
               f"{time.monotonic() - started:.0f} s")
-        switches = switch_ins(_lines(dump), mark.tid)
-        offset = clock_offset(switches, mark)
-        if offset is not None:
-            for other in dumps[:-1]:
-                _remove(other)
-            return dump, switches, offset
+        return dump
+
+
+def _place(dumper: _Dumper, lifetimes: list[tuple[int, int]], pid: int,
+           mark: Mark | None) -> tuple[tuple[int, int], int] | str:
+    """The lifetime holding the mark and the clock offset, or why not.
+
+    Dumps each lifetime in MARK_CHUNK_US pieces from its start, at most MARK_SEARCH_US, until one
+    holds the mark's Sleep.
+    """
+    if mark is None:
+        return "no clock mark"
+    if not lifetimes:
+        return "process not in the trace"
+    dumps: list[Path] = []
+    for first, last in lifetimes:
+        for start in range(first, min(last, first + MARK_SEARCH_US), MARK_CHUNK_US):
+            dump = dumper.dump(f"dump_{pid}_mark_{start}.csv", start,
+                               min(last, start + MARK_CHUNK_US))
+            if dump is None:
+                return "outside the dumped windows"
+            dumps.append(dump)
+            offset = clock_offset(switch_ins(_lines(dump), mark.tid), mark)
+            if offset is not None:
+                for done in dumps:
+                    _remove(done)
+                return (first, last), offset
     return f"clock mark not in {', '.join(str(dump) for dump in dumps)}"
 
 
+def windows(stalls: list[Stall], drifts: list[Drift], offset: int,
+            lifetime: tuple[int, int]) -> list[tuple[int, int, list[Stall | Drift]]]:
+    """The trace ranges to dump: each stall and each drift's guard-to-reading span, MARGIN_US
+    wider on both sides and clipped to the lifetime, overlapping ranges merged."""
+    spans = sorted([(s.start, s.end, s) for s in stalls]
+                   + [(d.guard, d.reading, d) for d in drifts], key=lambda span: span[0])
+    merged: list[tuple[int, int, list[Stall | Drift]]] = []
+    for start, end, item in spans:
+        first = max(lifetime[0], start + offset - MARGIN_US)
+        last = min(lifetime[1], end + offset + MARGIN_US)
+        if merged and first <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], last), merged[-1][2] + [item])
+        else:
+            merged.append((first, last, [item]))
+    return merged
+
+
+def _unplaced(pid: int, items: Iterable[Stall | Drift], reason: str) -> int:
+    """Prints each item with `reason`; the count of stalls."""
+    failed = 0
+    for item in items:
+        if isinstance(item, Stall):
+            print(f"FAIL {item.test} pid {pid} {item.task}: not placed: {reason}")
+            failed += 1
+        else:
+            print(f"GDI {item.test} pid {pid}: delta {item.delta}, not listed: {reason}")
+    return failed
+
+
 def check(stall_file: Path, etl: Path, xperf: str, work: Path, run: Runner | None = None,
-          dropped: int | None = None) -> int:
+          dropped: int | None = None, max_seconds: int | None = None) -> int:
     def run_xperf(arguments: list[str], out: Path) -> None:
         _xperf(xperf, arguments, out)
 
-    run = run or run_xperf
     data = read_stall_file(_lines(stall_file))
     keys = sorted({(s.pid, s.tid) for s in data.stalls} | {(d.pid, d.tid) for d in data.drifts})
     if not keys:
         print(f"no stall or GDI drift in {stall_file}; {_dropped(dropped)}")
         return 0
+    run = run or run_xperf
+    dumper = _Dumper(run, etl, work, None if max_seconds is None else max_seconds * 1_000_000)
     processes = work / "processes.txt"
     run(["-i", str(etl), "-tle", "-tti", "-quiet", "-a", "process"], processes)
-    failed = 0
+    failed = chained = 0
+    chains_off = dropped is None or dropped > 0
     for pid, tid in keys:
         stalls = [s for s in data.stalls if (s.pid, s.tid) == (pid, tid)]
         drifts = [d for d in data.drifts if (d.pid, d.tid) == (pid, tid)]
-        placed = _place(run, etl, work, processes, pid, data.marks.get((pid, tid)))
+        placed = _place(dumper, process_ranges(_lines(processes), pid), pid,
+                        data.marks.get((pid, tid)))
         if isinstance(placed, str):
-            for stall in stalls:
-                print(f"FAIL {stall.test} pid {pid} {stall.task}: {placed}")
-            for drift in drifts:
-                print(f"GDI {drift.test} pid {pid}: delta {drift.delta}, not listed: {placed}")
-            failed += len(stalls)
+            failed += _unplaced(pid, [*stalls, *drifts], placed)
             continue
-        dump, switches, offset = placed
-        passed = True
-        for stall in stalls:
-            result = attribute(stall, switches, offset)
-            for line in describe(result):
-                print(line)
-            passed = passed and result.passed
-            failed += 0 if result.passed else 1
-        if drifts:
-            events = gdi_events(_lines(dump), pid)
-            for drift in drifts:
-                for line in describe_drift(drift, events, offset, dropped):
+        lifetime, offset = placed
+        for first, last, items in windows(stalls, drifts, offset, lifetime):
+            dump = (dumper.dump(f"dump_{pid}_{first}.csv", first, last) if first < last
+                    else None)
+            if dump is None:
+                failed += _unplaced(pid, items, "outside the dumped windows")
+                continue
+            threads = read_threads(_lines(dump))
+            keep = False
+            for stall in (item for item in items if isinstance(item, Stall)):
+                result = attribute(stall, threads.switches.get(tid, []), offset,
+                                   lambda s: follow(threads, pid, tid, s), chains_off)
+                for line in describe(result):
                     print(line)
-        if passed and not drifts:
-            _remove(dump)
+                through_chain = result.passed and result.remainder + result.chained > LIMIT_US
+                keep = keep or not result.passed or through_chain
+                failed += 0 if result.passed else 1
+                chained += int(through_chain)
+            in_window = [item for item in items if isinstance(item, Drift)]
+            if in_window:
+                events = gdi_events(_lines(dump), pid)
+                for drift in in_window:
+                    for line in describe_drift(drift, events, offset, dropped):
+                        print(line)
+            if not keep and not in_window:
+                _remove(dump)
     print(f"{len(data.stalls) - failed} of {len(data.stalls)} stalls within {LIMIT_US // 1000} ms "
-          f"after the left-out time and GPU waits; GDI drifts: {len(data.drifts)}; "
-          f"{_dropped(dropped)}")
+          f"after the left-out time and GPU waits, {chained} only through chained waits; "
+          f"GDI drifts: {len(data.drifts)}; {_dropped(dropped)}"
+          + ("; waits counted by their readier not subtracted" if chains_off else ""))
     return 1 if failed else 0
 
 
@@ -491,10 +563,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--xperf", required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--dropped", type=int)
+    parser.add_argument("--max-seconds", type=int)
     arguments = parser.parse_args(argv)
     try:
         return check(arguments.stalls, arguments.etl, arguments.xperf, arguments.work,
-                     dropped=arguments.dropped)
+                     dropped=arguments.dropped, max_seconds=arguments.max_seconds)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"error: {error}")
         return 2

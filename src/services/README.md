@@ -50,6 +50,19 @@ until its next publication.
 A continuous operation (`Watch`) calls its `Updates` with the newest value until `StopWatching`: a
 value not yet delivered is replaced by a newer one.
 
+### Task names
+
+Every task a service posts to the Dispatcher carries a name, which `Win32Dispatcher` times it under
+([ui README](../ui/README.md#ui-task-limit)):
+
+| Name | Posted by |
+|---|---|
+| `<site> result` | A `Delivery`: the result of the submission site of that name in the [busy coverage table](#busy-coverage), such as `handle search result` |
+| `process watch` | `ProcessService::Watch` |
+| `warnings watch` | `LogService::WatchWarnings` |
+| `handle batch` | `HandleService::Search`: a batch of rows |
+| `handle auto-refresh tick` | `HandleService::RunEvery` |
+
 ## ProcessService
 
 `MakeAmbientProcessService` builds the `ProcessService` over `history::AmbientRefresh`. It installs

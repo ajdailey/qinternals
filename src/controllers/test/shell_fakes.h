@@ -47,10 +47,11 @@ class Pending {
     if (!call) {
       return false;
     }
-    dispatcher.Post([taken = std::move(*call), outcome = std::move(result)]() mutable {
-      taken.busy.Release();
-      taken.done(taken.generation, std::move(outcome));
-    });
+    dispatcher.Post(L"mock result",
+                    [taken = std::move(*call), outcome = std::move(result)]() mutable {
+                      taken.busy.Release();
+                      taken.done(taken.generation, std::move(outcome));
+                    });
     return true;
   }
   [[nodiscard]] bool pending() const noexcept { return call_.has_value(); }
@@ -191,9 +192,10 @@ class FakeLogService final : public services::LogService {
   // Posts a warning count to the watch, as the service's listener does.
   void Warn(std::uint64_t count) {
     if (updates_) {
-      dispatcher_->Post([updates = updates_, count, generation = watch_generation_] {
-        (*updates)(generation, services::Warnings{.count = count});
-      });
+      dispatcher_->Post(L"mock result",
+                        [updates = updates_, count, generation = watch_generation_] {
+                          (*updates)(generation, services::Warnings{.count = count});
+                        });
     }
   }
   void set_log_file(std::optional<std::wstring> file) { log_file_ = std::move(file); }

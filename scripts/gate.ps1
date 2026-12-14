@@ -28,8 +28,8 @@ Runs these steps in order, each timed; the gate stops at the first failure, prin
   gui-stalls  with that trace, gui-trace.ps1 Check: no stall over 100 ms once its left-out first
               show time and the UI thread's GPU waits are subtracted; for each GDI count that
               moved, the objects whose ownership by the process changed between the guard and
-              the reading, and the trace's dropped-event count. A pass with no drift deletes the
-              trace
+              the reading, and the trace's dropped-event count. A pass with no drift, and no
+              stall passing only through waits counted by their readier, deletes the trace
   mvc         check-mvc.ps1: imports of qi.exe and every core test executable, all three builds
   semgrep     the rules' tests, then the scan (Semgrep 1.188.0 under build\tools)
   planted     check-planted.ps1: every planted violation fails its check

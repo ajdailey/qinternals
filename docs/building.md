@@ -128,13 +128,27 @@ gate only after both presets and `gui-stalls` have run. When WPR does not start 
 runs, or the shell is not elevated), the lane runs untraced: a stall fails its test, and
 `gui-stalls` checks nothing.
 
-`gui-stalls` runs `scripts\gui_stalls_test.py`, then `scripts\gui_stalls.py` on the trace:
+`gui-stalls` runs `scripts\gui_stalls_test.py` and `scripts\gui_stalls_chain_test.py`, then
+`scripts\gui_stalls.py` on the trace:
 
 - A stall passes when at most 100 ms remain after its first-show time and the UI thread's GPU waits
-  are subtracted. A failing stall is printed with its remainder and the stack of its longest other
-  wait.
+  are subtracted. A GPU wait is a GPU form on the UI thread's blocking stack, or part of a lock or
+  surface wait up to its release: the overlap with a GPU wait of the releasing thread (chained), or the
+  wait released from another process's graphics work (system graphics) or from a DPC in the
+  graphics kernel (GPU completion); detail in [Stall check](../src/ui/README.md#stall-check).
+- Each stall is printed with its remainder and its GPU wait time by form, and each part counted by
+  its releasing thread with its wait's length, the releasing threads and their releasing frames.
+  A failing stall also prints the stack and releasing thread of its longest other wait.
 - For each GDI count that moved, it lists the objects whose ownership by the process changed since
   the guard, with the net change.
-- The summary gives the trace's dropped-event count.
+- The summary counts the stalls that pass only through chained waits and gives the trace's
+  dropped-event count. With events dropped, or no count given, no part of a wait counts by its
+  releasing thread, and the summary says so.
 
-A pass with no GDI drift deletes the trace; otherwise it is kept.
+`gui_stalls.py` dumps each process's first seconds (where it places the steady clock), then each
+stall and each drift with 1 s on either side, so disk use grows with the stall count, not the run's
+length. `--max-seconds S` bounds the dumped trace time (about 0.3 GB a second); a stall it leaves
+out fails as `not placed: outside the dumped windows`.
+
+A pass with no GDI drift and no stall passing only through chained waits deletes the trace;
+otherwise it is kept.

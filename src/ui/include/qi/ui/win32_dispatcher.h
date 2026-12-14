@@ -2,11 +2,13 @@
 
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -33,6 +35,20 @@ inline constexpr std::chrono::milliseconds kDrainBudget{30};
 inline constexpr std::chrono::milliseconds kStallThreshold{100};
 // stalled() keeps the first this many stalls.
 inline constexpr std::size_t kStallsKept = 32;
+// A stall lists the UiSpans longer than this.
+inline constexpr std::chrono::milliseconds kSpanListed{5};
+// A UI task keeps the time of this many span names; a span under another name is dropped and
+// counted, and its time stays in Stall::other.
+inline constexpr std::size_t kSpansKept = 32;
+
+// One UiSpan name's time in a stalled task: the spans under that name less the spans inside them
+// and the time left out inside them.
+struct StallSpan {
+  std::wstring name;
+  std::chrono::milliseconds time{};
+};
+
+class UiSpan;
 
 // One stalled UI task. `left_out` is the time of the first ShowWindow calls of top-level windows
 // inside it (Window::ShowTopLevel) less the counted time of the UI tasks inside them, which
@@ -47,34 +63,31 @@ struct Stall {
   Clock::time_point end;
   Clock::duration left_out{};
   std::vector<Span> shows;
+  // The task ran a UiSpan: `spans` lists those over kSpanListed, longest first, and `other` is
+  // counted() less every span's time.
+  bool spanned = false;
+  std::vector<StallSpan> spans;
+  std::chrono::milliseconds other{};
+  std::size_t spans_dropped = 0;  // Spans past kSpansKept names, in `other`.
 
   // The task's time less `left_out`: what the stall check compares with kStallThreshold.
   [[nodiscard]] std::chrono::milliseconds counted() const noexcept;
+  // `spans` and `other` as text ("a 210 ms, b 40 ms, other 12 ms"); empty unless `spanned`.
+  [[nodiscard]] std::wstring SpansText() const;
 };
 
-// A UI task's name, held until the task runs. consteval: only a constant converts (a string
-// literal at every call site), so a queued name cannot dangle; a std::wstring does not compile.
-class TaskName {
- public:
-  // Implicit, so a call site passes the literal itself.
-  consteval TaskName(const wchar_t* name) : name_(name) {}
-
-  [[nodiscard]] constexpr std::wstring_view view() const noexcept { return name_; }
-
- private:
-  std::wstring_view name_;
-};
+// The name a UI task is timed under.
+using TaskName = workers::TaskName;
 
 // The Dispatcher of qinternals.exe: a message-only window on the UI thread. Post, from any
 // thread, queues the task and posts WM_APP + 1 unless a wake is pending; the window runs queued
 // tasks in order for at most kDrainBudget per wake and posts another wake for the rest, so a
 // burst of results yields to input and painting. Every task, deferred task and timer is timed as
-// one UI task (UiTask) under its name: the TaskName the caller gives, "dispatch" for a task
-// posted through the Dispatcher interface. After Close, or once the window is gone, every queued
-// and later task is dropped; a wake that cannot be posted (the message quota) closes it with one
-// ERROR line. Defer and After queue UI work from the UI thread itself: work a controller call
-// starts runs from its own message, never inside that call. A task that throws is logged at ERROR
-// (Failed).
+// one UI task (UiTask) under the TaskName the caller gives. After Close, or once the window is
+// gone, every queued and later task is dropped; a wake that cannot be posted (the message quota)
+// closes it with one ERROR line. Defer and After queue UI work from the UI thread itself: work a
+// controller call starts runs from its own message, never inside that call. A task that throws is
+// logged at ERROR (Failed).
 class Win32Dispatcher final : public workers::Dispatcher {
  public:
   // Creates the message-only window on the calling thread, which runs the message loop. Throws
@@ -87,9 +100,7 @@ class Win32Dispatcher final : public workers::Dispatcher {
   // Destroys the window; on the UI thread.
   ~Win32Dispatcher() override;
 
-  void Post(workers::DispatchTask task) override;
-  // Post, timed under `name`.
-  void Post(TaskName name, workers::DispatchTask task);
+  void Post(TaskName name, workers::DispatchTask task) override;
   void Close() noexcept override;
 
   // UI thread: runs `task` from the next turn of the message loop (WM_APP + 4). When the message
@@ -130,6 +141,7 @@ class Win32Dispatcher final : public workers::Dispatcher {
 
  private:
   friend LRESULT detail::DispatcherProcedure(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+  friend class UiSpan;
   void Drain();
   void RunDeferred();
   void RunTimer(std::uintptr_t id);
@@ -172,9 +184,22 @@ class Win32Dispatcher final : public workers::Dispatcher {
     // The left-out time inside it as spans (Stall::shows); for a show, only that inside its
     // handlers.
     std::vector<Stall::Span> shows;
+    // A task: each UiSpan name's time, the spans dropped past kSpansKept names, and the innermost
+    // open span.
+    using SpanTime = std::pair<std::wstring_view, Stall::Clock::duration>;
+    std::array<SpanTime, kSpansKept> spans{};
+    std::size_t span_names = 0;
+    std::size_t spans_dropped = 0;
+    UiSpan* open_span = nullptr;
   };
   // Pushes a frame starting now; returns its index, or SIZE_MAX when out of memory.
   [[nodiscard]] std::size_t Push(bool show) noexcept;
+  // UiSpan: `span` starts now in the innermost task frame, or in none outside every task.
+  void SpanStarted(UiSpan& span) noexcept;
+  // UiSpan: `span` ends now; its time less the spans inside it is added under its name.
+  void SpanEnded(UiSpan& span) noexcept;
+  // Lists `task`'s spans in `stall`, whose counted time is `counted`.
+  static void ListSpans(const Frame& task, std::chrono::milliseconds counted, Stall& stall);
 
   // The UI tasks and first shows running, nested through sent messages, innermost last.
   std::vector<Frame> frames_;
@@ -197,6 +222,34 @@ class UiTask {
   Win32Dispatcher* dispatcher_;
   TaskName name_;
   std::size_t mark_;
+};
+
+// Times a step of the running UI task, from construction to destruction, for the stall record
+// (Stall::spans): the span's time less the spans inside it and the time left out inside it. Outside
+// every UI task, or directly inside a first show, nothing. Costs two clock reads; a step's name is
+// a string literal.
+class UiSpan {
+ public:
+  UiSpan(Win32Dispatcher& dispatcher, TaskName name) noexcept
+      : dispatcher_(&dispatcher), name_(name) {
+    dispatcher.SpanStarted(*this);
+  }
+  UiSpan(const UiSpan&) = delete;
+  UiSpan& operator=(const UiSpan&) = delete;
+  UiSpan(UiSpan&&) = delete;
+  UiSpan& operator=(UiSpan&&) = delete;
+  ~UiSpan() { dispatcher_->SpanEnded(*this); }
+
+ private:
+  friend class Win32Dispatcher;
+  Win32Dispatcher* dispatcher_;
+  TaskName name_;
+  // The task frame's index; the maximum outside every task.
+  std::size_t frame_ = std::numeric_limits<std::size_t>::max();
+  UiSpan* outer_ = nullptr;  // The span it runs in.
+  Stall::Clock::time_point start_;
+  Stall::Clock::duration left_out_{};  // The frame's left-out time at the start.
+  Stall::Clock::duration inner_{};     // The time of the spans directly inside it.
 };
 
 // Times one message a QInternals window or subclass procedure handles as a UI task ("first show

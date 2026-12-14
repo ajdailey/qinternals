@@ -20,6 +20,9 @@
 #include <system_error>
 #include <utility>
 
+#include "nt/ntdll.h"
+#include "process_info.h"
+
 namespace qi::native {
 namespace {
 
@@ -283,6 +286,35 @@ Result<std::vector<ThreadEntry>> ListThisProcessThreads() {
     return std::unexpected(Error::Win32(error, L"Thread32Next"));
   }
   return threads;
+}
+
+std::wstring ThreadStartModule(std::uint32_t id) {
+  const nt::NtQueryInformationThreadFn query = nt::Ntdll().query_information_thread;
+  if (query == nullptr) {
+    return {};
+  }
+  const wil::unique_handle opened(OpenThread(THREAD_QUERY_INFORMATION, FALSE, id));
+  if (!opened) {
+    return {};
+  }
+  void* start = nullptr;
+  if (query(opened.get(), nt::kThreadQuerySetWin32StartAddress, static_cast<void*>(&start),
+            static_cast<ULONG>(sizeof(start)), nullptr) < 0 ||
+      start == nullptr) {
+    return {};
+  }
+  wil::unique_hmodule module;
+  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, static_cast<LPCWSTR>(start),
+                         module.put()) == FALSE) {
+    return {};
+  }
+  const Result<std::wstring> path = ModuleFileName(module.get());
+  return path ? std::wstring(FileNamePart(*path)) : std::wstring();
+}
+
+std::wstring ExecutableFileName() {
+  const Result<std::wstring> path = ModuleFileName(nullptr);
+  return path ? std::wstring(FileNamePart(*path)) : std::wstring();
 }
 
 }  // namespace qi::native

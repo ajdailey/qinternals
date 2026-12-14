@@ -12,15 +12,15 @@
 namespace qi::services::detail {
 
 // A continuous operation's deliveries, coalesced: Offer, on any thread, keeps the newest value and
-// posts one delivery at a time through the Dispatcher; the delivery runs the controller's
-// Updates with the newest value and the watch's generation. Copies share one state, so a listener
-// that outlives the service keeps it alive. Watch and Stop run on the controller thread. The
-// Dispatcher outlives every copy.
+// posts one delivery at a time through the Dispatcher, as a task named `name`; the delivery runs
+// the controller's Updates with the newest value and the watch's generation. Copies share one
+// state, so a listener that outlives the service keeps it alive. Watch and Stop run on the
+// controller thread. The Dispatcher outlives every copy.
 template <typename T>
 class CoalescedWatch {
  public:
-  explicit CoalescedWatch(workers::Dispatcher& dispatcher)
-      : state_(std::make_shared<State>(dispatcher)) {}
+  CoalescedWatch(workers::Dispatcher& dispatcher, workers::TaskName name)
+      : state_(std::make_shared<State>(dispatcher, name)) {}
 
   // Replaces the callback and the generation; later offers reach `updates`.
   void Watch(std::uint64_t generation, Updates<T> updates) const {
@@ -53,7 +53,7 @@ class CoalescedWatch {
       state_->posted = true;
     }
     try {
-      state_->dispatcher->Post([state = state_] { DeliverPending(state); });
+      state_->dispatcher->Post(state_->name, [state = state_] { DeliverPending(state); });
     } catch (...) {
       const std::scoped_lock lock(state_->mutex);
       state_->posted = false;  // Out of memory: the next offer posts again.
@@ -62,9 +62,10 @@ class CoalescedWatch {
 
  private:
   struct State {
-    explicit State(workers::Dispatcher& sink) : dispatcher(&sink) {}
+    State(workers::Dispatcher& sink, workers::TaskName task) : dispatcher(&sink), name(task) {}
 
     workers::Dispatcher* dispatcher;
+    workers::TaskName name;
     std::mutex mutex;  // Guards the members below; held for no call.
     bool watching = false;
     std::uint64_t generation = 0;

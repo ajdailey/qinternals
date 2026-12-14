@@ -24,7 +24,7 @@ zeros.
 | `etw_owners.h` | ETW session and trace owners ([below](#owner-types)) |
 | `probes.h` | The probe report ([below](#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
-| `threads.h` | Thread names, listing, waits and termination, kernel events. Only `src/workers` starts threads |
+| `threads.h` | Thread names, listing, start modules, waits and termination, kernel events. Only `src/workers` starts threads |
 | `stack_capture.h` | Another thread's stack ([below](#stack-capture)) |
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
@@ -199,6 +199,7 @@ first WOW64 read ([Layout tables](#layout-tables)).
 | `NtQueryInformationFile(FileVolumeNameInformation)` | The Windows directory's device: `QueryDosDeviceW` of its drive |
 | `NtQueryInformationProcess(ProcessCommandLineInformation)` | `GetCommandLineW` |
 | `NtQueryVirtualMemory(MemoryMappedFilenameInformation)` | This executable's file name |
+| `NtQueryInformationThread(ThreadQuerySetWin32StartAddress)` | The calling thread's start address lies in a module of this process |
 | PEB loader and `RTL_USER_PROCESS_PARAMETERS` layouts, 64-bit and WOW64 | [Layout tables](#layout-tables) |
 | `SystemProcessInformation` layout | Documented calls on this process |
 | `SystemProcessorPerformanceInformation` and `SystemInterruptInformation` layout | Bounds, and one entry per processor of the thread's group |

@@ -1,9 +1,9 @@
 // Win32Dispatcher on the test thread: tasks from a worker run in order on the UI thread, a burst
-// yields after the drain budget, a stall over 100 ms is logged (planted for the stall check), a
-// window's first show does not count but the messages QInternals handles inside it do, also inside
-// a show nested in another, Close drops queued and later tasks, Defer and After run from their own
-// messages, one that cannot be scheduled is logged once and closes nothing, and a window message
-// that throws is logged.
+// yields after the drain budget, a stall over 100 ms is logged (planted for the stall check) with
+// its spans, a window's first show does not count but the messages QInternals handles inside it do,
+// also inside a show nested in another, Close drops queued and later tasks, Defer and After run
+// from their own messages, one that cannot be scheduled is logged once and closes nothing, and a
+// window message that throws is logged.
 
 #include "qi/ui/win32_dispatcher.h"
 
@@ -18,9 +18,11 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 #include <stop_token>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -40,6 +42,10 @@ constexpr std::size_t kPosts = 100;
 constexpr int kBurst = 10;
 constexpr milliseconds kBurstTask{10};
 constexpr milliseconds kStall{150};
+constexpr milliseconds kOuterSpan{80};
+constexpr milliseconds kInnerSpan{30};
+constexpr milliseconds kBriefSpan{2};
+constexpr milliseconds kOutsideSpans{25};
 constexpr milliseconds kShortTimer{10};
 constexpr milliseconds kLaterTimer{20};
 constexpr milliseconds kAfterTimers{50};
@@ -170,7 +176,7 @@ TEST_F(Win32DispatcherTest, WorkerPostsRunInOrderOnTheUiThread) {
   static_cast<void>(workers.Submit(workers::Pool::kIo, L"poster",
                                    [this, &order, &threads](const std::stop_token& /*stop*/) {
                                      for (std::size_t i = 0; i < kPosts; ++i) {
-                                       dispatcher_.Post([i, &order, &threads] {
+                                       dispatcher_.Post(L"mock task", [i, &order, &threads] {
                                          order.push_back(i);
                                          threads.push_back(std::this_thread::get_id());
                                        });
@@ -188,7 +194,7 @@ TEST_F(Win32DispatcherTest, WorkerPostsRunInOrderOnTheUiThread) {
 TEST_F(Win32DispatcherTest, ABurstYieldsAfterTheDrainBudget) {
   int ran = 0;
   for (int i = 0; i < kBurst; ++i) {
-    dispatcher_.Post([&ran] {
+    dispatcher_.Post(L"mock task", [&ran] {
       Spin(kBurstTask);
       ++ran;
     });
@@ -203,18 +209,19 @@ TEST_F(Win32DispatcherTest, ABurstYieldsAfterTheDrainBudget) {
   EXPECT_EQ(dispatcher_.stalls(), 0U);
 }
 
-// Planted for the stall check: a posted task of 150 ms, then a named deferred one.
+// Planted for the stall check: a task of 150 ms posted through the Dispatcher interface, then a
+// deferred one. Each stall carries its task's name.
 TEST_F(Win32DispatcherTest, ATaskOver100MsIsALoggedStall) {
   bool ran = false;
-  dispatcher_.Post([&ran] {
+  workers::Dispatcher& posting = dispatcher_;
+  posting.Post(L"mock worker result", [&ran] {
     Spin(kStall);
     ran = true;
   });
   ASSERT_TRUE(Pump([&ran] { return ran; }));
   EXPECT_EQ(dispatcher_.stalls(), 1U);
   EXPECT_GE(dispatcher_.longest(), kStall);
-  EXPECT_EQ(log_.Count(L"WARN UI task dispatch took "), 1U);
-  // A named task's stall carries its name.
+  EXPECT_EQ(log_.Count(L"WARN UI task mock worker result took "), 1U);
   bool deferred = false;
   dispatcher_.Defer(L"mock deferred", [&deferred] {
     Spin(kStall);
@@ -222,9 +229,119 @@ TEST_F(Win32DispatcherTest, ATaskOver100MsIsALoggedStall) {
   });
   ASSERT_TRUE(Pump([&deferred] { return deferred; }));
   ASSERT_EQ(dispatcher_.stalled().size(), 2U);
-  EXPECT_EQ(dispatcher_.stalled().at(0).name, L"dispatch");
+  EXPECT_EQ(dispatcher_.stalled().at(0).name, L"mock worker result");
   EXPECT_EQ(dispatcher_.stalled().at(1).name, L"mock deferred");
   EXPECT_EQ(log_.Count(L"WARN UI task mock deferred took "), 1U);
+}
+
+// A stall lists the spans in it over 5 ms, longest first, each less the spans inside it, and the
+// time outside every span as `other`, in its record and its WARN line. Preemption can lengthen any
+// span, so the order is checked as sorted and the brief span's bound is its measured time.
+TEST_F(Win32DispatcherTest, AStallListsItsSpansLongestFirst) {
+  bool ran = false;
+  Stall::Clock::duration brief_took{};
+  dispatcher_.Post(L"mock spanned", [this, &ran, &brief_took] {
+    {
+      const UiSpan outer(dispatcher_, L"mock outer span");
+      Spin(kOuterSpan);
+      const UiSpan inner(dispatcher_, L"mock inner span");
+      Spin(kInnerSpan);
+    }
+    const Stall::Clock::time_point brief_start = Stall::Clock::now();
+    {
+      const UiSpan brief(dispatcher_, L"mock brief span");
+      Spin(kBriefSpan);
+    }
+    brief_took = Stall::Clock::now() - brief_start;
+    Spin(kOutsideSpans);
+    ran = true;
+  });
+  ASSERT_TRUE(Pump([&ran] { return ran; }));
+  ASSERT_EQ(dispatcher_.stalled().size(), 1U);
+  const Stall& stall = dispatcher_.stalled().at(0);
+  EXPECT_TRUE(stall.spanned);
+  const auto named = [&stall](std::wstring_view name) {
+    return std::ranges::find(stall.spans, name, &StallSpan::name);
+  };
+  // The brief span is listed only when it ran over 5 ms.
+  const bool brief_listed = named(L"mock brief span") != stall.spans.end();
+  EXPECT_TRUE(!brief_listed || brief_took > kSpanListed);
+  ASSERT_EQ(stall.spans.size(), brief_listed ? 3U : 2U);
+  EXPECT_TRUE(std::ranges::is_sorted(stall.spans, std::ranges::greater{}, &StallSpan::time));
+  ASSERT_NE(named(L"mock outer span"), stall.spans.end());
+  ASSERT_NE(named(L"mock inner span"), stall.spans.end());
+  EXPECT_GE(named(L"mock outer span")->time, kOuterSpan);
+  EXPECT_GE(named(L"mock inner span")->time, kInnerSpan);
+  EXPECT_GE(stall.other, kOutsideSpans);
+  // Each time is whole milliseconds, rounded down; an unlisted brief span stays out of the sum.
+  milliseconds listed = stall.other;
+  for (const StallSpan& span : stall.spans) {
+    listed += span.time;
+  }
+  EXPECT_LE(listed, stall.counted());
+  EXPECT_GE(listed + (brief_listed ? Stall::Clock::duration{} : brief_took) + milliseconds(3),
+            stall.counted());
+  const std::vector<std::wstring> lines = log_.Lines();
+  const auto line = std::ranges::find_if(lines, [](const std::wstring& text) {
+    return text.starts_with(L"WARN UI task mock spanned took ");
+  });
+  ASSERT_NE(line, lines.end());
+  // The line lists the record's spans in its order, then `other`.
+  std::size_t at = line->find(L"; spans: ");
+  ASSERT_NE(at, std::wstring::npos) << *line;
+  for (const StallSpan& span : stall.spans) {
+    const std::size_t next = line->find(span.name + L" ", at);
+    ASSERT_NE(next, std::wstring::npos) << *line;
+    at = next;
+  }
+  EXPECT_NE(line->find(L", other ", at), std::wstring::npos) << *line;
+  EXPECT_EQ(line->find(L"mock brief span") != std::wstring::npos, brief_listed) << *line;
+}
+
+// A span directly inside a first show records nothing, so the show's time is not counted as a
+// span; a span after the show is listed.
+TEST_F(Win32DispatcherTest, ASpanInAFirstShowIsNotRecorded) {
+  bool ran = false;
+  dispatcher_.Post(L"mock span in a show", [this, &ran] {
+    const std::size_t show = dispatcher_.ShowStarted();
+    {
+      const UiSpan in_show(dispatcher_, L"mock span inside the show");
+      Spin(kStall);
+    }
+    dispatcher_.ShowEnded(show);
+    {
+      const UiSpan after(dispatcher_, L"mock span after the show");
+      Spin(kStall);
+    }
+    ran = true;
+  });
+  ASSERT_TRUE(Pump([&ran] { return ran; }));
+  ASSERT_EQ(dispatcher_.stalled().size(), 1U);
+  const Stall& stall = dispatcher_.stalled().at(0);
+  ASSERT_EQ(stall.spans.size(), 1U) << stall.SpansText();
+  EXPECT_EQ(stall.spans.at(0).name, L"mock span after the show");
+  EXPECT_GE(stall.spans.at(0).time, kStall);
+  EXPECT_EQ(log_.Count(L"mock span inside the show"), 0U);
+}
+
+// A span outside every UI task is ignored; a stall without spans lists none.
+TEST_F(Win32DispatcherTest, ASpanOutsideATaskIsIgnored) {
+  {
+    const UiSpan outside(dispatcher_, L"mock outside span");
+    Spin(kBriefSpan);
+  }
+  bool ran = false;
+  dispatcher_.Post(L"mock unspanned", [&ran] {
+    Spin(kStall);
+    ran = true;
+  });
+  ASSERT_TRUE(Pump([&ran] { return ran; }));
+  ASSERT_EQ(dispatcher_.stalled().size(), 1U);
+  EXPECT_FALSE(dispatcher_.stalled().at(0).spanned);
+  EXPECT_TRUE(dispatcher_.stalled().at(0).spans.empty());
+  EXPECT_EQ(dispatcher_.stalled().at(0).SpansText(), L"");
+  EXPECT_EQ(log_.Count(L"spans:"), 0U);
+  EXPECT_EQ(log_.Count(L"mock outside span"), 0U);
 }
 
 // A window's first ShowWindow, slow outside QInternals' handlers, is left out of the task's
@@ -348,9 +465,9 @@ TEST_F(Win32DispatcherTest, AHandlerInAShowInsideAShowCounts) {
 
 TEST_F(Win32DispatcherTest, CloseDropsQueuedAndLaterTasks) {
   int ran = 0;
-  dispatcher_.Post([&ran] { ++ran; });
+  dispatcher_.Post(L"mock task", [&ran] { ++ran; });
   dispatcher_.Close();
-  dispatcher_.Post([&ran] { ++ran; });
+  dispatcher_.Post(L"mock task", [&ran] { ++ran; });
   dispatcher_.Defer(L"mock", [&ran] { ++ran; });
   EXPECT_EQ(dispatcher_.After(milliseconds(1), L"mock", [&ran] { ++ran; }), 0U);
   PumpFor(kAfterTimers);
@@ -396,7 +513,7 @@ class PostingLogSink final : public LogSink {
              std::wstring_view message) noexcept override {
     lines_.Write(level, component, message);
     if (level == LogLevel::kError && dispatcher_ != nullptr) {
-      dispatcher_->Post([this] { ++delivered_; });
+      dispatcher_->Post(L"mock task", [this] { ++delivered_; });
     }
   }
   void set_dispatcher(Win32Dispatcher* dispatcher) noexcept { dispatcher_ = dispatcher; }
@@ -428,7 +545,7 @@ TEST(Win32DispatcherQuotaTest, ADeferOnAFullQueueIsLoggedOnceAndClosesNothing) {
   ASSERT_TRUE(Pump([&log, &ran] { return ran == 2 && log.delivered() == 1; }));
   EXPECT_EQ(log.Count(L"ERROR UI task mock first: not posted"), 1U);
   bool later = false;
-  dispatcher.Post([&later] { later = true; });
+  dispatcher.Post(L"mock task", [&later] { later = true; });
   dispatcher.Defer(L"mock third", [&ran] { ++ran; });
   ASSERT_TRUE(Pump([&later, &ran] { return later && ran == 3; }));
   EXPECT_EQ(log.Count(L"ERROR"), 1U);

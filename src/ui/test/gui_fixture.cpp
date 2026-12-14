@@ -448,7 +448,10 @@ void GuiTest::TearDown() {
   // longest goes to the XML output, where the window's creation at each display scale is read.
   std::vector<std::wstring> stalled;
   for (const Stall& stall : dispatcher_->stalled()) {
-    stalled.push_back(std::format(L"{} {} ms", stall.name, stall.counted().count()));
+    stalled.push_back(
+        stall.spanned
+            ? std::format(L"{} {} ms ({})", stall.name, stall.counted().count(), stall.SpansText())
+            : std::format(L"{} {} ms", stall.name, stall.counted().count()));
   }
   if (stall_file_ && expected_stalls_ == 0) {
     EXPECT_TRUE(AppendStalls(*stall_file_, mark_, dispatcher_->stalled(), drifts_))

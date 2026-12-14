@@ -7,10 +7,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "qi/test_support/ended_gui_threads.h"
+
 namespace qi::ui::test {
+
+using test_support::GuiThreadRecord;
+// A GuiThreads reading; nullopt when the thread list failed.
+using GuiThreadList = std::optional<std::vector<GuiThreadRecord>>;
 
 // SettleGdi's hold when QI_GUI_SETTLE_HOLD_MS is unset; it waits at most kSettleHolds holds.
 inline constexpr std::chrono::milliseconds kSettleHold{5000};
@@ -18,11 +25,15 @@ inline constexpr int kSettleHolds = 3;
 // The count changes a settle keeps for its text.
 inline constexpr std::size_t kChangesKept = 50;
 
-// A change of this process's GDI or USER count during a settle, at its time from the start.
+// A change of this process's GDI or USER count during a settle, at its time from the start, with
+// the change in the number of GuiThreads since the settle's previous change (nullopt when unread)
+// and the GUI threads that ended in that time.
 struct CountChange {
   std::chrono::milliseconds at{};
   std::int64_t gdi = 0;
   std::int64_t user = 0;
+  std::optional<std::int64_t> gui_threads;
+  std::vector<GuiThreadRecord> ended;
 };
 // A GDI count test's wait before each reading, for the failure detail.
 struct GdiSettle {
@@ -46,7 +57,22 @@ struct GdiSettle {
 // and before the reading it asserts.
 [[nodiscard]] GdiSettle SettleGdi();
 // "GDI settle <ms> ms[, timed out]; paints <n>[, last at <ms> ms]; button messages <n>[, last at
-// <ms> ms]; changes: <ms> ms GDI <d> USER <d>, ..." ("none" when no count changed).
+// <ms> ms]; changes: <ms> ms GDI <d> USER <d> GUI threads <d>[ (EndedThreadsText)], ..." ("none"
+// when no count changed).
 [[nodiscard]] std::wstring SettleText(const GdiSettle& settle);
+// The threads of this process for which GetGUIThreadInfo succeeds: the GUI threads, assuming each
+// has the input queue the call needs. A GUI thread that ends releases its USER objects, which
+// are not the test's. Each is listed with its name and start module.
+[[nodiscard]] GuiThreadList GuiThreads();
+// The threads of `start` that `now` does not list; empty when either is unread.
+[[nodiscard]] std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start,
+                                                           const GuiThreadList& now);
+// EndedThreadsAccountFor with this executable as the test module; false when a count is unread.
+[[nodiscard]] bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi,
+                                              std::optional<std::int64_t> user,
+                                              std::span<const GuiThreadRecord> ended);
+// "GUI threads <n> -> <n>, EndedThreadsText" ("unread" for a list that failed).
+[[nodiscard]] std::wstring GuiThreadsText(const GuiThreadList& start, const GuiThreadList& now,
+                                          std::span<const GuiThreadRecord> ended);
 
 }  // namespace qi::ui::test

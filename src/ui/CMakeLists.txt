@@ -42,6 +42,7 @@ qi_add_ui_library(
   src/text_window.cpp
   src/theme.cpp
   src/win32_dispatcher.cpp
+  src/win32_dispatcher_spans.cpp
   src/win32_gui_resources.cpp
   src/win32_launcher.cpp
   src/window.cpp)

@@ -82,7 +82,7 @@ void Post(const std::shared_ptr<DispatchWatchdog::State>& state) {
     state->reported = false;
     state->posted_at = Clock::now();
   }
-  state->dispatcher->Post([state] { ProbeArrived(state); });
+  state->dispatcher->Post(L"watchdog probe", [state] { ProbeArrived(state); });
 }
 
 // Reports a probe queued past the threshold, once per probe.

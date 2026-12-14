@@ -86,11 +86,12 @@ class ServiceBase {
   [[nodiscard]] const ShellContext& context() const noexcept { return context_; }
 
   template <typename T>
-  [[nodiscard]] std::unique_ptr<detail::Delivery<T>> MakeDelivery(std::uint64_t generation,
+  [[nodiscard]] std::unique_ptr<detail::Delivery<T>> MakeDelivery(workers::TaskName name,
+                                                                  std::uint64_t generation,
                                                                   BusyGuard busy, Busy stated,
                                                                   Completion<T> done) const {
-    return std::make_unique<detail::Delivery<T>>(*context_.dispatcher, generation, std::move(busy),
-                                                 stated, std::move(done));
+    return std::make_unique<detail::Delivery<T>>(*context_.dispatcher, name, generation,
+                                                 std::move(busy), stated, std::move(done));
   }
 
   // The settings folder held, created when missing; logs a failure at WARN.
@@ -140,7 +141,8 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
     return TicketOf(context().workers->Submit(
         workers::Pool::kIo, L"flush settings",
         DeliveringTask(
-            MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+            MakeDelivery(L"flush settings result", generation, std::move(busy), Busy::kBusy,
+                         std::move(done)),
             [shared = shared_](const std::stop_token& stop) { return shared->Flush(stop); })));
   }
 
@@ -148,17 +150,18 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
                      Completion<bool> done) override {
     return TicketOf(context().workers->Submit(
         workers::Pool::kIo, L"app mode",
-        DeliveringTask(
-            MakeDelivery(generation, std::move(background), Busy::kContinuous, std::move(done)),
-            [log = context().log](const std::stop_token& /*stop*/) {
-              Result<bool> dark = native::QueryAppsUseDarkTheme();
-              if (log->Enabled(LogLevel::kDebug)) {
-                Log(*log, LogLevel::kDebug,
-                    dark ? std::format(L"app mode read: {}", *dark ? L"dark" : L"light")
-                         : std::format(L"app mode not read: {}", dark.error().ToString()));
-              }
-              return dark;
-            })));
+        DeliveringTask(MakeDelivery(L"app mode result", generation, std::move(background),
+                                    Busy::kContinuous, std::move(done)),
+                       [log = context().log](const std::stop_token& /*stop*/) {
+                         Result<bool> dark = native::QueryAppsUseDarkTheme();
+                         if (log->Enabled(LogLevel::kDebug)) {
+                           Log(*log, LogLevel::kDebug,
+                               dark ? std::format(L"app mode read: {}", *dark ? L"dark" : L"light")
+                                    : std::format(L"app mode not read: {}",
+                                                  dark.error().ToString()));
+                         }
+                         return dark;
+                       })));
   }
 
  private:
@@ -180,7 +183,7 @@ class ShellLogService final : public LogService, ServiceBase {
   ShellLogService(ShellContext shell, std::shared_ptr<SharedSettings> shared)
       : ServiceBase(std::move(shell)),
         shared_(std::move(shared)),
-        warnings_(*context().dispatcher) {
+        warnings_(*context().dispatcher, L"warnings watch") {
     context().log->SetWarningListener([watch = warnings_, sink = context().log] {
       watch.Offer({.count = sink->WarningCount()});
     });
@@ -206,7 +209,8 @@ class ShellLogService final : public LogService, ServiceBase {
                          Completion<LogLines> done) override {
     return TicketOf(context().workers->Submit(
         workers::Pool::kCpu, L"recent lines",
-        DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+        DeliveringTask(MakeDelivery(L"recent lines result", generation, std::move(busy),
+                                    Busy::kBusy, std::move(done)),
                        [log = context().log](const std::stop_token& /*stop*/) {
                          return Result<LogLines>(
                              std::make_shared<const std::vector<std::wstring>>(log->RecentLines()));
@@ -218,14 +222,16 @@ class ShellLogService final : public LogService, ServiceBase {
     return TicketOf(context().workers->Submit(
         workers::Pool::kIo, L"debug log file",
         DeliveringTask(
-            MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+            MakeDelivery(L"debug log file result", generation, std::move(busy), Busy::kBusy,
+                         std::move(done)),
             [this, attach](const std::stop_token& /*stop*/) { return SwitchLogFile(attach); })));
   }
 
   Ticket OpenLogFolder(std::uint64_t generation, BusyGuard busy, Completion<void> done) override {
     return TicketOf(context().workers->Submit(
         workers::Pool::kIo, L"open log folder",
-        DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+        DeliveringTask(MakeDelivery(L"open log folder result", generation, std::move(busy),
+                                    Busy::kBusy, std::move(done)),
                        [this](const std::stop_token& /*stop*/) { return OpenLogs(); })));
   }
 
@@ -233,7 +239,8 @@ class ShellLogService final : public LogService, ServiceBase {
                          Completion<std::wstring> done) override {
     return TicketOf(context().workers->Submit(
         workers::Pool::kIo, L"save diagnostics",
-        DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+        DeliveringTask(MakeDelivery(L"save diagnostics result", generation, std::move(busy),
+                                    Busy::kBusy, std::move(done)),
                        [this](const std::stop_token& /*stop*/) { return WriteBundle(); })));
   }
 
@@ -325,7 +332,8 @@ class ShellAboutService final : public AboutService, ServiceBase {
     return TicketOf(context().workers->Submit(
         workers::Pool::kIo, L"about",
         DeliveringTask(
-            MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+            MakeDelivery(L"about result", generation, std::move(busy), Busy::kBusy,
+                         std::move(done)),
             [location = context().location](const std::stop_token& /*stop*/) -> Result<AboutLines> {
               Result<std::vector<std::wstring>> lines = AboutLinesOf(location);
               if (!lines) {
@@ -338,7 +346,8 @@ class ShellAboutService final : public AboutService, ServiceBase {
   Ticket OpenProjectPage(std::uint64_t generation, BusyGuard busy, Completion<void> done) override {
     return TicketOf(context().workers->Submit(
         workers::Pool::kIo, L"open link",
-        DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+        DeliveringTask(MakeDelivery(L"open link result", generation, std::move(busy), Busy::kBusy,
+                                    std::move(done)),
                        [context = context()](const std::stop_token& /*stop*/) {
                          Result<void> opened = context.launcher->Open(std::wstring(kProjectUrl));
                          if (!opened) {

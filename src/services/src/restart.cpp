@@ -88,18 +88,18 @@ class ElevatedRestart final : public RestartService {
   Ticket Restart(std::uint64_t generation, BusyGuard busy, Completion<void> done) override {
     return TicketOf(context_.workers->Submit(
         workers::Pool::kIo, L"restart elevated",
-        DeliveringTask(
-            std::make_unique<Delivery<void>>(*context_.dispatcher, generation, std::move(busy),
-                                             Busy::kBusy, std::move(done)),
-            [context = context_](const std::stop_token& stop) {
-              Result<void> started = StartElevated(context, stop);
-              if (!started && !stop.stop_requested()) {
-                context.log->Write(
-                    LogLevel::kWarn, L"services",
-                    std::format(L"not restarted as administrator: {}", started.error().ToString()));
-              }
-              return started;
-            })));
+        DeliveringTask(std::make_unique<Delivery<void>>(
+                           *context_.dispatcher, workers::TaskName(L"restart elevated result"),
+                           generation, std::move(busy), Busy::kBusy, std::move(done)),
+                       [context = context_](const std::stop_token& stop) {
+                         Result<void> started = StartElevated(context, stop);
+                         if (!started && !stop.stop_requested()) {
+                           context.log->Write(LogLevel::kWarn, L"services",
+                                              std::format(L"not restarted as administrator: {}",
+                                                          started.error().ToString()));
+                         }
+                         return started;
+                       })));
   }
 
  private:

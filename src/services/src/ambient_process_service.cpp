@@ -29,7 +29,10 @@ class AmbientProcessService final : public ProcessService {
  public:
   AmbientProcessService(history::AmbientRefresh& ambient, workers::Workers& workers,
                         workers::Dispatcher& dispatcher)
-      : ambient_(&ambient), workers_(&workers), dispatcher_(&dispatcher), watch_(dispatcher) {
+      : ambient_(&ambient),
+        workers_(&workers),
+        dispatcher_(&dispatcher),
+        watch_(dispatcher, L"process watch") {
     ambient_->SetPublished(
         [watch = watch_](const history::Latest& latest) { watch.Offer(latest); });
   }
@@ -55,7 +58,8 @@ class AmbientProcessService final : public ProcessService {
     return TicketOf(workers_->Submit(
         workers::Pool::kIo, L"refresh now",
         DeliveringTask(
-            MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+            MakeDelivery(L"refresh now result", generation, std::move(busy), Busy::kBusy,
+                         std::move(done)),
             [ambient = ambient_](const std::stop_token& stop) { return ambient->RunNow(stop); })));
   }
 
@@ -69,21 +73,23 @@ class AmbientProcessService final : public ProcessService {
     if (busy.raises_busy()) {
       return TicketOf(workers_->Submit(
           workers::Pool::kCpu, L"arrange rows",
-          DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+          DeliveringTask(MakeDelivery(L"arrange rows result", generation, std::move(busy),
+                                      Busy::kBusy, std::move(done)),
                          std::move(work))));
     }
     return TicketOf(workers_->Submit(
         workers::Pool::kCpu, L"arrange new pair",
-        DeliveringTask(
-            MakeDelivery(generation, std::move(busy), Busy::kContinuous, std::move(done)),
-            std::move(work))));
+        DeliveringTask(MakeDelivery(L"arrange new pair result", generation, std::move(busy),
+                                    Busy::kContinuous, std::move(done)),
+                       std::move(work))));
   }
 
   Ticket ReadSystemHistory(std::uint64_t generation,
                            Completion<std::shared_ptr<const history::SystemSlice>> done) override {
     return TicketOf(workers_->Submit(
         workers::Pool::kCpu, L"system history",
-        DeliveringTask(MakeDelivery(generation, BusyGuard(), Busy::kContinuous, std::move(done)),
+        DeliveringTask(MakeDelivery(L"system history result", generation, BusyGuard(),
+                                    Busy::kContinuous, std::move(done)),
                        [ambient = ambient_](const std::stop_token& /*stop*/) {
                          return Result<std::shared_ptr<const history::SystemSlice>>(
                              ambient->history().System());
@@ -95,7 +101,8 @@ class AmbientProcessService final : public ProcessService {
       Completion<std::shared_ptr<const history::ProcessSlice>> done) override {
     return TicketOf(workers_->Submit(
         workers::Pool::kCpu, L"process history",
-        DeliveringTask(MakeDelivery(generation, BusyGuard(), Busy::kContinuous, std::move(done)),
+        DeliveringTask(MakeDelivery(L"process history result", generation, BusyGuard(),
+                                    Busy::kContinuous, std::move(done)),
                        [ambient = ambient_, key](const std::stop_token& /*stop*/) {
                          return Result<std::shared_ptr<const history::ProcessSlice>>(
                              ambient->history().Process(key));
@@ -104,11 +111,12 @@ class AmbientProcessService final : public ProcessService {
 
  private:
   template <typename T>
-  [[nodiscard]] std::unique_ptr<detail::Delivery<T>> MakeDelivery(std::uint64_t generation,
+  [[nodiscard]] std::unique_ptr<detail::Delivery<T>> MakeDelivery(workers::TaskName name,
+                                                                  std::uint64_t generation,
                                                                   BusyGuard busy, Busy stated,
                                                                   Completion<T> done) {
-    return std::make_unique<detail::Delivery<T>>(*dispatcher_, generation, std::move(busy), stated,
-                                                 std::move(done));
+    return std::make_unique<detail::Delivery<T>>(*dispatcher_, name, generation, std::move(busy),
+                                                 stated, std::move(done));
   }
 
   history::AmbientRefresh* ambient_;

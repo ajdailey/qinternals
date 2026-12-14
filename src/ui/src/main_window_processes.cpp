@@ -22,6 +22,7 @@
 #include "qi/ui/processes_dialogs.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/ui_resource_ids.h"
+#include "qi/ui/win32_dispatcher.h"
 
 namespace qi::ui {
 
@@ -131,6 +132,8 @@ bool MainWindow::OnProcessesCommand(CommandId id) {
 }
 
 void MainWindow::ShowProcessesState(const controllers::ProcessesState& state) {
+  Win32Dispatcher& dispatcher = *context_.dialogs.dispatcher;
+  const UiSpan shown(dispatcher, L"ShowProcessesState");
   const bool paused = state.updates == controllers::UpdateMode::kPaused;
   const bool paused_changed =
       paused != (processes_state_.updates == controllers::UpdateMode::kPaused);
@@ -144,15 +147,27 @@ void MainWindow::ShowProcessesState(const controllers::ProcessesState& state) {
                              state.lower_pane != before.lower_pane;
   processes_state_ = state;
   if (menus_changed) {
+    const UiSpan step(dispatcher, L"ShowProcessesState menus");
     ShowProcessesMenus(state, sets_changed);
   }
   if (paused_changed) {
+    const UiSpan step(dispatcher, L"ShowProcessesState paused layout");
     static_cast<void>(ShowWindow(paused_, paused ? SW_SHOW : SW_HIDE));
     Layout();
   }
-  dialogs_.ShowState(state);
-  FollowSelection();
-  ShowCounters();
+  {
+    const UiSpan step(dispatcher, L"ShowProcessesState dialogs");
+    dialogs_.ShowState(state);
+  }
+  {
+    const UiSpan step(dispatcher, L"ShowProcessesState lower pane");
+    FollowSelection();
+  }
+  {
+    const UiSpan step(dispatcher, L"ShowProcessesState counters");
+    ShowCounters();
+  }
+  const UiSpan step(dispatcher, L"ShowProcessesState UpdateCounts");
   UpdateCounts();
 }
 
@@ -216,6 +231,7 @@ void MainWindow::ShowCounters() {
   const std::wstring text = std::format(L"{}  {}", FigureText(IDS_STATUS_CPU, cpu, 1),
                                         FigureText(IDS_STATUS_COMMIT, commit, 0));
   if (text != counters_text_) {
+    const UiSpan step(*context_.dialogs.dispatcher, L"counters text");
     static_cast<void>(SetWindowTextW(counters_, text.c_str()));
     counters_text_ = text;
   }
@@ -226,6 +242,7 @@ void MainWindow::ShowCounters() {
         .append(Format(IDS_STATUS_COMMIT_ERROR, commit.error));
   }
   if (counters_tip_ != nullptr || !reasons.empty()) {
+    const UiSpan step(*context_.dialogs.dispatcher, L"counters tooltip");
     ShowCountersTip(std::move(reasons));
   }
 }

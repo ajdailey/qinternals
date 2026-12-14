@@ -91,9 +91,10 @@ class BatchPoster {
     last_ = std::chrono::steady_clock::now();
     HandleBatch next{.rows = {}, .done = batch_.done, .total = batch_.total};
     // A failed post (out of memory) throws out of the search, which then fails.
-    dispatcher_->Post(
-        [updates = updates_, generation = generation_,
-         batch = std::exchange(batch_, std::move(next))] { (*updates)(generation, batch); });
+    dispatcher_->Post(L"handle batch", [updates = updates_, generation = generation_,
+                                        batch = std::exchange(batch_, std::move(next))] {
+      (*updates)(generation, batch);
+    });
   }
 
   [[nodiscard]] std::size_t found() const noexcept { return posted_rows_; }
@@ -221,14 +222,15 @@ class SystemHandleService final : public HandleService {
     if (busy.raises_busy()) {
       return TicketOf(workers_->Submit(
           workers::Pool::kIo, L"handle search",
-          DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+          DeliveringTask(MakeDelivery(L"handle search result", generation, std::move(busy),
+                                      Busy::kBusy, std::move(done)),
                          std::move(work))));
     }
     return TicketOf(workers_->Submit(
         workers::Pool::kIo, L"handle refresh",
-        DeliveringTask(
-            MakeDelivery(generation, std::move(busy), Busy::kContinuous, std::move(done)),
-            std::move(work))));
+        DeliveringTask(MakeDelivery(L"handle refresh result", generation, std::move(busy),
+                                    Busy::kContinuous, std::move(done)),
+                       std::move(work))));
   }
 
   Ticket Sort(std::shared_ptr<const std::vector<FoundHandle>> rows, HandleOrder order,
@@ -240,14 +242,15 @@ class SystemHandleService final : public HandleService {
     if (busy.raises_busy()) {
       return TicketOf(workers_->Submit(
           workers::Pool::kCpu, L"handle sort",
-          DeliveringTask(MakeDelivery(generation, std::move(busy), Busy::kBusy, std::move(done)),
+          DeliveringTask(MakeDelivery(L"handle sort result", generation, std::move(busy),
+                                      Busy::kBusy, std::move(done)),
                          std::move(work))));
     }
     return TicketOf(workers_->Submit(
         workers::Pool::kCpu, L"handle resort",
-        DeliveringTask(
-            MakeDelivery(generation, std::move(busy), Busy::kContinuous, std::move(done)),
-            std::move(work))));
+        DeliveringTask(MakeDelivery(L"handle resort result", generation, std::move(busy),
+                                    Busy::kContinuous, std::move(done)),
+                       std::move(work))));
   }
 
   void Discard(std::shared_ptr<const std::vector<FoundHandle>> rows) override {
@@ -261,18 +264,20 @@ class SystemHandleService final : public HandleService {
         period, workers::Pool::kCpu, L"handle auto-refresh",
         [dispatcher = sources_->dispatcher, shared = std::make_shared<Tick>(std::move(tick)),
          generation](const std::stop_token& /*stop*/) {
-          dispatcher->Post([shared, generation] { (*shared)(generation); });
+          dispatcher->Post(L"handle auto-refresh tick",
+                           [shared, generation] { (*shared)(generation); });
         });
     return Ticket([timer] { timer.Cancel(); });
   }
 
  private:
   template <typename T>
-  [[nodiscard]] std::unique_ptr<detail::Delivery<T>> MakeDelivery(std::uint64_t generation,
+  [[nodiscard]] std::unique_ptr<detail::Delivery<T>> MakeDelivery(workers::TaskName name,
+                                                                  std::uint64_t generation,
                                                                   BusyGuard busy, Busy stated,
                                                                   Completion<T> done) {
-    return std::make_unique<detail::Delivery<T>>(*sources_->dispatcher, generation, std::move(busy),
-                                                 stated, std::move(done));
+    return std::make_unique<detail::Delivery<T>>(*sources_->dispatcher, name, generation,
+                                                 std::move(busy), stated, std::move(done));
   }
 
   workers::Workers* workers_;

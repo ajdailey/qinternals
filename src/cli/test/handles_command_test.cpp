@@ -67,15 +67,16 @@ class FakeService final : public services::HandleService {
     query_ = std::move(query);
     search_thread_ = std::this_thread::get_id();
     if (!stalls_) {
-      dispatcher_->Post([batches = std::move(batches), generation, rows = rows_]() mutable {
-        batches(generation,
-                services::HandleBatch{.rows = rows, .done = rows.size(), .total = rows.size()});
-      });
       dispatcher_->Post(
-          [busy = std::move(busy), done = std::move(done), generation, result = result_]() mutable {
-            busy.Release();
-            done(generation, std::move(result));
+          L"mock result", [batches = std::move(batches), generation, rows = rows_]() mutable {
+            batches(generation,
+                    services::HandleBatch{.rows = rows, .done = rows.size(), .total = rows.size()});
           });
+      dispatcher_->Post(L"mock result", [busy = std::move(busy), done = std::move(done), generation,
+                                         result = result_]() mutable {
+        busy.Release();
+        done(generation, std::move(result));
+      });
     } else {
       held_busy_ = std::move(busy);
     }

@@ -1,0 +1,146 @@
+                CSwitch,  TimeStamp, New Process Name ( PID),    New TID, NPri, NQnt, TmSinceLast, WaitTime, Old Process Name ( PID),    Old TID, OPri, OQnt,        OldState,      Wait Reason, Swapable, InSwitchTime, CPU, IdealProc,  OldRemQnt, NewPriDecr, PrevCState, OldThrdBamQosLevel, NewThrdBamQosLevel
+            ReadyThread,  TimeStamp,     Process Name ( PID),   ThreadID, Rdy Process Name ( PID),    Rdy TID, AdjustReason, AdjustIncrement, CPU, InDPC
+                  Stack,  TimeStamp,   ThreadID, No.,            Address,            Image!Function
+            ReadyThread,  396374178,          dwm.exe (1516),       1592, qi_ui_gui_test.exe (2780),      11580,       Unwait,               1,   4,      
+                  Stack,  396374178,       1592,   1, 0xfffff801af8aaf34,     ntoskrnl.exe!ExReleaseResourceAndLeaveCriticalRegion
+                  Stack,  396374178,       1592,   2, 0xfffff8013f3ebe15,   win32kbase.sys!GreReleaseSemaphoreExclusiveInternal
+                  Stack,  396374178,       1592,   3, 0xfffff8013e8c912e,   win32kfull.sys!GreReleaseSemaphoreCommon<2;void (cdecl*)(HSEMAPHORE__ * ptr64)>
+                  Stack,  396374178,       1592,   4, 0xfffff8013e89fabb,   win32kfull.sys!ENTER_GRE_DWM_CRIT::~ENTER_GRE_DWM_CRIT
+                  Stack,  396374178,       1592,   5, 0xfffff8013e89f9d5,   win32kfull.sys!GreSfmCloseCompositorRef
+                  Stack,  396374178,       1592,   6, 0xfffff8013e8c3523,   win32kfull.sys!NtGdiHLSurfSetInformation
+                  Stack,  396374178,       1592,   7, 0xfffff8014148753a,       win32k.sys!NtGdiHLSurfSetInformation
+                  Stack,  396374178,       1592,   8, 0xfffff801afccd625,     ntoskrnl.exe!KiSystemServiceCopyEnd
+                  Stack,  396374178,       1592,   9, 0x00007ffffa257044,       win32u.dll!ZwGdiHLSurfSetInformation
+                  Stack,  396374178,       1592,  10, 0x00007ffff5c83b54,      dwmcore.dll!CRedirectedGDISurface::~CRedirectedGDISurface
+                  Stack,  396374178,       1592,  11, 0x00007ffff5c83af4,      dwmcore.dll!CRedirectedGDISurface::`scalar deleting destructor'
+                  Stack,  396374178,       1592,  12, 0x00007ffff5b1c635,      dwmcore.dll!CMILRefCountBaseT<IMILRefCount;CMilObjectDeleter>::InternalRelease
+                  Stack,  396374178,       1592,  13, 0x00007ffff5a7935e,      dwmcore.dll!CGdiSpriteBitmap::~CGdiSpriteBitmap
+                  Stack,  396374178,       1592,  14, 0x00007ffff5a792d4,      dwmcore.dll!CGdiSpriteBitmap::`scalar deleting destructor'
+                  Stack,  396374178,       1592,  15, 0x00007ffff5badf6c,      dwmcore.dll!CResource::Delete
+                  Stack,  396374178,       1592,  16, 0x00007ffff5bb27f0,      dwmcore.dll!CMILCOMBaseWeakRefSource<CResourceDeleter>::InternalRelease
+                  Stack,  396374178,       1592,  17, 0x00007ffff5b7e1ad,      dwmcore.dll!CResource::UnRegisterNotifierInternal
+                  Stack,  396374178,       1592,  18, 0x00007ffff5c21801,      dwmcore.dll!CWindowNode::DiscardOldestGdiSpriteBitmaps
+                  Stack,  396374178,       1592,  19, 0x00007ffff5c214dc,      dwmcore.dll!CWindowNode::SetSpriteBitmap
+                  Stack,  396374178,       1592,  20, 0x00007ffff5bb81fc,      dwmcore.dll!CGlobalComposition::ProcessMessage
+                  Stack,  396374178,       1592,  21, 0x00007ffff5bb1d53,      dwmcore.dll!CKernelTransport::DispatchBatches
+                  Stack,  396374178,       1592,  22, 0x00007ffff5bb066c,      dwmcore.dll!CComposition::PreRender
+                  Stack,  396374178,       1592,  23, 0x00007ffff5b17bb6,      dwmcore.dll!CComposition::ProcessComposition
+                  Stack,  396374178,       1592,  24, 0x00007ffff5c08202,      dwmcore.dll!CConnection::MainCompositionThreadLoop
+                  Stack,  396374178,       1592,  25, 0x00007ffff5ced586,      dwmcore.dll!CConnection::RunCompositionThread
+                  Stack,  396374178,       1592,  26, 0x00007ffffb5bdda7,     kernel32.dll!BaseThreadInitThunk
+                  Stack,  396374178,       1592,  27, 0x00007ffffc839c6c,        ntdll.dll!RtlUserThreadStart
+Microsoft-Windows-DxgKrnl/WorkerThread/win:Start,  396374190,           System (   4),        932,   6, , , , , 0xffffac0402e19000, 1
+                  Stack,  396374190,        932,   1, 0xfffff801af94cb28,     ntoskrnl.exe!KiExpandKernelStackAndCalloutSwitchStack
+                  Stack,  396374190,        932,   2, 0xfffff801af94cda3,     ntoskrnl.exe!KeExpandKernelStackAndCalloutInternal
+                  Stack,  396374190,        932,   3, 0xfffff801afa40d8c,     ntoskrnl.exe!EtwpExpandStackAndWalkFrameChain
+                  Stack,  396374190,        932,   4, 0xfffff801afa40c7d,     ntoskrnl.exe!EtwpGetStackExtendedHeaderItem
+                  Stack,  396374190,        932,   5, 0xfffff801af8c3d88,     ntoskrnl.exe!EtwpEventWriteFull
+                  Stack,  396374190,        932,   6, 0xfffff801af8abb36,     ntoskrnl.exe!EtwWriteEx
+                  Stack,  396374190,        932,   7, 0xfffff801afa1c07b,     ntoskrnl.exe!EtwWriteTransfer
+                  Stack,  396374190,        932,   8, 0xfffff8013ec92994,      dxgmms2.sys!McGenEventWrite_EtwWriteTransfer
+                  Stack,  396374190,        932,   9, 0xfffff8013ec928ae,      dxgmms2.sys!McTemplateK0pq_EtwWriteTransfer
+                  Stack,  396374190,        932,  10, 0xfffff8013ec9a9e1,      dxgmms2.sys!VidSchiProfilePerformanceTick
+                  Stack,  396374190,        932,  11, 0xfffff8013ed47c8c,      dxgmms2.sys!VidSchiWaitForSchedulerEvents
+                  Stack,  396374190,        932,  12, 0xfffff8013ec9d15e,      dxgmms2.sys!VidSchiScheduleCommandToRun
+                  Stack,  396374190,        932,  13, 0xfffff8013ed49942,      dxgmms2.sys!VidSchiRun_PriorityTable
+                  Stack,  396374190,        932,  14, 0xfffff8013ed27adc,      dxgmms2.sys!VidSchiWorkerThread
+                  Stack,  396374190,        932,  15, 0xfffff801afa8edba,     ntoskrnl.exe!PspSystemThreadStartup
+                  Stack,  396374190,        932,  16, 0xfffff801afcbaf74,     ntoskrnl.exe!KiStartSystemThread
+                CSwitch,  396374201,             Idle (   0),          0,    0,   -1,           0,        0,           System (   4),        932,   16,   -1,         Waiting,        Executive,  NonSwap,    472,   6,   3,   55408640,    0,    0,   Important,     Utility
+Microsoft-Windows-Kernel-Processor-Power/ProcessorPerfStateChange/win:Info,  396374208,             Idle (   0),          0,   6, , , , , 0xb2002701, 1600, 0, 6, 216, 88, 5, 216, 70, 30000, true, true, 5, 0x0000000000000000, 100
+Microsoft-Windows-Kernel-Processor-Power/ProcessorPerfStateChange/win:Info,  396374310, qi_ui_gui_test.exe (2780),      11580,   2, , , , , 0x54002701, 1600, 0, 2, 216, 88, 5, 216, 33, 30000, true, true, 1, 0x0000000000000000, 100
+                CSwitch,  396374316, qi_ui_gui_test.exe (2780),      11580,   16,   -1,      468654,       30,             Idle (   0),          0,    0,   -1,         Running,        Executive,  NonSwap,    514,   2,   2,          0,    0,    2,     Utility, MediumImportant
+                  Stack,  396374316,      11580,   1, 0xfffff801afcc23c9,     ntoskrnl.exe!SwapContext
+                  Stack,  396374316,      11580,   2, 0xfffff801afcc1d56,     ntoskrnl.exe!KiSwapContext
+                  Stack,  396374316,      11580,   3, 0xfffff801af8989c4,     ntoskrnl.exe!KiSwapThread
+                  Stack,  396374316,      11580,   4, 0xfffff801af8e0c8e,     ntoskrnl.exe!KiCommitThreadWait
+                  Stack,  396374316,      11580,   5, 0xfffff801af8debbe,     ntoskrnl.exe!KeWaitForSingleObject
+                  Stack,  396374316,      11580,   6, 0xfffff801af880f92,     ntoskrnl.exe!ExpWaitForResource
+                  Stack,  396374316,      11580,   7, 0xfffff801af8800f9,     ntoskrnl.exe!ExAcquireResourceExclusiveLite
+                  Stack,  396374316,      11580,   8, 0xfffff801af87facc,     ntoskrnl.exe!ExEnterCriticalRegionAndAcquireResourceExclusive
+                  Stack,  396374316,      11580,   9, 0xfffff8013f3ec308,   win32kbase.sys!EngAcquireSemaphore
+                  Stack,  396374316,      11580,  10, 0xfffff8013f3efc5e,   win32kbase.sys!GreLockVisRgn
+                  Stack,  396374316,      11580,  11, 0xfffff8013e98761e,   win32kfull.sys!zzzBltValidBits
+                  Stack,  396374316,      11580,  12, 0xfffff8013e8140f0,   win32kfull.sys!xxxEndDeferWindowPosEx
+                  Stack,  396374316,      11580,  13, 0xfffff8013e80f97c,   win32kfull.sys!xxxSetWindowPosAndBand
+                  Stack,  396374316,      11580,  14, 0xfffff8013e813463,   win32kfull.sys!xxxSetWindowPos
+                  Stack,  396374316,      11580,  15, 0xfffff8013ea09bc0,   win32kfull.sys!NtUserSetWindowPos
+                  Stack,  396374316,      11580,  16, 0xfffff80141484cea,       win32k.sys!NtUserSetWindowPos
+                  Stack,  396374316,      11580,  17, 0xfffff801afccd625,     ntoskrnl.exe!KiSystemServiceCopyEnd
+                  Stack,  396374316,      11580,  18, 0x00007ffffa251704,       win32u.dll!ZwUserSetWindowPos
+                  Stack,  396374316,      11580,  19, 0x00007fffda41af40,     comctl32.dll!CLVHeaderControlManager::UpdateHeader
+                  Stack,  396374316,      11580,  20, 0x00007fffda5120f1,     comctl32.dll!CListView::OnCreate
+                  Stack,  396374316,      11580,  21, 0x00007fffda4816e6,     comctl32.dll!CListView::WndProc
+                  Stack,  396374316,      11580,  22, 0x00007fffda48010e,     comctl32.dll!CListView::s_WndProc
+                  Stack,  396374316,      11580,  23, 0x00007ffffc4352e6,       user32.dll!UserCallWinProcCheckWow
+                  Stack,  396374316,      11580,  24, 0x00007ffffc434b6c,       user32.dll!DispatchClientMessage
+                  Stack,  396374316,      11580,  25, 0x00007ffffc4545ae,       user32.dll!__fnINLPCREATESTRUCT
+                  Stack,  396374316,      11580,  26, 0x00007ffffc8da434,        ntdll.dll!KiUserCallbackDispatcherContinue
+                  Stack,  396374316,      11580,  27, 0xfffff801afe670ad,     ntoskrnl.exe!KeUserModeCallback
+                  Stack,  396374316,      11580,  28, 0xfffff8013ea01ce1,   win32kfull.sys!SfnINLPCREATESTRUCT
+                  Stack,  396374316,      11580,  29, 0xfffff8013ea5bb2d,   win32kfull.sys!xxxSendMessageToClient
+                  Stack,  396374316,      11580,  30, 0xfffff8013e8237fb,   win32kfull.sys!xxxSendTransformableMessageTimeout
+                  Stack,  396374316,      11580,  31, 0xfffff8013e912ef9,   win32kfull.sys!xxxCreateWindowEx
+                  Stack,  396374316,      11580,  32, 0xfffff8013ea54c6a,   win32kfull.sys!NtUserCreateWindowEx
+                  Stack,  396374316,      11580,  33, 0xfffff801414852b0,       win32k.sys!NtUserCreateWindowEx
+                  Stack,  396374316,      11580,  34, 0xfffff801afccd625,     ntoskrnl.exe!KiSystemServiceCopyEnd
+                  Stack,  396374316,      11580,  35, 0x00007ffffa2520c4,       win32u.dll!NtUserCreateWindowEx
+                  Stack,  396374316,      11580,  36, 0x00007ffffc43cd9a,       user32.dll!VerNtUserCreateWindowEx
+                  Stack,  396374316,      11580,  37, 0x00007ffffc43c927,       user32.dll!CreateWindowInternal
+                  Stack,  396374316,      11580,  38, 0x00007ffffc43c732,       user32.dll!CreateWindowExW
+                  Stack,  396374316,      11580,  39, 0x00007ff7eacf7fde, qi_ui_gui_test.exe!qi::ui::LowerPane::Create
+                  Stack,  396374316,      11580,  40, 0x00007ff7ead5ac56, qi_ui_gui_test.exe!qi::ui::MainWindow::PlaceLowerPane
+                  Stack,  396374316,      11580,  41, 0x00007ff7ead09cca, qi_ui_gui_test.exe!`qi::ui::MainWindow::Show'::`2'::<lambda_1>::operator()
+                  Stack,  396374316,      11580,  42, 0x00007ff7ead0cee4, qi_ui_gui_test.exe!std::invoke<`qi::ui::MainWindow::Show'::`2'::<lambda_1> &>
+                  Stack,  396374316,      11580,  43, 0x00007ff7ead0a89b, qi_ui_gui_test.exe!std::_Func_impl_no_alloc<`qi::ui::MainWindow::Show'::`2'::<lambda_1>;void>::_Do_call
+                  Stack,  396374316,      11580,  44, 0x00007ff7eac5e361, qi_ui_gui_test.exe!std::_Func_class<void>::operator()
+                  Stack,  396374316,      11580,  45, 0x00007ff7ead4d3ff, qi_ui_gui_test.exe!`qi::ui::MainWindow::Defer'::`2'::<lambda_1>::operator()
+                  Stack,  396374316,      11580,  46, 0x00007ff7ead51d14, qi_ui_gui_test.exe!std::invoke<`qi::ui::MainWindow::Defer'::`2'::<lambda_1> &>
+                  Stack,  396374316,      11580,  47, 0x00007ff7ead50953, qi_ui_gui_test.exe!std::_Function_inv<`qi::ui::MainWindow::Defer'::`2'::<lambda_1>;`qi::ui::MainWindow::Defer'::`2'::<lambda_1> &;1;void;0>
+                  Stack,  396374316,      11580,  48, 0x00007ff7eacd9f33, qi_ui_gui_test.exe!std::_Function_call<void __cdecl(void)>::operator()
+                  Stack,  396374316,      11580,  49, 0x00007ff7eacd05a1, qi_ui_gui_test.exe!qi::ui::Win32Dispatcher::RunDeferred
+                  Stack,  396374316,      11580,  50, 0x00007ff7eacce434, qi_ui_gui_test.exe!qi::ui::detail::DispatcherProcedure
+                  Stack,  396374316,      11580,  51, 0x00007ffffc4352e6,       user32.dll!UserCallWinProcCheckWow
+                  Stack,  396374316,      11580,  52, 0x00007ffffc435dbd,       user32.dll!DispatchMessageWorker
+                  Stack,  396374316,      11580,  53, 0x00007ff7eab6fb63, qi_ui_gui_test.exe!qi::ui::test::`anonymous namespace'::PumpOnce
+                  Stack,  396374316,      11580,  54, 0x00007ff7eab6ae1f, qi_ui_gui_test.exe!qi::ui::test::Pump
+                  Stack,  396374316,      11580,  55, 0x00007ff7eab6df7e, qi_ui_gui_test.exe!qi::ui::test::GuiTest::Start
+                  Stack,  396374316,      11580,  56, 0x00007ff7eab9c3dd, qi_ui_gui_test.exe!qi::ui::test::ProcessesTabTest::StartWith
+                  Stack,  396374316,      11580,  57, 0x00007ff7eac43b66, qi_ui_gui_test.exe!qi::ui::test::`anonymous namespace'::ProcessesTabTest_TheSelectionFollowsItsKey_Test::TestBody
+                  Stack,  396374316,      11580,  58, 0x00007ff7eaf3af6d, qi_ui_gui_test.exe!testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test;void>
+                  Stack,  396374316,      11580,  59, 0x00007ff7eaf3ac63, qi_ui_gui_test.exe!testing::internal::HandleExceptionsInMethodIfSupported<testing::Test;void>
+                  Stack,  396374316,      11580,  60, 0x00007ff7eaf1218c, qi_ui_gui_test.exe!testing::Test::Run
+                  Stack,  396374316,      11580,  61, 0x00007ff7eaf12e34, qi_ui_gui_test.exe!testing::TestInfo::Run
+                  Stack,  396374316,      11580,  62, 0x00007ff7eaf13980, qi_ui_gui_test.exe!testing::TestSuite::Run
+                  Stack,  396374316,      11580,  63, 0x00007ff7eaf1b804, qi_ui_gui_test.exe!testing::internal::UnitTestImpl::RunAllTests
+                  Stack,  396374316,      11580,  64, 0x00007ff7eaf3affd, qi_ui_gui_test.exe!testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl;bool>
+                  Stack,  396374316,      11580,  65, 0x00007ff7eaf3aee3, qi_ui_gui_test.exe!testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl;bool>
+                  Stack,  396374316,      11580,  66, 0x00007ff7eaf1421f, qi_ui_gui_test.exe!testing::UnitTest::Run
+                  Stack,  396374316,      11580,  67, 0x00007ff7eb1214c3, qi_ui_gui_test.exe!RUN_ALL_TESTS
+                  Stack,  396374316,      11580,  68, 0x00007ff7eb121116, qi_ui_gui_test.exe!main
+                  Stack,  396374316,      11580,  69, 0x00007ff7eb042a49, qi_ui_gui_test.exe!invoke_main
+                  Stack,  396374316,      11580,  70, 0x00007ff7eb042992, qi_ui_gui_test.exe!__scrt_common_main_seh
+                  Stack,  396374316,      11580,  71, 0x00007ff7eb04284e, qi_ui_gui_test.exe!__scrt_common_main
+                  Stack,  396374316,      11580,  72, 0x00007ff7eb042abe, qi_ui_gui_test.exe!mainCRTStartup
+                  Stack,  396374316,      11580,  73, 0x00007ffffb5bdda7,     kernel32.dll!BaseThreadInitThunk
+                  Stack,  396374316,      11580,  74, 0x00007ffffc839c6c,        ntdll.dll!RtlUserThreadStart
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374369,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x0000029d
+Microsoft-Windows-Dwm-Core/MILEVENT_MEDIA_UCE_PROCESSQUEUEEVENT/win:Info,  396374377,          dwm.exe (1516),       1592,   4, , , , , 0x0000000000000018
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374380,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000029
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374404,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000029
+Microsoft-Windows-Dwm-Core/MILEVENT_MEDIA_UCE_PROCESSQUEUEEVENT/win:Info,  396374412,          dwm.exe (1516),       1592,   4, , , , , 0x0000000000000084
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374415,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x000001a4
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374420,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000145
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374427,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000143
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374431,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000148
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374435,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000146
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374438,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000142
+Microsoft-Windows-Dwm-Core/MILEVENT_MEDIA_UCE_PROCESSQUEUEEVENT/win:Info,  396374442,          dwm.exe (1516),       1592,   4, , , , , 0x0000000000000008
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374444,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x000001c3
+Microsoft-Windows-Dwm-Core/MILEVENT_MEDIA_UCE_PROCESSQUEUEEVENT/win:Info,  396374447,          dwm.exe (1516),       1592,   4, , , , , 0x0000000000000074
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374450,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000028
+Microsoft-Windows-Dwm-Core/DCOMPEVENT_RESOURCE/win:Info,  396374460,          dwm.exe (1516),       1592,   4, , , , , 3, 804, 0x0000000300000324, 56, 0x000001c905694bc0
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374463,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000196
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374470,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x000001d3
+Microsoft-Windows-Dwm-Core/COMMAND_PROCESSED_ONBEHALF/win:Info,  396374475,          dwm.exe (1516),       1592,   4, , , , , 1516, 0x00000207
+         SampledProfile,  396374519,          dwm.exe (1516),       1592, 0xfffff801afccd47e,   4,      dwmcore.dll!CConnection::CompositionThreadEntryPoint,     ntoskrnl.exe!KiSystemServiceUser,     1, Unbatched

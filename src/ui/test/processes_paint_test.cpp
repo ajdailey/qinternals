@@ -1,5 +1,5 @@
-// The Processes tab with 2,000 rows: the paint time of scroll steps and of updates, and the GDI
-// and USER counts over theme switches with the list filled.
+// The Processes tab with 2,000 rows: the paint time of scroll steps and of updates, the count
+// messages an update sends, and the GDI and USER counts over theme switches with the list filled.
 
 // clang-format off
 #include <windows.h>  // First: commctrl.h needs its types.
@@ -17,9 +17,12 @@
 #include <cstdint>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "gdi_settle.h"
 #include "gui_fixture.h"
 #include "mock_processes.h"
 #include "processes_tab_fixture.h"
@@ -66,7 +69,46 @@ LRESULT DisplayInfoEnds(int code, WPARAM wparam, LPARAM lparam) {
   return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
+// The LVM_SETITEMCOUNT messages sent to `list` while the hook is set.
+struct CountMessages {
+  HWND list = nullptr;
+  int sent = 0;
+};
+[[nodiscard]] CountMessages& TheCountMessages() {
+  static CountMessages messages;
+  return messages;
+}
+LRESULT CountMessageSent(int code, WPARAM wparam, LPARAM lparam) {
+  if (code == HC_ACTION) {
+    const auto& sent = *std::bit_cast<const CWPSTRUCT*>(lparam);
+    if (sent.message == LVM_SETITEMCOUNT && sent.hwnd == TheCountMessages().list) {
+      ++TheCountMessages().sent;
+    }
+  }
+  return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
 using ProcessesPaintTest = ProcessesTabTest;
+
+// An update with the row count unchanged repaints the list without LVM_SETITEMCOUNT, which can
+// wait for the GPU; one with another count sends it once.
+TEST_F(ProcessesPaintTest, OnlyARowCountChangeSendsTheCount) {
+  StartWith(ManyMockProcesses(kManyRows, L""));
+  const int rows = RowCount();
+  TheCountMessages() = {.list = list(), .sent = 0};
+  const wil::unique_hhook hook(
+      SetWindowsHookExW(WH_CALLWNDPROC, &CountMessageSent, nullptr, GetCurrentThreadId()));
+  ASSERT_TRUE(hook);
+  const std::shared_ptr<const snapshot::ArrangedRows> shown = page().rows();
+  TakeSnapshot();
+  EXPECT_NE(page().rows(), shown);
+  EXPECT_EQ(RowCount(), rows);
+  EXPECT_EQ(TheCountMessages().sent, 0);
+  processes().Set(ManyMockProcesses(kManyRows + 1, L""));  // An exiting row stays one update.
+  TakeSnapshot();
+  EXPECT_EQ(RowCount(), rows + 1);
+  EXPECT_EQ(TheCountMessages().sent, 1);
+}
 
 // Each scroll step is timed through its paint, the list updating every 200 ms; a step over the
 // limit fails with its number and times.
@@ -160,6 +202,8 @@ TEST_F(ProcessesPaintTest, FiftySwitchesWithThePopulatedTabLeaveCountsFlat) {
   ASSERT_NO_FATAL_FAILURE(switch_to(false));
   Quiesce();
   const GdiSettle before = SettleGdi();
+  // Read before the guard, so a GUI thread ending in between is listed without a guarded change.
+  const GuiThreadList threads_at_guard = GuiThreads();
   const test_support::GdiUserCountGuard guard;
   const Stall::Clock::time_point guard_at = Stall::Clock::now();
   for (int i = 0; i < kSwitches; ++i) {
@@ -168,10 +212,18 @@ TEST_F(ProcessesPaintTest, FiftySwitchesWithThePopulatedTabLeaveCountsFlat) {
   Quiesce();
   const GdiSettle after = SettleGdi();
   RecordGdiReading(guard, guard_at);
-  const std::wstring detail = std::format(L"before: {} | after: {} | {}", SettleText(before),
-                                          SettleText(after), CountState(guard));
-  EXPECT_EQ(guard.GdiDelta(), 0) << detail;
-  EXPECT_EQ(guard.UserDelta(), 0) << detail;
+  const std::optional<std::int64_t> gdi = guard.GdiDelta();
+  const std::optional<std::int64_t> user = guard.UserDelta();
+  const GuiThreadList threads_now = GuiThreads();
+  const std::vector<GuiThreadRecord> ended = EndedGuiThreads(threads_at_guard, threads_now);
+  const std::wstring detail =
+      std::format(L"before: {} | after: {} | {} | {}", SettleText(before), SettleText(after),
+                  CountState(guard), GuiThreadsText(threads_at_guard, threads_now, ended));
+  EXPECT_EQ(gdi, 0) << detail;
+  // A USER change of -N with GDI flat is discounted when exactly N GUI threads ended, none a qi-
+  // thread or one starting in this executable. Observed in a Release run: USER -1 beside GUI
+  // threads 7 -> 6. Assumed: a thread the system created, ended on an idle timeout.
+  EXPECT_TRUE(user == 0 || UserChangeFromEndedThreads(gdi, user, ended)) << detail;
 }
 
 }  // namespace

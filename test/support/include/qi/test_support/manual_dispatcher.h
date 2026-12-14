@@ -12,13 +12,13 @@
 
 namespace qi::test_support {
 
-// A Dispatcher a test drains by hand. The first thread that drains is the controller thread; a
-// drain from another thread throws std::logic_error.
+// A Dispatcher a test drains by hand; task names are not used. The first thread that drains is the
+// controller thread; a drain from another thread throws std::logic_error.
 class ManualDispatcher final : public workers::Dispatcher {
  public:
   ManualDispatcher() = default;
 
-  void Post(workers::DispatchTask task) override;
+  void Post(workers::TaskName name, workers::DispatchTask task) override;
   void Close() override;
 
   // Runs every task queued now, in order, on the calling thread, stopping when one of them

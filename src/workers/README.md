@@ -15,7 +15,7 @@ reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` 
 | `operation.h` | `OperationHandle`, `OperationStatus` |
 | `terminable.h` | `TerminableWorker`, `InCall`, `CallOutcome` |
 | `shutdown.h` | `Trigger`, `TriggerFor`, `Phase`, `kShutdownIncompleteExitCode` |
-| `dispatcher.h` | `Dispatcher` |
+| `dispatcher.h` | `Dispatcher`, `TaskName` |
 | `console_dispatcher.h` | `ConsoleDispatcher`, the dispatcher of `qi.exe` |
 | `generation.h` | `Generation` |
 | `dispatch_watchdog.h` | `DispatchWatchdog`, `WatchdogConfig` |
@@ -64,10 +64,11 @@ The pool queues and the `ConsoleDispatcher` queue have no bound: `Config` limits
 caller that submits without end must limit itself.
 
 `OperationHandle` has no wait: a result reaches the controller thread only through its
-`Dispatcher`. A controller takes a `Generation` value when it starts an operation and applies a
+`Dispatcher`. `Dispatcher::Post` takes a `TaskName`, a string literal naming the task;
+`Win32Dispatcher` times the task under it, and `ConsoleDispatcher` ignores it. A controller takes a `Generation` value when it starts an operation and applies a
 dispatched result only while that value is current.
 
-`DispatchWatchdog` posts a probe through a `Dispatcher` every 250 ms from `qi-watchdog`, one at a
+`DispatchWatchdog` posts a probe (`watchdog probe`) through a `Dispatcher` every 250 ms from `qi-watchdog`, one at a
 time. A probe still queued after 100 ms is a stall: the watchdog captures the stack of the thread
 that drains the dispatcher while it is stalled ([Survivor stacks](#survivor-stacks)) and logs it at
 WARN, then logs the delay when the probe runs.

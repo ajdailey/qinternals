@@ -124,4 +124,12 @@ struct ThreadEntry {
 // read can be missing or listed without a name.
 [[nodiscard]] Result<std::vector<ThreadEntry>> ListThisProcessThreads();
 
+// The file name of the module of this process holding thread `id`'s start address
+// (NtQueryInformationThread ThreadQuerySetWin32StartAddress); empty when the thread cannot be
+// opened, ntdll lacks the export, the query fails or the address is in no module.
+[[nodiscard]] std::wstring ThreadStartModule(std::uint32_t id);
+
+// The file name of this process's executable; empty when it cannot be read.
+[[nodiscard]] std::wstring ExecutableFileName();
+
 }  // namespace qi::native

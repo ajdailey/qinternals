@@ -4,6 +4,7 @@ qi_add_core_library(
   test_support
   src/child_process.cpp
   src/emulation.cpp
+  src/ended_gui_threads.cpp
   src/handle_count_guard.cpp
   src/manual_dispatcher.cpp
   src/qi_threads.cpp
@@ -11,7 +12,8 @@ qi_add_core_library(
   src/scoped_temp_dir.cpp)
 target_link_libraries(qi_test_support PUBLIC GTest::gtest qi::common qi::workers PRIVATE qi::native
                                                                                    qi::wil)
-qi_add_test(test_support test/handle_count_guard_test.cpp test/scoped_temp_dir_test.cpp)
+qi_add_test(test_support test/ended_gui_threads_test.cpp test/handle_count_guard_test.cpp
+            test/scoped_temp_dir_test.cpp)
 target_link_libraries(qi_test_support_test PRIVATE qi::wil)
 
 add_subdirectory(ui)

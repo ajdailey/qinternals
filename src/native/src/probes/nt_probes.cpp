@@ -28,6 +28,7 @@
 #include "qi/native/devices.h"
 #include "qi/native/handles.h"
 #include "qi/native/text.h"
+#include "qi/native/threads.h"
 #include "qi/native/windows_build.h"
 
 namespace qi::native::probes {
@@ -358,6 +359,16 @@ Outcome ProbeVolumeNameInformation(const Context& /*context*/) {
   }
   if (!EqualsIgnoringCase(*name, drive->target)) {
     return Mismatch(L"the device of the Windows directory", *name, drive->target);
+  }
+  return {};
+}
+
+Outcome ProbeThreadStartAddress(const Context& /*context*/) {
+  if (nt::Ntdll().query_information_thread == nullptr) {
+    return MissingExport(L"NtQueryInformationThread");
+  }
+  if (ThreadStartModule(CurrentThreadId()).empty()) {
+    return Unavailable(L"the calling thread's start address is in no module of this process");
   }
   return {};
 }

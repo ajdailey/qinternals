@@ -73,8 +73,6 @@ Win32Dispatcher::~Win32Dispatcher() {
   static_cast<void>(DestroyWindow(window_));
 }
 
-void Win32Dispatcher::Post(workers::DispatchTask task) { Post(L"dispatch", std::move(task)); }
-
 void Win32Dispatcher::Post(TaskName name, workers::DispatchTask task) {
   if (closed_.load()) {
     return;
@@ -194,7 +192,11 @@ std::size_t Win32Dispatcher::Push(bool show) noexcept {
                             .left_out = {},
                             .handled = {},
                             .handlers = {},
-                            .shows = {}});
+                            .shows = {},
+                            .spans = {},
+                            .span_names = 0,
+                            .spans_dropped = 0,
+                            .open_span = nullptr});
   } catch (const std::exception&) {
     return kUntimed;
   }
@@ -302,21 +304,33 @@ void Win32Dispatcher::TaskEnded(std::wstring_view name, std::size_t mark) noexce
   // bring it within the limit is DEBUG.
   const LogLevel level = stall ? LogLevel::kWarn : LogLevel::kDebug;
   try {
+    Stall record{.name = std::wstring(name),
+                 .start = task.start,
+                 .end = end,
+                 .left_out = task.left_out,
+                 .shows = {},
+                 .spanned = false,
+                 .spans = {},
+                 .other = {},
+                 .spans_dropped = 0};
+    if (stall) {
+      ListSpans(task, counted, record);
+    }
     if (log_->Enabled(level)) {
       const auto all = std::chrono::duration_cast<std::chrono::milliseconds>(total);
-      log_->Write(level, L"ui",
-                  task.left_out == Clock::duration::zero()
-                      ? std::format(L"UI task {} took {} ms", name, all.count())
-                      : std::format(L"UI task {} took {} ms, {} ms counted (first ShowWindow left "
-                                    L"out)",
-                                    name, all.count(), counted.count()));
+      std::wstring line =
+          task.left_out == Clock::duration::zero()
+              ? std::format(L"UI task {} took {} ms", name, all.count())
+              : std::format(L"UI task {} took {} ms, {} ms counted (first ShowWindow left out)",
+                            name, all.count(), counted.count());
+      if (record.spanned) {
+        line.append(L"; spans: ").append(record.SpansText());
+      }
+      log_->Write(level, L"ui", line);
     }
     if (stall && stalled_.size() < kStallsKept) {
-      stalled_.push_back(Stall{.name = std::wstring(name),
-                               .start = task.start,
-                               .end = end,
-                               .left_out = task.left_out,
-                               .shows = std::move(task.shows)});
+      record.shows = std::move(task.shows);
+      stalled_.push_back(std::move(record));
     }
   } catch (const std::exception&) {
     return;  // Out of memory formatting the line or keeping the stall: the stall stays counted.

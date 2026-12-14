@@ -22,6 +22,7 @@ struct Context {
 [[nodiscard]] Outcome ProbeVolumeNameInformation(const Context& context);
 [[nodiscard]] Outcome ProbeProcessCommandLine(const Context& context);
 [[nodiscard]] Outcome ProbeMappedFileName(const Context& context);
+[[nodiscard]] Outcome ProbeThreadStartAddress(const Context& context);
 [[nodiscard]] Outcome ProbePebLoader64(const Context& context);
 [[nodiscard]] Outcome ProbePebLoaderWow64(const Context& context);
 [[nodiscard]] Outcome ProbeProcessParameters64(const Context& context);

@@ -10,14 +10,14 @@ then runs the lane untraced.
 Stop: wpr -stop TraceDir\gui.etl. Writes the dropped-event count wpr reports ("This trace has
 dropped N events"; 0 when it reports none) to TraceDir\dropped.txt and prints it.
 
-Check: runs gui_stalls_test.py, then gui_stalls.py over TraceDir\stalls.txt, the file the GUI
-tests write under QI_GUI_STALLS. gui_stalls.py dumps each process with a stall or a GDI drift
-(xperf dumper, symbols from SymbolPath and the Microsoft symbol server, cached in
-TraceDir\..\symbols), prints a line per dump, subtracts each stall's GPU waits (a stall still
-over 100 ms fails), lists the GDI objects whose ownership changed in each drift's span and prints
-the dropped-event count. A pass with no drift
-deletes the trace, the process list and the dumps; otherwise they are kept and their folder
-printed.
+Check: runs gui_stalls_test.py and gui_stalls_chain_test.py, then gui_stalls.py over
+TraceDir\stalls.txt, the file the GUI tests write under QI_GUI_STALLS. gui_stalls.py dumps the
+spans of each stall and GDI drift (xperf dumper, symbols from SymbolPath and the Microsoft symbol
+server, cached in TraceDir\..\symbols), prints a line per dump, subtracts each stall's GPU waits,
+including the parts of other waits counted by their readier (a stall still over 100 ms fails),
+lists the GDI objects whose ownership changed in each drift's span and prints the dropped-event
+count. A pass with no drift and no stall passing only through readier-counted waits deletes the
+trace, the process list and the dumps; otherwise they are kept and their folder printed.
 .PARAMETER Action
 Start, Stop or Check.
 .PARAMETER TraceDir
@@ -69,8 +69,10 @@ switch ($Action) {
         Write-Host ('trace {0}: {1:N0} MB' -f $etl, ((Get-Item -LiteralPath $etl).Length / 1MB))
     }
     'Check' {
-        Invoke-QiNative $Python @('-B', (Join-Path $PSScriptRoot 'gui_stalls_test.py')) | Out-Host
-        Assert-QiExitCode 'gui_stalls_test.py'
+        foreach ($test in 'gui_stalls_test.py', 'gui_stalls_chain_test.py') {
+            Invoke-QiNative $Python @('-B', (Join-Path $PSScriptRoot $test)) | Out-Host
+            Assert-QiExitCode $test
+        }
         $xperf = Join-Path ${env:ProgramFiles(x86)} `
             'Windows Kits\10\Windows Performance Toolkit\xperf.exe'
         if (-not (Test-Path -LiteralPath $xperf)) {
@@ -88,10 +90,11 @@ switch ($Action) {
         if (Test-Path -LiteralPath $droppedFile) {
             $arguments += @('--dropped', (Get-Content -LiteralPath $droppedFile -TotalCount 1).Trim())
         }
-        Invoke-QiNative $Python $arguments | Out-Host
+        Invoke-QiNative $Python $arguments | Tee-Object -Variable output | Out-Host
         $code = $LASTEXITCODE
         $drift = Select-String -LiteralPath $stalls -Pattern '^gdi\t' -Quiet
-        if ($code -ne 0 -or $drift) {
+        $chained = @($output) -match ', [1-9]\d* only through chained waits;'
+        if ($code -ne 0 -or $drift -or $chained) {
             Write-Host "trace, stall file and dumps kept in $TraceDir"
             exit $code
         }

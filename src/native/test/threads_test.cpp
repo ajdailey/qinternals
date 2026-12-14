@@ -43,6 +43,14 @@ TEST(ThreadsTest, NamesTheCallingThread) {
   ASSERT_TRUE(NameCurrentThread(L"").has_value());
 }
 
+// The main thread starts at the executable's entry point.
+TEST(ThreadsTest, ReadsTheStartModule) {
+  const std::wstring executable = ExecutableFileName();
+  EXPECT_TRUE(executable.ends_with(L".exe")) << ::testing::PrintToString(executable);
+  EXPECT_EQ(ThreadStartModule(CurrentThreadId()), executable);
+  EXPECT_EQ(ThreadStartModule(0), L"");
+}
+
 TEST(ThreadsTest, KernelEventWaitsForSetAndReset) {
   const Result<KernelEvent> first = KernelEvent::Create();
   const Result<KernelEvent> second = KernelEvent::Create();

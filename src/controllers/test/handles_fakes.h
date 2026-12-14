@@ -120,33 +120,37 @@ class FakeHandleService final : public services::HandleService {
   void CompleteSort(Result<std::vector<std::uint32_t>> result,
                     std::optional<std::size_t> index = {}) {
     SortPending& pending = sorts_.at(index.value_or(sorts_.size() - 1));
-    dispatcher_->Post([busy = std::move(pending.busy), done = std::move(pending.done),
+    dispatcher_->Post(L"mock result",
+                      [busy = std::move(pending.busy), done = std::move(pending.done),
                        generation = pending.generation, outcome = std::move(result)]() mutable {
-      busy.Release();
-      done(generation, std::move(outcome));
-    });
+                        busy.Release();
+                        done(generation, std::move(outcome));
+                      });
   }
   // Posts one tick of timer `index` (the latest by default).
   void Fire(std::optional<std::size_t> index = {}) {
     const Timer& timer = timers_.at(index.value_or(timers_.size() - 1));
-    dispatcher_->Post([tick = timer.tick, generation = timer.generation] { (*tick)(generation); });
+    dispatcher_->Post(L"mock result",
+                      [tick = timer.tick, generation = timer.generation] { (*tick)(generation); });
   }
 
   // Posts `batch` to search `index` (the latest by default).
   void PostBatch(services::HandleBatch batch, std::optional<std::size_t> index = {}) {
     const Pending& pending = searches_.at(index.value_or(searches_.size() - 1));
-    dispatcher_->Post([batches = pending.batches, generation = pending.generation,
+    dispatcher_->Post(L"mock result",
+                      [batches = pending.batches, generation = pending.generation,
                        posted = std::move(batch)] { (*batches)(generation, posted); });
   }
   // Posts search `index`'s result (the latest by default).
   void Complete(Result<services::HandleSearchResult> result,
                 std::optional<std::size_t> index = {}) {
     Pending& pending = searches_.at(index.value_or(searches_.size() - 1));
-    dispatcher_->Post([busy = std::move(pending.busy), done = std::move(pending.done),
+    dispatcher_->Post(L"mock result",
+                      [busy = std::move(pending.busy), done = std::move(pending.done),
                        generation = pending.generation, outcome = std::move(result)]() mutable {
-      busy.Release();
-      done(generation, std::move(outcome));
-    });
+                        busy.Release();
+                        done(generation, std::move(outcome));
+                      });
   }
 
   [[nodiscard]] const std::vector<services::HandleQuery>& queries() const noexcept {

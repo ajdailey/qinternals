@@ -13,8 +13,11 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "gui_fixture.h"
+#include "qi/native/threads.h"
 
 namespace qi::ui::test {
 namespace {
@@ -107,6 +110,7 @@ GdiSettle SettleGdi() {
   auto since = start;
   std::int64_t gdi = Count(GR_GDIOBJECTS);
   std::int64_t user = Count(GR_USEROBJECTS);
+  GuiThreadList threads = GuiThreads();
   for (;;) {
     static_cast<void>(Pump([] { return true; }, std::chrono::milliseconds{0}));
     const auto now = std::chrono::steady_clock::now();
@@ -125,9 +129,17 @@ GdiSettle SettleGdi() {
     const std::int64_t gdi_now = Count(GR_GDIOBJECTS);
     const std::int64_t user_now = Count(GR_USEROBJECTS);
     if (gdi_now != gdi || user_now != user) {
+      GuiThreadList threads_now = GuiThreads();
       if (settle.changes.size() < kChangesKept) {
-        settle.changes.push_back(
-            CountChange{.at = at, .gdi = gdi_now - gdi, .user = user_now - user});
+        settle.changes.push_back(CountChange{
+            .at = at,
+            .gdi = gdi_now - gdi,
+            .user = user_now - user,
+            .gui_threads = threads && threads_now
+                               ? std::optional(static_cast<std::int64_t>(threads_now->size()) -
+                                               static_cast<std::int64_t>(threads->size()))
+                               : std::nullopt,
+            .ended = EndedGuiThreads(threads, threads_now)});
       } else {
         ++settle.changes_dropped;
       }
@@ -136,6 +148,7 @@ GdiSettle SettleGdi() {
       }
       gdi = gdi_now;
       user = user_now;
+      threads = std::move(threads_now);
     }
     settle.waited = at;
     if (now - since >= hold) {
@@ -174,13 +187,55 @@ std::wstring SettleText(const GdiSettle& settle) {
   }
   for (std::size_t i = 0; i < settle.changes.size(); ++i) {
     const CountChange& change = settle.changes.at(i);
-    text.append(std::format(L"{}{} ms GDI {} USER {}", i == 0 ? L"" : L", ", change.at.count(),
-                            change.gdi, change.user));
+    text.append(std::format(
+        L"{}{} ms GDI {} USER {} GUI threads {}", i == 0 ? L"" : L", ", change.at.count(),
+        change.gdi, change.user,
+        change.gui_threads ? std::to_wstring(*change.gui_threads) : std::wstring(L"unread")));
+    if (!change.ended.empty()) {
+      text.append(std::format(L" ({})", test_support::EndedThreadsText(change.ended)));
+    }
   }
   if (settle.changes_dropped > 0) {
     text.append(std::format(L", {} more", settle.changes_dropped));
   }
   return text;
+}
+
+GuiThreadList GuiThreads() {
+  const auto threads = native::ListThisProcessThreads();
+  if (!threads) {
+    return std::nullopt;
+  }
+  std::vector<GuiThreadRecord> gui;
+  for (const native::ThreadEntry& thread : *threads) {
+    GUITHREADINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetGUIThreadInfo(thread.id, &info) != FALSE) {
+      gui.push_back({.id = thread.id,
+                     .name = thread.name,
+                     .start_module = native::ThreadStartModule(thread.id)});
+    }
+  }
+  return gui;
+}
+
+std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start, const GuiThreadList& now) {
+  return start && now ? test_support::EndedThreads(*start, *now) : std::vector<GuiThreadRecord>{};
+}
+
+bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi, std::optional<std::int64_t> user,
+                                std::span<const GuiThreadRecord> ended) {
+  return gdi && user &&
+         test_support::EndedThreadsAccountFor(*gdi, *user, ended, native::ExecutableFileName());
+}
+
+std::wstring GuiThreadsText(const GuiThreadList& start, const GuiThreadList& now,
+                            std::span<const GuiThreadRecord> ended) {
+  const auto text = [](const GuiThreadList& list) {
+    return list ? std::to_wstring(list->size()) : std::wstring(L"unread");
+  };
+  return std::format(L"GUI threads {} -> {}, {}", text(start), text(now),
+                     test_support::EndedThreadsText(ended));
 }
 
 }  // namespace qi::ui::test

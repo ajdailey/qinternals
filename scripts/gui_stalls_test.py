@@ -11,6 +11,7 @@ dumper's format. Run: python scripts/gui_stalls_test.py
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -69,37 +70,38 @@ class SwitchInTest(unittest.TestCase):
 
     def test_only_waits_for_fences_under_the_allocation_are_gpu_waits(self) -> None:
         lock, fences, other = load("dump_7032.txt", 7112)
-        self.assertTrue(gui_stalls.is_gpu_wait(fences))
+        self.assertEqual(gui_stalls.gpu_wait_form(fences), "allocation fence wait")
         # DxgkCddCreateAllocation waiting on a device lock, not on a fence.
-        self.assertFalse(gui_stalls.is_gpu_wait(lock))
-        self.assertFalse(gui_stalls.is_gpu_wait(other))
+        self.assertIsNone(gui_stalls.gpu_wait_form(lock))
+        self.assertIsNone(gui_stalls.gpu_wait_form(other))
         # A fence wait from another caller: only the frames above DxgkCddCreateAllocation.
-        self.assertFalse(gui_stalls.is_gpu_wait(gui_stalls.SwitchIn(1, 1, fences.stack[:27])))
+        self.assertIsNone(gui_stalls.gpu_wait_form(gui_stalls.SwitchIn(1, 1, fences.stack[:27])))
 
     def test_the_wait_must_be_inside_its_caller(self) -> None:
         wait = "dxgmms2.sys!VIDMM_GLOBAL::WaitForFences"
         caller = "dxgkrnl.sys!DxgkCddCreateAllocation"
-        self.assertTrue(gui_stalls.is_gpu_wait(gui_stalls.SwitchIn(1, 1, [wait, caller])))
-        self.assertFalse(gui_stalls.is_gpu_wait(gui_stalls.SwitchIn(1, 1, [caller, wait])))
+        self.assertIsNotNone(gui_stalls.gpu_wait_form(gui_stalls.SwitchIn(1, 1, [wait, caller])))
+        self.assertIsNone(gui_stalls.gpu_wait_form(gui_stalls.SwitchIn(1, 1, [caller, wait])))
 
     def test_a_flush_under_the_gdi_sync_is_a_gpu_wait(self) -> None:
         (flush,) = load("dump_4048.txt", 9352)
         self.assertEqual(flush.off_cpu, 309133)
         self.assertEqual(len(flush.stack), 101)
-        self.assertTrue(gui_stalls.is_gpu_wait(flush))
+        self.assertEqual(gui_stalls.gpu_wait_form(flush), "flush")
         # The flush from another caller: only the frames above DxgkCddSyncGPUAccess.
-        self.assertFalse(gui_stalls.is_gpu_wait(gui_stalls.SwitchIn(1, 1, flush.stack[:17])))
+        self.assertIsNone(gui_stalls.gpu_wait_form(gui_stalls.SwitchIn(1, 1, flush.stack[:17])))
 
     def test_a_lock_wait_inside_the_gdi_sync_is_a_gpu_wait(self) -> None:
         lock = ["ntoskrnl.exe!KeWaitForSingleObject", "ntoskrnl.exe!ExpWaitForResource",
                 "ntoskrnl.exe!ExAcquireResourceExclusiveLite"]
         sync = ["dxgkrnl.sys!DxgkpCddSyncGPUAccess", "dxgkrnl.sys!DxgkCddSyncGPUAccess"]
         copy = ["cdd.dll!DrvCopyBits", "win32kfull.sys!NtGdiBitBlt"]
-        self.assertTrue(gui_stalls.is_gpu_wait(gui_stalls.SwitchIn(1, 1, lock + sync + copy)))
+        self.assertEqual(gui_stalls.gpu_wait_form(gui_stalls.SwitchIn(1, 1, lock + sync + copy)),
+                         "GDI sync lock")
         # The same lock in the copy outside the sync, and the sync's entry alone.
-        self.assertFalse(gui_stalls.is_gpu_wait(gui_stalls.SwitchIn(1, 1, lock + copy)))
-        self.assertFalse(
-            gui_stalls.is_gpu_wait(gui_stalls.SwitchIn(1, 1, lock + sync[1:] + copy)))
+        self.assertIsNone(gui_stalls.gpu_wait_form(gui_stalls.SwitchIn(1, 1, lock + copy)))
+        self.assertIsNone(
+            gui_stalls.gpu_wait_form(gui_stalls.SwitchIn(1, 1, lock + sync[1:] + copy)))
 
 
 class AttributeTest(unittest.TestCase):
@@ -108,6 +110,7 @@ class AttributeTest(unittest.TestCase):
                                       load("dump_7032.txt", 7112), 0)
         self.assertEqual(result.gpu, 492235)
         self.assertEqual(result.remainder, 549911 - 492235)
+        self.assertEqual(result.forms, {"allocation fence wait": 492235})
         self.assertTrue(result.passed)
 
     def test_the_4048_gpu_flush_brings_the_theme_switch_under_100_ms(self) -> None:
@@ -116,7 +119,22 @@ class AttributeTest(unittest.TestCase):
                                       load("dump_4048.txt", 9352), 0)
         self.assertEqual(result.gpu, 309133)
         self.assertEqual(result.remainder, 324600 - 309133)
+        self.assertEqual(result.forms, {"flush": 309133})
         self.assertTrue(result.passed)
+        self.assertEqual(gui_stalls.describe(result)[1:], ["  GPU waits: flush 309.1 ms"])
+
+    def test_a_passing_stall_lists_each_gpu_wait_form_with_its_total(self) -> None:
+        fences = ["dxgmms2.sys!VIDMM_GLOBAL::WaitForFences", "dxgkrnl.sys!DxgkCddCreateAllocation"]
+        lock = ["dxgkrnl.sys!DxgkpCddSyncGPUAccess", "dxgkrnl.sys!DxgkCddSyncGPUAccess"]
+        switches = [gui_stalls.SwitchIn(50_000, 40_000, lock),
+                    gui_stalls.SwitchIn(120_000, 50_000, fences),
+                    gui_stalls.SwitchIn(170_000, 30_000, lock)]
+        result = gui_stalls.attribute(stall(0, 180_000, []), switches, 0)
+        self.assertTrue(result.passed)
+        self.assertEqual(result.forms, {"GDI sync lock": 70_000, "allocation fence wait": 50_000})
+        # In GPU_WAITS order; a form with no wait is left out.
+        self.assertEqual(gui_stalls.describe(result)[1:],
+                         ["  GPU waits: allocation fence wait 50.0 ms, GDI sync lock 70.0 ms"])
 
     def test_only_the_part_of_a_wait_inside_the_stall_is_subtracted(self) -> None:
         start = 60400000
@@ -159,8 +177,9 @@ class AttributeTest(unittest.TestCase):
         self.assertIsNotNone(result.top)
         lines = gui_stalls.describe(result)
         self.assertTrue(lines[0].startswith("FAIL Mock.Test pid 1 tid 1 open: 150.0 ms"))
-        self.assertIn("top blocking stack", lines[1])
-        self.assertNotIn("EtwpTraceStackWalk", lines[1])
+        self.assertEqual(lines[1], "  GPU waits: allocation fence wait 0.1 ms")
+        self.assertIn("top blocking stack", lines[2])
+        self.assertNotIn("EtwpTraceStackWalk", lines[2])
 
 
 class ClockTest(unittest.TestCase):
@@ -250,32 +269,62 @@ class GdiTest(unittest.TestCase):
                           ("UpdateHandleOwner", 0x51)])
 
 
+def timed(text: str, change: Callable[[int], int | None]) -> str:
+    """The dumper rows with each row's time passed through `change`; None drops the row."""
+    kept = []
+    for line in text.splitlines(keepends=True):
+        fields = line.split(",")
+        if len(fields) > 1 and fields[1].strip().isdigit():
+            moved = change(int(fields[1]))
+            if moved is None:
+                continue
+            fields[1] = f" {moved}"
+        kept.append(",".join(fields))
+    return "".join(kept)
+
+
 class CheckTest(unittest.TestCase):
-    """check() with a fake xperf: the process list and one dump per call."""
+    """check() with a fake xperf: the process list, and each dump the rows inside its range."""
 
     def run_check(self, stall_lines: list[str], processes: str, dump: str,
-                  dropped: int | None = None) -> tuple[int, str]:
+                  dropped: int | None = None,
+                  max_seconds: int | None = None) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
             stall_file = work / "stalls.txt"
             stall_file.write_text("".join(stall_lines), encoding="ascii")
 
             def run(arguments: list[str], out: Path) -> None:
-                out.write_text(processes if "process" in arguments else dump, encoding="latin-1")
+                if "process" in arguments:
+                    out.write_text(processes, encoding="latin-1")
+                    return
+                first, last = (int(text) for text in self.range_of(arguments))
+                self.ranges.append((first, last))
+                out.write_text(timed(dump, lambda t: t if first <= t <= last else None),
+                               encoding="latin-1")
 
+            self.ranges: list[tuple[int, int]] = []
             output = StringIO()
             with redirect_stdout(output):
                 code = gui_stalls.check(stall_file, work / "gui.etl", "xperf", work, run,
-                                        dropped)
+                                        dropped, max_seconds)
             self.left = sorted(path.name for path in work.iterdir())
         return code, output.getvalue()
 
+    @staticmethod
+    def range_of(arguments: list[str]) -> list[str]:
+        at = arguments.index("-range")
+        return arguments[at + 1:at + 3]
+
     PROCESSES = ("Start Time, End Time, Process, DataPtr, Process Name ( PID)\n"
-                 "  1000, 99999999, Process, 0X1, cmd.exe (4048)\n"
-                 "  1000, 99999999, Process, 0X2, qi_ui_gui_test.exe (4048)\n")
+                 "  1000, 999999999, Process, 0X1, cmd.exe (4048)\n"
+                 "  1000, 999999999, Process, 0X2, qi_ui_gui_test.exe (4048)\n")
     MARK = "mark\tMock.Test\t4048\t9352\t0\t30000\n"
     # Steady clock 0 is trace time 18_000_000: the Sleep's wait starts there.
     STALL = "stall\tMock.Test\t4048\t9352\ttheme dialogs\t776955\t1101555\t0\t-\n"
+    # The mark's 5 s pieces from the process's start up to the one holding its Sleep.
+    MARK_DUMPS = [(1000, 5_001_000), (5_001_000, 10_001_000), (10_001_000, 15_001_000),
+                  (15_001_000, 20_001_000)]
 
     def dump(self) -> str:
         fixture = (FIXTURES / "dump_4048.txt").read_text(encoding="latin-1")
@@ -287,7 +336,37 @@ class CheckTest(unittest.TestCase):
         self.assertIn("PASS Mock.Test pid 4048 tid 9352 theme dialogs: 324.6 ms", output)
         self.assertIn("WPR dropped 0 events", output)
         self.assertIn("GPU wait 309.1 ms", output)
-        self.assertNotIn("dump_4048.csv", self.left)
+        self.assertIn("  GPU waits: flush 309.1 ms", output)
+        self.assertEqual([name for name in self.left if name.startswith("dump_")], [])
+
+    def test_the_mark_dumps_end_at_the_mark_and_the_stall_dumps_its_span_and_margins(self) -> None:
+        code, output = self.run_check([self.MARK, self.STALL], self.PROCESSES, self.dump())
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.ranges, [*self.MARK_DUMPS, (17_776_955, 20_101_555)])
+
+    def test_a_stall_minutes_into_the_process_is_attributed_in_full(self) -> None:
+        # The fixture's rows 450 s later; a second stall within the margin shares the dump.
+        late = 450_000_000
+        rows = timed((FIXTURES / "dump_4048.txt").read_text(encoding="latin-1"),
+                     lambda t: t + late)
+        stalls = [self.MARK,
+                  f"stall\tMock.Test\t4048\t9352\ttheme dialogs\t{776955 + late}\t"
+                  f"{1101555 + late}\t0\t-\n",
+                  f"stall\tMock.Test\t4048\t9352\topen\t{1500000 + late}\t"
+                  f"{1550000 + late}\t0\t-\n"]
+        code, output = self.run_check(stalls, self.PROCESSES, self.dump() + rows)
+        self.assertEqual(code, 0, output)
+        self.assertIn("theme dialogs: 324.6 ms, left out 0.0 ms, GPU wait 309.1 ms", output)
+        self.assertEqual(self.ranges[-1], (17_776_955 + late, 20_550_000 + late))
+        self.assertEqual(len(self.ranges), len(self.MARK_DUMPS) + 1)
+
+    def test_a_stall_across_the_end_of_the_mark_dump_is_attributed_in_full(self) -> None:
+        # The mark's dump ends at 18_900_000, inside the stall and before its flush's switch-in.
+        processes = self.PROCESSES.replace("  1000,", "  13900000,")
+        code, output = self.run_check([self.MARK, self.STALL], processes, self.dump())
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.ranges[0], (13_900_000, 18_900_000))
+        self.assertIn("GPU wait 309.1 ms, remainder 15.5 ms", output)
 
     def test_a_drift_lists_its_objects_and_keeps_the_dump(self) -> None:
         drift = "gdi\tMock.Test\t4048\t9352\t1000000\t1200000\t1\n"
@@ -296,13 +375,28 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("delta 1, net 1: 1 created, 0 destroyed", output)
         self.assertIn("  created 0x00000020 type 5", output)
-        self.assertIn("WPR dropped events not reported", output)
-        self.assertIn("dump_4048.csv", self.left)
+        self.assertIn("WPR dropped event count unknown; waits counted by their readier not "
+                      "subtracted", output)
+        self.assertEqual(self.ranges[-1], (18_000_000, 20_200_000))
+        self.assertIn("dump_4048_18000000.csv", self.left)
+
+    def test_a_stall_and_a_drift_past_the_dump_bound_are_not_placed(self) -> None:
+        # The mark's dumps take 20 s of the 21 s bound; the stall's 2.3 s dump does not fit.
+        drift = "gdi\tMock.Test\t4048\t9352\t5000000\t5200000\t1\n"
+        code, output = self.run_check([self.MARK, self.STALL, drift], self.PROCESSES, self.dump(),
+                                      max_seconds=21)
+        self.assertEqual(code, 1, output)
+        self.assertIn("FAIL Mock.Test pid 4048 theme dialogs: not placed: outside the dumped "
+                      "windows", output)
+        self.assertIn("GDI Mock.Test pid 4048: delta 1, not listed: outside the dumped windows",
+                      output)
+        self.assertIn("0 of 1 stalls", output)
+        self.assertEqual(self.ranges, self.MARK_DUMPS)
 
     def test_a_stall_with_no_mark_fails(self) -> None:
         code, output = self.run_check([self.STALL], self.PROCESSES, self.dump())
         self.assertEqual(code, 1)
-        self.assertIn("FAIL Mock.Test pid 4048 theme dialogs: no clock mark", output)
+        self.assertIn("FAIL Mock.Test pid 4048 theme dialogs: not placed: no clock mark", output)
 
     def test_a_stall_of_a_process_not_in_the_trace_fails(self) -> None:
         processes = "  1000, 99999999, Process, 0X1, cmd.exe (4048)\n"
@@ -315,7 +409,9 @@ class CheckTest(unittest.TestCase):
         code, output = self.run_check([self.MARK, self.STALL], self.PROCESSES, fixture)
         self.assertEqual(code, 1)
         self.assertIn("clock mark not in", output)
-        self.assertIn("dump_4048.csv", self.left)
+        # The search stops 30 s into the process and keeps its dumps.
+        self.assertEqual(self.ranges[-1], (25_001_000, 30_001_000))
+        self.assertIn("dump_4048_mark_25001000.csv", self.left)
 
 
 class FileTest(unittest.TestCase):

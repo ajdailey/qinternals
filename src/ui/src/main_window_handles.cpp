@@ -148,11 +148,17 @@ void MainWindow::ApplyHandleIcons(bool dark) {
 }
 
 void MainWindow::FollowSelection() {
-  PlaceLowerPane();
+  Win32Dispatcher& dispatcher = *context_.dialogs.dispatcher;
+  {
+    const UiSpan step(dispatcher, L"lower pane place");
+    PlaceLowerPane();
+  }
   if (process_handles_ != nullptr) {
+    const UiSpan step(dispatcher, L"lower pane follow");
     process_handles_->Follow(processes_state_.selection, processes_state_.snapshot,
                              processes_state_.selected_handles);
   }
+  const UiSpan step(dispatcher, L"lower pane views");
   ShowHandleViews();
 }
 

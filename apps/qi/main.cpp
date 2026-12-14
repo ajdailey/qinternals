@@ -79,14 +79,15 @@ using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
         // Posted last, also when the task throws: Run returns once the result is applied.
         const auto close = wil::scope_exit([&dispatcher]() noexcept {
           try {
-            dispatcher.Post([&dispatcher] { dispatcher.Close(); });
+            dispatcher.Post(L"close", [&dispatcher] { dispatcher.Close(); });
           } catch (...) {
             dispatcher.Close();  // Out of memory: the result, if posted, is dropped.
           }
         });
         const qi::startup::Started started =
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore);
-        dispatcher.Post([&about, text = ReadAbout(started)]() mutable { about = std::move(text); });
+        dispatcher.Post(L"about",
+                        [&about, text = ReadAbout(started)]() mutable { about = std::move(text); });
       }));
   // Returns once the task's result is applied, or when a console event's shutdown closes the
   // dispatcher.
@@ -127,7 +128,7 @@ struct HandlesRun {
         const auto close = wil::scope_exit([&dispatcher, &started]() noexcept {
           if (!started) {
             try {
-              dispatcher.Post([&dispatcher] { dispatcher.Close(); });
+              dispatcher.Post(L"close", [&dispatcher] { dispatcher.Close(); });
             } catch (...) {
               dispatcher.Close();
             }
@@ -145,16 +146,17 @@ struct HandlesRun {
         run.report = qi::native::RunProbes();
         std::unique_ptr<qi::services::HandleService> service = qi::services::MakeHandleService(
             {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &run.report});
-        dispatcher.Post([&command_line, &dispatcher, &run, service = std::move(service),
-                         words = *std::move(texts)]() mutable {
-          run.service = std::move(service);
-          const auto write = [](StandardStream stream) {
-            return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
-          };
-          run.command.emplace(*command_line.handles, std::move(words),
-                              write(StandardStream::kOutput), write(StandardStream::kError));
-          run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
-        });
+        dispatcher.Post(
+            L"handles start", [&command_line, &dispatcher, &run, service = std::move(service),
+                               words = *std::move(texts)]() mutable {
+              run.service = std::move(service);
+              const auto write = [](StandardStream stream) {
+                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
+              };
+              run.command.emplace(*command_line.handles, std::move(words),
+                                  write(StandardStream::kOutput), write(StandardStream::kError));
+              run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
+            });
         started = true;
       }));
   dispatcher.Run();

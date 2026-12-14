@@ -5,7 +5,7 @@
 
 namespace qi::test_support {
 
-void ManualDispatcher::Post(workers::DispatchTask task) {
+void ManualDispatcher::Post(workers::TaskName /*name*/, workers::DispatchTask task) {
   {
     const std::scoped_lock lock(mutex_);
     if (closed_) {

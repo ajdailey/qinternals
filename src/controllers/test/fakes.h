@@ -143,10 +143,10 @@ class FakeProcessService final : public services::ProcessService {
     if (!updates_) {
       return;
     }
-    dispatcher_->Post(
-        [updates = updates_, latest, posted = generation.value_or(watch_generation_)] {
-          (*updates)(posted, latest);
-        });
+    dispatcher_->Post(L"mock result", [updates = updates_, latest,
+                                       posted = generation.value_or(watch_generation_)] {
+      (*updates)(posted, latest);
+    });
   }
   // Posts the pending Refresh Now's result.
   void CompleteRefresh(Result<history::Latest> result) {
@@ -154,10 +154,11 @@ class FakeProcessService final : public services::ProcessService {
     if (!pending) {
       return;
     }
-    dispatcher_->Post([taken = std::move(*pending), outcome = std::move(result)]() mutable {
-      taken.busy.Release();
-      taken.done(taken.generation, std::move(outcome));
-    });
+    dispatcher_->Post(L"mock result",
+                      [taken = std::move(*pending), outcome = std::move(result)]() mutable {
+                        taken.busy.Release();
+                        taken.done(taken.generation, std::move(outcome));
+                      });
   }
   // Posts the oldest pending arrangement's result: its request's rows arranged (the index order),
   // or `error`. False when none is pending.
@@ -176,10 +177,11 @@ class FakeProcessService final : public services::ProcessService {
     if (error) {
       result = std::unexpected(*error);
     }
-    dispatcher_->Post([taken = std::move(pending), outcome = std::move(result)]() mutable {
-      taken.busy.Release();
-      taken.done(taken.generation, std::move(outcome));
-    });
+    dispatcher_->Post(L"mock result",
+                      [taken = std::move(pending), outcome = std::move(result)]() mutable {
+                        taken.busy.Release();
+                        taken.done(taken.generation, std::move(outcome));
+                      });
     return true;
   }
   // The next Arrange posts its completion, then throws: a submission that failed after its task

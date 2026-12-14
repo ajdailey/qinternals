@@ -4,7 +4,7 @@
 
 namespace qi::workers {
 
-void ConsoleDispatcher::Post(DispatchTask task) {
+void ConsoleDispatcher::Post(TaskName /*name*/, DispatchTask task) {
   {
     const std::scoped_lock lock(mutex_);
     if (closed_) {
