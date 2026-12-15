@@ -10,6 +10,7 @@
 
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
+#include "qi/controllers/selection_query.h"
 #include "qi/services/busy.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/operation.h"
@@ -30,13 +31,6 @@ struct Rule {
 constexpr std::array<Rule, kProcessHandleCommandCount> kRules{{
     {.command = ProcessHandleCommand::kCopyName, .enabled = [](bool stopped) { return !stopped; }},
 }};
-
-// Whether `row` is of `process`: the PID, and the create time where both are known.
-[[nodiscard]] bool IsOf(const services::FoundHandle& row, const ProcessKey& process) {
-  return row.process.pid == process.pid &&
-         (row.process.create_time == 0 || process.create_time == 0 ||
-          row.process.create_time == process.create_time);
-}
 
 }  // namespace
 
@@ -59,7 +53,7 @@ void ProcessHandlesController::Stop() {
   MarkStopped();
   ticket_.Cancel();
   ticket_ = services::Ticket();
-  querying_ = false;
+  selection_.Stop();
   if (search_ == SearchState::kSearching) {
     search_ = SearchState::kCanceled;
   }
@@ -71,20 +65,15 @@ void ProcessHandlesController::Follow(std::optional<ProcessKey> process, std::ui
   if (stopped()) {
     return;
   }
-  const Target next{.process = process, .snapshot = snapshot, .handle_count = handle_count};
-  if (next == wanted_) {
+  const SelectionQuery::Followed followed =
+      selection_.Follow({.process = process, .snapshot = snapshot, .mark = handle_count});
+  if (followed == SelectionQuery::Followed::kNothing) {
     return;
   }
-  const bool other_process = next.process != wanted_.process;
-  wanted_ = next;
-  if (other_process) {
-    // The query in flight and the rows shown are of another process.
+  if (followed == SelectionQuery::Followed::kOtherProcess) {
     ticket_.Cancel();
     ticket_ = services::Ticket();
     static_cast<void>(NextGeneration(kQueryKind));
-    querying_ = false;
-    queried_.reset();
-    rest_until_ = 0;
     ShowNoRows();
   }
   Update();
@@ -92,10 +81,9 @@ void ProcessHandlesController::Follow(std::optional<ProcessKey> process, std::ui
 }
 
 void ProcessHandlesController::SetVisible(bool visible) {
-  if (stopped() || visible == visible_) {
+  if (stopped() || !selection_.SetVisible(visible)) {
     return;
   }
-  visible_ = visible;
   Update();
   Publish();
 }
@@ -109,19 +97,16 @@ void ProcessHandlesController::SetNtPaths(bool nt_paths) {
 }
 
 void ProcessHandlesController::Update() {
-  if (stopped() || !visible_ || querying_ || !wanted_.process) {
+  if (stopped()) {
     return;
   }
-  // The same process again: only for another handle count, and after the rest.
-  if (queried_ && queried_->process == wanted_.process &&
-      (queried_->handle_count == wanted_.handle_count || wanted_.snapshot <= rest_until_)) {
-    return;
+  if (const std::optional<ProcessKey> due = selection_.Due()) {
+    StartQuery(*due);
   }
-  StartQuery(*wanted_.process);
 }
 
 void ProcessHandlesController::StartQuery(const ProcessKey& process) {
-  queried_ = wanted_;
+  selection_.Starting();
   arriving_ = std::make_shared<std::vector<services::FoundHandle>>();
   search_ = SearchState::kSearching;
   failure_.clear();
@@ -141,16 +126,17 @@ void ProcessHandlesController::StartQuery(const ProcessKey& process) {
           [this](std::uint64_t done_generation, Result<services::HandleSearchResult> result) {
             OnDone(done_generation, std::move(result));
           }));
-  querying_ = true;  // Last: after a throw the next change starts one.
+  selection_.Started();
 }
 
 void ProcessHandlesController::OnBatch(std::uint64_t generation,
                                        const services::HandleBatch& batch) {
-  if (!IsCurrent(kQueryKind, generation) || !queried_ || !queried_->process) {
+  const std::optional<ProcessKey> process = selection_.queried();
+  if (!IsCurrent(kQueryKind, generation) || !process) {
     return;
   }
   for (const services::FoundHandle& row : batch.rows) {
-    if (IsOf(row, *queried_->process)) {
+    if (SameProcess(row.process, *process)) {
       arriving_->push_back(row);
     }
   }
@@ -163,11 +149,7 @@ void ProcessHandlesController::OnDone(std::uint64_t generation,
     return;
   }
   ticket_ = services::Ticket();
-  querying_ = false;
-  // The rest is at least as long as the query took: the snapshots that arrived during it, plus one,
-  // pass before the next query of this process starts.
-  const std::uint64_t elapsed = queried_ ? wanted_.snapshot - queried_->snapshot : 0;
-  rest_until_ = wanted_.snapshot + elapsed + 1;
+  selection_.Ended();
   if (result) {
     search_ = SearchState::kDone;
     taken_ = result->taken;
@@ -175,13 +157,13 @@ void ProcessHandlesController::OnDone(std::uint64_t generation,
     view_.ShowRows(rows_);
   } else if (result.error().code() == services::kErrorCancelled) {
     search_ = SearchState::kCanceled;
-    queried_.reset();  // Not shown: the next change or show queries again.
+    selection_.Forget();  // Not shown: due again, for Update below.
   } else {
     search_ = SearchState::kFailed;
     failure_ = result.error().ToString();
   }
   arriving_.reset();
-  Update();  // After a cancel, the process queries again.
+  Update();  // A canceled query starts again at once.
   Publish();
 }
 
@@ -195,7 +177,7 @@ void ProcessHandlesController::ShowNoRows() {
 
 void ProcessHandlesController::Publish() {
   ProcessHandlesState state;
-  state.process = wanted_.process;
+  state.process = selection_.process();
   state.nt_paths = nt_paths_;
   state.search = search_;
   state.found = rows_->size();

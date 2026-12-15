@@ -31,9 +31,11 @@
 #include "qi/controllers/notice.h"
 #include "qi/names/handle_name.h"
 #include "qi/services/handle_service.h"
+#include "qi/services/module_service.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/highlight.h"
+#include "qi/snapshot/module_snapshot.h"
 #include "qi/ui/column_dialogs.h"
 #include "qi/ui/handles_page.h"
 #include "qi/ui/highlight_dialog.h"
@@ -210,8 +212,9 @@ TEST_F(UiaNamesTest, TheHandlesControlsAreNamedAndANamelessRowSaysWhy) {
   EXPECT_EQ(first(handles.regex()), L"Regular expression");
   EXPECT_EQ(first(handles.type()), L"Handle type");
   EXPECT_EQ(first(handles.auto_refresh()), L"Auto-refresh interval");
+  EXPECT_EQ(first(handles.in_modules()), L"Find in modules");
   EXPECT_EQ(first(handles.list()), L"Handles found");
-  EXPECT_EQ(first(app().window().lower_pane().list()), L"Handles of the selected process");
+  EXPECT_EQ(first(app().window().handles_pane().list()), L"Handles of the selected process");
 
   services::FoundHandle denied;
   constexpr ProcessKey kHolder{.pid = 1300, .create_time = 700};
@@ -226,7 +229,8 @@ TEST_F(UiaNamesTest, TheHandlesControlsAreNamedAndANamelessRowSaysWhy) {
   named.nt_name = named.name;
   // The view alone: no search runs.
   handles.ShowRows(std::make_shared<const std::vector<services::FoundHandle>>(
-      std::vector<services::FoundHandle>{denied, named}));
+                       std::vector<services::FoundHandle>{denied, named}),
+                   {});
   const std::vector<Element> rows = ReadElements(workers(), handles.list());
   const auto row = [&rows](const std::wstring& name) {
     const auto found = std::ranges::find(rows, name, &Element::name);
@@ -234,6 +238,50 @@ TEST_F(UiaNamesTest, TheHandlesControlsAreNamedAndANamelessRowSaysWhy) {
   };
   EXPECT_EQ(row(L"mockholder.exe"), L"(name unavailable: access denied)");
   EXPECT_EQ(row(L"mocknamed.exe"), L"");
+}
+
+// The Modules tab's controls and both module lists are named; a row describes why its process or
+// its loader fields could not be read.
+TEST_F(UiaNamesTest, TheModulesControlsAreNamedAndARowSaysWhatItLacks) {
+  Start();
+  SendCommand(static_cast<int>(CommandId::kLowerModules));
+  SendCommand(static_cast<int>(CommandId::kTab4));
+  ModulesPage& modules = app().window().modules_page();
+  ASSERT_TRUE(Pump([&modules] { return modules.named(); }));
+  const auto first = [this](HWND window) {
+    const std::vector<std::wstring> names = ReadNames(workers(), window);
+    return names.empty() ? std::wstring() : names.front();
+  };
+  EXPECT_EQ(first(modules.find()), L"Find module path");
+  EXPECT_EQ(first(modules.regex()), L"Regular expression");
+  EXPECT_EQ(first(modules.mapped_views()), L"Mapped views");
+  EXPECT_EQ(first(modules.relocated_only()), L"Relocated only");
+  EXPECT_EQ(first(modules.auto_refresh()), L"Auto-refresh interval");
+  EXPECT_EQ(first(modules.list()), L"Modules found");
+  EXPECT_EQ(first(app().window().modules_pane().list()), L"Modules of the selected process");
+
+  services::FoundModule failed;
+  failed.process_name = L"mockfailed.exe";
+  failed.failure = L"mock open";
+  services::FoundModule guarded;
+  guarded.process_name = L"mockprotected.exe";
+  guarded.path = L"C:\\mock\\a.dll";
+  guarded.row.loader_reason = snapshot::LoaderReason::kProtected;
+  services::FoundModule whole = guarded;
+  whole.process_name = L"mockwhole.exe";
+  whole.row.loader_reason = snapshot::LoaderReason::kNone;
+  // The view alone: no search runs.
+  modules.ShowRows(std::make_shared<const std::vector<services::FoundModule>>(
+                       std::vector<services::FoundModule>{failed, guarded, whole}),
+                   {});
+  const std::vector<Element> rows = ReadElements(workers(), modules.list());
+  const auto row = [&rows](const std::wstring& name) {
+    const auto found = std::ranges::find(rows, name, &Element::name);
+    return found == rows.end() ? std::wstring(L"(no row)") : found->full_description;
+  };
+  EXPECT_EQ(row(L"mockfailed.exe"), L"(modules unavailable: mock open)");
+  EXPECT_EQ(row(L"mockprotected.exe"), L"(unavailable: protected process)");
+  EXPECT_EQ(row(L"mockwhole.exe"), L"");
 }
 
 TEST_F(UiaNamesTest, TheBannerIsNamed) {
@@ -252,7 +300,8 @@ TEST_F(UiaNamesTest, EachRowDescribesItsDepthAndCategory) {
   constexpr ProcessKey kParent{.pid = 800, .create_time = 200};
   constexpr ProcessKey kChild{.pid = 900, .create_time = 300};
   constexpr ProcessKey kDenied{.pid = 1000, .create_time = 400};
-  std::vector<MockProcess> nested(3);
+  constexpr ProcessKey kDotNet{.pid = 1100, .create_time = 500};
+  std::vector<MockProcess> nested(4);
   nested.at(0).key = kParent;
   nested.at(0).name = L"mockparent.exe";
   nested.at(1).key = kChild;
@@ -262,6 +311,9 @@ TEST_F(UiaNamesTest, EachRowDescribesItsDepthAndCategory) {
   nested.at(2).key = kDenied;
   nested.at(2).name = L"mockdenied.exe";
   nested.at(2).denied = true;
+  nested.at(3).key = kDotNet;
+  nested.at(3).name = L"mockdotnet.exe";
+  nested.at(3).dot_net = true;
   processes().Set(nested);
   Start();
   TakeSnapshot();
@@ -277,6 +329,9 @@ TEST_F(UiaNamesTest, EachRowDescribesItsDepthAndCategory) {
   EXPECT_EQ(description(L"mockparent.exe"), L"Tree level 1");
   EXPECT_EQ(description(L"mockchild.exe"), L"Tree level 2, service");
   EXPECT_EQ(description(L"mockdenied.exe"), L"Tree level 1, state not read: access denied");
+  ASSERT_TRUE(Pump([&description] {
+    return description(L"mockdotnet.exe") == L"Tree level 1, .NET";
+  })) << "once the background check found it";
   app().processes().SortBy(snapshot::ProcessColumn::kName);
   ASSERT_TRUE(Pump([this] { return app().processes().busy_count() == 0; }));
   EXPECT_EQ(description(L"mockchild.exe"), L"service");
@@ -336,7 +391,7 @@ TEST_F(UiaNamesTest, TheDialogListsHaveTheirRowsAndChecks) {
     const std::vector<Element> rows =
         ReadElements(workers(), dynamic_cast<HighlightColorsDialog&>(dialog).list(), Checks::kRead);
     for (const wchar_t* label : {L"Exiting", L"New", L"Suspended", L"Protected", L"Packaged",
-                                 L"In a job", L"Service", L"Own"}) {
+                                 L"In a job", L"Service", L".NET", L"Own"}) {
       ASSERT_NO_FATAL_FAILURE(expect(rows, label, std::wstring(label) != L"In a job"));
     }
     dialog.Close();

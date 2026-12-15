@@ -8,8 +8,8 @@ callers run it on `Workers` (the ambient task in `history`, the handle and modul
 `services`).
 
 The `snapshot_model` library (`model/include`) holds the snapshot values (`process_snapshot.h`,
-`system_snapshot.h`, `module_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`
-and `heatmap.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
+`system_snapshot.h`, `module_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`,
+`dotnet.h` and `heatmap.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
 through `services`; of `native` it includes only the value-only `qi/native/values.h`. The
 snapshotters and sources are in `include`, which `services`, lower layers and the `qinternals`
 program link.
@@ -32,8 +32,9 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | `ServiceList` | `NativeServiceList` (`EnumServicesStatusExW`) | - |
 | `LoaderWalk` | `PebLoaderWalk` (PEB and PEB32 loader lists), `RegionOnlyLoaderWalk` (fails the list, so rows come from the region walk) | `kPebLoader64Probe` |
 | `ImageFlags` | `NtImageFlags` (`MemoryImageInformation`), `UnavailableImageFlags` | `kImageInformationProbe` |
-| `ProtectedModules` | `UnavailableProtectedModules` (`ERROR_NOT_SUPPORTED`) | - |
+| `HeaderReader` | `FileHeaderReader` (`pe::ParseHeaders` over the first 8 KiB) | - |
 | `KernelDriverList` | `NativeKernelDriverList` (`native::ReadKernelDrivers`) | - |
+| `ImageExports` | `FileImageExports` (the headers and export directory of a file on a local drive) | - |
 
 `ChooseProcessList` takes `ToolhelpProcessList` when the probe of the `SystemProcessInformation`
 (class 5) layout is unavailable or absent, appends "; process list from Toolhelp32" to that probe's
@@ -180,7 +181,12 @@ prefix, or all), its image and mapped-view allocations:
 3. Each image's file headers (`pe::ParseHeaders` over its first 8 KiB, read through
    `\\?\GLOBALROOT` and the NT path), once per file per snapshot: the preferred base, the
    architecture, and the relocation (none, ASLR, or forced when the file lacks
-   `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE`).
+   `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE`). A file on a share (an NT path under `\Device\Mup` or
+   `\Device\LanmanRedirector`, or a loader path that is not on a local drive) is read only with
+   `ModuleScope::share_headers`, since its server can hold the call without end. Otherwise its
+   relocation is unknown, and its architecture too unless the WOW64 list gives it.
+
+`ReleaseHandles` closes the cached process handles; it may run beside `TakeModules`.
 
 A mapped view without a file name (a pagefile-backed section) is left out. An image in no loader
 list that `ImageFlags` reports mapped not executable is an image-resource mapping
@@ -197,13 +203,39 @@ list that `ImageFlags` reports mapped not executable is an image-resource mappin
 | `kIncomplete` | A list read ended at a cycle, at 16,384 entries, or changed twice in a row |
 | `kFailed` | Any other failure, or `PROCESS_VM_READ` refused with the protection level unread; the error in `loader_detail` |
 
-A protected process also gets the `ProtectedModules` rows its region walk lacks; the only
-implementation fails, so it shows its region walk alone. System (PID 4) lists the kernel drivers
-(`KernelDriverList`), each sized by its file's `SizeOfImage`. Under a token without administrator
+A protected process lists the images and views of its region walk. System (PID 4) lists the
+kernel drivers (`KernelDriverList`), each sized by its file's `SizeOfImage`. Its region walk is
+refused, so its user-mode views (`ntdll.dll`, the 32-bit `ntdll.dll` and `vertdll.dll` on 26300) are
+not listed. Under a token without administrator
 rights every base is 0 (242 of 242 under a UAC limited token, measured on 26300):
 `native::ReadKernelDrivers` fails with `ERROR_PRIVILEGE_NOT_HELD`, and System has no rows, its
 failure and `drivers_withheld`. A single base of 0 among others gives a row without a path or a
 relocation.
+
+## .NET check
+
+`DotNetDetector::Detect` says whether a process runs .NET, from two pieces of evidence:
+
+| Evidence | Form of .NET |
+|---|---|
+| `clr.dll` in a loader list (native or PEB32) | .NET Framework 4 |
+| `coreclr.dll` in a loader list | .NET Core and later, with the runtime beside the program |
+| The main image exports `DotNetRuntimeInfo` | A runtime linked into a single-file program |
+| The main image exports `DotNetRuntimeDebugHeader` | Native AOT |
+
+How often this marks a process wrongly or misses one is not measured over a broad set of programs.
+Not detected: .NET Framework 2.0 to 3.5 (`mscorwks.dll`), a Native AOT runtime in a module other than
+the main image, and a runtime loaded after the last check
+([controllers README](../controllers/README.md#dotnettracker)).
+
+The result is true, false, or an error when no evidence was found and a read failed, so a process
+that refuses `PROCESS_VM_READ` is unknown, not "not .NET". The check holds a handle whose create
+time matches the key while it walks the lists. It reads of the image only its headers and export
+directory (at most 16 MiB), again only once the file's size or last write time differs, and no image
+on a share or a mapped drive: its server
+could hold the worker past the shutdown join. On a build whose WOW64 layout row is not verified, the
+first check of a 32-bit process starts the 32-bit child of the layout check
+([native README](../native/README.md)).
 
 ## Columns, highlights and heatmap
 
@@ -216,9 +248,10 @@ characters and compare without case; `SaveRefusal` and `RenameRefusal` name why 
 or renamed.
 
 `Classify` gives a row one `HighlightCategory`: the first of exiting, new, suspended, protected,
-packaged, job, service and own that holds and is switched on in the `HighlightPalette`. A value not
-read, or whose query failed, does not put the row in its category, and `ClassifyError` names the
-first failure.
+packaged, job, service, .NET and own that holds and is switched on in the `HighlightPalette`. A value
+not read, or whose query failed, does not put the row in its category, and `ClassifyError` names the
+first failure. Whether a process runs .NET is not a snapshot column: the results come with the
+`ArrangeRequest` (`DotNetResults`).
 
 The palette has a switch per category and a color per category and theme, whose defaults are one
 table (`kDefaults`, `highlight.cpp`). Each default color gives its theme's text a contrast of at
@@ -298,6 +331,7 @@ every group.
 | `ProcessArrangementTest` | The order, filter and marking rules of `Arrange`, with a 10,000-deep chain and a parent cycle |
 | `HeatmapTest` | Each scale, and unknown or too large values |
 | `ProcessHighlightTest` | Category precedence, and which columns the switched-on categories read |
+| `DotNetDetectorTest`, `FileImageExportsTest` | Through fakes: each module and export that is evidence, the 32-bit list, a refused, incomplete or reused process, one read per image until the file changes, an image path not read, with its error; on this system, a system library's exports and this process |
 | `HighlightPaletteTest` | The text contrast of the default colors, and of dimmed text on any fill, in both themes |
 | `ColumnLayoutTest` | The requested columns, and the rules for layouts, sets and set names |
 | `HandleCacheTest` | A reused PID never read through the old key; one open per failure; a handle in use outlives `Clear` |
@@ -309,6 +343,7 @@ every group.
 | `ToolhelpListTest` | Through fakes: a PID reused between the listing and the open, refused opens, and the choice of list |
 | `SystemSnapshotTest` | The delta rules above. Every wait is for the times to pass the previous snapshot by more than two ticks per processor, so that a later read inside the tolerance still advanced. Not tested: the `logical_processors` count `FillDeltas` passes to `SystemCpuUsage`, checked by reading |
 | `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error |
+| `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked |
 | `ModuleJoinTest` | The join on made-up regions and lists: a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
-| `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
+| `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; a module mapped raises the process's virtual size; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
 | `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads. With `SeDebugPrivilege` enabled, `ntoskrnl.exe` has a base, a size and a relocation, and `csrss.exe` (protected) lists region rows marked `kProtected` |

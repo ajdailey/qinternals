@@ -12,6 +12,7 @@
 #include <format>
 #include <iostream>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +27,7 @@ constexpr std::chrono::milliseconds kPumpWait{10};
 constexpr std::size_t kVariableLength = 16;
 constexpr wchar_t kAsciiEnd = 0x80;
 constexpr std::size_t kClassLength = 64;
+constexpr int kReadings = 5;  // Of the counts around a thread list, until they hold still.
 
 // What the settle hooks saw on this thread.
 struct Seen {
@@ -92,6 +94,24 @@ LRESULT CALLBACK OnRetrieved(int code, WPARAM wparam, LPARAM lparam) {
 
 [[nodiscard]] std::int64_t Count(DWORD kind) {
   return static_cast<std::int64_t>(GetGuiResources(GetCurrentProcess(), kind));
+}
+
+// EndedThreadsAccountFor with this executable as the test module; false when a count is unread.
+[[nodiscard]] bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi,
+                                              std::optional<std::int64_t> user,
+                                              std::span<const GuiThreadRecord> ended) {
+  return gdi && user &&
+         test_support::EndedThreadsAccountFor(*gdi, *user, ended, native::ExecutableFileName());
+}
+
+// "GUI threads <n> -> <n>, EndedThreadsText" ("unread" for a list that failed).
+[[nodiscard]] std::wstring GuiThreadsText(const GuiThreadList& start, const GuiThreadList& now,
+                                          std::span<const GuiThreadRecord> ended) {
+  const auto text = [](const GuiThreadList& list) {
+    return list ? std::to_wstring(list->size()) : std::wstring(L"unread");
+  };
+  return std::format(L"GUI threads {} -> {}, {}", text(start), text(now),
+                     test_support::EndedThreadsText(ended));
 }
 
 }  // namespace
@@ -232,19 +252,39 @@ std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start) {
   return test_support::EndedThreads(*start, running);
 }
 
-bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi, std::optional<std::int64_t> user,
-                                std::span<const GuiThreadRecord> ended) {
-  return gdi && user &&
-         test_support::EndedThreadsAccountFor(*gdi, *user, ended, native::ExecutableFileName());
+CountsGuard::CountsGuard() : threads_(GuiThreads()) {
+  for (int i = 1; i < kReadings && (counts_.UserDelta() != 0 || counts_.GdiDelta() != 0); ++i) {
+    counts_ = test_support::GdiUserCountGuard();
+    threads_ = GuiThreads();
+  }
+  at_ = std::chrono::steady_clock::now();
 }
 
-std::wstring GuiThreadsText(const GuiThreadList& start, const GuiThreadList& now,
-                            std::span<const GuiThreadRecord> ended) {
-  const auto text = [](const GuiThreadList& list) {
-    return list ? std::to_wstring(list->size()) : std::wstring(L"unread");
-  };
-  return std::format(L"GUI threads {} -> {}, {}", text(start), text(now),
-                     test_support::EndedThreadsText(ended));
+void CountsGuard::ExpectFlat(const std::wstring& detail) const {
+  std::optional<std::int64_t> gdi;
+  std::optional<std::int64_t> user;
+  GuiThreadList now;
+  std::vector<GuiThreadRecord> ended;
+  for (int i = 0; i < kReadings; ++i) {
+    gdi = counts_.GdiDelta();
+    user = counts_.UserDelta();
+    now = GuiThreads();
+    ended = EndedGuiThreads(threads_);
+    if (counts_.GdiDelta() == gdi && counts_.UserDelta() == user) {
+      break;
+    }
+  }
+  const std::wstring text = std::format(L"{} | {} | {}", detail, CountState(counts_),
+                                        GuiThreadsText(threads_, now, ended));
+  EXPECT_EQ(gdi, 0) << text;
+  // Observed in Release runs: USER -1 while one GUI thread started in ntdll.dll ended. Assumed: a
+  // thread the system created, ended on an idle timeout.
+  EXPECT_TRUE(user == 0 || UserChangeFromEndedThreads(gdi, user, ended))
+      << "USER " << user.value_or(0) << " | " << text;
+  // A GUI thread that ended released its USER object inside the window (Assumed: one each).
+  if (user && !ended.empty()) {
+    EXPECT_EQ(*user + static_cast<std::int64_t>(ended.size()), 0) << text;
+  }
 }
 
 }  // namespace qi::ui::test

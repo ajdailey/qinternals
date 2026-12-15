@@ -63,7 +63,9 @@ TEST_F(ShellControllersTest, SystemReadsTheAppModeAsBackgroundWork) {
   FakeSettingsService service(check(), ThemeChoice::kSystem);
   FakeShellView view(check());
   FakeRestartService restart(check());
-  ShellController controller(service, restart, view, {.dark_available = true, .elevated = true});
+  FakeFileService files(check());
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = true, .elevated = true});
   controller.Start();
   ASSERT_TRUE(service.app_mode().pending());
   EXPECT_FALSE(service.app_mode().raises_busy());
@@ -82,7 +84,9 @@ TEST_F(ShellControllersTest, LightAndDarkReadNoAppModeAndSelectionSaves) {
   FakeSettingsService service(check(), ThemeChoice::kDark);
   FakeShellView view(check());
   FakeRestartService restart(check());
-  ShellController controller(service, restart, view, {.dark_available = true, .elevated = true});
+  FakeFileService files(check());
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = true, .elevated = true});
   controller.Start();
   EXPECT_FALSE(service.app_mode().pending());
   EXPECT_TRUE(controller.state().dark);
@@ -102,7 +106,9 @@ TEST_F(ShellControllersTest, AThrowingSaveLeavesTheChoiceToRepeat) {
   FakeSettingsService service(check(), ThemeChoice::kLight);
   FakeShellView view(check());
   FakeRestartService restart(check());
-  ShellController controller(service, restart, view, {.dark_available = true, .elevated = true});
+  FakeFileService files(check());
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = true, .elevated = true});
   controller.Start();
   service.FailNextSave();
   EXPECT_THROW(controller.SelectTheme(ThemeChoice::kDark), std::bad_alloc);
@@ -116,7 +122,9 @@ TEST_F(ShellControllersTest, AnAppModeChangeRereadsAndTheStaleReadIsDropped) {
   FakeSettingsService service(check(), ThemeChoice::kSystem);
   FakeShellView view(check());
   FakeRestartService restart(check());
-  ShellController controller(service, restart, view, {.dark_available = true, .elevated = true});
+  FakeFileService files(check());
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = true, .elevated = true});
   controller.Start();
   ASSERT_TRUE(service.app_mode().Complete(dispatcher(), true));  // Posted, not yet run.
   controller.AppModeChanged();
@@ -140,7 +148,9 @@ TEST_F(ShellControllersTest, WithoutTheDarkModeInterfacesOnlyLightIsOffered) {
   FakeSettingsService service(check(), ThemeChoice::kDark);
   FakeShellView view(check());
   FakeRestartService restart(check());
-  ShellController controller(service, restart, view, {.dark_available = false, .elevated = true});
+  FakeFileService files(check());
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = false, .elevated = true});
   controller.Start();
   const ShellState& state = controller.state();
   EXPECT_EQ(state.theme, ThemeChoice::kLight);
@@ -159,7 +169,9 @@ TEST_F(ShellControllersTest, ANoticeIsReplacedAndDismissedBySerial) {
   FakeSettingsService service(check(), ThemeChoice::kLight);
   FakeShellView view(check());
   FakeRestartService restart(check());
-  ShellController controller(service, restart, view, {.dark_available = true, .elevated = true});
+  FakeFileService files(check());
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = true, .elevated = true});
   controller.Start();
   controller.Notify(NoticeKind::kDiagnosticsSaved, L"C:\\mock\\a.zip", false);
   ASSERT_TRUE(controller.state().notice.has_value());
@@ -178,13 +190,16 @@ TEST_F(ShellControllersTest, ExitClosesTheWindowAndStopDisablesEveryShellCommand
   FakeSettingsService service(check(), ThemeChoice::kSystem);
   FakeShellView view(check());
   FakeRestartService restart(check());
-  ShellController controller(service, restart, view, {.dark_available = true, .elevated = true});
+  FakeFileService files(check());
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = true, .elevated = true});
   controller.Start();
-  // Exit, the three themes and Find Handle or DLL on; the other toolbar commands wait for their
-  // batches.
+  // Exit, the three themes, Find Handle or DLL and Open File Location on; the other toolbar
+  // commands wait for their batches.
   std::vector<bool> expected(kShellCommandCount, false);
   expected.at(0) = expected.at(1) = expected.at(2) = expected.at(3) = true;
   expected.at(static_cast<std::size_t>(ShellCommand::kFindHandle)) = true;
+  expected.at(static_cast<std::size_t>(ShellCommand::kOpenFileLocation)) = true;
   EXPECT_EQ((EnabledOf<ShellState, ShellCommand, kShellCommandCount>(controller.state())),
             expected);
   controller.Exit();
@@ -203,6 +218,49 @@ TEST_F(ShellControllersTest, ExitClosesTheWindowAndStopDisablesEveryShellCommand
   EXPECT_EQ(view.states().size(), published) << "Stop publishes last";
   EXPECT_EQ((EnabledOf<ShellState, ShellCommand, kShellCommandCount>(controller.state())),
             std::vector<bool>(kShellCommandCount, false));
+}
+
+// One at a time and busy; a failure is a warning notice, and nothing is applied after Stop.
+TEST_F(ShellControllersTest, OpenFileLocationIsBusyAndAFailureIsANotice) {
+  FakeSettingsService service(check(), ThemeChoice::kLight);
+  FakeShellView view(check());
+  FakeRestartService restart(check());
+  FakeFileService files(check());
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = true, .elevated = true});
+  controller.Start();
+  const auto enabled = [&controller] {
+    return controller.state().enablement.enabled(ShellCommand::kOpenFileLocation);
+  };
+  controller.OpenFileLocation({});
+  EXPECT_TRUE(files.paths().empty()) << "no path";
+  controller.OpenFileLocation(L"C:\\mock\\a.dll");
+  EXPECT_TRUE(files.location().raises_busy());
+  EXPECT_EQ(controller.state().busy_count, 1U);
+  EXPECT_FALSE(enabled());
+  controller.OpenFileLocation(L"C:\\mock\\b.dll");
+  EXPECT_EQ(files.paths(), std::vector<std::wstring>{L"C:\\mock\\a.dll"}) << "one at a time";
+  ASSERT_TRUE(files.location().Complete(dispatcher(), {}));
+  static_cast<void>(dispatcher().Drain());
+  EXPECT_EQ(controller.state().busy_count, 0U);
+  EXPECT_TRUE(enabled());
+  EXPECT_FALSE(controller.state().notice);
+
+  controller.OpenFileLocation(L"C:\\mock\\gone.dll");
+  ASSERT_TRUE(files.location().Complete(dispatcher(), std::unexpected(Denied())));
+  static_cast<void>(dispatcher().Drain());
+  EXPECT_EQ(controller.state().notice.value_or(Notice{}).kind, NoticeKind::kFileLocationFailed);
+  EXPECT_TRUE(controller.state().notice.value_or(Notice{}).warning);
+  EXPECT_EQ(controller.state().busy_count, 0U);
+
+  controller.OpenFileLocation(L"C:\\mock\\late.dll");
+  controller.Stop();
+  EXPECT_EQ(files.location().cancels(), 1);
+  EXPECT_FALSE(enabled());
+  const std::size_t published = view.states().size();
+  ASSERT_TRUE(files.location().Complete(dispatcher(), std::unexpected(Denied())));
+  static_cast<void>(dispatcher().Drain());
+  EXPECT_EQ(view.states().size(), published);
 }
 
 TEST_F(ShellControllersTest, TheMarkerFollowsWarningsAndShowLogResetsIt) {

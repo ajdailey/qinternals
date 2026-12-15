@@ -52,6 +52,8 @@ constexpr std::array<Rule, kHandleCommandCount> kRules{{
      .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = HandleCommand::kSort, .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = HandleCommand::kCopyName, .enabled = [](const Inputs& in) { return !in.stopped; }},
+    {.command = HandleCommand::kFindInModules,
+     .enabled = [](const Inputs& in) { return !in.stopped && in.pattern_valid; }},
 }};
 
 [[nodiscard]] consteval bool RulesFollowTheCommands() {
@@ -296,11 +298,10 @@ void HandlesController::OnSorted(std::uint64_t generation,
                                  Result<std::vector<std::uint32_t>> result) {
   if (IsCurrent(kSortKind, generation)) {
     sort_ = services::Ticket();
-    // Rows waiting for their order show now, in one task with it, or unsorted after a failure.
+    // Rows waiting for their order show now, in one step with it, or unsorted after a failure.
     if (sorting_) {
-      ReplaceRows(std::move(sorting_));
-    }
-    if (result) {
+      ReplaceRows(std::move(sorting_), result ? *result : std::vector<std::uint32_t>());
+    } else if (result) {
       view_.ShowOrder(*result);
     }
   }
@@ -326,9 +327,10 @@ void HandlesController::OnTick(std::uint64_t generation) {
   }
 }
 
-void HandlesController::ReplaceRows(std::shared_ptr<std::vector<services::FoundHandle>> rows) {
+void HandlesController::ReplaceRows(std::shared_ptr<std::vector<services::FoundHandle>> rows,
+                                    const std::vector<std::uint32_t>& order) {
   std::shared_ptr<const std::vector<services::FoundHandle>> old = std::exchange(rows_, rows);
-  view_.ShowRows(rows_);  // The view drops its reference to the old rows here.
+  view_.ShowRows(rows_, order);  // The view drops its reference to the old rows here.
   service_.Discard(std::move(old));
 }
 
@@ -344,7 +346,7 @@ void HandlesController::OnBatch(std::uint64_t generation, const services::Handle
   total_ = batch.total;
   Append(background_ ? *pending_ : *rows_, batch);
   if (!background_ && !batch.rows.empty()) {
-    view_.ShowRows(rows_);
+    view_.ShowRows(rows_, {});
   }
   Publish();
 }

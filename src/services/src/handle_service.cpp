@@ -122,6 +122,8 @@ class BatchPoster {
         Error::Win32(kErrorInvalidParameter, L"handle search: the regular expression is refused"));
   }
   Result<std::shared_ptr<const snapshot::HandleSnapshot>> taken = sources.snapshotter.Take(stop);
+  // No process handle stays open between searches; one another search uses closes with it.
+  sources.snapshotter.ReleaseHandles();
   if (!taken) {
     return std::unexpected(taken.error());
   }

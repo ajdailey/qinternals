@@ -11,6 +11,7 @@
 #include "qi/native/modules.h"
 #include "qi/native/probes.h"
 #include "qi/native/processes.h"
+#include "qi/pe/pe_image.h"
 #include "qi/snapshot/module_snapshot.h"
 #include "qi/snapshot/process_handle_cache.h"
 #include "qi/snapshot/sources.h"
@@ -27,14 +28,17 @@ class LoaderWalk {
   LoaderWalk& operator=(LoaderWalk&&) = delete;
   virtual ~LoaderWalk() = default;
 
-  [[nodiscard]] virtual native::LoaderLists Read(std::uint32_t pid) = 0;
+  // `stop` ends a WOW64 layout check the read waits for; the WOW64 list then fails with
+  // ERROR_CANCELLED.
+  [[nodiscard]] virtual native::LoaderLists Read(std::uint32_t pid,
+                                                 const std::stop_token& stop) = 0;
 };
 
 // The PEB and PEB32 loader lists (native::ReadLoaderLists), through a handle opened with
 // PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ; a refused open fails the native list.
 class PebLoaderWalk final : public LoaderWalk {
  public:
-  [[nodiscard]] native::LoaderLists Read(std::uint32_t pid) override;
+  [[nodiscard]] native::LoaderLists Read(std::uint32_t pid, const std::stop_token& stop) override;
 };
 
 // Where the PEB loader layout is unavailable: fails the native list with ERROR_NOT_SUPPORTED and
@@ -42,7 +46,7 @@ class PebLoaderWalk final : public LoaderWalk {
 class RegionOnlyLoaderWalk final : public LoaderWalk {
  public:
   explicit RegionOnlyLoaderWalk(std::wstring reason) : reason_(std::move(reason)) {}
-  [[nodiscard]] native::LoaderLists Read(std::uint32_t pid) override;
+  [[nodiscard]] native::LoaderLists Read(std::uint32_t pid, const std::stop_token& stop) override;
 
  private:
   std::wstring reason_;
@@ -79,26 +83,6 @@ class UnavailableImageFlags final : public ImageFlags {
   std::wstring reason_;
 };
 
-// The images of a protected process from a source that needs no PROCESS_VM_READ, merged into the
-// rows the region walk found.
-class ProtectedModules {
- public:
-  ProtectedModules() = default;
-  ProtectedModules(const ProtectedModules&) = delete;
-  ProtectedModules& operator=(const ProtectedModules&) = delete;
-  ProtectedModules(ProtectedModules&&) = delete;
-  ProtectedModules& operator=(ProtectedModules&&) = delete;
-  virtual ~ProtectedModules() = default;
-
-  [[nodiscard]] virtual Result<std::vector<ModuleRow>> Read(const ProcessKey& process) = 0;
-};
-
-// Fails every call with ERROR_NOT_SUPPORTED: a protected process shows its region walk only.
-class UnavailableProtectedModules final : public ProtectedModules {
- public:
-  [[nodiscard]] Result<std::vector<ModuleRow>> Read(const ProcessKey& process) override;
-};
-
 // The loaded kernel drivers, the System process's rows.
 class KernelDriverList {
  public:
@@ -120,6 +104,25 @@ class NativeKernelDriverList final : public KernelDriverList {
   }
 };
 
+// The headers of an image file.
+class HeaderReader {
+ public:
+  HeaderReader() = default;
+  HeaderReader(const HeaderReader&) = delete;
+  HeaderReader& operator=(const HeaderReader&) = delete;
+  HeaderReader(HeaderReader&&) = delete;
+  HeaderReader& operator=(HeaderReader&&) = delete;
+  virtual ~HeaderReader() = default;
+
+  [[nodiscard]] virtual Result<pe::ImageHeaders> Read(const std::wstring& path) = 0;
+};
+
+// pe::ParseHeaders over the first 8 KiB of the file.
+class FileHeaderReader final : public HeaderReader {
+ public:
+  [[nodiscard]] Result<pe::ImageHeaders> Read(const std::wstring& path) override;
+};
+
 // PebLoaderWalk where the probe report lists the 64-bit PEB loader layout available.
 [[nodiscard]] std::unique_ptr<LoaderWalk> ChooseLoaderWalk(const native::ProbeReport& report);
 // NtImageFlags where the probe report lists MemoryImageInformation available.
@@ -130,8 +133,8 @@ struct ModuleSources {
   std::unique_ptr<ProcessOpener> opener;  // For a process list that opens processes.
   std::unique_ptr<LoaderWalk> loader;
   std::unique_ptr<ImageFlags> image_flags;
-  std::unique_ptr<ProtectedModules> protected_modules;
   std::unique_ptr<KernelDriverList> drivers;
+  std::unique_ptr<HeaderReader> headers;
 };
 
 // Takes module snapshots. Per process: the region walk (native::ReadMappedRegions) on a handle
@@ -139,12 +142,12 @@ struct ModuleSources {
 // since the process list fails the open (the process exited) instead of reading another process;
 // joined by base with the loader lists, so
 // an image in both lists of a WOW64 process is one row; then each image's file headers for its
-// relocation and architecture, read once per file per snapshot. A protected process keeps its
-// region rows, with the loader fields LoaderReason::kProtected, plus the ProtectedModules rows the
-// region walk lacks. The System process lists the kernel drivers (KernelDriverList), each
+// relocation and architecture, read once per file per snapshot, and for a file on a share only with
+// ModuleScope::share_headers. A protected process keeps its region rows, with the loader fields
+// LoaderReason::kProtected. The System process lists the kernel drivers (KernelDriverList), each
 // sized by its file's SizeOfImage. A process whose region walk fails keeps no rows and its
-// ModuleProcess::failure. TakeModules may run on several threads at once; ReleaseHandles runs
-// after the last.
+// ModuleProcess::failure. TakeModules may run on several threads at once, and ReleaseHandles beside
+// it.
 class ModuleSnapshotter {
  public:
   explicit ModuleSnapshotter(ModuleSources sources);
@@ -153,6 +156,7 @@ class ModuleSnapshotter {
   // WOW64 process's first read on an unverified build starts a 32-bit child (up to 15 s).
   [[nodiscard]] Result<std::shared_ptr<const ModuleSnapshot>> TakeModules(
       const ModuleScope& scope, const std::stop_token& stop);
+  // Drops the cached handles; one a running TakeModules uses stays open until it is done.
   void ReleaseHandles() { handles_.Clear(); }
 
  private:

@@ -1,10 +1,12 @@
 // PE file parser: any input parses or is refused, with the parser's documented error code,
 // without a read outside it; a version resource found in an image lies inside the input.
 
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -26,6 +28,17 @@ int HeadersOneInput(const std::uint8_t* data, std::size_t size) {
   if (const Result<std::vector<std::string>> names = ExportNames(image, *headers);
       !names && names.error().code() != kErrorBadExeFormat) {
     std::abort();
+  }
+  // The export block alone: inside the input or refused, and read as a block.
+  if (const std::optional<FileRange> range = ExportFileRange(*headers);
+      range && range->offset <= image.size()) {
+    const std::span<const std::byte> rest = image.subspan(static_cast<std::size_t>(range->offset));
+    const std::span<const std::byte> block =
+        rest.first(static_cast<std::size_t>(std::min<std::uint64_t>(rest.size(), range->size)));
+    if (const Result<std::vector<std::string>> names = ExportNamesInBlock(block, *headers);
+        !names && names.error().code() != kErrorBadExeFormat) {
+      std::abort();
+    }
   }
   const Result<std::span<const std::byte>> version = FindVersionResource(image, *headers);
   if (!version) {

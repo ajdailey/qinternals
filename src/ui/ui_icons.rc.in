@@ -62,6 +62,8 @@ IDI_UI_STATE_JOB_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-job-light.
 IDI_UI_STATE_JOB_DARK ICON "@QI_REPO@/assets/icons/ui/rendered/state-job-dark.ico"
 IDI_UI_STATE_SERVICE_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-service-light.ico"
 IDI_UI_STATE_SERVICE_DARK ICON "@QI_REPO@/assets/icons/ui/rendered/state-service-dark.ico"
+IDI_UI_STATE_DOTNET_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-dotnet-light.ico"
+IDI_UI_STATE_DOTNET_DARK ICON "@QI_REPO@/assets/icons/ui/rendered/state-dotnet-dark.ico"
 IDI_UI_STATE_OWN_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-own-light.ico"
 IDI_UI_STATE_OWN_DARK ICON "@QI_REPO@/assets/icons/ui/rendered/state-own-dark.ico"
 IDI_UI_HANDLE_FILE_LIGHT ICON "@QI_REPO@/assets/icons/handle/rendered/file-light.ico"

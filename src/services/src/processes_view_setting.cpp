@@ -78,11 +78,14 @@ constexpr std::array<Named<HighlightCategory>, snapshot::kHighlightCategories.si
         {L"packaged", HighlightCategory::kPackaged},
         {L"job", HighlightCategory::kJob},
         {L"service", HighlightCategory::kService},
+        {L"dotnet", HighlightCategory::kDotNet},
         {L"own", HighlightCategory::kOwn},
     }};
 constexpr std::wstring_view kTree = L"tree";
 constexpr std::wstring_view kAscending = L"asc";
 constexpr std::wstring_view kDescending = L"desc";
+constexpr std::wstring_view kHandles = L"handles";
+constexpr std::wstring_view kModules = L"modules";
 constexpr std::wstring_view kTrue = L"true";
 constexpr std::wstring_view kFalse = L"false";
 
@@ -248,6 +251,8 @@ ProcessesViewChoice ProcessesViewOf(const Settings& settings) {
   choice.heatmap = text(settings::kProcessesHeatmapKey) == kTrue;
   choice.interval = IntervalOf(text(settings::kProcessesIntervalKey));
   choice.lower_pane = text(settings::kProcessesLowerPaneKey) != kFalse;
+  choice.lower_view = text(settings::kProcessesLowerViewKey) == kModules ? LowerView::kModules
+                                                                         : LowerView::kHandles;
   return choice;
 }
 
@@ -264,7 +269,9 @@ Settings WithProcessesView(const Settings& settings, const ProcessesViewChoice& 
           .WithList(settings::kProcessesColumnSetsKey, sets)
           .WithValue(settings::kProcessesHeatmapKey, choice.heatmap ? kTrue : kFalse)
           .WithValue(settings::kProcessesIntervalKey, std::to_wstring(choice.interval.count()))
-          .WithValue(settings::kProcessesLowerPaneKey, choice.lower_pane ? kTrue : kFalse),
+          .WithValue(settings::kProcessesLowerPaneKey, choice.lower_pane ? kTrue : kFalse)
+          .WithValue(settings::kProcessesLowerViewKey,
+                     choice.lower_view == LowerView::kModules ? kModules : kHandles),
       choice.highlights);
 }
 

@@ -32,6 +32,7 @@
 #include "qi/log/log.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/launcher.h"
+#include "qi/services/module_service.h"
 #include "qi/services/shell_services.h"
 #include "qi/settings/location.h"
 #include "qi/settings/settings.h"
@@ -57,16 +58,20 @@ inline constexpr std::chrono::milliseconds kBound{30000};
 class FakeLauncher final : public services::Launcher {
  public:
   [[nodiscard]] Result<void> Open(const std::wstring& target) override;
+  [[nodiscard]] Result<void> ShowInFolder(const std::wstring& path) override;
   // Records the arguments and fails as a declined prompt does.
   [[nodiscard]] Result<services::OwnedProcess> RunElevated(const std::wstring& program,
                                                            const std::wstring& arguments) override;
   [[nodiscard]] std::vector<std::wstring> opened();
   [[nodiscard]] std::vector<std::wstring> elevated();
+  // The files ShowInFolder was asked for.
+  [[nodiscard]] std::vector<std::wstring> shown();
 
  private:
   std::mutex mutex_;
   std::vector<std::wstring> opened_;
   std::vector<std::wstring> elevated_;
+  std::vector<std::wstring> shown_;
 };
 
 // Answers with the color the test set, or none, without a dialog.
@@ -224,7 +229,9 @@ class GuiTest : public ::testing::Test {
   std::shared_ptr<MockSystem> mock_system_ = std::make_shared<MockSystem>();
   std::unique_ptr<history::AmbientRefresh> ambient_;
   std::shared_ptr<UiProbe> probe_;  // Once the worker's probe ended; the App takes its contents.
-  std::unique_ptr<services::HandleService> handles_;  // Likewise; the App takes it.
+  // Likewise; the App takes them.
+  std::unique_ptr<services::HandleService> handles_;
+  std::unique_ptr<services::ModuleService> modules_;
   std::unique_ptr<App> app_;
   std::unique_ptr<ModalStackingCheck> stacking_;
   std::vector<workers::Trigger> end_sessions_;

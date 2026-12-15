@@ -13,4 +13,12 @@ std::wstring Text(int id) {
   return text ? *std::move(text) : std::format(L"#{}", id);
 }
 
+std::wstring Filled(const std::wstring& pattern, const std::wstring& value) {
+  try {
+    return std::vformat(pattern, std::make_wformat_args(value));
+  } catch (const std::format_error&) {
+    return pattern;
+  }
+}
+
 }  // namespace qi::ui

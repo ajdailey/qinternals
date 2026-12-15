@@ -12,6 +12,7 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
@@ -115,7 +116,7 @@ constexpr std::size_t kInitialDrivers = 512;
 
 }  // namespace
 
-LoaderLists ReadLoaderLists(const ProcessHandle& process) {
+LoaderLists ReadLoaderLists(const ProcessHandle& process, const std::stop_token& stop) {
   auto* const handle = static_cast<HANDLE>(process.get());
   LoaderLists lists;
   const Result<WindowsBuild> build = QueryWindowsBuild();
@@ -134,7 +135,7 @@ LoaderLists ReadLoaderLists(const ProcessHandle& process) {
     lists.wow64 = std::unexpected(peb32.error());
     return lists;
   }
-  const Result<layouts::Wow64Rows> rows = layouts::CheckedWow64Rows(build->build);
+  const Result<layouts::Wow64Rows> rows = layouts::CheckedWow64Rows(build->build, stop);
   lists.wow64 = rows ? ReadList(handle, rows->loader->offsets, ProcessWidth::kWow64)
                      : Result<LoaderModuleList>(std::unexpected(rows.error()));
   return lists;

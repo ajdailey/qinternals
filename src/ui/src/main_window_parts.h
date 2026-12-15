@@ -214,12 +214,13 @@ inline constexpr std::array<int, kTabCount> kTabNames{
 
 // The shortcuts other than the tabs' Ctrl+1 to Ctrl+5. Space yields to a text field or button with
 // the focus (MainWindow::FocusTakes).
-inline constexpr std::array<ACCEL, 6> kShortcuts{{
+inline constexpr std::array<ACCEL, 7> kShortcuts{{
     {.fVirt = FVIRTKEY, .key = VK_F5, .cmd = Id(CommandId::kRefreshNow)},
     {.fVirt = FVIRTKEY, .key = VK_SPACE, .cmd = Id(CommandId::kPauseUpdates)},
     {.fVirt = FCONTROL | FVIRTKEY, .key = L'T', .cmd = Id(CommandId::kProcessTree)},
     {.fVirt = FCONTROL | FVIRTKEY, .key = L'L', .cmd = Id(CommandId::kShowLowerPane)},
     {.fVirt = FCONTROL | FVIRTKEY, .key = L'H', .cmd = Id(CommandId::kLowerHandles)},
+    {.fVirt = FCONTROL | FVIRTKEY, .key = L'D', .cmd = Id(CommandId::kLowerModules)},
     {.fVirt = FCONTROL | FSHIFT | FVIRTKEY, .key = L'F', .cmd = Id(CommandId::kFindHandle)},
 }};
 

@@ -13,8 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "gdi_settle.h"
 #include "gui_fixture.h"
-#include "qi/test_support/gdi_user_count_guard.h"
 
 namespace qi::ui::test {
 namespace {
@@ -135,8 +135,7 @@ TEST_F(DialogTest, TheThrowPathsLeaveGdiAndUserCountsFlat) {
   Settle();
   for (int round = 0; round < 2; ++round) {
     const std::optional<GdiSettle> before = round == 1 ? std::optional(SettleGdi()) : std::nullopt;
-    const test_support::GdiUserCountGuard guard;
-    const Stall::Clock::time_point guard_at = Stall::Clock::now();
+    const CountsGuard guard;
     {
       ThrowingDialog closing(Context());
       ASSERT_TRUE(closing.Open(owner(), L"mock dialog", kSize, true, false));
@@ -154,9 +153,8 @@ TEST_F(DialogTest, TheThrowPathsLeaveGdiAndUserCountsFlat) {
       const GdiSettle after = SettleGdi();
       const std::wstring settles =
           L"before: " + SettleText(*before) + L" | after: " + SettleText(after);
-      RecordGdiReading(guard, guard_at);
-      EXPECT_EQ(guard.GdiDelta(), 0) << settles;
-      EXPECT_EQ(guard.UserDelta(), 0) << settles;
+      RecordGdiReading(guard.counts(), guard.at());
+      guard.ExpectFlat(settles);
     }
   }
 }

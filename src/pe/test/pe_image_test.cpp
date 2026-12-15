@@ -111,6 +111,43 @@ TEST(PeImageTest, ReadsExportNamesAndTheVersionResource) {
             (std::vector<VersionString>{{.key = L"FileDescription", .value = L"Mock Werkzeug"}}));
 }
 
+// The export names from the bytes of the export data directory alone, at their place in the file.
+TEST(PeImageTest, ReadsExportNamesFromTheirFileRange) {
+  ImageOffsets offsets;
+  const Bytes image = BuildImage(MockImageSpec(), &offsets);
+  Result<ImageHeaders> headers = ParseHeaders(View(image));
+  ASSERT_TRUE(headers);
+  // The builder's directory size covers the directory alone; a linker's covers the names too.
+  headers->export_directory.size = headers->sections.front().raw_size;
+  const FileRange range = ExportFileRange(*headers).value_or(FileRange{});
+  EXPECT_EQ(range.offset, offsets.export_directory);
+  ASSERT_GT(range.size, 0U);
+  const std::span<const std::byte> block = View(image).subspan(
+      static_cast<std::size_t>(range.offset), static_cast<std::size_t>(range.size));
+  const std::vector<std::string> names{"MockAlpha", "MockBeta", "MockGamma"};
+  EXPECT_EQ(ValueOf(ExportNamesInBlock(block, *headers)), names);
+  // Every cut of the block is refused, or still holds every name (the padding after them).
+  for (std::size_t size = 0; size < block.size(); ++size) {
+    const Bytes cut(block.begin(), block.begin() + static_cast<std::ptrdiff_t>(size));
+    const Result<std::vector<std::string>> read = ExportNamesInBlock(View(cut), *headers);
+    if (read) {
+      EXPECT_EQ(*read, names) << size;
+    } else {
+      EXPECT_EQ(read.error().code(), kErrorBadExeFormat) << size;
+    }
+  }
+}
+
+TEST(PeImageTest, AnExportDirectoryOutsideItsSectionHasNoFileRange) {
+  const Bytes image = BuildImage(MockImageSpec());
+  Result<ImageHeaders> headers = ParseHeaders(View(image));
+  ASSERT_TRUE(headers);
+  headers->export_directory.size = headers->sections.front().raw_size + 1;
+  EXPECT_FALSE(ExportFileRange(*headers));
+  headers->export_directory = {};
+  EXPECT_FALSE(ExportFileRange(*headers)) << "no exports";
+}
+
 TEST(PeImageTest, AnImageWithoutResourcesHasNoVersion) {
   testing::ImageSpec spec = MockImageSpec();
   spec.version.reset();

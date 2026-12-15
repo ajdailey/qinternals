@@ -93,13 +93,12 @@ TEST(SnapshotAdminTest, KernelDriversHaveBasesAndSizes) {
   const Result<native::ScopedPrivilege> debug =
       native::ScopedPrivilege::Enable(native::Privilege::kDebug);
   ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
-  ModuleSnapshotter snapshotter(
-      ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                    .opener = std::make_unique<NativeProcessOpener>(),
-                    .loader = std::make_unique<PebLoaderWalk>(),
-                    .image_flags = std::make_unique<NtImageFlags>(),
-                    .protected_modules = std::make_unique<UnavailableProtectedModules>(),
-                    .drivers = std::make_unique<NativeKernelDriverList>()});
+  ModuleSnapshotter snapshotter(ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                                              .opener = std::make_unique<NativeProcessOpener>(),
+                                              .loader = std::make_unique<PebLoaderWalk>(),
+                                              .image_flags = std::make_unique<NtImageFlags>(),
+                                              .drivers = std::make_unique<NativeKernelDriverList>(),
+                                              .headers = std::make_unique<FileHeaderReader>()});
   const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot = ValueOf(
       snapshotter.TakeModules(ModuleScope{.pid = kSystemPid, .process = {}}, std::stop_token()));
   ASSERT_TRUE(snapshot.has_value());
@@ -118,13 +117,12 @@ TEST(SnapshotAdminTest, AProtectedProcessKeepsItsRegionsWithoutLoaderFields) {
   const Result<native::ScopedPrivilege> debug =
       native::ScopedPrivilege::Enable(native::Privilege::kDebug);
   ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
-  ModuleSnapshotter snapshotter(
-      ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                    .opener = std::make_unique<NativeProcessOpener>(),
-                    .loader = std::make_unique<PebLoaderWalk>(),
-                    .image_flags = std::make_unique<NtImageFlags>(),
-                    .protected_modules = std::make_unique<UnavailableProtectedModules>(),
-                    .drivers = std::make_unique<NativeKernelDriverList>()});
+  ModuleSnapshotter snapshotter(ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                                              .opener = std::make_unique<NativeProcessOpener>(),
+                                              .loader = std::make_unique<PebLoaderWalk>(),
+                                              .image_flags = std::make_unique<NtImageFlags>(),
+                                              .drivers = std::make_unique<NativeKernelDriverList>(),
+                                              .headers = std::make_unique<FileHeaderReader>()});
   const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot =
       ValueOf(snapshotter.TakeModules(ModuleScope{.pid = std::nullopt, .process = L"csrss.exe"},
                                       std::stop_token()));

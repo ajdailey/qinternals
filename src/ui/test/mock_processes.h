@@ -14,6 +14,7 @@
 
 #include "qi/common/process_key.h"
 #include "qi/history/ambient_refresh.h"
+#include "qi/snapshot/dotnet_detector.h"
 #include "qi/workers/workers.h"
 
 namespace qi::ui::test {
@@ -29,7 +30,9 @@ struct MockProcess {
   ProcessKey key;
   std::wstring name;
   std::uint32_t parent = 0;
-  std::wstring path;    // Its image path.
+  // Its image path, of no file: without one the .NET check says the state was not read. No test's
+  // filter matches it.
+  std::wstring path = L"C:\\mock\\image.exe";
   bool denied = false;  // Every open fails with ERROR_ACCESS_DENIED.
   bool suspended = false;
   bool in_job = false;
@@ -37,6 +40,7 @@ struct MockProcess {
   std::wstring package;       // Its package full name.
   bool is_protected = false;  // Protection level Antimalware-Light.
   std::wstring service;       // A service it hosts.
+  bool dot_net = false;       // Its loader list holds coreclr.dll.
   double cpu_percent = 0;     // From the second snapshot on.
   std::uint64_t private_bytes = 0;
   std::uint64_t io_per_second = 0;
@@ -61,6 +65,10 @@ class MockSystem {
 // An ambient refresh over `system`, its timer not started.
 [[nodiscard]] std::unique_ptr<history::AmbientRefresh> MockAmbient(
     workers::Workers& workers, LogSink& log, const std::shared_ptr<MockSystem>& system);
+
+// The .NET check over `system`: `denied` refuses it.
+[[nodiscard]] std::unique_ptr<snapshot::DotNetDetector> MockDotNet(
+    const std::shared_ptr<MockSystem>& system);
 
 // `count` processes of mixed depth: mockproc0001.exe and so on, each tenth a root, with CPU, sizes
 // and I/O that differ, each third in a job, all with `path` as their image.

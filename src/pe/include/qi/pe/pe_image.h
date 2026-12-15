@@ -70,6 +70,21 @@ inline constexpr std::uint32_t kMaxExportNames = 65536;
 [[nodiscard]] Result<std::vector<std::string>> ExportNames(std::span<const std::byte> image,
                                                            const ImageHeaders& headers);
 
+// Bytes of a file.
+struct FileRange {
+  std::uint64_t offset = 0;
+  std::uint64_t size = 0;
+};
+// Where the file holds the export data directory's bytes; nullopt when the image has none, or the
+// directory lies outside its section's file data. Linkers put the export directory, its tables and
+// its names inside it (the loader tells a forwarder by that range), so a caller can read these
+// bytes alone instead of the whole file.
+[[nodiscard]] std::optional<FileRange> ExportFileRange(const ImageHeaders& headers) noexcept;
+// ExportNames over `block`, the bytes at ExportFileRange. Also fails with kErrorBadExeFormat for a
+// table or a name outside the block.
+[[nodiscard]] Result<std::vector<std::string>> ExportNamesInBlock(std::span<const std::byte> block,
+                                                                  const ImageHeaders& headers);
+
 // The file bytes of the first RT_VERSION resource (first name, first language). Fails with
 // kErrorResourceTypeNotFound when the image has none, kErrorBadExeFormat when the resource
 // directory is malformed.

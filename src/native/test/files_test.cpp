@@ -156,5 +156,57 @@ TEST(FilesTest, AReplaceNeverWritesThroughALinkAtTheTemporaryName) {
   EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "new");
 }
 
+// The root asked for and its answer decide; a share is refused without asking.
+TEST(OnLocalDriveTest, OnlyADriveOfThisComputerIsRead) {
+  std::vector<std::wstring> asked;
+  const auto on_drive = [&asked](const wchar_t* path, UINT type) {
+    return OnLocalDrive(path, [&asked, type](const std::wstring& root) {
+      asked.push_back(root);
+      return type;
+    });
+  };
+  EXPECT_TRUE(on_drive(LR"(C:\mock\a.exe)", DRIVE_FIXED));
+  EXPECT_TRUE(on_drive(LR"(\\?\D:\mock\a.exe)", DRIVE_REMOVABLE));
+  EXPECT_TRUE(on_drive(LR"(\\?\Volume{mock}\a.exe)", DRIVE_FIXED));
+  EXPECT_FALSE(on_drive(LR"(Z:\mock\a.exe)", DRIVE_REMOTE)) << "a mapped drive";
+  EXPECT_EQ(asked, (std::vector<std::wstring>{L"C:\\", L"D:\\", LR"(\\?\Volume{mock}\)", L"Z:\\"}));
+  asked.clear();
+  EXPECT_FALSE(on_drive(LR"(\\mockserver\share\a.exe)", DRIVE_FIXED));
+  EXPECT_FALSE(on_drive(LR"(\\?\UNC\mockserver\share\a.exe)", DRIVE_FIXED));
+  EXPECT_FALSE(on_drive(LR"(\\?\unc\mockserver\share\a.exe)", DRIVE_FIXED));
+  EXPECT_FALSE(on_drive(LR"(mock\a.exe)", DRIVE_FIXED)) << "no root";
+  EXPECT_FALSE(on_drive(L"", DRIVE_FIXED));
+  EXPECT_TRUE(asked.empty());
+}
+
+TEST(QueryFileStampTest, AWriteChangesTheStamp) {
+  const ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"mock.bin").wstring();
+  EXPECT_FALSE(QueryFileStamp(path)) << "no file";
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("mock")));
+  const FileStamp before = QueryFileStamp(path).value_or(FileStamp{});
+  EXPECT_EQ(before.size, 4U);
+  EXPECT_NE(before.last_write, 0U);
+  EXPECT_EQ(QueryFileStamp(path).value_or(FileStamp{}), before);
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("mock2")));
+  EXPECT_NE(QueryFileStamp(path).value_or(FileStamp{}), before);
+}
+
+TEST(ReadFileRangeTest, ReadsFromTheOffsetUpToTheEnd) {
+  const test_support::ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"mock.bin").wstring();
+  const std::vector<std::byte> bytes{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
+  ASSERT_TRUE(WriteFileReplacing(path, bytes));
+  const auto read = [&path](std::uint64_t offset, std::uint64_t count) {
+    const auto range = ReadFileRange(path, {.offset = offset, .count = count});
+    EXPECT_TRUE(range) << offset;
+    return range.value_or(std::vector<std::byte>());
+  };
+  EXPECT_EQ(read(1, 2), (std::vector<std::byte>{std::byte{2}, std::byte{3}}));
+  EXPECT_EQ(read(3, 8), std::vector<std::byte>{std::byte{4}}) << "up to the end";
+  EXPECT_TRUE(read(8, 1).empty()) << "past the end";
+  EXPECT_EQ(ReadFileHead(path, 4).value_or(std::vector<std::byte>()), bytes);
+}
+
 }  // namespace
 }  // namespace qi::native

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "dotnet_fakes.h"
 #include "fakes.h"
 #include "qi/common/process_key.h"
 #include "qi/controllers/processes_controller.h"
@@ -53,11 +54,12 @@ class ProcessesControllerTest : public ::testing::Test {
   [[nodiscard]] FakeProcessService& service() noexcept { return service_; }
   [[nodiscard]] FakeProcessesView& view() noexcept { return view_; }
   [[nodiscard]] FakeSettingsService& settings() noexcept { return settings_; }
+  [[nodiscard]] FakeDotNetService& dot_net() noexcept { return dot_net_; }
   [[nodiscard]] FakeNotices& notices() noexcept { return notices_; }
   // The controller under test, made on the first call.
   [[nodiscard]] ProcessesController& controller() {
     if (!controller_) {
-      controller_.emplace(service_, settings_, notices_, view_,
+      controller_.emplace(service_, dot_net_, settings_, notices_, view_,
                           snapshot::PseudoRowNames{.idle = L"mock idle", .interrupts = L"mock dpc"},
                           kMockSid);
     }
@@ -76,6 +78,7 @@ class ProcessesControllerTest : public ::testing::Test {
   ThreadCheck check_;
   test_support::ManualDispatcher dispatcher_;
   FakeProcessService service_{check_, dispatcher_};
+  FakeDotNetService dot_net_{check_, dispatcher_};
   FakeSettingsService settings_{check_, services::ThemeChoice::kLight};
   FakeNotices notices_{check_};
   FakeProcessesView view_{check_};

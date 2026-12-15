@@ -97,9 +97,6 @@ struct HandleOrder {
 [[nodiscard]] std::vector<std::uint32_t> SortHandles(std::span<const FoundHandle> rows,
                                                      const HandleOrder& order);
 
-// One period of HandleService::RunEvery, on the controller thread.
-using Tick = std::move_only_function<void(std::uint64_t generation)>;
-
 // The handle search, for the controllers. Called on the controller thread; every result arrives
 // there through the Dispatcher.
 class HandleService {

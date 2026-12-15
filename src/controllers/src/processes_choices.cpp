@@ -111,9 +111,12 @@ void ProcessesController::ToggleLowerPane() {
   }
 }
 
-void ProcessesController::ShowLowerPane() {
-  if (Enabled(ProcessCommand::kLowerPane) && !choice_.lower_pane) {
-    ToggleLowerPane();
+void ProcessesController::ShowLowerPane(services::LowerView view) {
+  if (Enabled(ProcessCommand::kLowerPane)) {
+    services::ProcessesViewChoice next = choice_;
+    next.lower_pane = true;
+    next.lower_view = view;
+    Choose(std::move(next));
   }
 }
 
@@ -125,6 +128,7 @@ void ProcessesController::Choose(services::ProcessesViewChoice next) {
   // Saved before the choice is taken: a save that throws leaves the command to repeat.
   settings_.SaveProcessesView(next);
   const services::ProcessesViewChoice before = std::exchange(choice_, std::move(next));
+  FollowDotNet();
   if (Requested(choice_) != Requested(before)) {
     service_.SetColumns(Requested(choice_));
   }

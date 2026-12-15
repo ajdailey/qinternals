@@ -10,9 +10,12 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "qi/native/folders.h"
+#include "qi/native/text.h"
 
 namespace qi::native {
 namespace {
@@ -92,6 +95,26 @@ constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
   }
   bytes.resize(filled);
   return bytes;
+}
+
+// The root of `path` as GetDriveTypeW takes it; empty for a UNC path or one without a root.
+[[nodiscard]] std::wstring RootOf(std::wstring_view path) {
+  constexpr std::wstring_view kPrefix = LR"(\\?\)";
+  constexpr std::wstring_view kUnc = LR"(UNC\)";
+  const std::wstring_view prefix = path.starts_with(kPrefix) ? kPrefix : std::wstring_view();
+  const std::wstring_view rest = path.substr(prefix.size());
+  const bool unc = prefix.empty() ? rest.starts_with(LR"(\\)")
+                                  : EqualsIgnoringCase(rest.substr(0, kUnc.size()), kUnc);
+  const std::size_t end = rest.find(L'\\');
+  if (unc || end == 0 || end == std::wstring_view::npos) {
+    return {};
+  }
+  const std::wstring_view device = rest.substr(0, end);
+  if (device.back() == L':') {
+    return std::wstring(device) + L'\\';  // C:\, the prefix dropped.
+  }
+  // Only a prefixed path names another device, such as a volume.
+  return prefix.empty() ? std::wstring() : std::wstring(prefix).append(device) + L'\\';
 }
 
 }  // namespace
@@ -176,12 +199,42 @@ Result<std::vector<std::byte>> ReadFileTail(const std::wstring& path, std::uint6
 }
 
 Result<std::vector<std::byte>> ReadFileHead(const std::wstring& path, std::uint64_t count) {
+  return ReadFileRange(path, {.offset = 0, .count = count});
+}
+
+Result<std::vector<std::byte>> ReadFileRange(const std::wstring& path, ByteRange range) {
   const wil::unique_hfile file(CreateFileW(path.c_str(), GENERIC_READ, kShareAll, nullptr,
                                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!file) {
     return std::unexpected(LastError(std::format(L"CreateFileW({}, read)", path)));
   }
-  return ReadBytes(file.get(), count, path);
+  LARGE_INTEGER start{};
+  start.QuadPart = static_cast<LONGLONG>(range.offset);
+  if (SetFilePointerEx(file.get(), start, nullptr, FILE_BEGIN) == 0) {
+    return std::unexpected(LastError(std::format(L"SetFilePointerEx({})", path)));
+  }
+  return ReadBytes(file.get(), range.count, path);
+}
+
+bool OnLocalDrive(std::wstring_view path, const DriveTypeOf& drive_type) {
+  const std::wstring root = RootOf(path);
+  return !root.empty() && drive_type(root) != DRIVE_REMOTE;
+}
+
+bool OnLocalDrive(std::wstring_view path) {
+  return OnLocalDrive(path, [](const std::wstring& root) { return GetDriveTypeW(root.c_str()); });
+}
+
+Result<FileStamp> QueryFileStamp(const std::wstring& path) {
+  WIN32_FILE_ATTRIBUTE_DATA data{};
+  if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) == 0) {
+    return std::unexpected(LastError(std::format(L"GetFileAttributesExW({})", path)));
+  }
+  constexpr unsigned kHighShift = 32;
+  return FileStamp{
+      .size = (std::uint64_t{data.nFileSizeHigh} << kHighShift) | data.nFileSizeLow,
+      .last_write = (std::uint64_t{data.ftLastWriteTime.dwHighDateTime} << kHighShift) |
+                    data.ftLastWriteTime.dwLowDateTime};
 }
 
 Result<void> WriteFileReplacing(const std::wstring& path, std::span<const std::byte> bytes) {

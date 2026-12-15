@@ -18,11 +18,11 @@ needs no kernel driver, has no telemetry and needs no account.
 
 QInternals is written in C++23. No release exists yet. The Processes tab
 works: the process tree with a filter, highlights, columns and live counters,
-and a lower pane with the selected process's handles. The Handles tab
-searches the open handles of every process by name and type; `qi.exe`
-(`qi handles`) also by process. `qi modules` lists each process's modules and
-mapped files; the GUI has no modules view yet. Capture, the network list and
-file unlocking are not built yet.
+and a lower pane with the selected process's handles or modules. The Handles
+tab searches the open handles of every process by name and type, and the
+Modules tab the loaded modules and mapped files of every process by path;
+`qi.exe` (`qi handles`, `qi modules`) searches both also by process. Capture,
+the network list and file unlocking are not built yet.
 
 ## Building
 
@@ -67,17 +67,18 @@ handle closed since the snapshot. Run elevated to read other users' processes. T
 when the search ends, 1 when it fails or Ctrl+C stops it, and 2 for a refused command line or
 pattern.
 
-`qi modules` lists each process's images and mapped data views whose path contains `<pattern>`,
-with `-p`, `-r`, `--`, `-n` and `-v` as for `qi handles`. A text row is the process, PID, base,
-size, kind and path; the kinds are `image`, `mapped` (a data view) and `resource` (an image mapped
-with `LOAD_LIBRARY_AS_IMAGE_RESOURCE`). The CSV adds the architecture, the relocation (`none`,
-`ASLR`, or `forced` for an image moved although it is not dynamic-base), the preferred base, the
-loader lists that hold the image (`native`, `WOW64` or both), the load count and the load reason.
-A protected process lists its images and views with "(unavailable: protected process)" for the
-load count and reason. The System process lists the kernel drivers when run elevated; without
-administrator rights the system withholds every driver address (measured on 26300) and System is
-reported on stderr instead. A process whose memory cannot be read is reported on stderr and the
-search goes on.
+`qi modules` lists each process's images and mapped data views whose path contains `<pattern>`, with
+`-p`, `-r`, `--`, `-n` and `-v` as for `qi handles`. A text row is the process, PID, base, size,
+kind and path; a 32-bit image of a 32-bit process shows the file that is mapped, such as
+`SysWOW64\ntdll.dll`, where the loader names `System32`. The kinds are `image`, `mapped` (a data
+view) and `resource` (an image mapped with `LOAD_LIBRARY_AS_IMAGE_RESOURCE`). The CSV adds the
+architecture, the relocation (`none`, `ASLR`, or `forced` for an image moved although it is not
+dynamic-base), the preferred base, the loader lists that hold the image (`native`, `WOW64` or both),
+the load count (4294967295 for a module the loader never unloads) and the load reason. A protected
+process lists its images and views with "(unavailable: protected process)" for the load count and
+reason. The System process lists the kernel drivers when run elevated; without administrator rights
+the system withholds every driver address (measured on 26300) and System is reported on stderr
+instead. A process whose memory cannot be read is reported on stderr and the search goes on.
 
 A CSV field that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a
 leading `'`, so a spreadsheet does not run it as a formula.
@@ -110,13 +111,13 @@ as a portable archive and an installer for each architecture:
 | [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers |
 | [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
 | [`src/paths/`](src/paths/README.md) | NT path translation and file identity |
-| [`src/snapshot/`](src/snapshot/README.md) | Process, system and handle snapshots, with the process handle cache |
+| [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle and module snapshots, with the process handle cache |
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |
-| [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, Processes and Handles tabs, theme, icons, dispatcher, modal dialogs |
+| [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, Processes, Handles and Modules tabs, theme, icons, dispatcher, modal dialogs |
 | [`src/ui_native/`](src/ui_native/README.md) | The undocumented UI interfaces that dark mode and the row descriptions use |
 | `src/ui_thread_bans/` | A header force-included into UI and controller sources, where the blocking Win32 calls it lists fail to compile |
 | `cmake/` | Target helpers, the MVC dependency check, and compiler and linker flags |

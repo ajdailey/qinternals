@@ -31,7 +31,7 @@ reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` 
 | `qi-io-<n>` | `Submit(Pool::kIo)`, up to `Config::io_threads` (default 4) | Shutdown step 2 |
 | `qi-<role>` | `Dedicated(role)`, for a loop that blocks, such as an ETW consumer in `ProcessTrace` | Its task returns |
 | `qi-<role>` | `DedicatedUntilRelease(role)`, for a thread the other shutdown steps log through: the log writer `qi-log` | [After step 5](#after-step-5) |
-| `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and `qi-token-sid` (`services`, the handle search's token names), and the administrator prompt `qi-elevate` (`services`) | [After step 5](#after-step-5), or with the process |
+| `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and `qi-token-sid` (`services`, the handle search's token names), the administrator prompt `qi-elevate` and Open File Location `qi-file-location` (both `services`) | [After step 5](#after-step-5), or with the process |
 | `qi-<role>` | `Terminable(role)`, for a call that can block without end: the name queries `qi-names` (`services`) | Shutdown step 2, or `TerminateThread` at its deadline |
 | `qi-timer` | The first `Every` | Shutdown step 1 |
 | `qi-watchdog` | `DispatchWatchdog`, in `qinternals.exe` under `-d debug` or finer | Shutdown step 2 |
@@ -129,7 +129,8 @@ The shutdown stops the tokens of the two remaining groups in this order, and wai
 
 A `DedicatedAbandonable` thread left running is blocked in a call that cannot be canceled or safely
 terminated: `LookupAccountSidW` waiting on a domain controller holds LSA RPC state, and
-`ShellExecuteExW` waits for the answer to the administrator prompt. `main` returns and the process
+`ShellExecuteExW` waits for the answer to the administrator prompt, and the shell can wait on a
+server that does not answer. `main` returns and the process
 exit ends the thread.
 
 The task must hold what it uses by `shared_ptr`. The thread holds the thread registry and a

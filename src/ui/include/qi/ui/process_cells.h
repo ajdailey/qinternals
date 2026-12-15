@@ -7,8 +7,10 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
+#include "qi/common/expected.h"
 #include "qi/native/values.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
@@ -119,6 +121,17 @@ inline constexpr std::array<ProcessListColumn, snapshot::kProcessColumnCount> kP
   return kProcessColumns.at(static_cast<std::size_t>(column));
 }
 
+// The patterns of a size; {} is the number.
+struct SizeWords {
+  std::wstring kib;
+  std::wstring mib;
+  std::wstring gib;
+
+  [[nodiscard]] static SizeWords Load();
+};
+// Bytes as whole KiB, rounded up so that only 0 reads 0, then MiB and GiB with one decimal.
+[[nodiscard]] std::wstring SizeText(std::uint64_t bytes, const SizeWords& words);
+
 // The string-table words of the process list's cells; {} is a std::format field.
 struct CellWords {
   snapshot::PseudoRowNames names;
@@ -129,9 +142,7 @@ struct CellWords {
       unavailable;      // Read by no source here: no GUI counts, a counter without its process.
   std::wstring failed;  // {}: the error code.
   std::wstring below_tenth;  // A CPU share above 0 that rounds to 0.0.
-  std::wstring kib;          // {}: the number.
-  std::wstring mib;
-  std::wstring gib;
+  SizeWords sizes;
   std::wstring yes;
   std::wstring state_unknown;  // {}: the reason.
   // The highlight categories in order, and the protection levels from 0 up.
@@ -151,8 +162,10 @@ struct CellWords {
 [[nodiscard]] std::wstring CategoryWord(snapshot::HighlightCategory category,
                                         const CellWords& words);
 // Why a value that `highlights` classifies `row` by was not read; empty when each one was.
+// `dot_net` is whether the process runs .NET, null when not checked.
 [[nodiscard]] std::wstring StateReason(const snapshot::ProcessRow& row,
                                        const snapshot::HighlightPalette& highlights,
-                                       const CellWords& words);
+                                       const CellWords& words,
+                                       const Result<bool>* dot_net = nullptr);
 
 }  // namespace qi::ui

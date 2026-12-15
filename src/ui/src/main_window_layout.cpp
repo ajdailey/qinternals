@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstddef>
 #include <format>
+#include <initializer_list>
 #include <utility>
 
 #include "qi/common/log_sink.h"
@@ -73,7 +74,9 @@ void MainWindow::Layout() {
 void MainWindow::SelectTab(int index) {
   static_cast<void>(TabCtrl_SetCurSel(tabs_, index));
   if (HWND& page = pages_.at(static_cast<std::size_t>(index)); page == nullptr) {
-    page = index == kHandlesTab ? CreateHandlesPage() : nullptr;
+    page = index == kHandlesTab   ? CreateHandlesPage()
+           : index == kModulesTab ? CreateModulesPage()
+                                  : nullptr;
     if (page == nullptr) {
       page = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT, 0, 0, 0, 0, hwnd(), nullptr,
                              GetModuleHandleW(nullptr), nullptr);
@@ -99,7 +102,7 @@ void MainWindow::SelectTab(int index) {
   tab_ = index;
   if (processes_ != nullptr) {
     processes_->SetVisible(index == kProcessesTab);
-    ShowHandleViews();
+    ShowBoundViews();
   }
 }
 
@@ -122,8 +125,13 @@ void MainWindow::OnDpiChanged(UINT dpi, const RECT& suggested) {
     if (handles_page_.hwnd() != nullptr) {
       handles_page_.SetMetrics(metrics_);
     }
-    if (lower_pane_.hwnd() != nullptr) {
-      lower_pane_.SetMetrics(metrics_);
+    if (modules_page_.hwnd() != nullptr) {
+      modules_page_.SetMetrics(metrics_);
+    }
+    for (LowerPane* pane : std::initializer_list<LowerPane*>{&handles_pane_, &modules_pane_}) {
+      if (pane->hwnd() != nullptr) {
+        pane->SetMetrics(metrics_);
+      }
     }
     if (banner_.hwnd() != nullptr) {
       banner_.SetMetrics(metrics_);

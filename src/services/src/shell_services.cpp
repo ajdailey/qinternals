@@ -1,5 +1,6 @@
 #include "qi/services/shell_services.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -12,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "abandonable_call.h"
 #include "coalesced_watch.h"
 #include "delivering_task.h"
 #include "delivery.h"
@@ -30,6 +32,7 @@
 #include "qi/settings/settings.h"
 #include "qi/startup/about.h"
 #include "qi/workers/dispatcher.h"
+#include "qi/workers/operation.h"
 #include "qi/workers/workers.h"
 #include "restart.h"
 #include "shared_settings.h"
@@ -42,6 +45,7 @@ using detail::SharedSettings;
 using detail::TicketOf;
 
 constexpr std::uint32_t kErrorPathNotFound = 3;  // ERROR_PATH_NOT_FOUND
+constexpr std::uint32_t kErrorBusy = 170;        // ERROR_BUSY
 // How long Save Diagnostics waits for the log writer before it reads the file.
 constexpr std::chrono::milliseconds kWrittenBound{2000};
 constexpr std::wstring_view kComponent = L"services";
@@ -360,6 +364,57 @@ class ShellAboutService final : public AboutService, ServiceBase {
   }
 };
 
+// Launcher::ShowInFolder of `file`, on a thread of its own that the shutdown can leave behind: a
+// server that does not answer holds the call. `showing` is set while such a thread runs, so at
+// most one is alive: ERROR_BUSY then. ERROR_CANCELLED once `stop` is requested.
+[[nodiscard]] Result<void> ShowInFolder(const ShellContext& context, const std::wstring& file,
+                                        const std::shared_ptr<std::atomic<bool>>& showing,
+                                        const std::stop_token& stop) {
+  if (showing->exchange(true)) {
+    return std::unexpected(Error::Win32(kErrorBusy, L"an earlier file location is still opening"));
+  }
+  // Cleared once the call has returned or will never be made.
+  std::shared_ptr<void> claim(nullptr, [showing](void* /*none*/) { showing->store(false); });
+  const auto call = std::make_shared<detail::AbandonableCall<void>>(
+      [launcher = context.launcher, path = file, held = std::move(claim)] {
+        return launcher->ShowInFolder(path);
+      },
+      stop);
+  const workers::OperationHandle thread = context.workers->DedicatedAbandonable(
+      L"file-location", [call](const std::stop_token& /*stop*/) { call->Run(); });
+  if (thread.status() == workers::OperationStatus::kRefused) {
+    return std::unexpected(Error::Win32(kErrorCancelled, L"file location canceled"));
+  }
+  return call->Wait();
+}
+
+class ShellFileService final : public FileService, ServiceBase {
+ public:
+  explicit ShellFileService(ShellContext shell) : ServiceBase(std::move(shell)) {}
+
+  // The Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
+  Ticket OpenFileLocation(std::wstring path, std::uint64_t generation, BusyGuard busy,
+                          Completion<void> done) override {
+    return TicketOf(context().workers->Submit(
+        workers::Pool::kIo, L"open file location",
+        DeliveringTask(MakeDelivery(L"open file location result", generation, std::move(busy),
+                                    Busy::kBusy, std::move(done)),
+                       [context = context(), file = std::move(path),
+                        showing = showing_](const std::stop_token& stop) {
+                         Result<void> shown = ShowInFolder(context, file, showing, stop);
+                         if (!shown && !stop.stop_requested()) {
+                           Log(*context.log, LogLevel::kWarn,
+                               std::format(L"file location not opened: {}",
+                                           shown.error().ToString()));
+                         }
+                         return shown;
+                       })));
+  }
+
+ private:
+  std::shared_ptr<std::atomic<bool>> showing_ = std::make_shared<std::atomic<bool>>(false);
+};
+
 }  // namespace
 
 ShellServices MakeShellServices(const ShellContext& context, const settings::Settings& initial) {
@@ -367,7 +422,8 @@ ShellServices MakeShellServices(const ShellContext& context, const settings::Set
   return {.settings = std::make_unique<ShellSettingsService>(context, shared),
           .log = std::make_unique<ShellLogService>(context, shared),
           .about = std::make_unique<ShellAboutService>(context),
-          .restart = detail::MakeRestartService(context)};
+          .restart = detail::MakeRestartService(context),
+          .files = std::make_unique<ShellFileService>(context)};
 }
 
 }  // namespace qi::services

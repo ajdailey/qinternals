@@ -32,7 +32,7 @@ namespace qi::ui {
 // The Processes tab's page: the filter row (label, edit, Clear, row count) over a virtual list
 // (LVS_OWNERDATA) of the rows ProcessesController has arranged, and the lower pane under it, which
 // takes 40% of the height below the filter row while shown. The Process context menu holds Show
-// Handles. It renders the controller's rows
+// Handles and Show Modules. It renders the controller's rows
 // and state and forwards input: the filter text, a header click, drag or width, the selected row.
 // A cell's text, icons, indent and colors are looked up while the list paints; nothing is loaded
 // then.
@@ -70,8 +70,8 @@ class ProcessesPage final : public Window, public controllers::ProcessesView {
   void SetStateImages(HIMAGELIST images);
   // The window ends: the icon loads are canceled and no input reaches the controller any more.
   void Close() noexcept;
-  // `pane`, a child of the page, shows under the list while `shown`; the page places it. A null
-  // `pane` (not made yet) keeps its share empty.
+  // `pane`, a child of the page, shows under the list while `shown`, in place of the one before;
+  // the page places it. A null `pane` (not made yet) keeps its share empty.
   void SetLowerPane(HWND pane, bool shown);
 
   // controllers::ProcessesView.
@@ -114,7 +114,8 @@ class ProcessesPage final : public Window, public controllers::ProcessesView {
   // Sends the list's columns, as a header drag or a width change left them, to the controller from
   // a deferred task: the header sends its notice before the change is done.
   void SendColumns();
-  // Asks for the icons of the rows on screen from a deferred task, once per loop turn.
+  // Asks for the icons of the rows on screen, and tells the controller which those are, from a
+  // deferred task, once per loop turn.
   void RequestIcons();
   // The arranged row and its process at `index`; null past the end.
   [[nodiscard]] const snapshot::ArrangedRow* RowAt(int index) const;

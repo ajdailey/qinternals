@@ -3,7 +3,8 @@
 Asynchronous adapters between the controllers and the components: each method starts a component
 call on the right `Workers` pool and delivers the result to the controller thread through the
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
-restart](#elevated-restart)), `qi-names` and `qi-token-sid` ([HandleService](#handleservice)).
+restart](#elevated-restart)), `qi-file-location` ([Open File Location](#open-file-location)),
+`qi-names` and `qi-token-sid` ([HandleService](#handleservice)).
 
 ## Dependencies
 
@@ -22,11 +23,12 @@ headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futur
 | `busy.h` | `ActivityCounts`, `BusyGuard`, `Busy` |
 | `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
 | `handle_service.h` | `HandleService`, `HandleQuery`, `FoundHandle`, `HandleBatch`, `HandleSearchResult`, `MakeHandleService` |
-| `module_service.h` | `ModuleService`, `ModuleQuery`, `FoundModule`, `ModuleFailure`, `ModuleSearchResult`, `MakeModuleService` |
-| `log_service.h`, `about_service.h`, `settings_service.h` | `LogService`, `AboutService`, `SettingsService`: the shell's services |
+| `module_service.h` | `ModuleService`, `ModuleQuery`, `ModuleOrder`, `FoundModule`, `ModuleFailure`, `ModuleSearchResult`, `MakeModuleService` |
+| `dotnet_service.h` | `DotNetService`, `MakeDotNetService` |
+| `log_service.h`, `about_service.h`, `settings_service.h`, `file_service.h` | `LogService`, `AboutService`, `SettingsService`, `FileService`: the shell's services |
 | `restart_service.h` | `RestartService`: File > Restart as Administrator |
 | `shell_services.h` | `ShellContext`, `ShellServices`, `MakeShellServices`; component types are only forward-declared |
-| `launcher.h` | `Launcher`: opens a folder or URL in the shell, or starts a program elevated; implemented by the ui library, so no core library imports `shell32` |
+| `launcher.h` | `Launcher`: opens a folder or URL in the shell, shows a file in its folder, or starts a program elevated; implemented by the ui library, so no core library imports `shell32` |
 
 Every method that delivers a result takes the generation the controller started the operation with
 and passes it back with the result; the controller must drop a result whose generation is not its
@@ -62,7 +64,7 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `process watch` | `ProcessService::Watch` |
 | `warnings watch` | `LogService::WatchWarnings` |
 | `handle batch` | `HandleService::Search`: a batch of rows |
-| `handle auto-refresh tick` | `HandleService::RunEvery` |
+| `handle auto-refresh tick`, `module auto-refresh tick` | `HandleService::RunEvery`, `ModuleService::RunEvery` |
 
 ## ProcessService
 
@@ -118,22 +120,52 @@ name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows kee
 ## ModuleService
 
 `MakeModuleService` builds the service over the process list, loader walk and image flags the probe
-report allows (`snapshot::ModuleSnapshotter`, with `UnavailableProtectedModules`), the path map
-and the upper-case table; it blocks, so a program calls it from a worker.
+report allows (`snapshot::ModuleSnapshotter`), the path map and the upper-case table; it blocks, so
+a program calls it from a worker.
 
 | Method | Pool | Busy | Delivers |
 |---|---|---|---|
 | `CheckPattern` | The caller's thread | - | As `HandleService::CheckPattern` |
-| `Search` | I/O | Busy or continuous, as the guard passed | One result: the rows, the processes read and the processes whose region walk failed |
+| `Search` | I/O | Busy or continuous, as the guard passed | One result: the rows, their order (`SortModules`) when one is asked for, the processes read and those whose modules could not be read |
+| `Sort` | CPU | Busy | `SortModules` over the rows passed |
+| `Discard`, `RunEvery` | CPU | Continuous | As `HandleService`'s |
 
-A search takes one module snapshot of the query's processes (PID or name prefix). A row's `path` is
-the loader path, else the path map's display form of the NT path. The pattern, a substring or a
-`query::Regex` compiled once, matches either form. A refused pattern fails with
-`ERROR_INVALID_PARAMETER`, a canceled search with `ERROR_CANCELLED`.
+A search takes one module snapshot of the query's processes (PID or name prefix) and keeps the rows
+its filters (`ModuleFilter`) show:
+
+- the pattern, a substring or a `query::Regex` compiled once, against either form of the path;
+- without `mapped_views`, only images mapped executable: no data view and no image resource;
+- with `relocated_only`, only `Relocation::kForced`. ASLR moves nearly every image, so its rows do not
+  count as relocated; most kernel drivers do, since the system moves them whatever their file allows.
+
+| `FoundModule` | Holds |
+|---|---|
+| `path` | The loader path, else the path map's display form of the NT path. For an image in the WOW64 loader list, the mapped file's drive or UNC path when it has one (`ShownPath`), since a 32-bit process's loader path can name the 64-bit file in `System32` |
+| `file` | The mapped file as a drive or UNC path, for Open File Location: from the NT path, else the loader path; empty without one |
+| `failure` | Why the process's modules could not be read. Such a row stands for its process under `failed_processes`, while neither a pattern nor `relocated_only` filters the rows |
+
+`share_headers` also reads the image headers of files on a share ([snapshot
+README](../snapshot/README.md#module-snapshot)). `qi modules` sets it. The GUI does not: Auto-refresh
+and the lower pane query by themselves, and a server that does not answer would hold I/O workers.
+
+The snapshotter's process handles are closed after each search (`ReleaseHandles`), as
+`HandleService`'s are.
+
+A refused pattern fails with `ERROR_INVALID_PARAMETER`, a search canceled before its result is whole
+with `ERROR_CANCELLED`.
+
+## DotNetService
+
+`Detect` runs `snapshot::DotNetDetector::Detect` for each process passed, one after the other on one
+I/O worker in background mode (`Priority::kLazy`), and delivers one result per process. It is
+continuous and takes no guard, so it raises neither count. A cancel takes effect between two
+processes, and during the WOW64 layout check. One check is an `OpenProcess`, a walk of the loader
+lists and a read of the image's size and write time, and for a file not read before or changed since,
+a read of its headers and exports. Its time is not measured.
 
 ## Shell services
 
-`MakeShellServices` builds the four shell services over a `ShellContext` (Workers, Dispatcher, Log,
+`MakeShellServices` builds the five shell services over a `ShellContext` (Workers, Dispatcher, Log,
 Launcher, the settings location and store, the program name, the probe report, the run's arguments).
 They share one settings value: each change saves on the I/O pool, one save at a time, also when the
 program closes before the save ran, and a change during a save is saved by the running task. Without
@@ -152,6 +184,7 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `LogService::SaveDiagnostics` | I/O | Busy | The zip's path (`log::WriteDiagnostics`, after the writer drains for up to 2 s when a log file is attached) |
 | `AboutService::ReadAbout` | I/O | Busy | The About lines (`startup::FormatAbout`) |
 | `AboutService::OpenProjectPage` | I/O | Busy | `kProjectUrl` opened through the `Launcher`; no other URL |
+| `FileService::OpenFileLocation` | I/O | Busy | The file's folder shown with the file selected, through `Launcher::ShowInFolder` |
 | `SettingsService::ReadAppMode` | I/O | Continuous | Whether Windows' app mode is dark; the read logged at DEBUG |
 | `SettingsService::SaveTheme` | I/O | Continuous | Nothing: saves `view.theme` |
 | `SettingsService::SaveProcessesView` | I/O | Continuous | Nothing: saves the `processes.` keys ([settings README](../settings/README.md)) |
@@ -169,6 +202,17 @@ file yet. Its result does not depend on whether a queued save or the flush meets
 | A choice not saved, saving enabled | Writes, and completes with the write's result; a failure leaves the choice for the next flush to write |
 | A choice not saved, saving disabled, by this write or before it ([settings README](../settings/README.md#load-and-save)) | Fails once, then succeeds: a folder that refuses writes stops Restart as Administrator only once per unsaved choice |
 
+### Open File Location
+
+`OpenFileLocation` runs `Launcher::ShowInFolder` on a thread of its own, `qi-file-location`
+(`Workers::DedicatedAbandonable`): a path on a server that does not answer holds the call, which
+cannot be canceled. An I/O worker keeps the `Delivery` and waits for the answer as in [Elevated
+restart](#elevated-restart).
+
+At most one such thread is alive: a call while one is, also after its operation was canceled, fails
+with `ERROR_BUSY`. `ShellController` sends none, since the command stays disabled until the answer.
+A failure is logged at WARN, unless the operation was canceled.
+
 ### Elevated restart
 
 `Restart` creates a `native::RestartEvent`, starts this executable through `Launcher::RunElevated`
@@ -178,14 +222,14 @@ logged at WARN, unless the operation was canceled or the program is shutting dow
 
 The administrator prompt holds `RunElevated` until it is answered and cannot be canceled, so the
 call runs on a thread of its own, `qi-elevate` (`Workers::DedicatedAbandonable`). The worker keeps
-the `Delivery` and waits for the answer in an `ElevatedLaunch`, which both threads hold by
+the `Delivery` and waits for the answer in an `AbandonableCall`, which both threads hold by
 `shared_ptr` and which holds the `Launcher` the same way. Both of the worker's waits, for the answer
 and for the new window, read the stop token every 50 ms.
 
 When the window closes while the prompt is open, the worker ends within the join bound, the shutdown
 leaves `qi-elevate` behind after 500 ms ([workers
 README](../workers/README.md#abandonable-threads)), and the exit code is 0. The handle of a process
-started after that closes with the `ElevatedLaunch`. A stop requested before the thread makes the
+started after that closes with the `AbandonableCall`. A stop requested before the thread makes the
 call opens no prompt.
 
 | Error | Meaning |
@@ -233,8 +277,12 @@ states none: a component's own timer or thread holds no busy guard.
 | `handle auto-refresh` | Continuous | `HandleService::RunEvery`: the Auto-refresh interval |
 | `names` | Continuous | `HandleService`'s terminable `qi-names` thread |
 | `token-sid` | Continuous | `HandleService`'s `qi-token-sid` thread: token account lookups |
-| `module snapshot` | Busy | `ModuleService::Search` with a busy guard: `qi modules` |
-| `module refresh` | Continuous | `ModuleService::Search` without one |
+| `module snapshot` | Busy | `ModuleService::Search` with a busy guard: Search, Refresh, `qi modules` |
+| `module refresh` | Continuous | `ModuleService::Search` without one: Auto-refresh, the lower pane |
+| `module sort` | Busy | `ModuleService::Sort`: a header click, Show NT Paths |
+| `module discard` | Continuous | `ModuleService::Discard`: a replaced result |
+| `module auto-refresh` | Continuous | `ModuleService::RunEvery`: the Auto-refresh interval |
+| `dotnet check` | Continuous | `DotNetService::Detect`: processes on screen |
 | `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |
 | `sid` | Continuous | `AmbientRefresh`'s `qi-sid` thread |
 | `qi log` | Continuous | `qi.exe`'s log writer thread |
@@ -251,6 +299,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `save diagnostics` | Busy | `LogService::SaveDiagnostics` |
 | `about` | Busy | `AboutService::ReadAbout` |
 | `open link` | Busy | `AboutService::OpenProjectPage` |
+| `open file location` | Busy | `FileService::OpenFileLocation` |
+| `file-location` | Continuous | The `qi-file-location` thread of `FileService::OpenFileLocation`, held by a server that does not answer |
 | `app mode` | Continuous | `SettingsService::ReadAppMode` |
 | `save settings` | Continuous | The shared settings' one save at a time |
 | `flush settings` | Busy | `SettingsService::Flush` |
@@ -265,13 +315,17 @@ states none: a component's own timer or thread holds no busy guard.
 |---|---|
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
-| `ShellServicesTest` | The four shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder; a shutdown while the administrator prompt is open stays within the join bound |
+| `ShellServicesTest` | The five shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
+| `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location is blocked, stays within the join bound; a second file location refused meanwhile |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
-| `ElevatedLaunchTest` | The prompt's answer, also after the waiting task gave up (its process is closed); no prompt after a stop |
+| `AbandonableCallTest` | The answer, also after the waiting task gave up (its process is closed); no call after a stop; what the call holds released before the answer |
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
-| `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern |
-| `ModuleFilterTest` | The pattern over both path forms; one filter over many rows |
+| `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, the timer; the two `ntdll.dll` files of a 32-bit child |
+| `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read only for a query that asks |
+| `ModuleFilterTest` | The pattern over both path forms, the kind and relocation filters, when failed processes show; one filter over many rows |
+| `SortModulesTest`, `ShownPathTest`, `ShellPathTest` | Each column's order; the path shown by loader list; which path forms the shell is given |
+| `DotNetServiceTest` | A result per process, delivered once; a cancel between two processes |
 | `TokenAccountsTest` | A shutdown while an account lookup blocks ends inside the join bound with no WARN, and the waiting search gets no name |
 | `ProcessServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: coalesced publications, the busy count back to 0 on every outcome, and ERROR_CANCELLED for a refresh canceled while queued |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default |

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,16 +38,34 @@ struct ModuleQuery {
   bool regex = false;                // `pattern` is a regular expression (query::Regex).
   std::optional<std::uint32_t> pid;  // One process.
   std::wstring process;              // A process name prefix, compared without case.
+  // Also data views and images mapped as resources; without them, only executable images.
+  bool mapped_views = true;
+  // Only images moved off a preferred base their file does not allow them to leave
+  // (Relocation::kForced); one ASLR moved is left out.
+  bool relocated_only = false;
+  // Also a row per process whose modules could not be read (FoundModule::failure), while no
+  // pattern and no relocated_only filters the rows: such a row has nothing to match.
+  bool failed_processes = false;
+  // snapshot::ModuleScope::share_headers: qi modules sets it; the GUI's queries, some of which
+  // start by themselves, do not.
+  bool share_headers = false;
 
   friend bool operator==(const ModuleQuery&, const ModuleQuery&) = default;
 };
 
-// One module a search found.
+// One module a search found, or one process whose modules could not be read.
 struct FoundModule {
   snapshot::ModuleRow row;
   std::wstring process_name;
   // The drive form: the loader path, else the NT path through the path map.
   std::wstring path;
+  // The mapped file as a drive or UNC path, for the shell: the NT path through the path map, since
+  // a 32-bit process's loader path can name the 64-bit file beside its own; else the loader path.
+  // Empty when neither is such a path.
+  std::wstring file{};
+  // Why the process's modules could not be read; `row` then holds the process alone.
+  std::wstring failure{};
+  bool drivers_withheld = false;  // ModuleFailure::drivers_withheld.
 
   friend bool operator==(const FoundModule&, const FoundModule&) = default;
 };
@@ -61,8 +80,37 @@ struct ModuleFailure {
   friend bool operator==(const ModuleFailure&, const ModuleFailure&) = default;
 };
 
+// A column of the module lists, for their sort.
+enum class ModuleColumn : std::uint8_t {
+  kProcess,
+  kPid,
+  kBase,
+  kSize,
+  kKind,
+  kPath,
+  kArchitecture,
+  kRelocation,
+  kLoadCount,
+  kLoadReason,
+};
+
+struct ModuleOrder {
+  ModuleColumn column = ModuleColumn::kProcess;
+  bool descending = false;
+  bool nt_paths = false;  // kPath compares ModuleRow::nt_path where the row has one.
+
+  friend bool operator==(const ModuleOrder&, const ModuleOrder&) = default;
+};
+
+// The indexes of `rows` in `order`: text without case (CompareIgnoringCase), numbers by value, a
+// missing value first; stable, so equal rows keep their order.
+[[nodiscard]] std::vector<std::uint32_t> SortModules(std::span<const FoundModule> rows,
+                                                     const ModuleOrder& order);
+
 struct ModuleSearchResult {
   std::shared_ptr<const std::vector<FoundModule>> rows;  // By PID, then base.
+  std::size_t modules = 0;                               // Rows but those of a failed process.
+  std::vector<std::uint32_t> order{};                    // SortModules; empty without an order.
   std::size_t processes = 0;                             // Processes in the scope.
   std::vector<ModuleFailure> failures;
   std::chrono::system_clock::time_point taken;
@@ -84,11 +132,22 @@ class ModuleService {
   [[nodiscard]] virtual std::optional<query::RegexError> CheckPattern(std::wstring_view pattern,
                                                                       bool regex) const = 0;
   // A module snapshot of the query's processes on the I/O pool (snapshot::ModuleSnapshotter),
-  // filtered by the pattern. Busy when `busy` raises the busy count. Fails with
-  // ERROR_INVALID_PARAMETER for a refused pattern, the snapshot's error, or ERROR_CANCELLED after
-  // Cancel.
-  [[nodiscard]] virtual Ticket Search(ModuleQuery query, std::uint64_t generation, BusyGuard busy,
+  // filtered by the query and sorted by `order` when there is one. Busy when `busy` raises the
+  // busy count (Search, Refresh), continuous when it does not or is empty (Auto-refresh, the lower
+  // pane). Fails with ERROR_INVALID_PARAMETER for a refused pattern, the snapshot's error, or
+  // ERROR_CANCELLED after Cancel.
+  [[nodiscard]] virtual Ticket Search(ModuleQuery query, std::optional<ModuleOrder> order,
+                                      std::uint64_t generation, BusyGuard busy,
                                       Completion<ModuleSearchResult> done) = 0;
+  // Busy: SortModules over `rows` on the CPU pool. `busy` must raise the busy count.
+  [[nodiscard]] virtual Ticket Sort(std::shared_ptr<const std::vector<FoundModule>> rows,
+                                    ModuleOrder order, std::uint64_t generation, BusyGuard busy,
+                                    Completion<std::vector<std::uint32_t>> done) = 0;
+  // Continuous: drops `rows` on the CPU pool, as HandleService::Discard.
+  virtual void Discard(std::shared_ptr<const std::vector<FoundModule>> rows) = 0;
+  // Continuous: runs `tick` through the Dispatcher every `period`, as HandleService::RunEvery.
+  [[nodiscard]] virtual Ticket RunEvery(std::chrono::milliseconds period, std::uint64_t generation,
+                                        Tick tick) = 0;
 };
 
 // What the module service uses; each pointer outlives the service.

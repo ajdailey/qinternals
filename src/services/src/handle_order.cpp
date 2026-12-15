@@ -1,13 +1,12 @@
-#include <algorithm>
 #include <compare>
 #include <cstdint>
-#include <numeric>
 #include <span>
 #include <string_view>
 #include <vector>
 
 #include "qi/native/text.h"
 #include "qi/services/handle_service.h"
+#include "row_order.h"
 
 namespace qi::services {
 namespace {
@@ -42,14 +41,10 @@ namespace {
 
 std::vector<std::uint32_t> SortHandles(std::span<const FoundHandle> rows,
                                        const HandleOrder& order) {
-  std::vector<std::uint32_t> indexes(rows.size());
-  std::ranges::iota(indexes, std::uint32_t{0});
-  std::ranges::stable_sort(indexes, [&rows, &order](std::uint32_t left, std::uint32_t right) {
-    const std::weak_ordering compared =
-        Compare(*(rows.begin() + left), *(rows.begin() + right), order);
-    return order.descending ? compared > 0 : compared < 0;
-  });
-  return indexes;
+  return detail::SortedIndexes(rows, order.descending,
+                               [&order](const FoundHandle& left, const FoundHandle& right) {
+                                 return Compare(left, right, order);
+                               });
 }
 
 }  // namespace qi::services

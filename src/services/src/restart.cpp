@@ -9,9 +9,9 @@
 #include <utility>
 #include <vector>
 
+#include "abandonable_call.h"
 #include "delivering_task.h"
 #include "delivery.h"
-#include "elevated_launch.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
@@ -37,8 +37,11 @@ constexpr std::uint32_t kErrorTimeout = 1460;         // ERROR_TIMEOUT
 [[nodiscard]] Result<OwnedProcess> Launch(const ShellContext& context, const std::wstring& program,
                                           const std::vector<std::wstring>& arguments,
                                           const std::stop_token& stop) {
-  const auto launch = std::make_shared<ElevatedLaunch>(context.launcher, program,
-                                                       log::JoinArguments(arguments), stop);
+  const auto launch = std::make_shared<AbandonableCall<OwnedProcess>>(
+      [launcher = context.launcher, path = program, joined = log::JoinArguments(arguments)] {
+        return launcher->RunElevated(path, joined);
+      },
+      stop);
   const workers::OperationHandle thread = context.workers->DedicatedAbandonable(
       L"elevate", [launch](const std::stop_token& /*stop*/) { launch->Run(); });
   if (thread.status() == workers::OperationStatus::kRefused) {

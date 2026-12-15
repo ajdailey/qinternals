@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 
@@ -59,6 +60,16 @@ TEST_F(Wow64CheckTest, RowsForThisBuildPass) {
   const HandleCountGuard guard;
   const Result<void> checked = RunWow64LayoutCheck(loader().offsets, parameters().offsets);
   EXPECT_TRUE(checked.has_value()) << checked.error().ToString();
+  EXPECT_EQ(guard.Delta(), std::optional<std::int64_t>(0));
+}
+
+// The child is ended and its handles closed as on every other path.
+TEST_F(Wow64CheckTest, AStopEndsTheCheck) {
+  const HandleCountGuard guard;
+  std::stop_source stop;
+  stop.request_stop();
+  EXPECT_EQ(RunWow64LayoutCheck(loader().offsets, parameters().offsets, stop.get_token()),
+            Result<void>(std::unexpected(CheckCanceled())));
   EXPECT_EQ(guard.Delta(), std::optional<std::int64_t>(0));
 }
 

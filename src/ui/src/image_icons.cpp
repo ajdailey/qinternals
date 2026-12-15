@@ -21,7 +21,7 @@
 #include <utility>
 #include <vector>
 
-#include "qi/native/text.h"
+#include "qi/native/files.h"
 #include "qi/ui/win32_dispatcher.h"
 #include "qi/workers/operation.h"
 #include "qi/workers/workers.h"
@@ -31,38 +31,12 @@ namespace {
 
 constexpr int kGrow = 64;  // Images the list makes room for at a time.
 
-// The root of `path` as GetDriveTypeW takes it; empty for a UNC path or one without a root.
-[[nodiscard]] std::wstring RootOf(std::wstring_view path) {
-  constexpr std::wstring_view kPrefix = LR"(\\?\)";
-  constexpr std::wstring_view kUnc = LR"(UNC\)";
-  const std::wstring_view prefix = path.starts_with(kPrefix) ? kPrefix : std::wstring_view();
-  const std::wstring_view rest = path.substr(prefix.size());
-  const bool unc = prefix.empty() ? rest.starts_with(LR"(\\)")
-                                  : native::EqualsIgnoringCase(rest.substr(0, kUnc.size()), kUnc);
-  const std::size_t end = rest.find(L'\\');
-  if (unc || end == 0 || end == std::wstring_view::npos) {
-    return {};
-  }
-  const std::wstring_view device = rest.substr(0, end);
-  if (device.back() == L':') {
-    return std::wstring(device) + L'\\';  // C:\, the prefix dropped.
-  }
-  // Only a prefixed path names another device, such as a volume.
-  return prefix.empty() ? std::wstring() : std::wstring(prefix).append(device) + L'\\';
-}
-
 }  // namespace
-
-bool OnLocalDrive(std::wstring_view path, const DriveTypeOf& drive_type) {
-  const std::wstring root = RootOf(path);
-  return !root.empty() && drive_type(root) != DRIVE_REMOTE;
-}
 
 wil::unique_hicon LoadImageIcon(const std::wstring& path, int side) {
   // The declaration reads MAX_PATH characters.
   std::array<wchar_t, MAX_PATH> name{};
-  if (path.empty() || path.size() >= name.size() ||
-      !OnLocalDrive(path, [](const std::wstring& root) { return GetDriveTypeW(root.c_str()); })) {
+  if (path.empty() || path.size() >= name.size() || !native::OnLocalDrive(path)) {
     return {};
   }
   std::ranges::copy(path, name.begin());

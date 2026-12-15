@@ -124,7 +124,10 @@ bool MainWindow::OnProcessesCommand(CommandId id) {
       processes_->ToggleLowerPane();
       return true;
     case CommandId::kLowerHandles:
-      processes_->ShowLowerPane();
+      processes_->ShowLowerPane(services::LowerView::kHandles);
+      return true;
+    case CommandId::kLowerModules:
+      processes_->ShowLowerPane(services::LowerView::kModules);
       return true;
     default:
       return false;
@@ -140,11 +143,11 @@ void MainWindow::ShowProcessesState(const controllers::ProcessesState& state) {
   // A new pair changes the figures alone: the menus are left as they are, open or not.
   const controllers::ProcessesState& before = processes_state_;
   const bool sets_changed = state.column_sets != before.column_sets;
-  const bool menus_changed = sets_changed || paused_changed ||
-                             state.enablement != before.enablement || state.order != before.order ||
-                             state.heatmap != before.heatmap || state.interval != before.interval ||
-                             state.show_pseudo_rows != before.show_pseudo_rows ||
-                             state.lower_pane != before.lower_pane;
+  const bool menus_changed =
+      sets_changed || paused_changed || state.enablement != before.enablement ||
+      state.order != before.order || state.heatmap != before.heatmap ||
+      state.interval != before.interval || state.show_pseudo_rows != before.show_pseudo_rows ||
+      state.lower_pane != before.lower_pane || state.lower_view != before.lower_view;
   processes_state_ = state;
   if (menus_changed) {
     const UiSpan step(dispatcher, L"ShowProcessesState menus");
@@ -192,9 +195,11 @@ void MainWindow::ShowProcessesMenus(const controllers::ProcessesState& state,
   SetMenuItem(CommandId::kHighlightColors, on.enabled(ProcessCommand::kHighlights), std::nullopt);
   SetMenuItem(CommandId::kHeatmap, on.enabled(ProcessCommand::kHeatmap), state.heatmap);
   SetMenuItem(CommandId::kShowLowerPane, on.enabled(ProcessCommand::kLowerPane), state.lower_pane);
-  // Handles is the one view until the module and thread lists exist.
-  SetMenuItem(CommandId::kLowerHandles, on.enabled(ProcessCommand::kLowerPane), true);
-  SetMenuItem(CommandId::kLowerModules, false, false);
+  SetMenuItem(CommandId::kLowerHandles, on.enabled(ProcessCommand::kLowerPane),
+              state.lower_view == services::LowerView::kHandles);
+  SetMenuItem(CommandId::kLowerModules, on.enabled(ProcessCommand::kLowerPane),
+              state.lower_view == services::LowerView::kModules);
+  // Until the thread list exists.
   SetMenuItem(CommandId::kLowerThreads, false, false);
   for (std::size_t i = 0; i < services::kUpdateIntervals.size(); ++i) {
     SetMenuItem(static_cast<CommandId>(Id(CommandId::kInterval1) + i),

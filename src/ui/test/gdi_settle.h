@@ -7,11 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <string>
 #include <vector>
 
 #include "qi/test_support/ended_gui_threads.h"
+#include "qi/test_support/gdi_user_count_guard.h"
 
 namespace qi::ui::test {
 
@@ -67,12 +67,26 @@ struct GdiSettle {
 // The threads of `start` missing from this process's whole thread list read now: ended, not only
 // without an input queue. Empty when `start` or the list is unread.
 [[nodiscard]] std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start);
-// EndedThreadsAccountFor with this executable as the test module; false when a count is unread.
-[[nodiscard]] bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi,
-                                              std::optional<std::int64_t> user,
-                                              std::span<const GuiThreadRecord> ended);
-// "GUI threads <n> -> <n>, EndedThreadsText" ("unread" for a list that failed).
-[[nodiscard]] std::wstring GuiThreadsText(const GuiThreadList& start, const GuiThreadList& now,
-                                          std::span<const GuiThreadRecord> ended);
+
+// The GDI and USER counts and the GUI threads at construction, for a test whose counts must be flat
+// over a window long enough for a thread of the system to end in it, as every one that settles is.
+// Each thread list is read where the counts hold still around it, so a GUI thread that ends between
+// a list and a count reading is seen by both or by neither.
+class CountsGuard {
+ public:
+  CountsGuard();
+
+  [[nodiscard]] const test_support::GdiUserCountGuard& counts() const noexcept { return counts_; }
+  [[nodiscard]] std::chrono::steady_clock::time_point at() const noexcept { return at_; }
+  // Expects no GDI change, and no USER change but -N when exactly N GUI threads ended, none named
+  // qi- and each started outside this executable (EndedThreadsAccountFor). A failure prints
+  // `detail`, the counts and the threads.
+  void ExpectFlat(const std::wstring& detail) const;
+
+ private:
+  test_support::GdiUserCountGuard counts_;
+  GuiThreadList threads_;
+  std::chrono::steady_clock::time_point at_;
+};
 
 }  // namespace qi::ui::test

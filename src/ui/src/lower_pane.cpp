@@ -5,23 +5,17 @@
 #include <commctrl.h>
 // clang-format on
 
-#include <wil/resource.h>
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
-#include <cstdint>
-#include <cwchar>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
-#include "qi/controllers/process_handles_controller.h"
-#include "qi/services/handle_service.h"
-#include "qi/ui/handle_cells.h"
-#include "qi/ui/icons.h"
+#include "qi/controllers/handles_controller.h"
+#include "qi/ui/report_list.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/theme.h"
 #include "qi/ui/ui_resource_ids.h"
@@ -30,28 +24,19 @@
 namespace qi::ui {
 namespace {
 
-using services::FoundHandle;
-using services::HandleColumn;
-
 constexpr const wchar_t* kPaneClass = L"QInternalsLowerPane";
 constexpr int kListId = 300;
-
-[[nodiscard]] HMENU ControlId(int id) noexcept {
-  return std::bit_cast<HMENU>(static_cast<std::intptr_t>(id));
-}
 
 }  // namespace
 
 LowerPane::LowerPane(const DialogContext& context, ProcessLookup processes,
-                     std::function<void(const controllers::ProcessHandlesState&)> state_changed)
+                     const Identity& identity)
     : Window(*context.dispatcher),
       context_(context),
       processes_(std::move(processes)),
-      state_changed_(std::move(state_changed)),
-      words_(HandleCellWords::Load()),
-      rows_(std::make_shared<const std::vector<FoundHandle>>()) {}
+      identity_(identity) {}
 
-LowerPane::~LowerPane() {
+void LowerPane::Destroy() noexcept {
   names_.reset();  // While the annotated controls exist.
   if (hwnd() != nullptr) {
     static_cast<void>(DestroyWindow(hwnd()));
@@ -63,25 +48,19 @@ bool LowerPane::Create(HWND parent) {
                       L"", parent, RECT{})) {
     return false;
   }
-  const HINSTANCE instance = GetModuleHandleW(nullptr);
   title_ = CreateWindowExW(
       0, L"STATIC", Text(IDS_LOWER_NO_PROCESS).c_str(),
       WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, 0, 0, 0,
-      hwnd(), nullptr, instance, nullptr);
-  list_ = CreateWindowExW(0, WC_LISTVIEWW, L"",
-                          WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA |
-                              LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS,
-                          0, 0, 0, 0, hwnd(), ControlId(kListId), instance, nullptr);
+      hwnd(), nullptr, GetModuleHandleW(nullptr), nullptr);
+  list_ = CreateReportList(hwnd(), kListId);
   if (list_ == nullptr) {
     // Destroyed with its title: hwnd() is null again, so nothing treats the pane as made.
     static_cast<void>(DestroyWindow(hwnd()));
     title_ = nullptr;
     return false;
   }
-  static_cast<void>(ListView_SetExtendedListViewStyle(
-      list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_SUBITEMIMAGES));
   // What the controller showed before the pane was made.
-  static_cast<void>(SendMessageW(list_, LVM_SETITEMCOUNT, rows_->size(), LVSICF_NOSCROLL));
+  static_cast<void>(SendMessageW(list_, LVM_SETITEMCOUNT, RowCount(), LVSICF_NOSCROLL));
   ShowTitle();
   return true;
 }
@@ -89,13 +68,8 @@ bool LowerPane::Create(HWND parent) {
 void LowerPane::SetMetrics(const Metrics& metrics) {
   gap_ = metrics.gap;
   row_ = metrics.row;
-  AddHandleColumns(list_, kLowerPaneColumns, metrics.dpi);
+  SetColumns(metrics.dpi);
   Layout();
-}
-
-void LowerPane::SetTypeImages(HIMAGELIST images) {
-  images_ = images != nullptr;
-  static_cast<void>(ListView_SetImageList(list_, images, LVSIL_SMALL));
 }
 
 void LowerPane::NameControls() {
@@ -103,7 +77,7 @@ void LowerPane::NameControls() {
     return;
   }
   names_ = std::make_unique<AccessibleNames>();
-  names_->Name(list_, Text(IDS_LOWER_LIST_NAME));
+  names_->Name(list_, Text(identity_.list_name));
   names_->DescribeRows(list_, [this](int row) { return DescribeRow(row); });
 }
 
@@ -119,112 +93,81 @@ void LowerPane::Layout() {
       MoveWindow(list_, 0, row_, width, std::max(0, static_cast<int>(client.bottom) - row_), TRUE));
 }
 
-void LowerPane::ShowRows(const std::shared_ptr<const std::vector<FoundHandle>>& rows) {
-  if (closed_) {
-    return;
-  }
+std::optional<std::size_t> LowerPane::RowAt(int row) const {
+  return row >= 0 && std::cmp_less(row, RowCount()) ? std::optional(static_cast<std::size_t>(row))
+                                                    : std::nullopt;
+}
+
+void LowerPane::ReplaceRows(const std::function<void()>& take) {
   if (list_ == nullptr) {  // Shown when the pane is made.
-    rows_ = rows ? rows : std::make_shared<const std::vector<FoundHandle>>();
+    take();
     return;
   }
-  // The same handles stay selected and on top across a requery.
-  const HandleRowAt row_at = [this](int index) { return RowAt(index); };
-  HandleListAnchor anchor = HandleListAnchor::Read(list_, row_at);
-  rows_ = rows ? rows : std::make_shared<const std::vector<FoundHandle>>();
-  static_cast<void>(SendMessageW(list_, LVM_SETITEMCOUNT, rows_->size(),
-                                 LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL));
-  anchor.Restore(list_, static_cast<int>(rows_->size()), row_at);
+  const ListRowKeyAt key_at = [this](int index) {
+    const std::optional<std::size_t> row = RowAt(index);
+    return row ? std::optional(KeyOf(*row)) : std::nullopt;
+  };
+  ListAnchor anchor = ListAnchor::Read(list_, key_at);
+  take();
+  static_cast<void>(
+      SendMessageW(list_, LVM_SETITEMCOUNT, RowCount(), LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL));
+  anchor.Restore(list_, static_cast<int>(RowCount()), key_at);
   static_cast<void>(InvalidateRect(list_, nullptr, FALSE));
 }
 
-void LowerPane::ShowState(const controllers::ProcessHandlesState& state) {
-  if (closed_) {
+void LowerPane::Render(bool cells_changed) {
+  if (list_ == nullptr) {  // Shown when the pane is made.
     return;
   }
-  const bool paths_changed = state.nt_paths != state_.nt_paths;
-  state_ = state;
-  if (list_ != nullptr) {  // Otherwise shown when the pane is made.
-    ShowTitle();
-    if (paths_changed) {
-      static_cast<void>(InvalidateRect(list_, nullptr, FALSE));
-    }
-  }
-  if (state_changed_) {
-    state_changed_(state_);
+  ShowTitle();
+  if (cells_changed) {
+    static_cast<void>(InvalidateRect(list_, nullptr, FALSE));
   }
 }
 
 void LowerPane::ShowTitle() {
-  if (!state_.process) {
+  const TitleShown shown = Titled();
+  if (!shown.process) {
     static_cast<void>(SetWindowTextW(title_, Text(IDS_LOWER_NO_PROCESS).c_str()));
     return;
   }
   const std::shared_ptr<const snapshot::ProcessSnapshot> processes =
       processes_ ? processes_() : nullptr;
-  const snapshot::ProcessRow* process = processes ? processes->Find(*state_.process) : nullptr;
-  std::wstring text = Format(IDS_LOWER_TITLE, process != nullptr ? process->name : std::wstring(),
-                             state_.process->pid);
+  const snapshot::ProcessRow* process = processes ? processes->Find(*shown.process) : nullptr;
+  std::wstring text = Format(identity_.title, process != nullptr ? process->name : std::wstring(),
+                             shown.process->pid);
   using controllers::SearchState;
-  if (state_.search == SearchState::kSearching) {
-    text.append(L"  ").append(Text(IDS_LOWER_SEARCHING));
-  } else if (state_.search == SearchState::kFailed) {
-    text.append(L"  ").append(Format(IDS_HANDLES_FAILED, state_.failure));
-  } else if (state_.search == SearchState::kDone) {
-    text.append(L"  ").append(state_.found == 1 ? Text(IDS_HANDLES_COUNT_ONE)
-                                                : Format(IDS_HANDLES_COUNT, state_.found));
+  if (shown.search == SearchState::kSearching) {
+    text.append(L"  ").append(Text(identity_.reading));
+  } else if (shown.search == SearchState::kFailed) {
+    text.append(L"  ").append(Format(IDS_HANDLES_FAILED, shown.failure));
+  } else if (shown.search == SearchState::kDone) {
+    text.append(L"  ").append(shown.count);
   }
   static_cast<void>(SetWindowTextW(title_, text.c_str()));
 }
 
-const FoundHandle* LowerPane::RowAt(int index) const {
-  if (index < 0 || std::cmp_greater_equal(index, rows_->size())) {
-    return nullptr;
-  }
-  return &rows_->at(static_cast<std::size_t>(index));
-}
-
-std::wstring LowerPane::CellText(int row, HandleColumn column) const {
-  const FoundHandle* found = RowAt(row);
-  return found != nullptr ? HandleCellText(*found, column, state_.nt_paths, words_)
-                          : std::wstring();
-}
-
 std::wstring LowerPane::DescribeRow(int row) const {
-  const FoundHandle* found = RowAt(row);
-  if (found == nullptr) {
-    return {};
-  }
-  const std::wstring& name = state_.nt_paths ? found->nt_name : found->name;
-  return name.empty() ? HandleReasonText(*found, words_) : std::wstring();
+  const std::optional<std::size_t> found = RowAt(row);
+  return found ? ReasonOf(*found) : std::wstring();
 }
 
 void LowerPane::OnDisplayInfo(LVITEMW& item) const {
-  const FoundHandle* row = RowAt(item.iItem);
-  if (row == nullptr || item.iSubItem < 0 ||
-      std::cmp_greater_equal(item.iSubItem, kLowerPaneColumns.size())) {
+  const std::optional<std::size_t> row = RowAt(item.iItem);
+  if (!row || item.iSubItem < 0) {
     return;
   }
-  const HandleColumn column = kLowerPaneColumns.at(static_cast<std::size_t>(item.iSubItem)).column;
-  if ((item.mask & LVIF_TEXT) != 0 && item.pszText != nullptr && item.cchTextMax > 0) {
-    const std::wstring text = HandleCellText(*row, column, state_.nt_paths, words_);
-    static_cast<void>(wcsncpy_s(item.pszText, static_cast<std::size_t>(item.cchTextMax),
-                                text.c_str(), _TRUNCATE));
+  if ((item.mask & LVIF_TEXT) != 0) {
+    SetItemText(item, CellOf({.row = *row, .subitem = item.iSubItem}));
   }
   if ((item.mask & LVIF_IMAGE) != 0) {
-    item.iImage =
-        column == HandleColumn::kType && images_
-            ? static_cast<int>(HandleTypeIcon(row->type)) - static_cast<int>(UiIcon::kHandleFile)
-            : I_IMAGENONE;
+    item.iImage = ImageOf({.row = *row, .subitem = item.iSubItem});
   }
 }
 
 void LowerPane::OnContextMenu(POINT screen) {
-  const int index = ContextMenuRow(list_, screen);
-  if (RowAt(index) != nullptr) {
-    // Read now: the rows can change while the menu is open.
-    ShowHandleMenu(*context_.dispatcher, hwnd(), screen,
-                   state_.enablement.enabled(controllers::ProcessHandleCommand::kCopyName),
-                   CellText(index, HandleColumn::kName));
+  if (const std::optional<std::size_t> row = RowAt(ContextMenuRow(list_, screen))) {
+    ShowRowMenu(*row, screen);
   }
 }
 

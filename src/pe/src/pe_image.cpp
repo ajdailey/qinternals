@@ -277,6 +277,38 @@ Result<std::vector<std::string>> ExportNames(std::span<const std::byte> image,
   return names;
 }
 
+std::optional<FileRange> ExportFileRange(const ImageHeaders& headers) noexcept {
+  const DataDirectory& directory = headers.export_directory;
+  if (directory.rva == 0 || directory.size == 0) {
+    return std::nullopt;
+  }
+  for (const Section& section : headers.sections) {
+    if (directory.rva < section.virtual_address) {
+      continue;
+    }
+    const std::uint32_t into = directory.rva - section.virtual_address;
+    if (into < section.raw_size && section.raw_size - into >= directory.size) {
+      return FileRange{.offset = std::uint64_t{section.raw_offset} + into, .size = directory.size};
+    }
+  }
+  return std::nullopt;
+}
+
+Result<std::vector<std::string>> ExportNamesInBlock(std::span<const std::byte> block,
+                                                    const ImageHeaders& headers) {
+  // An image whose one section is the block, at file offset 0.
+  ImageHeaders block_headers;
+  block_headers.export_directory = headers.export_directory;
+  block_headers.sections.push_back(
+      Section{.name = {},
+              .virtual_address = headers.export_directory.rva,
+              .virtual_size = headers.export_directory.size,
+              .raw_offset = 0,
+              .raw_size = static_cast<std::uint32_t>(
+                  std::min<std::size_t>(block.size(), headers.export_directory.size))});
+  return ExportNames(block, block_headers);
+}
+
 namespace {
 
 // The first entry of the resource directory at `offset` in `resources` whose ID equals `id`, or

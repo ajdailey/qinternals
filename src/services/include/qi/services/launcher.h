@@ -10,9 +10,9 @@ namespace qi::services {
 // A process's HANDLE, closed with this owner; null when Windows gave none.
 using OwnedProcess = std::unique_ptr<void, void (*)(void*)>;
 
-// Opens a folder or a URL with the program the shell associates with it, or starts a program
-// elevated. The ui library implements it (Win32Launcher), so no core library imports shell32.
-// Blocks: services call it on a worker.
+// Opens a folder or a URL with the program the shell associates with it, shows a file in its
+// folder, or starts a program elevated. The ui library implements it (Win32Launcher), so no core
+// library imports shell32. Blocks: services call it on a worker.
 class Launcher {
  public:
   Launcher() = default;
@@ -23,6 +23,10 @@ class Launcher {
   virtual ~Launcher() = default;
 
   [[nodiscard]] virtual Result<void> Open(const std::wstring& target) = 0;
+  // Shows the folder of the file at `path`, a drive or UNC path, with the file selected. The path
+  // reaches the shell as an item ID list, never through a command line. A path on a server that
+  // does not answer holds the calling thread, which can be left blocked as RunElevated's.
+  [[nodiscard]] virtual Result<void> ShowInFolder(const std::wstring& path) = 0;
   // Starts `program` with `arguments` after the administrator prompt, which holds the calling
   // thread until it is answered: ERROR_CANCELLED when it is declined. The thread can be left
   // blocked in the call when the program ends, so it uses nothing but this object, which the

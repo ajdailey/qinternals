@@ -55,6 +55,9 @@ enum class LoaderReason : std::uint8_t {
 };
 inline constexpr std::size_t kLoaderReasonCount = 7;
 
+// The load count of a module the loader never unloads.
+inline constexpr std::uint32_t kPinnedLoadCount = 0xFFFFFFFF;
+
 // One image or mapped view of a process, or one kernel driver of the System process.
 struct ModuleRow {
   ProcessKey process{};
@@ -97,6 +100,9 @@ struct ModuleProcess {
 struct ModuleScope {
   std::optional<std::uint32_t> pid{};
   std::wstring process{};  // A prefix of the image name, compared without case; empty: any.
+  // Also reads the headers of images on a share or a mapped drive, whose server can hold the call
+  // without end; otherwise their relocation and architecture stay unknown.
+  bool share_headers = false;
 
   friend bool operator==(const ModuleScope&, const ModuleScope&) = default;
 };

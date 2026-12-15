@@ -278,29 +278,6 @@ TEST(LoadImageIconTest, AProgramHasAnIconAndAMissingFileNone) {
   EXPECT_FALSE(LoadImageIcon(std::wstring(MAX_PATH, L'a'), kSide)) << "at the function's limit";
 }
 
-// The root asked for and its answer decide; a share is refused without asking.
-TEST(LoadImageIconTest, OnlyADriveOfThisComputerIsRead) {
-  std::vector<std::wstring> asked;
-  const auto on_drive = [&asked](const wchar_t* path, UINT type) {
-    return OnLocalDrive(path, [&asked, type](const std::wstring& root) {
-      asked.push_back(root);
-      return type;
-    });
-  };
-  EXPECT_TRUE(on_drive(LR"(C:\mock\a.exe)", DRIVE_FIXED));
-  EXPECT_TRUE(on_drive(LR"(\\?\D:\mock\a.exe)", DRIVE_REMOVABLE));
-  EXPECT_TRUE(on_drive(LR"(\\?\Volume{mock}\a.exe)", DRIVE_FIXED));
-  EXPECT_FALSE(on_drive(LR"(Z:\mock\a.exe)", DRIVE_REMOTE)) << "a mapped drive";
-  EXPECT_EQ(asked, (std::vector<std::wstring>{L"C:\\", L"D:\\", LR"(\\?\Volume{mock}\)", L"Z:\\"}));
-  asked.clear();
-  EXPECT_FALSE(on_drive(LR"(\\mockserver\share\a.exe)", DRIVE_FIXED));
-  EXPECT_FALSE(on_drive(LR"(\\?\UNC\mockserver\share\a.exe)", DRIVE_FIXED));
-  EXPECT_FALSE(on_drive(LR"(\\?\unc\mockserver\share\a.exe)", DRIVE_FIXED));
-  EXPECT_FALSE(on_drive(LR"(mock\a.exe)", DRIVE_FIXED)) << "no root";
-  EXPECT_FALSE(on_drive(L"", DRIVE_FIXED));
-  EXPECT_TRUE(asked.empty());
-}
-
 // Bitmaps, not brushes: a deleted solid brush still counts (measured on 26300).
 TEST(GuiResourcesTest, TheWin32CountsFollowThisProcess) {
   constexpr std::uint32_t kBitmaps = 10;

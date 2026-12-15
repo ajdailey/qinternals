@@ -177,7 +177,8 @@ TEST_F(HandlesControllerTest, ARefusedPatternDisablesSearch) {
   controller().SetRegex(true);
   ASSERT_TRUE(controller().state().pattern_error);
   EXPECT_EQ(EnabledOf(controller().state()),
-            AllBut({HandleCommand::kSearch, HandleCommand::kCancel, HandleCommand::kRefresh}));
+            AllBut({HandleCommand::kSearch, HandleCommand::kCancel, HandleCommand::kRefresh,
+                    HandleCommand::kFindInModules}));
   controller().Search();
   EXPECT_TRUE(service().queries().empty());
   controller().SetPattern(L"mock");
@@ -350,6 +351,7 @@ TEST_F(HandlesControllerTest, AnAutoRefreshLeavesASortAloneAndShowsItsRowsSorted
   EXPECT_EQ(view().order(), (std::vector<std::uint32_t>{1, 0}));
 
   const int replaced = view().replacements();
+  const int orders = view().orders_alone();
   service().PostBatch({.rows = {Row(L"d"), Row(L"c")}, .done = 2, .total = 2});
   service().Complete(SearchResult(2));
   dispatcher().Drain();
@@ -358,6 +360,7 @@ TEST_F(HandlesControllerTest, AnAutoRefreshLeavesASortAloneAndShowsItsRowsSorted
   service().CompleteSort(std::vector<std::uint32_t>{1, 0});
   dispatcher().Drain();
   EXPECT_EQ(view().replacements(), replaced + 1);
+  EXPECT_EQ(view().orders_alone(), orders) << "with the rows, not after them";
   ASSERT_EQ(view().rows().size(), 2U);
   EXPECT_EQ(view().rows().front().name, L"d");
   EXPECT_EQ(view().order(), (std::vector<std::uint32_t>{1, 0}));

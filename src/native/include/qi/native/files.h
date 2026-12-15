@@ -3,9 +3,11 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "qi/common/expected.h"
@@ -59,6 +61,33 @@ class AppendFile {
 // headers of a loaded image, which can be a hard link into WinSxS).
 [[nodiscard]] Result<std::vector<std::byte>> ReadFileHead(const std::wstring& path,
                                                           std::uint64_t count);
+struct ByteRange {
+  std::uint64_t offset = 0;
+  std::uint64_t count = 0;
+};
+// ReadFileHead from `range.offset`; empty past the end of the file.
+[[nodiscard]] Result<std::vector<std::byte>> ReadFileRange(const std::wstring& path,
+                                                           ByteRange range);
+
+// A file's size and last write time (GetFileAttributesExW, which follows no link): either differs
+// once the file is replaced or written.
+struct FileStamp {
+  std::uint64_t size = 0;
+  std::uint64_t last_write = 0;  // FILETIME units.
+
+  friend bool operator==(const FileStamp&, const FileStamp&) = default;
+};
+[[nodiscard]] Result<FileStamp> QueryFileStamp(const std::wstring& path);
+
+// What GetDriveTypeW answers for a root such as C:\ or \\?\Volume{...}\.
+using DriveTypeOf = std::function<unsigned int(const std::wstring& root)>;
+
+// Whether the file at `path`, in Win32 form with or without the \\?\ prefix, is on a drive of this
+// computer. A UNC path is not, and `drive_type` is not asked; nor is a DRIVE_REMOTE root, or a path
+// without a root. Reads no file.
+[[nodiscard]] bool OnLocalDrive(std::wstring_view path, const DriveTypeOf& drive_type);
+// With GetDriveTypeW.
+[[nodiscard]] bool OnLocalDrive(std::wstring_view path);
 
 // Writes `bytes` to a new `<path>.<pid>.tmp` in the same folder (a file or link already at that
 // name is deleted first, never written through), flushes it, and moves it over `path`

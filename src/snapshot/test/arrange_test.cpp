@@ -359,6 +359,25 @@ TEST(ProcessArrangementTest, AnExitedRowStaysMarkedForItsDuration) {
   })) << "nothing is new in the first snapshot";
 }
 
+// The request's .NET results mark their rows and go with the arranged rows; a process without one
+// has none.
+TEST(ProcessArrangementTest, DotNetResultsMarkTheirRows) {
+  ArrangeRequest request = Request(MockRows());
+  auto results = std::make_shared<DotNetResults>();
+  results->emplace(kServices, true);
+  results->emplace(kLate, false);
+  request.dot_net = results;
+  const ArrangedRows arranged = Arrange(request);
+  for (const ArrangedRow& row : arranged.rows) {
+    const ProcessKey& key = arranged.Process(row).key;
+    EXPECT_EQ(row.highlight == HighlightCategory::kDotNet, key == kServices) << key.pid;
+  }
+  const Result<bool>* late = arranged.DotNetOf(kLate);
+  ASSERT_NE(late, nullptr);
+  EXPECT_EQ(*late, Result<bool>(false));
+  EXPECT_EQ(arranged.DotNetOf(kCompression), nullptr);
+}
+
 // A row whose every column has a value: `value` itself where the column is a number.
 [[nodiscard]] ProcessRow FullRow(const ProcessKey& key, std::uint32_t value) {
   const std::wstring text = L"mock" + std::to_wstring(value);

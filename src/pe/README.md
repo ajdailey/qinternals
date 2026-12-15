@@ -13,6 +13,8 @@ image fails with an `Error` naming the structure and its offset, never a read ou
 |---|---|---|
 | `ParseHeaders` | Machine, PE32 or PE32+, `ImageBase`, `SizeOfImage`, `TimeDateStamp`, characteristics (`dynamic_base()` for `DYNAMIC_BASE`), the export and resource directories, the section table | `kErrorBadExeFormat` (193): no `MZ` or `PE` signature, a header past the end, an unknown optional-header magic, a data directory outside the optional header, more than 96 sections |
 | `ExportNames` | The export table's names in table order; empty without an export directory | `kErrorBadExeFormat`: the directory, the name table or a name outside a section's file data, a name with no NUL within 4,096 bytes, more than 65,536 names (ordinals are 16 bits), or names copied past the file's size |
+| `ExportFileRange` | Where the file holds the export directory's bytes, names included, so a caller reads them alone | `nullopt`: no export directory, or one outside its section's file data |
+| `ExportNamesInBlock` | `ExportNames` over those bytes | As `ExportNames`, and for a table or a name outside the block |
 | `FindVersionResource` | The bytes of the first `RT_VERSION` resource (first name, first language) | `kErrorResourceTypeNotFound` (1813) without one; `kErrorBadExeFormat` for a directory, an entry or the version data outside the file data, or an entry of the wrong kind at a level |
 | `ParseVersionResource` | `VS_FIXEDFILEINFO` (nullopt when the root has none) and every `StringFileInfo` table: language, code page and strings in resource order | `kErrorInvalidData` (13): a block length outside its parent, a key with no NUL, a zero-length child, a root key other than `VS_VERSION_INFO` |
 
@@ -32,7 +34,7 @@ NUL. A `StringTable` whose key is not eight hex digits is skipped, as are blocks
 
 | Target | Input | Fails the run when |
 |---|---|---|
-| `pe_headers` | A whole file: headers, exports, the version resource found in it | `ParseHeaders` accepts more than 96 sections, `ExportNames`, `FindVersionResource` or `ParseVersionResource` fails with a code other than its documented one, or the version resource lies outside the input |
+| `pe_headers` | A whole file: headers, exports, the export block alone, the version resource found in it | `ParseHeaders` accepts more than 96 sections, `ExportNames`, `ExportNamesInBlock`, `FindVersionResource` or `ParseVersionResource` fails with a code other than its documented one, or the version resource lies outside the input |
 | `pe_version` | A version resource | `ParseVersionResource` fails with a code other than `kErrorInvalidData` |
 
 The seeds in `fuzz/pe_headers/corpus` and `fuzz/pe_version/corpus` are valid and malformed images
@@ -42,5 +44,5 @@ and resources that `test/pe_builder.h` builds. No system binary is committed.
 
 | Test | Covers |
 |---|---|
-| `PeImageTest` | Both image formats, export names and version tables; truncations, huge counts, overlapping or outside tables and malformed version blocks |
+| `PeImageTest` | Both image formats, export names (also from their block alone, cut at every byte) and version tables; truncations, huge counts, overlapping or outside tables and malformed version blocks |
 | `PeCorpusTest` | Each seed equals the builder's bytes, replays through its harness (both compiled in with `QI_FUZZ_REPLAY`) and parses to its expected outcome |

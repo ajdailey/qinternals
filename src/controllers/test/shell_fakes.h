@@ -22,6 +22,7 @@
 #include "qi/controllers/shell_controller.h"
 #include "qi/services/about_service.h"
 #include "qi/services/busy.h"
+#include "qi/services/file_service.h"
 #include "qi/services/log_service.h"
 #include "qi/services/operation.h"
 #include "qi/services/restart_service.h"
@@ -123,6 +124,27 @@ class FakeSettingsService final : public services::SettingsService {
   bool fail_next_save_ = false;
   Pending<bool> app_mode_;
   Pending<void> flush_;
+};
+
+// Records the paths it was asked to show.
+class FakeFileService final : public services::FileService {
+ public:
+  explicit FakeFileService(ThreadCheck& check) : check_(&check) {}
+  services::Ticket OpenFileLocation(std::wstring path, std::uint64_t generation,
+                                    services::BusyGuard busy,
+                                    services::Completion<void> done) override {
+    check_->Check("OpenFileLocation");
+    paths_.push_back(std::move(path));
+    location_.Take(generation, std::move(busy), std::move(done));
+    return location_.Ticket();
+  }
+  [[nodiscard]] Pending<void>& location() noexcept { return location_; }
+  [[nodiscard]] const std::vector<std::wstring>& paths() const noexcept { return paths_; }
+
+ private:
+  ThreadCheck* check_;
+  Pending<void> location_;
+  std::vector<std::wstring> paths_;
 };
 
 class FakeRestartService final : public services::RestartService {

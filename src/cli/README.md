@@ -27,8 +27,10 @@ the console handler's.
 `ModulesCommand` runs `qi modules` over a `controllers::ModulesController` the same way: it applies
 the arguments (`-p` as for `qi handles`), runs one search, and prints every row once the search
 completes, then each process whose regions could not be read on stderr. The exit codes are those of
-`qi handles`. Its words are in the same string table (`LoadModuleTexts`): the row layout, the CSV
-header, the kinds, architectures, relocations, loader lists, loader reasons and load reasons.
+`qi handles`. The path is `FoundModule::path` ([services
+README](../services/README.md#moduleservice)), and a text row has no load count. Its words are in
+the same string table (`LoadModuleTexts`): the row layout, the CSV header, the kinds, architectures,
+relocations, loader lists, loader reasons and load reasons.
 
 Both commands write CSV fields through `CsvField` (`csv.h`), which puts a `'` before a field that
 starts with `=`, `+`, `-`, `@`, a tab or a carriage return, then quotes a field holding a comma,
@@ -40,7 +42,7 @@ quote or line break.
 |---|---|
 | `CsvTest` | Quoting and the formula escape |
 | `HandlesOutputTest` | Text and CSV rows, an escaped formula name, reasons in the name column, the refusal and failure lines |
-| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the failure lines |
+| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the failure lines |
 | `ModulesCommandTest` | The arguments reaching the query, rows then process failures, the exit codes |
 | `HandlesCommandTest` | The arguments reaching the query, the exit codes, a failed write canceling the search, and, in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 

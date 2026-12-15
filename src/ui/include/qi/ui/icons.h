@@ -45,6 +45,7 @@ enum class UiIcon : std::uint8_t {
   kStatePackaged,
   kStateJob,
   kStateService,
+  kStateDotNet,
   kStateOwn,
   kHandleFile,  // The handle types' icons (assets/icons/handle): one hue per theme each, not the
                 // ink.
@@ -59,8 +60,8 @@ enum class UiIcon : std::uint8_t {
   kHandleAlpcPort,
   kHandleOther,  // Every other type.
 };
-inline constexpr std::size_t kUiIconCount = 41;
-inline constexpr std::size_t kStateIconCount = 8;
+inline constexpr std::size_t kUiIconCount = 42;
+inline constexpr std::size_t kStateIconCount = 9;
 inline constexpr std::size_t kHandleIconCount = 11;
 
 // A window's UI icons at one side in pixels, both inks, loaded from the executable's resources

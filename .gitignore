@@ -59,6 +59,8 @@ desktop.ini
 !/src/snapshot/README.md
 !/src/startup/README.md
 !/src/ui/README.md
+!/src/ui/docs/gdi-user-counts.md
+!/src/ui/docs/stall-check.md
 !/src/ui_native/README.md
 !/src/workers/README.md
 

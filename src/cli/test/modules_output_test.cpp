@@ -84,6 +84,13 @@ TEST(ModulesOutputTest, AnUnknownLoadReasonHasWords) {
   EXPECT_NE(ModuleCsvRow(module, false, texts).find(L",3,unknown,"), std::wstring::npos);
 }
 
+TEST(ModulesOutputTest, APinnedModulesLoadCountIsANumberInCsv) {
+  services::FoundModule module = MockModule();
+  module.row.load_count = snapshot::kPinnedLoadCount;
+  EXPECT_NE(ModuleCsvRow(module, false, test::MockModuleTexts()).find(L",4294967295,"),
+            std::wstring::npos);
+}
+
 TEST(ModulesOutputTest, FailuresAsLines) {
   const ModuleTexts texts = test::MockModuleTexts();
   EXPECT_EQ(ModuleSearchFailure(L"mock error", texts), L"qi: module search failed: mock error");

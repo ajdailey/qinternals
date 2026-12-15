@@ -384,10 +384,12 @@ void Mark(std::vector<ArrangedRow>& placed, const std::vector<Source>& sources,
     const Source& source = sources.at(row.index);
     row.index = source.index;
     row.exiting = source.exiting;
-    row.highlight =
-        Classify(*source.row,
-                 {.is_new = source.is_new, .exiting = source.exiting, .own_sid = request.own_sid},
-                 request.highlights);
+    row.highlight = Classify(*source.row,
+                             {.is_new = source.is_new,
+                              .exiting = source.exiting,
+                              .own_sid = request.own_sid,
+                              .dot_net = FindDotNet(request.dot_net.get(), KeyOf(source))},
+                             request.highlights);
     if (request.heatmap) {
       row.heat = Heat(*source.row, scale);
     }
@@ -422,7 +424,8 @@ ArrangedRows Arrange(const ArrangeRequest& request) {
                         .previous = request.previous,
                         .rows = {},
                         .matches = 0,
-                        .filter = request.filter};
+                        .filter = request.filter,
+                        .dot_net = request.dot_net};
   if (!request.processes) {
     return arranged;
   }

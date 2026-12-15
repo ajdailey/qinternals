@@ -86,8 +86,8 @@ class UnavailableHandleTable final : public HandleTable {
 
 // Takes handle snapshots: the handle table, then the process list, whose create times key each
 // row's process and whose names name it. A process started between the two reads has no rows; one
-// that exited has rows not `listed`. Take may run on several threads at once; ReleaseHandles
-// runs after the last (the Toolhelp32 list opens processes through the cache).
+// that exited has rows not `listed`. Take may run on several threads at once, and ReleaseHandles
+// beside it: it drops the handles the Toolhelp32 list opened through the cache.
 class HandleSnapshotter {
  public:
   HandleSnapshotter(std::unique_ptr<HandleTable> table, std::unique_ptr<ProcessList> processes,

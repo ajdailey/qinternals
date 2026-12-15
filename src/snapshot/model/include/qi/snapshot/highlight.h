@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 
+#include "qi/common/expected.h"
 #include "qi/snapshot/process_snapshot.h"
 
 namespace qi::snapshot {
@@ -20,13 +21,14 @@ enum class HighlightCategory : std::uint8_t {
   kPackaged,   // A package identity.
   kJob,        // In a job.
   kService,    // Hosts a service.
+  kDotNet,     // Runs .NET (DotNetResults).
   kOwn,        // Runs as this program's user.
 };
 // The categories but kNone.
-inline constexpr std::array<HighlightCategory, 8> kHighlightCategories{
+inline constexpr std::array<HighlightCategory, 9> kHighlightCategories{
     HighlightCategory::kExiting,   HighlightCategory::kNew,      HighlightCategory::kSuspended,
     HighlightCategory::kProtected, HighlightCategory::kPackaged, HighlightCategory::kJob,
-    HighlightCategory::kService,   HighlightCategory::kOwn};
+    HighlightCategory::kService,   HighlightCategory::kDotNet,   HighlightCategory::kOwn};
 
 // 0xRRGGBB.
 using Rgb = std::uint32_t;
@@ -85,6 +87,8 @@ struct HighlightInputs {
   bool is_new = false;
   bool exiting = false;
   std::wstring own_sid;  // This program's user; empty when it could not be read.
+  // Whether the process runs .NET; null when it was not checked.
+  const Result<bool>* dot_net = nullptr;
 };
 
 // The first category of `row` that `palette` has switched on. A value not read, or whose query
@@ -93,7 +97,8 @@ struct HighlightInputs {
                                          const HighlightPalette& palette);
 
 // The error of the first value the switched-on categories read of `row` that failed; null when
-// none did.
-[[nodiscard]] const Error* ClassifyError(const ProcessRow& row, const HighlightPalette& palette);
+// none did. `dot_net` is HighlightInputs::dot_net.
+[[nodiscard]] const Error* ClassifyError(const ProcessRow& row, const HighlightPalette& palette,
+                                         const Result<bool>* dot_net = nullptr);
 
 }  // namespace qi::snapshot

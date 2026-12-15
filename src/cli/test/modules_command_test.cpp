@@ -42,7 +42,8 @@ class FakeService final : public services::ModuleService {
     }
     return std::nullopt;
   }
-  services::Ticket Search(services::ModuleQuery query, std::uint64_t generation,
+  services::Ticket Search(services::ModuleQuery query,
+                          std::optional<services::ModuleOrder> /*order*/, std::uint64_t generation,
                           services::BusyGuard busy,
                           services::Completion<services::ModuleSearchResult> done) override {
     query_ = std::move(query);
@@ -53,6 +54,19 @@ class FakeService final : public services::ModuleService {
       done(generation, std::move(result));
     });
     return services::Ticket([this] { ++cancels_; });
+  }
+
+  // qi modules sorts nothing, sets no interval and ends after one search.
+  services::Ticket Sort(std::shared_ptr<const std::vector<services::FoundModule>> /*rows*/,
+                        services::ModuleOrder /*order*/, std::uint64_t /*generation*/,
+                        services::BusyGuard /*busy*/,
+                        services::Completion<std::vector<std::uint32_t>> /*done*/) override {
+    return {};
+  }
+  void Discard(std::shared_ptr<const std::vector<services::FoundModule>> /*rows*/) override {}
+  services::Ticket RunEvery(std::chrono::milliseconds /*period*/, std::uint64_t /*generation*/,
+                            services::Tick /*tick*/) override {
+    return {};
   }
 
   [[nodiscard]] const services::ModuleQuery& query() const noexcept { return query_; }
@@ -75,6 +89,7 @@ class FakeService final : public services::ModuleService {
   module.row.nt_path = L"\\SystemRoot\\system32\\ntoskrnl.exe";
   return services::ModuleSearchResult{
       .rows = std::make_shared<const std::vector<services::FoundModule>>(1, module),
+      .modules = 1,
       .processes = 1,
       .failures = {services::ModuleFailure{.process = {.pid = 1, .create_time = 1},
                                            .process_name = L"mock.exe",
@@ -109,9 +124,11 @@ TEST(ModulesCommandTest, PrintsCsvRowsThenTheFailuresAndExitsZero) {
       printed);
   bool finished = false;
   command.Start(service, [&finished] { finished = true; });
-  EXPECT_EQ(
-      service.query(),
-      (services::ModuleQuery{.pattern = L"krnl", .regex = false, .pid = kMockPid, .process = {}}));
+  EXPECT_EQ(service.query(), (services::ModuleQuery{.pattern = L"krnl",
+                                                    .regex = false,
+                                                    .pid = kMockPid,
+                                                    .process = {},
+                                                    .share_headers = true}));
   dispatcher.Drain();
   EXPECT_TRUE(finished);
   command.Finish();

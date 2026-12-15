@@ -45,8 +45,12 @@ const Table& CoverageTable() {
       {"handle resort", Busy::kContinuous},     // Sort after an Auto-refresh.
       {"handle discard", Busy::kContinuous},    // HandleService::Discard: a replaced result.
       {"handle auto-refresh", Busy::kContinuous},  // HandleService::RunEvery: the interval.
-      {"module snapshot", Busy::kBusy},            // ModuleService::Search: qi modules.
-      {"module refresh", Busy::kContinuous},       // ModuleService::Search without a busy guard.
+      {"module snapshot", Busy::kBusy},            // ModuleService::Search: Search, Refresh.
+      {"module refresh", Busy::kContinuous},       // Search: Auto-refresh, the lower pane.
+      {"module sort", Busy::kBusy},                // ModuleService::Sort: a header click.
+      {"module discard", Busy::kContinuous},       // ModuleService::Discard: a replaced result.
+      {"module auto-refresh", Busy::kContinuous},  // ModuleService::RunEvery: the interval.
+      {"dotnet check", Busy::kContinuous},         // DotNetService::Detect: rows on screen.
       {"names", Busy::kContinuous},                // HandleService's qi-names terminable worker.
       {"token-sid", Busy::kContinuous},            // HandleService's token account lookups.
       {"ambient refresh", Busy::kContinuous},      // AmbientRefresh's Every: the ambient tick.
@@ -65,6 +69,8 @@ const Table& CoverageTable() {
       {"save diagnostics", Busy::kBusy},     // LogService::SaveDiagnostics.
       {"about", Busy::kBusy},                // AboutService::ReadAbout, Help > About.
       {"open link", Busy::kBusy},            // AboutService::OpenProjectPage.
+      {"open file location", Busy::kBusy},   // FileService::OpenFileLocation.
+      {"file-location", Busy::kContinuous},  // Its qi-file-location thread, held by a server.
       {"app mode", Busy::kContinuous},       // SettingsService::ReadAppMode, System theme.
       {"save settings", Busy::kContinuous},  // The settings saves, one at a time.
       {"flush settings", Busy::kBusy},       // SettingsService::Flush, Restart as Administrator.

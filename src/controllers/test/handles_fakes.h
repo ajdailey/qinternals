@@ -27,17 +27,19 @@ class FakeHandlesView final : public HandlesView {
  public:
   explicit FakeHandlesView(ThreadCheck& check) : check_(&check) {}
 
-  void ShowRows(const std::shared_ptr<const std::vector<services::FoundHandle>>& rows) override {
+  void ShowRows(const std::shared_ptr<const std::vector<services::FoundHandle>>& rows,
+                const std::vector<std::uint32_t>& order) override {
     check_->Check("ShowRows");
     if (rows != shown_) {
       ++replacements_;
-      order_.clear();
+      order_ = order;
     }
     shown_ = rows;
   }
   void ShowOrder(const std::vector<std::uint32_t>& order) override {
     check_->Check("ShowOrder");
     order_ = order;
+    ++orders_alone_;
   }
   void ShowState(const HandlesState& state) override {
     check_->Check("ShowState");
@@ -49,6 +51,8 @@ class FakeHandlesView final : public HandlesView {
   }
   [[nodiscard]] const std::vector<std::uint32_t>& order() const noexcept { return order_; }
   [[nodiscard]] const std::vector<HandlesState>& states() const noexcept { return states_; }
+  // The ShowOrder calls.
+  [[nodiscard]] int orders_alone() const noexcept { return orders_alone_; }
   [[nodiscard]] int replacements() const noexcept { return replacements_; }
 
  private:
@@ -57,6 +61,7 @@ class FakeHandlesView final : public HandlesView {
   std::vector<std::uint32_t> order_;
   std::vector<HandlesState> states_;
   int replacements_ = 0;
+  int orders_alone_ = 0;
 };
 
 // A HandleService the test drives: PostBatch, Complete, CompleteSort and Fire post through the

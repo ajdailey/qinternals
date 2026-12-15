@@ -12,6 +12,7 @@
 #include "qi/common/process_key.h"
 #include "qi/controllers/controller_base.h"
 #include "qi/controllers/handles_controller.h"
+#include "qi/controllers/selection_query.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/operation.h"
 
@@ -56,17 +57,13 @@ class ProcessHandlesView {
   virtual void ShowState(const ProcessHandlesState& state) = 0;
 };
 
-// The lower pane's controller: the handles of the selected process, every one with its name or the
-// reason it has none, through HandleService::Search. View-bound and continuous: while the pane is
-// visible, a query runs when the selection changes, and when the process's handle count in a later
-// snapshot differs from the one at the last query, once the rest after that query has passed. The
-// rest lasts as many snapshots as arrived during the query, plus one, so it is at least as long as
-// the query took and the pane's name calls, which share the qi-names worker with a Handles tab
-// search, run at most half the time. One query runs at a time; a change during it waits, and a
-// change of process cancels it. Hidden, nothing starts; shown again, the pane queries under the
-// same rules. The rows of a query replace the shown ones when it completes; a row of another
-// process with the same PID (a reuse) is left out. Confined to the controller thread; the service
-// and `view` outlive it.
+// The lower pane's Handles controller: the handles of the selected process, every one with its name
+// or the reason it has none, through HandleService::Search. View-bound and continuous: a query runs
+// when SelectionQuery says one is due, with the process's handle count as the change mark, so the
+// pane's name calls, which share the qi-names worker with a Handles tab search, run at most half
+// the time. A change of process cancels the query in flight. The rows of a query replace the shown
+// ones when it completes; a row of another process with the same PID (a reuse) is left out.
+// Confined to the controller thread; the service and `view` outlive it.
 class ProcessHandlesController final : public ControllerBase {
  public:
   ProcessHandlesController(services::HandleService& service, ProcessHandlesView& view);
@@ -97,16 +94,7 @@ class ProcessHandlesController final : public ControllerBase {
   }
 
  private:
-  struct Target {
-    std::optional<ProcessKey> process;
-    std::uint64_t snapshot = 0;
-    std::optional<std::uint32_t> handle_count;
-
-    friend bool operator==(const Target&, const Target&) = default;
-  };
-
-  // Starts a query for `wanted_` when the pane shows, none runs, and the rows are of another
-  // process, or of another handle count with the rest passed.
+  // Starts a query when one is due.
   void Update();
   void StartQuery(const ProcessKey& process);
   void OnBatch(std::uint64_t generation, const services::HandleBatch& batch);
@@ -116,12 +104,8 @@ class ProcessHandlesController final : public ControllerBase {
 
   services::HandleService& service_;
   ProcessHandlesView& view_;
-  Target wanted_;
-  std::optional<Target> queried_;  // Of the rows shown or arriving.
-  std::uint64_t rest_until_ = 0;   // A query of the same process starts after this snapshot.
-  bool visible_ = false;
+  SelectionQuery selection_;
   bool nt_paths_ = false;
-  bool querying_ = false;
   std::shared_ptr<std::vector<services::FoundHandle>> arriving_;
   std::shared_ptr<const std::vector<services::FoundHandle>> rows_ =
       std::make_shared<const std::vector<services::FoundHandle>>();

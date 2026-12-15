@@ -32,7 +32,8 @@ using detail::Id;
 
 constexpr const wchar_t* kMainClass = L"QInternalsMain";
 constexpr SIZE kDefaultSize{.cx = 1200, .cy = 800};  // Logical pixels.
-constexpr SIZE kMinimumSize{.cx = 480, .cy = 320};
+// At 96 DPI: a search tab with the banner and its controls wrapped keeps rows to read.
+constexpr SIZE kMinimumSize{.cx = 480, .cy = 480};
 constexpr int kTabsId = 300;
 constexpr int kNoticeId = 302;
 constexpr int kBackgroundId = 303;
@@ -68,14 +69,28 @@ MainWindow::MainWindow(MainWindowContext context)
       handles_page_(
           context_.dialogs, *context_.workers,
           [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; },
-          [this](const controllers::HandlesState& state) { ShowHandlesState(state); }),
-      lower_pane_(
+          [this](const controllers::HandlesState& state) { ShowHandlesState(state); },
+          [this](const services::HandleQuery& query) { FindInModules(query); }),
+      modules_page_(
+          context_.dialogs, *context_.workers,
+          [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; },
+          [this](const controllers::ModulesState& state) { ShowModulesState(state); },
+          FileLocation()),
+      handles_pane_(
           context_.dialogs,
           [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; },
           [this](const controllers::ProcessHandlesState& state) {
-            lower_background_ = state.background_count;
+            handles_background_ = state.background_count;
             UpdateCounts();
           }),
+      modules_pane_(
+          context_.dialogs,
+          [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; },
+          [this](const controllers::ProcessModulesState& state) {
+            modules_background_ = state.background_count;
+            UpdateCounts();
+          },
+          FileLocation()),
       banner_(context_.dialogs, {.restart =
                                      [this] {
                                        if (shell_ != nullptr) {
@@ -134,15 +149,20 @@ void MainWindow::Attach(controllers::ShellController& shell, controllers::LogCon
                         controllers::AboutController& about,
                         controllers::ProcessesController& processes,
                         controllers::HandlesController& handles,
-                        controllers::ProcessHandlesController& process_handles) {
+                        controllers::ProcessHandlesController& process_handles,
+                        controllers::ModulesController& modules,
+                        controllers::ProcessModulesController& process_modules) {
   shell_ = &shell;
   log_ = &log;
   about_controller_ = &about;
   processes_ = &processes;
   handles_ = &handles;
   process_handles_ = &process_handles;
+  modules_ = &modules;
+  process_modules_ = &process_modules;
   processes_page_.Attach(processes);
   handles_page_.Attach(handles);
+  modules_page_.Attach(modules);
   dialogs_.Attach(processes, hwnd());
 }
 
@@ -161,7 +181,9 @@ void MainWindow::Show(int show_command) {
   Defer(L"accessible names", [this] {
     processes_page_.NameControls();
     handles_page_.NameControls();
-    lower_pane_.NameControls();
+    modules_page_.NameControls();
+    handles_pane_.NameControls();
+    modules_pane_.NameControls();
   });
 }
 
@@ -210,7 +232,8 @@ bool MainWindow::PreTranslate(MSG& message) {
     return false;
   }
   const HWND root = GetAncestor(message.hwnd, GA_ROOT);
-  if (root == hwnd() && handles_page_.PreTranslate(message)) {
+  if (root == hwnd() &&
+      (handles_page_.PreTranslate(message) || modules_page_.PreTranslate(message))) {
     return true;
   }
   if (root == hwnd() && !FocusTakes(message) &&
@@ -246,10 +269,14 @@ void MainWindow::Quit(workers::Trigger trigger) {
     processes_->Stop();
     handles_->Stop();
     process_handles_->Stop();
+    modules_->Stop();
+    process_modules_->Stop();
   }
   processes_page_.Close();
   handles_page_.Close();
-  lower_pane_.Close();
+  modules_page_.Close();
+  handles_pane_.Close();
+  modules_pane_.Close();
   dialogs_.Close();
   about_.reset();
   log_window_.reset();
@@ -367,7 +394,7 @@ LRESULT MainWindow::Handle(UINT message, WPARAM wparam, LPARAM lparam) {
       const UiTask timed(dispatcher, L"WM_SIZE");
       if (const bool minimized = wparam == SIZE_MINIMIZED; minimized != minimized_) {
         minimized_ = minimized;
-        ShowHandleViews();
+        ShowBoundViews();
       }
       Layout();
       return 0;

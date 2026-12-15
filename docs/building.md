@@ -135,7 +135,7 @@ runs, or the shell is not elevated), the lane runs untraced: a stall fails its t
   are subtracted. A GPU wait is a GPU form on the UI thread's blocking stack, or part of a lock or
   surface wait up to its release: the overlap with a GPU wait of the releasing thread (chained), or the
   wait released from another process's graphics work (system graphics) or from a DPC in the
-  graphics kernel (GPU completion); detail in [Stall check](../src/ui/README.md#stall-check).
+  graphics kernel (GPU completion); detail in [Stall check](../src/ui/docs/stall-check.md).
 - Each stall is printed with its remainder and its GPU wait time by form, and each part counted by
   its releasing thread with its wait's length, the releasing threads and their releasing frames.
   A failing stall also prints the stack and releasing thread of its longest other wait.

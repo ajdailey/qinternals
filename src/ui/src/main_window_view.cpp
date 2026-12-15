@@ -1,5 +1,5 @@
-// The main window's rendering: the menu bar, toolbar and icons it builds, the controllers' states
-// it shows, the theme switch and the notices.
+// The main window's rendering: the icons it builds, the controllers' states it shows, the theme
+// switch and the notices.
 
 // clang-format off
 #include <windows.h>  // First: commctrl.h needs its types.
@@ -36,8 +36,6 @@ namespace {
 using controllers::NoticeKind;
 using detail::Id;
 
-constexpr int kToolbarId = 301;
-
 // A square's width and height.
 [[nodiscard]] LPARAM Square(int side) noexcept { return MakeLParam(side, side); }
 constexpr SIZE kLogSize{.cx = 720, .cy = 480};
@@ -61,6 +59,8 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
       return IDS_NOTICE_PROJECT_PAGE_FAILED;
     case NoticeKind::kRefreshFailed:
       return IDS_NOTICE_REFRESH_FAILED;
+    case NoticeKind::kFileLocationFailed:
+      return IDS_NOTICE_FILE_LOCATION_FAILED;
     case NoticeKind::kRestartUnsaved:
       return IDS_NOTICE_RESTART_SETTINGS;
     case NoticeKind::kRestartDeclined:
@@ -71,115 +71,13 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
   return IDS_NOTICE_ABOUT_FAILED;
 }
 
-[[nodiscard]] const detail::MenuItem& MenuItemOf(CommandId id) {
-  return *std::ranges::find(detail::kMenuItems, id, &detail::MenuItem::id);
-}
-
 }  // namespace
-
-bool MainWindow::CreateMenus() {
-  const auto append = [](HMENU menu, std::initializer_list<CommandId> items) {
-    for (const CommandId id : items) {
-      std::wstring text = Text(MenuItemOf(id).text);
-      static_cast<void>(AppendMenuW(menu, MF_STRING, Id(id), text.c_str()));
-    }
-  };
-  const auto popup = [&append](std::initializer_list<CommandId> items) {
-    // The default style draws an item's icon in the check column, and a check or radio item shows
-    // its state as its icon; MFS_CHECKED is for screen readers. MNS_NOCHECK would draw no icon, and
-    // MNS_CHECKORBMP the system's check mark in place of a checked item's.
-    wil::unique_hmenu menu(CreatePopupMenu());
-    if (menu) {
-      append(menu.get(), items);
-    }
-    return menu;
-  };
-  // A submenu joins its parent: the parent owns it once AppendMenuW succeeds.
-  const auto attach = [](HMENU parent, wil::unique_hmenu& submenu, int name) {
-    if (AppendMenuW(parent, MF_POPUP, std::bit_cast<UINT_PTR>(submenu.get()), Text(name).c_str()) !=
-        0) {
-      static_cast<void>(submenu.release());
-    }
-  };
-  wil::unique_hmenu bar(CreateMenu());
-  wil::unique_hmenu file = popup({CommandId::kRestartAsAdministrator});
-  wil::unique_hmenu theme =
-      popup({CommandId::kThemeLight, CommandId::kThemeDark, CommandId::kThemeSystem});
-  wil::unique_hmenu view = popup({CommandId::kProcessTree, CommandId::kShowPseudoRows});
-  wil::unique_hmenu sets = popup({CommandId::kSaveColumnSet, CommandId::kOrganizeColumnSets});
-  wil::unique_hmenu interval =
-      popup({CommandId::kInterval1, CommandId::kInterval2, CommandId::kInterval3,
-             CommandId::kInterval4, CommandId::kInterval5});
-  wil::unique_hmenu help = popup({CommandId::kShowLog, CommandId::kDebugLogFile,
-                                  CommandId::kOpenLogFolder, CommandId::kSaveDiagnostics});
-  if (!bar || !file || !theme || !view || !sets || !interval || !help) {
-    return false;
-  }
-  static_cast<void>(AppendMenuW(file.get(), MF_SEPARATOR, 0, nullptr));
-  append(file.get(), {CommandId::kExit});
-  column_sets_ = sets.get();
-  append(view.get(), {CommandId::kColumns});
-  attach(view.get(), sets, IDS_MENU_COLUMN_SETS);
-  append(view.get(), {CommandId::kHighlightColors, CommandId::kHeatmap, CommandId::kShowNtPaths});
-  static_cast<void>(AppendMenuW(view.get(), MF_SEPARATOR, 0, nullptr));
-  append(view.get(), {CommandId::kRefreshNow, CommandId::kPauseUpdates});
-  attach(view.get(), interval, IDS_MENU_UPDATE_INTERVAL);
-  static_cast<void>(AppendMenuW(view.get(), MF_SEPARATOR, 0, nullptr));
-  attach(view.get(), theme, IDS_MENU_THEME);
-  static_cast<void>(AppendMenuW(help.get(), MF_SEPARATOR, 0, nullptr));
-  std::wstring about = Text(IDS_MENU_ABOUT);
-  static_cast<void>(AppendMenuW(help.get(), MF_STRING, Id(CommandId::kAbout), about.c_str()));
-  attach(bar.get(), file, IDS_MENU_FILE);
-  attach(bar.get(), view, IDS_MENU_VIEW);
-  AddHandlesMenus(bar.get());
-  attach(bar.get(), help, IDS_MENU_HELP);
-  if (SetMenu(hwnd(), bar.get()) == 0) {
-    return false;
-  }
-  menu_ = bar.release();  // The window destroys it.
-  for (const detail::MenuItem& item : detail::kMenuItems) {
-    SetMenuItem(item.id, false, item.check ? std::optional<bool>(false) : std::nullopt);
-  }
-  return true;
-}
-
-void MainWindow::CreateToolbar() {
-  toolbar_ = CreateWindowExW(
-      0, TOOLBARCLASSNAMEW, L"",
-      WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TBSTYLE_FLAT | TBSTYLE_LIST | TBSTYLE_TOOLTIPS |
-          CCS_NODIVIDER | CCS_NORESIZE | CCS_NOPARENTALIGN,
-      0, 0, 0, 0, hwnd(), std::bit_cast<HMENU>(static_cast<std::intptr_t>(kToolbarId)),
-      GetModuleHandleW(nullptr), nullptr);
-  static_cast<void>(SendMessageW(toolbar_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0));
-  // Icon only: mixed buttons, which need TBSTYLE_LIST, draw no text on a button without
-  // BTNS_SHOWTEXT, and the text stays the accessible name. Without TBSTYLE_LIST every text draws
-  // under its icon. No BTNS_AUTOSIZE, which sizes a button to its text. ApplyIcons sizes the
-  // buttons once they and the font are in.
-  static_cast<void>(SendMessageW(toolbar_, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS));
-  std::vector<std::wstring> names;
-  names.reserve(kToolCount);
-  std::vector<TBBUTTON> buttons;
-  for (const detail::Tool& tool : detail::kTools) {
-    names.push_back(Text(tool.name));
-    buttons.push_back(TBBUTTON{.iBitmap = static_cast<int>(tool.icon),
-                               .idCommand = Id(tool.id),
-                               .fsState = 0,
-                               // Pause Updates stays pressed while paused.
-                               .fsStyle = static_cast<BYTE>(
-                                   tool.id == CommandId::kPauseUpdates ? BTNS_CHECK : BTNS_BUTTON),
-                               .bReserved = {},
-                               .dwData = 0,
-                               .iString = std::bit_cast<INT_PTR>(names.back().c_str())});
-  }
-  static_cast<void>(SendMessageW(toolbar_, TB_ADDBUTTONSW, buttons.size(),
-                                 std::bit_cast<LPARAM>(buttons.data())));
-}
 
 void MainWindow::ApplyIcons() {
   const bool dark = context_.dialogs.theme->dark();
   processes_page_.SetProgramIcon(icons_->Icon(UiIcon::kProgram, dark));
   processes_page_.SetStateImages(icons_->StateImages(dark));
-  ApplyHandleIcons(dark);
+  ApplyListIcons(dark);
   static_cast<void>(SendMessageW(toolbar_, TB_SETIMAGELIST, 0,
                                  std::bit_cast<LPARAM>(icons_->ToolbarImages(dark, false))));
   static_cast<void>(SendMessageW(toolbar_, TB_SETDISABLEDIMAGELIST, 0,
@@ -244,23 +142,6 @@ void MainWindow::SwapIcons(std::unique_ptr<IconCache> icons, std::uint64_t gener
   icons.reset();
   Layout();
   ++icon_swaps_;
-}
-
-void MainWindow::SetMenuItem(CommandId id, bool enabled, std::optional<bool> checked) {
-  const detail::MenuItem& item = MenuItemOf(id);
-  const UiIcon icon = checked ? (*checked ? UiIcon::kChecked : UiIcon::kUnchecked) : item.icon;
-  MENUITEMINFOW info{};
-  info.cbSize = sizeof(MENUITEMINFOW);
-  info.fMask = MIIM_STATE | MIIM_BITMAP;
-  info.fState =
-      (enabled ? MFS_ENABLED : MFS_DISABLED) | (checked.value_or(false) ? MFS_CHECKED : 0U);
-  // Pop-up menus draw on the theme's side, so their icons take its ink.
-  info.hbmpItem = icons_->MenuBitmap(icon, context_.dialogs.theme->dark(), !enabled);
-  static_cast<void>(SetMenuItemInfoW(menu_, Id(id), FALSE, &info));
-}
-
-void MainWindow::SetTool(CommandId id, bool enabled) {
-  static_cast<void>(SendMessageW(toolbar_, TB_ENABLEBUTTON, Id(id), enabled ? TRUE : FALSE));
 }
 
 void MainWindow::ShowShellState(const controllers::ShellState& state) {
@@ -365,9 +246,10 @@ void MainWindow::ShowNotice(const std::optional<controllers::Notice>& notice) {
 void MainWindow::UpdateCounts() {
   context_.dialogs.busy->SetCount(shell_state_.busy_count + log_state_.busy_count +
                                   about_state_.busy_count + processes_state_.busy_count +
-                                  handles_state_.busy_count);
+                                  handles_state_.busy_count + modules_state_.busy_count);
   const std::size_t background = shell_state_.background_count + log_state_.background_count +
-                                 handles_state_.background_count + lower_background_;
+                                 handles_state_.background_count + modules_state_.background_count +
+                                 handles_background_ + modules_background_;
   const std::wstring text = background > 0 ? Format(IDS_STATUS_BACKGROUND, background) : L"";
   static_cast<void>(SetWindowTextW(background_, text.c_str()));
 }

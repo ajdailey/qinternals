@@ -26,9 +26,12 @@
 #include "qi/native/restart_event.h"
 #include "qi/native/scoped_privilege.h"
 #include "qi/native/threads.h"
+#include "qi/services/dotnet_service.h"
 #include "qi/services/handle_service.h"
+#include "qi/services/module_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
+#include "qi/snapshot/dotnet_detector.h"
 #include "qi/snapshot/process_snapshotter.h"
 #include "qi/snapshot/sources.h"
 #include "qi/snapshot/system_snapshotter.h"
@@ -59,6 +62,8 @@ struct StartedGui {
   qi::ui::AppFacts facts;
   std::unique_ptr<qi::history::AmbientRefresh> ambient;
   std::unique_ptr<qi::services::HandleService> handles;
+  std::unique_ptr<qi::services::ModuleService> modules;
+  std::unique_ptr<qi::services::DotNetService> dot_net;
 
   // Makes `ambient` over the sources `report` allows; the process list chosen goes into it.
   void MakeAmbient(qi::native::ProbeReport& report, qi::workers::Workers& workers,
@@ -166,8 +171,12 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
                                              .arguments = RestartArguments(arguments)};
     app = std::make_unique<qi::ui::App>(
         dispatcher, workers, qi::services::MakeShellServices(context, gui->started.settings),
-        qi::services::MakeAmbientProcessService(*gui->ambient, workers, dispatcher),
-        std::move(gui->handles), colors, std::move(gui->ui), std::move(gui->facts),
+        qi::ui::AppServices{.processes = qi::services::MakeAmbientProcessService(
+                                *gui->ambient, workers, dispatcher),
+                            .handles = std::move(gui->handles),
+                            .modules = std::move(gui->modules),
+                            .dot_net = std::move(gui->dot_net)},
+        colors, std::move(gui->ui), std::move(gui->facts),
         [&workers](qi::workers::Trigger trigger) { workers.Shutdown(trigger); });
     if (!app->Open(show)) {
       open_failure = L"the main window was not created";
@@ -212,10 +221,15 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     started->ui = qi::ui::ProbeUi(report.build);
     report.results.push_back(started->ui.result);
     started->facts = ReadFacts(log);
-    // A copy: its process list choice notes the same source again, which the report holds once.
-    qi::native::ProbeReport handle_report = report;
+    // A copy: the searches' process list choices note the same source again, which the report holds
+    // once.
+    qi::native::ProbeReport search_report = report;
     started->handles = qi::services::MakeHandleService(
-        {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &handle_report});
+        {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &search_report});
+    started->modules = qi::services::MakeModuleService(
+        {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &search_report});
+    started->dot_net = qi::services::MakeDotNetService(qi::snapshot::MakeDotNetDetector(report),
+                                                       workers, dispatcher);
     started->MakeAmbient(report, workers, log);
     started->probe_report = qi::native::FormatProbeReport(report);
     quit.release();

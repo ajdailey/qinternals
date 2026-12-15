@@ -22,6 +22,9 @@ using Completion = std::move_only_function<void(std::uint64_t generation, Result
 template <typename T>
 using Updates = std::move_only_function<void(std::uint64_t generation, const T& update)>;
 
+// One period of a service's RunEvery, on the controller thread.
+using Tick = std::move_only_function<void(std::uint64_t generation)>;
+
 // Cancels one service operation: stops its task's std::stop_token, and a queued task never runs.
 // The completion still runs, with ERROR_CANCELLED unless the task finished first. An empty ticket
 // cancels nothing.

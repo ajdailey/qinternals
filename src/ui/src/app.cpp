@@ -38,15 +38,12 @@ UiProbe ProbeUi(std::optional<native::WindowsBuild> build) {
   return probe;
 }
 
-App::App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool,
-         services::ShellServices services,
-         std::unique_ptr<services::ProcessService> process_service,
-         std::unique_ptr<services::HandleService> handle_service, ColorChooser& colors,
-         UiProbe probe, AppFacts facts, std::function<void(workers::Trigger)> end_session)
+App::App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool, services::ShellServices shell,
+         AppServices services, ColorChooser& colors, UiProbe probe, AppFacts facts,
+         std::function<void(workers::Trigger)> end_session)
     : annotations_(std::move(probe.annotations)),
+      shell_services_(std::move(shell)),
       services_(std::move(services)),
-      process_service_(std::move(process_service)),
-      handle_service_(std::move(handle_service)),
       dark_mode_(std::move(probe.dark_mode)),
       dark_available_(probe.result.status == native::ProbeStatus::kAvailable),
       theme_(*dark_mode_, dispatcher),
@@ -59,19 +56,24 @@ App::App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool,
                                 .workers = &worker_pool,
                                 .colors = &colors,
                                 .common_controls = std::move(probe.common_controls),
-                                .columns = services_.settings->processes_view().columns,
+                                .columns = shell_services_.settings->processes_view().columns,
                                 .start_icons = std::move(probe.icons),
                                 .start_window_icons = std::move(probe.window_icons),
                                 .end_session = std::move(end_session)}),
-      shell_(*services_.settings, *services_.restart, window_,
+      shell_(*shell_services_.settings, *shell_services_.restart, *shell_services_.files, window_,
              {.dark_available = dark_available_, .elevated = facts.elevated}),
-      log_(*services_.log, window_, shell_),
-      about_(*services_.about, window_, shell_),
-      processes_(*process_service_, *services_.settings, shell_, window_.processes_page(),
+      log_(*shell_services_.log, window_, shell_),
+      about_(*shell_services_.about, window_, shell_),
+      processes_(*services_.processes, *services_.dot_net, *shell_services_.settings, shell_,
+                 window_.processes_page(),
                  {.idle = Text(IDS_PSEUDO_IDLE), .interrupts = Text(IDS_PSEUDO_INTERRUPTS)},
                  std::move(facts.own_sid)),
-      handles_(*handle_service_, window_.handles_page()),
-      process_handles_(*handle_service_, window_.lower_pane()) {}
+      handles_(*services_.handles, window_.handles_page()),
+      process_handles_(*services_.handles, window_.handles_pane()),
+      modules_(*services_.modules, window_.modules_page(),
+               services::ModuleQuery{
+                   .pattern = {}, .pid = std::nullopt, .process = {}, .failed_processes = true}),
+      process_modules_(*services_.modules, window_.modules_pane()) {}
 
 App::~App() { Stop(); }
 
@@ -84,13 +86,16 @@ bool App::Open(int show_command) {
   if (!window_.Create()) {
     return false;
   }
-  window_.Attach(shell_, log_, about_, processes_, handles_, process_handles_);
+  window_.Attach(shell_, log_, about_, processes_, handles_, process_handles_, modules_,
+                 process_modules_);
   shell_.Start();
   log_.Start();
   about_.Start();
   processes_.Start();
   handles_.Start();
   process_handles_.Start();
+  modules_.Start();
+  process_modules_.Start();
   busy_.Hold(kLaunchHold);
   window_.Show(show_command);
   return true;
@@ -107,6 +112,8 @@ void App::Stop() {
   processes_.Stop();
   handles_.Stop();
   process_handles_.Stop();
+  modules_.Stop();
+  process_modules_.Stop();
 }
 
 }  // namespace qi::ui

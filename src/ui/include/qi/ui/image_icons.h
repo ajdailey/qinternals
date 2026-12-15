@@ -32,17 +32,9 @@ class Win32Dispatcher;
 // cannot be read. Blocks: called on a worker.
 using ImageIconLoader = std::function<wil::unique_hicon(const std::wstring& path, int side)>;
 
-// What GetDriveTypeW answers for a root such as C:\ or \\?\Volume{...}\.
-using DriveTypeOf = std::function<UINT(const std::wstring& root)>;
-
-// Whether the file at `path`, in Win32 form with or without the \\?\ prefix, is on a drive of this
-// computer. A UNC path is not, and `drive_type` is not asked; nor is a DRIVE_REMOTE root, or a path
-// without a root. Reads no file.
-[[nodiscard]] bool OnLocalDrive(std::wstring_view path, const DriveTypeOf& drive_type);
-
 // PrivateExtractIconsW, which takes the exact side and loads no shell extension. A path of
 // MAX_PATH characters or more, its limit, has no icon; nor has one on a share or a mapped drive
-// (OnLocalDrive), where the call could wait on a server past the shutdown join bound.
+// (native::OnLocalDrive), where the call could wait on a server past the shutdown join bound.
 [[nodiscard]] wil::unique_hicon LoadImageIcon(const std::wstring& path, int side);
 
 // Above the rows a screen shows.

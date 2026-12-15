@@ -48,8 +48,11 @@ struct LoaderLists {
 // Reads the loader lists through the PEB loader layout rows (the WOW64 row checked against a child
 // on its first use on an unverified build: blocks for up to 15 s). A list that changes during the
 // read is read once more. A list fails with ERROR_NOT_SUPPORTED where no row covers the build.
-// `process` needs PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ. Call it from a worker.
-[[nodiscard]] LoaderLists ReadLoaderLists(const ProcessHandle& process);
+// A `stop` during that check ends it, and the WOW64 list fails with ERROR_CANCELLED; the next read
+// checks again. `process` needs PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ. Call it from
+// a worker.
+[[nodiscard]] LoaderLists ReadLoaderLists(const ProcessHandle& process,
+                                          const std::stop_token& stop = {});
 
 enum class RegionKind : std::uint8_t { kImage, kMapped };  // MEM_IMAGE, MEM_MAPPED.
 

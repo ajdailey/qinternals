@@ -5,399 +5,263 @@
 #include <commctrl.h>
 // clang-format on
 
-#include <wil/resource.h>
-
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cwchar>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "handles_page_parts.h"
+#include "page_controls.h"
 #include "qi/controllers/handles_controller.h"
 #include "qi/services/handle_service.h"
 #include "qi/ui/handle_cells.h"
 #include "qi/ui/icons.h"
+#include "qi/ui/image_icons.h"
+#include "qi/ui/report_list.h"
 #include "qi/ui/strings.h"
-#include "qi/ui/theme.h"
 #include "qi/ui/ui_resource_ids.h"
-#include "qi/ui/win32_dispatcher.h"
 
 namespace qi::ui {
 namespace {
 
+using controllers::HandleCommand;
+using controllers::SearchState;
 using detail::Checked;
 using detail::kPercent;
-using detail::WindowText;
+using services::FoundHandle;
+using services::HandleColumn;
 
-constexpr const wchar_t* kPageClass = L"QInternalsHandlesPage";
-constexpr int kFindId = 200;
-constexpr int kRegexId = 201;
-constexpr int kTypeId = 202;
-constexpr int kUnnamedId = 203;
-constexpr int kSearchId = 204;
-constexpr int kCancelId = 205;
-constexpr int kRefreshId = 206;
-constexpr int kAutoRefreshId = 207;
-constexpr int kListId = 208;
-constexpr unsigned kLowWordMask = 0xFFFF;
-constexpr unsigned kHighWordShift = 16;
-// Fixed widths, in text heights.
-constexpr int kButtonWidth = 5;
-constexpr int kToggleWidth = 2;
+// Widths, in text heights.
 constexpr int kTypeWidth = 9;
 constexpr int kCheckWidth = 5;
-constexpr int kTakenWidth = 7;
-constexpr int kAutoWidth = 4;
-constexpr int kCountWidth = 7;
-constexpr int kProgressWidth = 12;
-constexpr int kDropRows = 12;  // A combo box's list, in rows.
-
-[[nodiscard]] HMENU ControlId(int id) noexcept {
-  return std::bit_cast<HMENU>(static_cast<std::intptr_t>(id));
-}
-
-// `text`'s width in `control`'s font.
-[[nodiscard]] int TextWidth(HWND control, const std::wstring& text) {
-  SIZE size{};
-  const wil::unique_hdc_window dc = wil::GetDC(control);
-  if (dc) {
-    const auto font = std::bit_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
-    const auto selected = wil::SelectObject(dc.get(), font);
-    static_cast<void>(
-        GetTextExtentPoint32W(dc.get(), text.c_str(), static_cast<int>(text.size()), &size));
-  }
-  return size.cx;
-}
+constexpr int kButtonWidth = 5;
 
 }  // namespace
 
 HandlesPage::HandlesPage(const DialogContext& context, workers::Workers& workers,
                          ProcessLookup processes,
-                         std::function<void(const controllers::HandlesState&)> state_changed)
-    : Window(*context.dispatcher),
-      context_(context),
-      processes_(std::move(processes)),
+                         std::function<void(const controllers::HandlesState&)> state_changed,
+                         std::function<void(const services::HandleQuery&)> find_in_modules)
+    : SearchPage(context, workers, std::move(processes),
+                 {.window_class = L"QInternalsHandlesPage",
+                  .find_name = IDS_HANDLES_FIND_NAME,
+                  .list_name = IDS_HANDLES_LIST_NAME}),
       state_changed_(std::move(state_changed)),
-      words_(HandleCellWords::Load()),
-      icons_(workers, *context.dispatcher,
-             [this] { static_cast<void>(InvalidateRect(list_, nullptr, FALSE)); }) {}
+      find_in_modules_(std::move(find_in_modules)),
+      words_(HandleCellWords::Load()) {}
 
-HandlesPage::~HandlesPage() {
-  Close();
-  names_.reset();  // While the annotated controls exist.
-  if (hwnd() != nullptr) {
-    static_cast<void>(DestroyWindow(hwnd()));
-  }
-}
-
-bool HandlesPage::Create(HWND parent) {
-  if (!Window::Create(kPageClass, WS_EX_CONTROLPARENT, WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                      L"", parent, RECT{})) {
-    return false;
-  }
-  CreateControls();
-  CreateList();
-  if (find_ == nullptr || list_ == nullptr) {
-    // Destroyed with its controls: hwnd() is null again, so nothing treats the page as made.
-    static_cast<void>(DestroyWindow(hwnd()));
-    find_ = nullptr;
-    list_ = nullptr;
-    return false;
-  }
-  // What the controller showed before the page was made.
-  ShowControls(controllers::HandlesState{});
-  SetItemCount();
-  return true;
-}
-
-void HandlesPage::CreateControls() {
-  const HINSTANCE instance = GetModuleHandleW(nullptr);
-  const auto make = [this, instance](const wchar_t* type, int text, DWORD style, int id,
-                                     DWORD ex_style = 0) {
-    return CreateWindowExW(ex_style, type, text == 0 ? L"" : Text(text).c_str(),
-                           WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, hwnd(),
-                           id == 0 ? nullptr : ControlId(id), instance, nullptr);
-  };
-  constexpr DWORD kLabel = SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE;
-  find_label_ = make(L"STATIC", IDS_HANDLES_FIND_LABEL, kLabel, 0);
-  find_ = make(L"EDIT", 0, WS_TABSTOP | ES_LEFT | ES_AUTOHSCROLL, kFindId, WS_EX_CLIENTEDGE);
-  regex_ = make(L"BUTTON", IDS_HANDLES_REGEX, WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE, kRegexId);
-  type_label_ = make(L"STATIC", IDS_HANDLES_TYPE_LABEL, kLabel, 0);
-  type_ = make(WC_COMBOBOXW, 0, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, kTypeId);
-  unnamed_ = make(L"BUTTON", IDS_HANDLES_UNNAMED, WS_TABSTOP | BS_AUTOCHECKBOX, kUnnamedId);
-  search_ = make(L"BUTTON", IDS_HANDLES_SEARCH, WS_TABSTOP | BS_PUSHBUTTON, kSearchId);
-  cancel_ = make(L"BUTTON", IDS_HANDLES_CANCEL, WS_TABSTOP | BS_PUSHBUTTON, kCancelId);
-  refresh_ = make(L"BUTTON", IDS_HANDLES_REFRESH, WS_TABSTOP | BS_PUSHBUTTON, kRefreshId);
-  taken_ = make(L"STATIC", 0, kLabel, 0);
-  auto_label_ = make(L"STATIC", IDS_HANDLES_AUTO_LABEL, kLabel, 0);
-  auto_refresh_ = make(WC_COMBOBOXW, 0, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, kAutoRefreshId);
-  pattern_error_ = make(L"STATIC", 0, kLabel | SS_ENDELLIPSIS, 0);
-  count_ = make(L"STATIC", 0, SS_RIGHT | SS_NOPREFIX | SS_CENTERIMAGE, 0);
-  status_ = make(L"STATIC", 0, kLabel | SS_ENDELLIPSIS, 0);
-  progress_ = make(PROGRESS_CLASSW, 0, 0, 0);
-  static_cast<void>(SendMessageW(progress_, PBM_SETRANGE32, 0, kPercent));
-  static_cast<void>(ShowWindow(progress_, SW_HIDE));
-  for (const std::chrono::seconds interval : controllers::kAutoRefreshIntervals) {
-    const std::wstring text = interval.count() == 0
-                                  ? Text(IDS_HANDLES_AUTO_OFF)
-                                  : Format(IDS_HANDLES_AUTO_SECONDS, interval.count());
-    static_cast<void>(
-        SendMessageW(auto_refresh_, CB_ADDSTRING, 0, std::bit_cast<LPARAM>(text.c_str())));
-  }
-  static_cast<void>(SendMessageW(auto_refresh_, CB_SETCURSEL, 0, 0));
+void HandlesPage::CreateFilters() {
+  type_label_ =
+      MakeControl(L"STATIC", IDS_HANDLES_TYPE_LABEL, SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE, 0);
+  type_ = MakeControl(WC_COMBOBOXW, 0, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, kFirstFilterId);
+  unnamed_ =
+      MakeControl(L"BUTTON", IDS_HANDLES_UNNAMED, WS_TABSTOP | BS_AUTOCHECKBOX, kFirstFilterId + 1);
+  AddFilter({.window = type_label_, .width = 0, .combo = false});
+  AddFilter({.window = type_, .width = kTypeWidth, .combo = true});
+  AddFilter({.window = unnamed_, .width = kCheckWidth, .combo = false});
   ShowTypes({});
 }
 
-void HandlesPage::CreateList() {
-  list_ =
-      CreateWindowExW(0, WC_LISTVIEWW, L"",
-                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA |
-                          LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS,
-                      0, 0, 0, 0, hwnd(), ControlId(kListId), GetModuleHandleW(nullptr), nullptr);
-  if (list_ != nullptr) {
-    static_cast<void>(ListView_SetExtendedListViewStyle(
-        list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_SUBITEMIMAGES));
-  }
+void HandlesPage::CreateActions() {
+  in_modules_ = MakeControl(L"BUTTON", IDS_HANDLES_IN_MODULES, WS_TABSTOP | BS_PUSHBUTTON,
+                            kFirstFilterId + 2);
+  AddAction({.window = in_modules_, .width = kButtonWidth, .combo = false});
 }
 
-void HandlesPage::SetMetrics(const Metrics& metrics) {
-  dpi_ = metrics.dpi;
-  text_ = metrics.text;
-  gap_ = metrics.gap;
-  row_ = metrics.row;
-  AddHandleColumns(list_, kHandlesTabColumns, dpi_);
-  ShowHandleSortArrow(list_, kHandlesTabColumns, state_.order);  // Columns made by the first call.
-  if (metrics.icon != icons_.side()) {
-    const wil::unique_himagelist old = icons_.Reset(metrics.icon, program_icon_, type_icons_);
-    // The list keeps no share of it: LVS_SHAREIMAGELISTS.
-    static_cast<void>(ListView_SetImageList(list_, icons_.images(), LVSIL_SMALL));
-  }
-  Layout();
-  RequestIcons();
+void HandlesPage::NameFilters(AccessibleNames& names) {
+  names.Name(type_, Text(IDS_HANDLES_TYPE_NAME));
+  names.Name(in_modules_, Text(IDS_HANDLES_IN_MODULES_NAME));
 }
 
-void HandlesPage::SetIcons(HICON program, std::span<const HICON> types) {
-  const bool first = type_icons_.empty();
-  program_icon_ = program;
-  type_icons_.assign(types.begin(), types.end());
-  if (first && icons_.side() != 0) {
-    // The list SetMetrics made has no type icons yet: one with them in their places.
-    const wil::unique_himagelist old = icons_.Reset(icons_.side(), program_icon_, type_icons_);
-    static_cast<void>(ListView_SetImageList(list_, icons_.images(), LVSIL_SMALL));
+void HandlesPage::ShowRows(const std::shared_ptr<const std::vector<FoundHandle>>& rows,
+                           const std::vector<std::uint32_t>& order) {
+  if (!rows) {
+    return;
+  }
+  if (rows == rows_) {
+    RowsAppended();
   } else {
-    icons_.SetGeneric(program);
-    icons_.SetFixed(type_icons_);
+    ReplaceRows([this, &rows] { rows_ = rows; }, order);
   }
-  static_cast<void>(InvalidateRect(list_, nullptr, FALSE));
-  RequestIcons();
 }
 
-void HandlesPage::NameControls() {
-  if (names_ || hwnd() == nullptr) {
-    return;
+void HandlesPage::ShowState(const controllers::HandlesState& state) {
+  if (state.search != SearchState::kSearching) {
+    SearchEnded();  // Rows arrive only during a search.
   }
-  names_ = std::make_unique<AccessibleNames>();
-  names_->Name(find_, Text(IDS_HANDLES_FIND_NAME));
-  names_->Name(regex_, Text(IDS_HANDLES_REGEX_NAME));
-  names_->Name(type_, Text(IDS_HANDLES_TYPE_NAME));
-  names_->Name(auto_refresh_, Text(IDS_HANDLES_AUTO_NAME));
-  names_->Name(list_, Text(IDS_HANDLES_LIST_NAME));
-  names_->Name(progress_, Text(IDS_HANDLES_PROGRESS_NAME));
-  names_->Live(pattern_error_);
-  names_->DescribeRows(list_, [this](int row) { return DescribeRow(row); });
+  state_ = state;
+  Render();
+  if (state_changed_) {
+    state_changed_(state_);
+  }
 }
 
-void HandlesPage::FocusFind() {
-  if (find_ == nullptr) {
-    return;
+SearchShown HandlesPage::Shown() const {
+  const bool searching = state_.search == SearchState::kSearching;
+  const int percent =
+      state_.total == 0 ? 0 : static_cast<int>(state_.done * kPercent / state_.total);
+  const auto on = [this](HandleCommand command) { return state_.enablement.enabled(command); };
+  SearchShown shown{.pattern = state_.query.pattern,
+                    .regex = state_.query.regex,
+                    .pattern_error = state_.pattern_error,
+                    .taken = state_.taken,
+                    .count = state_.found == 1 ? Text(IDS_HANDLES_COUNT_ONE)
+                                               : Format(IDS_HANDLES_COUNT, state_.found),
+                    .status = {},
+                    .percent = searching ? std::optional(percent) : std::nullopt,
+                    .auto_refresh = state_.auto_refresh,
+                    .arrow = ArrowOf(kHandlesTabColumns, state_.order),
+                    .nt_paths = state_.nt_paths,
+                    .enabled = {.find = on(HandleCommand::kPattern),
+                                .regex = on(HandleCommand::kRegex),
+                                .search = on(HandleCommand::kSearch),
+                                .cancel = on(HandleCommand::kCancel),
+                                .refresh = on(HandleCommand::kRefresh),
+                                .auto_refresh = on(HandleCommand::kAutoRefresh),
+                                .sort = on(HandleCommand::kSort)}};
+  if (searching) {
+    shown.status = Format(IDS_HANDLES_SEARCHING, percent);
+  } else if (state_.search == SearchState::kCanceled) {
+    shown.status = Text(IDS_HANDLES_CANCELED);
+  } else if (state_.search == SearchState::kFailed) {
+    shown.status = Format(IDS_HANDLES_FAILED, state_.failure);
   }
-  static_cast<void>(SetFocus(find_));
-  static_cast<void>(SendMessageW(find_, EM_SETSEL, 0, -1));
+  return shown;
 }
 
-bool HandlesPage::PreTranslate(const MSG& message) {
-  if (message.hwnd != find_ || message.message != WM_KEYDOWN || message.wParam != VK_RETURN) {
-    return false;
+void HandlesPage::ShowFilters() {
+  detail::SetChecked(unnamed_, state_.query.unnamed);
+  // An open drop-down keeps its items and highlight; the next state shows the change.
+  if (SendMessageW(type_, CB_GETDROPPEDSTATE, 0, 0) == FALSE) {
+    if (state_.types != shown_types_) {
+      ShowTypes(state_.types);
+    }
+    const auto type = std::ranges::find(shown_types_, state_.query.type);
+    const LRESULT index = state_.query.type.empty() || type == shown_types_.end()
+                              ? 0
+                              : 1 + (type - shown_types_.begin());
+    if (SendMessageW(type_, CB_GETCURSEL, 0, 0) != index) {
+      static_cast<void>(SendMessageW(type_, CB_SETCURSEL, static_cast<WPARAM>(index), 0));
+    }
   }
-  // Timed as the Search button's WM_COMMAND is.
-  const UiTask timed(*context_.dispatcher, L"Enter in Find");
+  Enable(type_, state_.enablement.enabled(HandleCommand::kType));
+  Enable(unnamed_, state_.enablement.enabled(HandleCommand::kUnnamed));
+  Enable(in_modules_, state_.enablement.enabled(HandleCommand::kFindInModules));
+}
+
+void HandlesPage::ShowTypes(const std::vector<std::wstring>& types) {
+  shown_types_ = types;
+  static_cast<void>(SendMessageW(type_, CB_RESETCONTENT, 0, 0));
+  const std::wstring all = Text(IDS_HANDLES_ALL_TYPES);
+  static_cast<void>(SendMessageW(type_, CB_ADDSTRING, 0, std::bit_cast<LPARAM>(all.c_str())));
+  for (const std::wstring& type : types) {
+    static_cast<void>(SendMessageW(type_, CB_ADDSTRING, 0, std::bit_cast<LPARAM>(type.c_str())));
+  }
+}
+
+ListRowKey HandlesPage::KeyOf(std::size_t row) const { return HandleRowKey(rows_->at(row)); }
+
+std::wstring HandlesPage::CellText(int row, HandleColumn column) const {
+  const std::optional<std::size_t> found = RowAt(row);
+  return found ? HandleCellText(rows_->at(*found), column, state_.nt_paths, words_)
+               : std::wstring();
+}
+
+std::wstring HandlesPage::CellOf(const ListCell& cell) const {
+  const std::optional<HandleColumn> column = ColumnOf(kHandlesTabColumns, cell.subitem);
+  return column ? HandleCellText(rows_->at(cell.row), *column, state_.nt_paths, words_)
+                : std::wstring();
+}
+
+int HandlesPage::ImageOf(const ListCell& cell) const {
+  if (ColumnOf(kHandlesTabColumns, cell.subitem) != HandleColumn::kType || !has_fixed_icons()) {
+    return I_IMAGENONE;
+  }
+  return ImageIconCache::FixedIndex(
+      static_cast<std::size_t>(HandleTypeIcon(rows_->at(cell.row).type)) -
+      static_cast<std::size_t>(UiIcon::kHandleFile));
+}
+
+std::wstring HandlesPage::ReasonOf(std::size_t row) const {
+  const FoundHandle& found = rows_->at(row);
+  const std::wstring& name = state_.nt_paths ? found.nt_name : found.name;
+  return name.empty() ? HandleReasonText(found, words_) : std::wstring();
+}
+
+void HandlesPage::SetColumns(UINT dpi) { SetReportColumns(list(), kHandlesTabColumns, dpi); }
+
+void HandlesPage::ShowRowMenu(std::size_t row, POINT screen) {
+  // Read now: the rows can change while the menu is open.
+  ShowHandleMenu(*context().dispatcher, hwnd(), screen,
+                 state_.enablement.enabled(HandleCommand::kCopyName),
+                 HandleCellText(rows_->at(row), HandleColumn::kName, state_.nt_paths, words_));
+}
+
+void HandlesPage::OnFind(std::wstring pattern) {
+  if (controller_ != nullptr) {
+    controller_->SetPattern(std::move(pattern));
+  }
+}
+
+void HandlesPage::OnRegex(bool regex) {
+  if (controller_ != nullptr) {
+    controller_->SetRegex(regex);
+  }
+}
+
+void HandlesPage::OnSearch() {
   if (controller_ != nullptr) {
     controller_->Search();
   }
-  return true;
 }
 
-void HandlesPage::Close() noexcept {
-  controller_ = nullptr;
-  icons_.Close();
-}
-
-void HandlesPage::Layout() {
-  RECT client{};
-  static_cast<void>(GetClientRect(hwnd(), &client));
-  const int width = client.right - client.left;
-  if (width == 0) {
-    return;  // Not laid out yet: the window's size comes with WM_SIZE.
+void HandlesPage::OnCancel() {
+  if (controller_ != nullptr) {
+    controller_->Cancel();
   }
-  const auto place = [this](HWND control, int& left, int control_width, int top) {
-    const bool combo = control == type_ || control == auto_refresh_;
-    static_cast<void>(
-        MoveWindow(control, left, top, control_width, combo ? row_ * kDropRows : row_, TRUE));
-    left += control_width + gap_;
-  };
-  const int button = text_ * kButtonWidth;
-  // Row 1: the Find bar; Find takes what the others leave.
-  int top = gap_;
-  const int find_label = TextWidth(find_label_, Text(IDS_HANDLES_FIND_LABEL));
-  const int type_label = TextWidth(type_label_, Text(IDS_HANDLES_TYPE_LABEL));
-  const int fixed = find_label + (text_ * kToggleWidth) + type_label + (text_ * kTypeWidth) +
-                    (text_ * kCheckWidth) + (2 * button) + (9 * gap_);
-  int left = gap_;
-  place(find_label_, left, find_label, top);
-  place(find_, left, std::max(text_ * kButtonWidth, width - fixed), top);
-  place(regex_, left, text_ * kToggleWidth, top);
-  place(type_label_, left, type_label, top);
-  place(type_, left, text_ * kTypeWidth, top);
-  place(unnamed_, left, text_ * kCheckWidth, top);
-  place(search_, left, button, top);
-  place(cancel_, left, button, top);
-  // Row 2: the snapshot row; the pattern's refusal takes what the others leave.
-  top += row_ + gap_;
-  left = gap_;
-  const int auto_label = TextWidth(auto_label_, Text(IDS_HANDLES_AUTO_LABEL));
-  place(refresh_, left, button, top);
-  place(taken_, left, text_ * kTakenWidth, top);
-  place(auto_label_, left, auto_label, top);
-  place(auto_refresh_, left, text_ * kAutoWidth, top);
-  const int count = text_ * kCountWidth;
-  place(pattern_error_, left, std::max(0, width - left - count - (2 * gap_)), top);
-  place(count_, left, count, top);
-  // The list, then the progress row at the bottom.
-  const int list_top = top + row_ + gap_;
-  const int status_top = std::max(list_top, static_cast<int>(client.bottom) - row_ - gap_);
-  static_cast<void>(
-      MoveWindow(list_, 0, list_top, width, std::max(0, status_top - gap_ - list_top), TRUE));
-  const int progress = text_ * kProgressWidth;
-  static_cast<void>(MoveWindow(status_, gap_, status_top,
-                               std::max(0, width - progress - (3 * gap_)), row_, TRUE));
-  static_cast<void>(
-      MoveWindow(progress_, width - progress - gap_, status_top, progress, row_, TRUE));
 }
 
-void HandlesPage::OnCommand(WPARAM wparam) {
-  const auto id = static_cast<int>(wparam & kLowWordMask);
-  const auto code = static_cast<int>((wparam >> kHighWordShift) & kLowWordMask);
-  if (syncing_ || controller_ == nullptr) {
+void HandlesPage::OnRefresh() {
+  if (controller_ != nullptr) {
+    controller_->Refresh();
+  }
+}
+
+void HandlesPage::OnAutoRefresh(std::chrono::seconds interval) {
+  if (controller_ != nullptr) {
+    controller_->SetAutoRefresh(interval);
+  }
+}
+
+void HandlesPage::OnHeader(int subitem) {
+  const std::optional<HandleColumn> column = ColumnOf(kHandlesTabColumns, subitem);
+  if (controller_ != nullptr && column) {
+    controller_->SortBy(*column);
+  }
+}
+
+void HandlesPage::OnFilter(const Notice& notice) {
+  if (controller_ == nullptr) {
     return;
   }
-  switch (id) {
-    case kFindId:
-      if (code == EN_CHANGE) {
-        controller_->SetPattern(WindowText(find_));
-      }
-      break;
-    case kRegexId:
-      if (code == BN_CLICKED) {
-        controller_->SetRegex(Checked(regex_));
-      }
-      break;
-    case kUnnamedId:
-      if (code == BN_CLICKED) {
-        controller_->SetUnnamed(Checked(unnamed_));
-      }
-      break;
-    case kTypeId:
-      if (code == CBN_SELCHANGE) {
-        const auto index =
-            static_cast<std::size_t>(std::max<LRESULT>(SendMessageW(type_, CB_GETCURSEL, 0, 0), 0));
-        controller_->SetType(index == 0 || index > shown_types_.size()
-                                 ? std::wstring()
-                                 : std::wstring(shown_types_.at(index - 1)));
-      }
-      break;
-    case kAutoRefreshId:
-      if (code == CBN_SELCHANGE) {
-        const auto index = static_cast<std::size_t>(
-            std::max<LRESULT>(SendMessageW(auto_refresh_, CB_GETCURSEL, 0, 0), 0));
-        if (index < controllers::kAutoRefreshIntervals.size()) {
-          controller_->SetAutoRefresh(controllers::kAutoRefreshIntervals.at(index));
-        }
-      }
-      break;
-    case kSearchId:
-      controller_->Search();
-      break;
-    case kCancelId:
-      controller_->Cancel();
-      break;
-    case kRefreshId:
-      controller_->Refresh();
-      break;
-    default:
-      break;
+  if (notice.id == GetDlgCtrlID(type_) && notice.code == CBN_SELCHANGE) {
+    const auto index =
+        static_cast<std::size_t>(std::max<LRESULT>(SendMessageW(type_, CB_GETCURSEL, 0, 0), 0));
+    controller_->SetType(index == 0 || index > shown_types_.size()
+                             ? std::wstring()
+                             : std::wstring(shown_types_.at(index - 1)));
+  } else if (notice.id == GetDlgCtrlID(unnamed_) && notice.code == BN_CLICKED) {
+    controller_->SetUnnamed(Checked(unnamed_));
+  } else if (notice.id == GetDlgCtrlID(in_modules_) && notice.code == BN_CLICKED &&
+             find_in_modules_ && state_.enablement.enabled(HandleCommand::kFindInModules)) {
+    find_in_modules_(services::HandleQuery(state_.query));  // A copy: the tab change renders.
   }
-}
-
-LRESULT HandlesPage::Handle(UINT message, WPARAM wparam, LPARAM lparam) {
-  Win32Dispatcher& dispatcher = *context_.dispatcher;
-  switch (message) {
-    case WM_SIZE: {
-      const UiTask timed(dispatcher, L"WM_SIZE");
-      if (list_ != nullptr) {  // Null while the controls are created.
-        Layout();
-        RequestIcons();
-      }
-      return 0;
-    }
-    case WM_COMMAND: {
-      const UiTask timed(dispatcher, L"WM_COMMAND");
-      OnCommand(wparam);
-      return 0;
-    }
-    case WM_NOTIFY:
-      if (list_ != nullptr && std::bit_cast<const NMHDR*>(lparam)->hwndFrom == list_) {
-        return OnListNotify(lparam);
-      }
-      break;
-    case WM_CONTEXTMENU:
-      if (std::bit_cast<HWND>(wparam) == list_) {
-        // Not timed: the menu's modal loop runs inside.
-        OnContextMenu(ContextMenuPoint(lparam));
-        return 0;
-      }
-      break;
-    case WM_CTLCOLORSTATIC:
-    case WM_CTLCOLOREDIT:
-    case WM_CTLCOLORBTN:
-    case WM_CTLCOLORLISTBOX: {
-      const auto reply = context_.theme->ControlColor(message, std::bit_cast<HDC>(wparam),
-                                                      std::bit_cast<HWND>(lparam));
-      return reply ? *reply : DefWindowProcW(hwnd(), message, wparam, lparam);
-    }
-    case WM_ERASEBKGND: {
-      RECT client{};
-      static_cast<void>(GetClientRect(hwnd(), &client));
-      static_cast<void>(
-          FillRect(std::bit_cast<HDC>(wparam), &client, context_.theme->window_brush()));
-      return 1;
-    }
-    case WM_DESTROY:
-      names_.reset();  // While the annotated controls exist.
-      break;
-    default:
-      break;
-  }
-  return DefWindowProcW(hwnd(), message, wparam, lparam);
 }
 
 }  // namespace qi::ui

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "qi/services/about_service.h"
+#include "qi/services/file_service.h"
 #include "qi/services/launcher.h"
 #include "qi/services/log_service.h"
 #include "qi/services/restart_service.h"
@@ -53,6 +54,7 @@ struct ShellServices {
   std::unique_ptr<LogService> log;
   std::unique_ptr<AboutService> about;
   std::unique_ptr<RestartService> restart;
+  std::unique_ptr<FileService> files;
 };
 
 // The shell services over `context`, from `initial`, the settings loaded at start. The log

@@ -8,6 +8,7 @@
 
 #include "qi/common/expected.h"
 #include "qi/services/busy.h"
+#include "qi/services/file_service.h"
 #include "qi/services/operation.h"
 #include "qi/services/restart_service.h"
 #include "qi/services/settings_service.h"
@@ -18,8 +19,8 @@ namespace {
 using services::ThemeChoice;
 
 // Operation kinds: one generation and in-flight count each.
-enum class Operation : std::uint8_t { kAppMode, kRestart };
-constexpr std::size_t kOperationCount = 2;
+enum class Operation : std::uint8_t { kAppMode, kRestart, kFileLocation };
+constexpr std::size_t kOperationCount = 3;
 
 [[nodiscard]] constexpr std::size_t KindOf(Operation operation) noexcept {
   return static_cast<std::size_t>(operation);
@@ -57,6 +58,8 @@ constexpr std::array<Rule, kShellCommandCount> kRules{{
      .enabled = [](const Inputs& in) { return !in.stopped && !in.elevated && !in.restarting; }},
     {.command = ShellCommand::kHideBanner,
      .enabled = [](const Inputs& in) { return !in.stopped && !in.elevated; }},
+    {.command = ShellCommand::kOpenFileLocation,
+     .enabled = [](const Inputs& in) { return !in.stopped && !in.opening; }},
 }};
 
 [[nodiscard]] consteval bool RulesFollowTheCommands() {
@@ -72,11 +75,12 @@ static_assert(RulesFollowTheCommands(), "one rule per ShellCommand, in order");
 }  // namespace
 
 ShellController::ShellController(services::SettingsService& service,
-                                 services::RestartService& restart, ShellView& view,
-                                 ShellFacts facts)
+                                 services::RestartService& restart, services::FileService& files,
+                                 ShellView& view, ShellFacts facts)
     : ControllerBase(kOperationCount),
       service_(service),
       restart_service_(restart),
+      files_(files),
       view_(view),
       facts_(facts),
       banner_(!facts.elevated),
@@ -86,6 +90,7 @@ ShellController::~ShellController() {
   if (!stopped()) {
     app_mode_.Cancel();
     restart_.Cancel();
+    file_location_.Cancel();
   }
 }
 
@@ -113,6 +118,8 @@ void ShellController::Stop() {
   app_mode_ = services::Ticket();
   restart_.Cancel();
   restart_ = services::Ticket();
+  file_location_.Cancel();
+  file_location_ = services::Ticket();
   Publish();
 }
 
@@ -169,6 +176,27 @@ void ShellController::HideBanner() {
     banner_ = false;
     Publish();
   }
+}
+
+void ShellController::OpenFileLocation(std::wstring path) {
+  if (!Enabled(ShellCommand::kOpenFileLocation) || path.empty()) {
+    return;
+  }
+  file_location_ = files_.OpenFileLocation(
+      std::move(path), NextGeneration(KindOf(Operation::kFileLocation)),
+      Enter(KindOf(Operation::kFileLocation), services::Busy::kBusy),
+      WhileAlive([this](std::uint64_t generation, const Result<void>& shown) {
+        if (!IsCurrent(KindOf(Operation::kFileLocation), generation)) {
+          return;
+        }
+        file_location_ = services::Ticket();
+        if (shown) {
+          Publish();  // The busy count fell.
+        } else {
+          Notify(NoticeKind::kFileLocationFailed, shown.error().ToString(), true);
+        }
+      }));
+  Publish();
 }
 
 void ShellController::Exit() {
@@ -246,7 +274,8 @@ bool ShellController::Enabled(ShellCommand command) const {
   const Inputs inputs{.stopped = stopped(),
                       .dark_available = facts_.dark_available,
                       .elevated = facts_.elevated,
-                      .restarting = restarted_ || in_flight(KindOf(Operation::kRestart)) > 0};
+                      .restarting = restarted_ || in_flight(KindOf(Operation::kRestart)) > 0,
+                      .opening = in_flight(KindOf(Operation::kFileLocation)) > 0};
   return kRules.at(static_cast<std::size_t>(command)).enabled(inputs);
 }
 

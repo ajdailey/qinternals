@@ -2,6 +2,7 @@
 
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj_core.h>
 #include <wil/resource.h>
 #include <windows.h>
 
@@ -16,16 +17,21 @@
 namespace qi::ui {
 namespace {
 
-// ShellExecuteExW in a COM apartment of its own: the shell may run an extension that needs a
-// single-threaded one. The error names `target`.
-[[nodiscard]] Result<void> Execute(SHELLEXECUTEINFOW& info, const std::wstring& target) {
+// A COM apartment for one shell call, released with the object: the shell may run an extension that
+// needs a single-threaded one.
+[[nodiscard]] auto ShellApartment() {
   const HRESULT initialized =
       CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-  const auto uninitialize = wil::scope_exit([initialized]() noexcept {
+  return wil::scope_exit([initialized]() noexcept {
     if (SUCCEEDED(initialized)) {
       CoUninitialize();
     }
   });
+}
+
+// ShellExecuteExW in an apartment of its own. The error names `target`.
+[[nodiscard]] Result<void> Execute(SHELLEXECUTEINFOW& info, const std::wstring& target) {
+  const auto apartment = ShellApartment();
   if (ShellExecuteExW(&info) == FALSE) {
     const DWORD error = GetLastError();
     return std::unexpected(Error::Win32(error, std::format(L"ShellExecuteExW({})", target)));
@@ -59,6 +65,23 @@ Result<void> Win32Launcher::Open(const std::wstring& target) {
   info.lpFile = target.c_str();
   info.nShow = SW_SHOWNORMAL;
   return Execute(info, target);
+}
+
+Result<void> Win32Launcher::ShowInFolder(const std::wstring& path) {
+  const auto apartment = ShellApartment();
+  wil::unique_cotaskmem_ptr<ITEMIDLIST> item;
+  // An item of the path itself: no verb, no command line, so nothing in the name is interpreted.
+  const HRESULT parsed =
+      SHParseDisplayName(path.c_str(), nullptr, wil::out_param(item), 0, nullptr);
+  if (FAILED(parsed)) {
+    return std::unexpected(Error::HResult(parsed, std::format(L"SHParseDisplayName({})", path)));
+  }
+  if (const HRESULT opened = SHOpenFolderAndSelectItems(item.get(), 0, nullptr, 0);
+      FAILED(opened)) {
+    return std::unexpected(
+        Error::HResult(opened, std::format(L"SHOpenFolderAndSelectItems({})", path)));
+  }
+  return {};
 }
 
 Result<services::OwnedProcess> Win32Launcher::RunElevated(const std::wstring& program,

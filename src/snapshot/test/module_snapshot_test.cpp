@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <filesystem>
@@ -22,6 +23,8 @@
 #include "qi/native/testing/module_fixtures.h"
 #include "qi/native/text.h"
 #include "qi/snapshot/module_snapshotter.h"
+#include "qi/snapshot/process_handle_cache.h"
+#include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/sources.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
@@ -32,13 +35,12 @@ using native::testing::LoadAs;
 using native::testing::LoadedModule;
 
 [[nodiscard]] ModuleSnapshotter MakeSnapshotter() {
-  return ModuleSnapshotter(
-      ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                    .opener = std::make_unique<NativeProcessOpener>(),
-                    .loader = std::make_unique<PebLoaderWalk>(),
-                    .image_flags = std::make_unique<NtImageFlags>(),
-                    .protected_modules = std::make_unique<UnavailableProtectedModules>(),
-                    .drivers = std::make_unique<NativeKernelDriverList>()});
+  return ModuleSnapshotter(ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                                         .opener = std::make_unique<NativeProcessOpener>(),
+                                         .loader = std::make_unique<PebLoaderWalk>(),
+                                         .image_flags = std::make_unique<NtImageFlags>(),
+                                         .drivers = std::make_unique<NativeKernelDriverList>(),
+                                         .headers = std::make_unique<FileHeaderReader>()});
 }
 
 [[nodiscard]] std::shared_ptr<const ModuleSnapshot> Take(const ModuleScope& scope) {
@@ -73,6 +75,31 @@ using native::testing::LoadedModule;
   return std::filesystem::path(path).filename().wstring();
 }
 
+// Mapping a module raises the process's virtual size, the change the lower pane's Modules view
+// queries again for. A resource mapping of the 64-bit command processor: no loader work beside it.
+TEST(ModuleSnapshotTest, MappingAModuleRaisesTheVirtualSize) {
+  std::array<wchar_t, MAX_PATH> folder{};
+  ASSERT_GT(GetSystemDirectoryW(folder.data(), static_cast<UINT>(folder.size())), 0U);
+  const std::wstring path = std::wstring(folder.data()) + L"\\cmd.exe";
+  const auto virtual_size = [] {
+    ProcessHandleCache handles(std::make_unique<NativeProcessOpener>());
+    NtProcessList list;
+    const Result<RawProcesses> raw = list.Take(handles);
+    if (!raw) {
+      return std::uint64_t{0};
+    }
+    const auto self = std::ranges::find(raw->rows, GetCurrentProcessId(),
+                                        [](const ProcessRow& row) { return row.key.pid; });
+    return self == raw->rows.end() ? std::uint64_t{0} : self->virtual_size.value_or(0);
+  };
+  static_cast<void>(virtual_size());  // The heap takes what its buffers need.
+  const std::uint64_t before = virtual_size();
+  ASSERT_GT(before, 0U);
+  const Result<LoadedModule> mapped = LoadedModule::Load(path, LoadAs::kImageResource);
+  ASSERT_TRUE(mapped) << mapped.error().ToString();
+  EXPECT_GT(virtual_size(), before);
+}
+
 // A PID reused between the process list and the open fails that process as exited: no rows of the
 // process that took the PID.
 TEST(ModuleSnapshotTest, AReusedPidReadsNoOtherProcess) {
@@ -86,8 +113,8 @@ TEST(ModuleSnapshotTest, AReusedPidReadsNoOtherProcess) {
                     .opener = std::make_unique<FakeOpener>(system),
                     .loader = std::make_unique<PebLoaderWalk>(),
                     .image_flags = std::make_unique<NtImageFlags>(),
-                    .protected_modules = std::make_unique<UnavailableProtectedModules>(),
-                    .drivers = std::make_unique<NativeKernelDriverList>()});
+                    .drivers = std::make_unique<NativeKernelDriverList>(),
+                    .headers = std::make_unique<FileHeaderReader>()});
   const Result<std::shared_ptr<const ModuleSnapshot>> snapshot =
       snapshotter.TakeModules(ModuleScope{}, std::stop_token());
   ASSERT_TRUE(snapshot) << snapshot.error().ToString();
@@ -96,6 +123,36 @@ TEST(ModuleSnapshotTest, AReusedPidReadsNoOtherProcess) {
   EXPECT_TRUE((*snapshot)->rows.empty());
   snapshotter.ReleaseHandles();
   EXPECT_EQ(system->open_handles, 0U);
+}
+
+// Records the stop token each walk is given.
+class RecordingWalk final : public LoaderWalk {
+ public:
+  explicit RecordingWalk(std::shared_ptr<std::vector<std::stop_token>> tokens)
+      : tokens_(std::move(tokens)) {}
+  [[nodiscard]] native::LoaderLists Read(std::uint32_t /*pid*/,
+                                         const std::stop_token& stop) override {
+    tokens_->push_back(stop);
+    return {};
+  }
+
+ private:
+  std::shared_ptr<std::vector<std::stop_token>> tokens_;
+};
+
+// The loader walk can wait for the WOW64 layout check: it is given the snapshot's own token.
+TEST(ModuleSnapshotTest, TheLoaderWalkIsGivenTheStopToken) {
+  const auto tokens = std::make_shared<std::vector<std::stop_token>>();
+  const std::stop_source stop;
+  ModuleSnapshotter snapshotter(ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                                              .opener = std::make_unique<NativeProcessOpener>(),
+                                              .loader = std::make_unique<RecordingWalk>(tokens),
+                                              .image_flags = std::make_unique<NtImageFlags>(),
+                                              .drivers = std::make_unique<NativeKernelDriverList>(),
+                                              .headers = std::make_unique<FileHeaderReader>()});
+  ASSERT_TRUE(snapshotter.TakeModules(ModuleScope{.pid = GetCurrentProcessId(), .process = {}},
+                                      stop.get_token()));
+  EXPECT_EQ(*tokens, std::vector<std::stop_token>{stop.get_token()});
 }
 
 // A driver list whose addresses are all withheld (native::ReadKernelDrivers' failure): System
@@ -117,8 +174,8 @@ TEST(ModuleSnapshotTest, WithheldDriverAddressesFailTheSystemProcess) {
                     .opener = std::make_unique<FakeOpener>(std::make_shared<FakeSystem>()),
                     .loader = std::make_unique<PebLoaderWalk>(),
                     .image_flags = std::make_unique<NtImageFlags>(),
-                    .protected_modules = std::make_unique<UnavailableProtectedModules>(),
-                    .drivers = std::make_unique<WithheldDrivers>()});
+                    .drivers = std::make_unique<WithheldDrivers>(),
+                    .headers = std::make_unique<FileHeaderReader>()});
   const Result<std::shared_ptr<const ModuleSnapshot>> snapshot =
       snapshotter.TakeModules(ModuleScope{}, std::stop_token());
   ASSERT_TRUE(snapshot) << snapshot.error().ToString();

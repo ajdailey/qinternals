@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "qi/common/error.h"
+#include "qi/common/expected.h"
 #include "qi/snapshot/process_snapshot.h"
 
 namespace qi::snapshot {
@@ -45,19 +46,20 @@ constexpr const wchar_t* kOwnSid = L"S-1-5-21-0-0-0-2";
 
 TEST(ProcessHighlightTest, PrecedencePicksOneCategory) {
   const ProcessRow row = EveryState();
+  const Result<bool> dot_net = true;
   HighlightPalette palette = EveryCategory();
   std::vector<HighlightCategory> order;
   for (;;) {
-    const HighlightCategory first =
-        Classify(row, {.is_new = true, .exiting = true, .own_sid = kOwnSid}, palette);
+    const HighlightCategory first = Classify(
+        row, {.is_new = true, .exiting = true, .own_sid = kOwnSid, .dot_net = &dot_net}, palette);
     if (first == kNone) {
       break;
     }
     order.push_back(first);
     palette.Switch(first, false);  // The next one down shows.
   }
-  EXPECT_EQ(order,
-            (std::vector{kExiting, kNew, kSuspended, kProtected, kPackaged, kJob, kService, kOwn}));
+  EXPECT_EQ(order, (std::vector{kExiting, kNew, kSuspended, kProtected, kPackaged, kJob, kService,
+                                kDotNet, kOwn}));
 }
 
 TEST(ProcessHighlightTest, EachCategoryFollowsItsRowState) {
@@ -106,6 +108,33 @@ TEST(ProcessHighlightTest, EachCategoryFollowsItsRowState) {
   ProcessRow unread;
   unread.user = UserAccount{};
   EXPECT_EQ(Classify(unread, {}, palette), kNone);
+}
+
+// Only evidence of .NET puts a row in the category: without any, unchecked or unreadable, it has
+// none, and the failed check is the row's reason while the category is on.
+TEST(ProcessHighlightTest, DotNetFollowsTheCheck) {
+  HighlightPalette palette = EveryCategory();
+  const ProcessRow row;
+  const auto classify = [&](const Result<bool>* dot_net) {
+    return Classify(row, {.is_new = false, .exiting = false, .own_sid = {}, .dot_net = dot_net},
+                    palette);
+  };
+  const Result<bool> found = true;
+  const Result<bool> none = false;
+  const Result<bool> refused =
+      std::unexpected(Error::Win32(kErrorAccessDenied, L"mock PROCESS_VM_READ"));
+  EXPECT_EQ(classify(nullptr), kNone);
+  EXPECT_EQ(classify(&found), kDotNet);
+  EXPECT_EQ(classify(&none), kNone);
+  EXPECT_EQ(classify(&refused), kNone);
+  EXPECT_EQ(ClassifyError(row, palette, &none), nullptr);
+  EXPECT_EQ(ClassifyError(row, palette, nullptr), nullptr);
+  const Error* reason = ClassifyError(row, palette, &refused);
+  ASSERT_NE(reason, nullptr);
+  EXPECT_EQ(reason->code(), kErrorAccessDenied);
+  palette.Switch(kDotNet, false);
+  EXPECT_EQ(classify(&found), kNone);
+  EXPECT_EQ(ClassifyError(row, palette, &refused), nullptr);
 }
 
 TEST(ProcessHighlightTest, ACategorySwitchedOffReadsNothing) {

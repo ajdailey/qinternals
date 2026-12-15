@@ -7,6 +7,7 @@
 
 #include "qi/controllers/controller_base.h"
 #include "qi/controllers/notice.h"
+#include "qi/services/file_service.h"
 #include "qi/services/operation.h"
 #include "qi/services/restart_service.h"
 #include "qi/services/settings_service.h"
@@ -34,8 +35,9 @@ enum class ShellCommand : std::uint8_t {
   kKill,
   kRestartAsAdministrator,  // File > Restart as Administrator, and the banner's button.
   kHideBanner,              // The banner's close button.
+  kOpenFileLocation,        // The Module context menu's Open File Location.
 };
-inline constexpr std::size_t kShellCommandCount = 17;
+inline constexpr std::size_t kShellCommandCount = 18;
 
 using ShellEnablement = Enablement<ShellCommand, kShellCommandCount>;
 
@@ -86,7 +88,7 @@ struct ShellFacts {
 class ShellController final : public ControllerBase, public Notices {
  public:
   ShellController(services::SettingsService& service, services::RestartService& restart,
-                  ShellView& view, ShellFacts facts);
+                  services::FileService& files, ShellView& view, ShellFacts facts);
   ShellController(const ShellController&) = delete;
   ShellController& operator=(const ShellController&) = delete;
   ShellController(ShellController&&) = delete;
@@ -104,6 +106,9 @@ class ShellController final : public ControllerBase, public Notices {
   void RestartAsAdministrator();
   // For the rest of the run.
   void HideBanner();
+  // Shows the file at `path`, a drive or UNC path, in its folder; a failure is a notice. An empty
+  // path does nothing.
+  void OpenFileLocation(std::wstring path);
   // Windows announced an app-mode change (WM_SETTINGCHANGE "ImmersiveColorSet"): under System,
   // reads the app mode again and publishes the raised background count.
   void AppModeChanged();
@@ -120,6 +125,7 @@ class ShellController final : public ControllerBase, public Notices {
     bool dark_available = false;
     bool elevated = false;
     bool restarting = false;  // A restart in flight, or done: the window is closing.
+    bool opening = false;     // An Open File Location in flight.
   };
 
  private:
@@ -132,6 +138,7 @@ class ShellController final : public ControllerBase, public Notices {
 
   services::SettingsService& service_;
   services::RestartService& restart_service_;
+  services::FileService& files_;
   ShellView& view_;
   ShellFacts facts_;
   bool banner_;
@@ -143,6 +150,7 @@ class ShellController final : public ControllerBase, public Notices {
   std::uint64_t next_serial_ = 1;
   services::Ticket app_mode_;
   services::Ticket restart_;  // The flush or the launch in flight.
+  services::Ticket file_location_;
   ShellState published_;
 };
 

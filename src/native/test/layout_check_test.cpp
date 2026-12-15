@@ -15,6 +15,7 @@
 #include <expected>
 #include <ios>
 #include <span>
+#include <stop_token>
 #include <string_view>
 #include <tuple>
 #include <vector>
@@ -109,6 +110,36 @@ TEST(LayoutCheckTest, CachedCheckRunsOnce) {
   EXPECT_EQ(runs, 1);
   ASSERT_FALSE(first.has_value());
   EXPECT_EQ(first, second);
+}
+
+// A caller whose stop is requested runs no check, and reads one that has run.
+TEST(LayoutCheckTest, AStoppedCallerRunsNoCheck) {
+  CachedCheck cache;
+  std::stop_source stop;
+  stop.request_stop();
+  int runs = 0;
+  const auto passing = [&runs]() -> Result<void> {
+    ++runs;
+    return {};
+  };
+  EXPECT_EQ(cache.Get(passing, stop.get_token()), Result<void>(std::unexpected(CheckCanceled())));
+  EXPECT_EQ(runs, 0);
+  EXPECT_TRUE(cache.Get(passing));
+  EXPECT_TRUE(cache.Get(passing, stop.get_token()));
+  EXPECT_EQ(runs, 1);
+}
+
+// A check its stop token ended is not the result: the next call runs it again.
+TEST(LayoutCheckTest, ACanceledCheckRunsAgain) {
+  CachedCheck cache;
+  EXPECT_EQ(cache.Get([]() -> Result<void> { return std::unexpected(CheckCanceled()); }),
+            Result<void>(std::unexpected(CheckCanceled())));
+  int runs = 0;
+  EXPECT_TRUE(cache.Get([&runs]() -> Result<void> {
+    ++runs;
+    return {};
+  }));
+  EXPECT_EQ(runs, 1);
 }
 
 struct MockOffsets {

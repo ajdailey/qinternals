@@ -21,10 +21,10 @@
 #include <string>
 #include <utility>
 
+#include "gdi_settle.h"
 #include "gui_fixture.h"
 #include "qi/services/settings_service.h"
 #include "qi/settings/settings.h"
-#include "qi/test_support/gdi_user_count_guard.h"
 #include "qi/ui/main_window.h"
 #include "stall_file.h"
 
@@ -225,30 +225,28 @@ TEST_F(ThemeTest, FiftySwitchesLeaveGdiAndUserCountsFlat) {
   Quiesce();
   const GdiSettle before = SettleGdi();
   const std::size_t icons = app().window().icons()->handles();
-  const test_support::GdiUserCountGuard guard;
-  const Stall::Clock::time_point guard_at = Stall::Clock::now();
+  const CountsGuard guard;
   // Each switch after which a count moved, printed on a failure.
   std::wstring moves =
-      std::format(L"{} | guard at {} us; ", SettleText(before), Microseconds(guard_at));
+      std::format(L"{} | guard at {} us; ", SettleText(before), Microseconds(guard.at()));
   std::pair<std::int64_t, std::int64_t> last{0, 0};
   for (int i = 0; i < kSwitches; ++i) {
     const bool dark = i % 2 == 0;
     Switch(dark ? ThemeChoice::kDark : ThemeChoice::kLight, dark);
-    const std::pair<std::int64_t, std::int64_t> now{guard.GdiDelta().value_or(0),
-                                                    guard.UserDelta().value_or(0)};
+    const std::pair<std::int64_t, std::int64_t> now{guard.counts().GdiDelta().value_or(0),
+                                                    guard.counts().UserDelta().value_or(0)};
     if (now != last) {
-      moves.append(
-          std::format(L"switch {}: {}, busy {}; ", i + 1, CountState(guard), app().busy().busy()));
+      moves.append(std::format(L"switch {}: {}, busy {}; ", i + 1, CountState(guard.counts()),
+                               app().busy().busy()));
       last = now;
     }
   }
   Quiesce();
-  moves.append(L"quiesced: ").append(CountState(guard));
+  moves.append(L"quiesced: ").append(CountState(guard.counts()));
   const GdiSettle after = SettleGdi();
-  moves.append(L" | ").append(SettleText(after)).append(L": ").append(CountState(guard));
-  RecordGdiReading(guard, guard_at);
-  EXPECT_EQ(guard.GdiDelta(), 0) << "moves: " << moves;
-  EXPECT_EQ(guard.UserDelta(), 0) << "moves: " << moves;
+  moves.append(L" | ").append(SettleText(after)).append(L": ").append(CountState(guard.counts()));
+  RecordGdiReading(guard.counts(), guard.at());
+  guard.ExpectFlat(L"moves: " + moves);
   EXPECT_EQ(app().window().icons()->handles(), icons) << "a switch back creates no icon handle";
 }
 

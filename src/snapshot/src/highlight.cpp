@@ -29,6 +29,7 @@ constexpr std::array<Defaults, kHighlightCategories.size()> kDefaults{{
     {.category = HighlightCategory::kPackaged, .on = true, .light = 0x8FE0E0, .dark = 0x1F5C5C},
     {.category = HighlightCategory::kJob, .on = true, .light = 0xDDBB92, .dark = 0x6B4A23},
     {.category = HighlightCategory::kService, .on = true, .light = 0xFFC4DE, .dark = 0x74385A},
+    {.category = HighlightCategory::kDotNet, .on = true, .light = 0xF5E663, .dark = 0x5C5A1A},
     {.category = HighlightCategory::kOwn, .on = true, .light = 0xC6D8FF, .dark = 0x2F4570},
 }};
 
@@ -84,6 +85,8 @@ template <typename T>
       return Holds(row.in_job, [](bool in_job) { return in_job; });
     case HighlightCategory::kService:
       return Holds(row.services, [](const auto& names) { return !names.empty(); });
+    case HighlightCategory::kDotNet:
+      return inputs.dot_net != nullptr && *inputs.dot_net && **inputs.dot_net;
     case HighlightCategory::kOwn:
       return Holds(row.user, [&inputs](const UserAccount& account) {
         return !inputs.own_sid.empty() && account.sid == inputs.own_sid;
@@ -155,7 +158,8 @@ HighlightCategory Classify(const ProcessRow& row, const HighlightInputs& inputs,
   return found == kHighlightCategories.end() ? HighlightCategory::kNone : *found;
 }
 
-const Error* ClassifyError(const ProcessRow& row, const HighlightPalette& palette) {
+const Error* ClassifyError(const ProcessRow& row, const HighlightPalette& palette,
+                           const Result<bool>* dot_net) {
   const ColumnSet read = palette.Requested();
   if (const Error* error = ErrorOf(row.protection); read.Has(Column::kProtection) && error) {
     return error;
@@ -168,6 +172,9 @@ const Error* ClassifyError(const ProcessRow& row, const HighlightPalette& palett
   }
   if (const Error* error = ErrorOf(row.services); read.Has(Column::kServices) && error) {
     return error;
+  }
+  if (palette.on(HighlightCategory::kDotNet) && dot_net != nullptr && !*dot_net) {
+    return &dot_net->error();
   }
   const Error* error = ErrorOf(row.user);
   return read.Has(Column::kUser) ? error : nullptr;

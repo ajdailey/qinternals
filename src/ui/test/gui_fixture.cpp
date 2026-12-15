@@ -21,7 +21,9 @@
 
 #include "qi/native/probes.h"
 #include "qi/native/windows_build.h"
+#include "qi/services/dotnet_service.h"
 #include "qi/services/handle_service.h"
+#include "qi/services/module_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
 #include "qi/settings/location.h"
@@ -117,6 +119,17 @@ Result<void> FakeLauncher::Open(const std::wstring& target) {
   const std::scoped_lock lock(mutex_);
   opened_.push_back(target);
   return {};
+}
+
+Result<void> FakeLauncher::ShowInFolder(const std::wstring& path) {
+  const std::scoped_lock lock(mutex_);
+  shown_.push_back(path);
+  return {};
+}
+
+std::vector<std::wstring> FakeLauncher::shown() {
+  const std::scoped_lock lock(mutex_);
+  return shown_;
 }
 
 Result<services::OwnedProcess> FakeLauncher::RunElevated(const std::wstring& /*program*/,
@@ -322,7 +335,7 @@ void GuiTest::Start(settings::ThemeSetting theme) {
                                        .probe_report = L"mock probe report\r\n"};
   // On an I/O worker, as RunProgram probes: what that loads for one thread only must not count as
   // loaded for this one. The worker is a GUI thread from here on.
-  // The handle service over this system, as RunProgram makes it.
+  // The handle and module services over this system, as RunProgram makes them.
   static_cast<void>(workers_->Submit(
       workers::Pool::kIo, L"mock startup",
       [this, dispatcher = dispatcher_.get()](const std::stop_token& /*stop*/) {
@@ -335,26 +348,37 @@ void GuiTest::Start(settings::ThemeSetting theme) {
                                          .dispatcher = dispatcher,
                                          .log = log_.get(),
                                          .report = &report});
-        dispatcher->Post(L"probed",
-                         [this, probe = std::move(probe), handles = std::move(handles)]() mutable {
-                           handles_ = std::move(handles);
-                           probe_ = probe;
-                         });
+        std::unique_ptr<services::ModuleService> modules =
+            services::MakeModuleService({.workers = workers_.get(),
+                                         .dispatcher = dispatcher,
+                                         .log = log_.get(),
+                                         .report = &report});
+        dispatcher->Post(L"probed", [this, probe = std::move(probe), handles = std::move(handles),
+                                     modules = std::move(modules)]() mutable {
+          handles_ = std::move(handles);
+          modules_ = std::move(modules);
+          probe_ = probe;
+        });
       }));
   ASSERT_TRUE(Pump([this] { return probe_ != nullptr; }));
   UiProbe probe = std::move(*probe_);
   start_icon_side_ = probe.icons ? probe.icons->side() : 0;
   ambient_ = MockAmbient(*workers_, *log_, mock_system_);
-  app_ =
-      std::make_unique<App>(*dispatcher_, *workers_, services::MakeShellServices(context, initial),
-                            services::MakeAmbientProcessService(*ambient_, *workers_, *dispatcher_),
-                            std::move(handles_), colors_, std::move(probe),
-                            AppFacts{.own_sid = std::wstring(kMockOwnSid), .elevated = elevated_},
-                            [this](workers::Trigger trigger) {
-                              end_sessions_.push_back(trigger);
-                              workers_->Shutdown(trigger);
-                              shut_down_ = true;
-                            });
+  app_ = std::make_unique<App>(
+      *dispatcher_, *workers_, services::MakeShellServices(context, initial),
+      AppServices{
+          .processes = services::MakeAmbientProcessService(*ambient_, *workers_, *dispatcher_),
+          .handles = std::move(handles_),
+          .modules = std::move(modules_),
+          .dot_net =
+              services::MakeDotNetService(MockDotNet(mock_system_), *workers_, *dispatcher_)},
+      colors_, std::move(probe),
+      AppFacts{.own_sid = std::wstring(kMockOwnSid), .elevated = elevated_},
+      [this](workers::Trigger trigger) {
+        end_sessions_.push_back(trigger);
+        workers_->Shutdown(trigger);
+        shut_down_ = true;
+      });
   stacking_ = std::make_unique<ModalStackingCheck>(app_->modals());
   // Opened as RunProgram opens it: one dispatched task, timed by the stall check.
   dispatcher_->Post(L"open", [this] { opened_ = app_->Open(SW_SHOWNOACTIVATE); });

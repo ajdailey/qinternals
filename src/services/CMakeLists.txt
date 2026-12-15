@@ -4,11 +4,13 @@ qi_add_core_library(
   services
   src/ambient_process_service.cpp
   src/busy.cpp
-  src/elevated_launch.cpp
+  src/dotnet_service.cpp
   src/handle_filter.cpp
   src/handle_order.cpp
   src/handle_service.cpp
   src/module_filter.cpp
+  src/module_order.cpp
+  src/module_search.cpp
   src/module_service.cpp
   src/processes_view_setting.cpp
   src/restart.cpp
@@ -32,15 +34,18 @@ target_link_libraries(
 # services_test.rc gives the executable the About string table; qi::startup gives rc.exe its ids.
 qi_add_test(
   services
+  test/abandonable_call_test.cpp
   test/busy_test.cpp
   test/delivery_test.cpp
-  test/elevated_launch_test.cpp
+  test/dotnet_service_test.cpp
   test/handle_service_test.cpp
+  test/module_search_test.cpp
   test/module_service_test.cpp
   test/process_service_test.cpp
   test/processes_view_setting_test.cpp
   test/services_test.rc
   test/shared_settings_test.cpp
+  test/shell_launch_test.cpp
   test/shell_services_test.cpp
   test/token_accounts_test.cpp)
 target_include_directories(qi_services_test PRIVATE src)

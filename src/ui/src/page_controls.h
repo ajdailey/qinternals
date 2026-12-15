@@ -1,6 +1,6 @@
 #pragma once
 
-// The Handles tab page's control helpers, shared by the handles_page*.cpp files.
+// The search pages' control helpers.
 
 #include <windows.h>
 

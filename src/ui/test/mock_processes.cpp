@@ -8,13 +8,19 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/native/files.h"
+#include "qi/native/modules.h"
+#include "qi/snapshot/dotnet_detector.h"
+#include "qi/snapshot/module_snapshotter.h"
 #include "qi/snapshot/process_handle_cache.h"
 #include "qi/snapshot/process_snapshotter.h"
 #include "qi/snapshot/sources.h"
@@ -154,7 +160,46 @@ class MockGuiResources final : public snapshot::GuiResources {
   }
 };
 
+// Lists coreclr.dll for a process whose `dot_net` is set.
+class MockLoaderWalk final : public snapshot::LoaderWalk {
+ public:
+  explicit MockLoaderWalk(std::shared_ptr<MockSystem> system) : system_(std::move(system)) {}
+  [[nodiscard]] native::LoaderLists Read(std::uint32_t pid,
+                                         const std::stop_token& /*stop*/) override {
+    const std::vector<MockProcess> processes = system_->processes();
+    native::LoaderModuleList list;
+    if (std::ranges::any_of(processes, [pid](const MockProcess& process) {
+          return process.key.pid == pid && process.dot_net;
+        })) {
+      native::LoaderModule module;
+      module.name = L"coreclr.dll";
+      list.modules.push_back(std::move(module));
+    }
+    return {.native = std::move(list), .wow64 = std::nullopt};
+  }
+
+ private:
+  std::shared_ptr<MockSystem> system_;
+};
+
+class MockExports final : public snapshot::ImageExports {
+ public:
+  [[nodiscard]] Result<native::FileStamp> Stamp(const std::wstring& /*path*/) override {
+    return native::FileStamp{};
+  }
+  [[nodiscard]] Result<std::vector<std::string>> Names(const std::wstring& /*path*/) override {
+    return std::vector<std::string>();
+  }
+};
+
 }  // namespace
+
+std::unique_ptr<snapshot::DotNetDetector> MockDotNet(const std::shared_ptr<MockSystem>& system) {
+  return std::make_unique<snapshot::DotNetDetector>(
+      snapshot::DotNetSources{.opener = std::make_unique<MockOpener>(system),
+                              .loader = std::make_unique<MockLoaderWalk>(system),
+                              .exports = std::make_unique<MockExports>()});
+}
 
 void MockSystem::Set(std::vector<MockProcess> processes) {
   const std::scoped_lock lock(mutex_);
@@ -221,8 +266,9 @@ std::vector<MockProcess> ManyMockProcesses(std::size_t count, const std::wstring
 }
 
 std::vector<MockProcess> OnePerCategory() {
-  constexpr std::size_t kPlain = 6;
-  constexpr std::size_t kOwn = 5;
+  constexpr std::size_t kPlain = 7;
+  constexpr std::size_t kOwn = 6;
+  constexpr std::size_t kDotNet = 5;
   std::vector<MockProcess> processes(kPlain + 1);
   for (std::uint32_t i = 0; MockProcess& process : processes) {
     process.key = {.pid = kCategoryPid + (4 * i), .create_time = kCategoryPid + i};
@@ -238,6 +284,8 @@ std::vector<MockProcess> OnePerCategory() {
   processes.at(3).in_job = true;
   processes.at(4).name = L"mockservice.exe";
   processes.at(4).service = L"mocksvc";
+  processes.at(kDotNet).name = L"mockdotnet.exe";
+  processes.at(kDotNet).dot_net = true;
   processes.at(kOwn).name = L"mockown.exe";
   processes.at(kOwn).own = true;
   processes.at(kPlain).name = L"mockplain.exe";

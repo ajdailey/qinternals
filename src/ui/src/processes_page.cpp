@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "qi/common/process_key.h"
-#include "qi/ui/handle_cells.h"
+#include "qi/ui/report_list.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/theme.h"
 #include "qi/ui/ui_resource_ids.h"
@@ -46,7 +46,6 @@ constexpr int kClearWidth = 4;
 constexpr int kCountWidth = 8;
 constexpr int kLowerPercent = 40;  // The lower pane's share of the height under the filter row.
 constexpr int kPercent = 100;
-constexpr int kShowHandlesId = 1;  // The Process context menu's item.
 
 [[nodiscard]] HMENU ControlId(int id) noexcept {
   return std::bit_cast<HMENU>(static_cast<std::intptr_t>(id));
@@ -159,6 +158,13 @@ void ProcessesPage::SetLowerPane(HWND pane, bool shown) {
   if (pane == lower_ && shown == lower_shown_) {
     return;
   }
+  if (lower_ != nullptr && pane != lower_) {
+    // Another view of the pane: the one before hides, and the focus moves on from it.
+    if (IsChild(lower_, GetFocus()) != FALSE) {
+      static_cast<void>(SetFocus(list_));
+    }
+    static_cast<void>(ShowWindow(lower_, SW_HIDE));
+  }
   lower_ = pane;
   lower_shown_ = shown;
   if (!shown && IsChild(lower_, GetFocus()) != FALSE) {
@@ -208,29 +214,6 @@ void ProcessesPage::Layout() {
   if (lower > 0 && lower_ != nullptr) {
     static_cast<void>(MoveWindow(lower_, 0, list_top + below - lower + gap_, width,
                                  std::max(0, lower - gap_), TRUE));
-  }
-}
-
-void ProcessesPage::OnContextMenu(POINT screen) {
-  if (controller_ == nullptr) {
-    return;
-  }
-  const int index = ContextMenuRow(list_, screen);  // Selects the row: the selection follows.
-  if (ProcessAt(index) == nullptr) {
-    return;
-  }
-  const wil::unique_hmenu menu(CreatePopupMenu());
-  if (!menu) {
-    return;
-  }
-  const bool enabled = state_.enablement.enabled(controllers::ProcessCommand::kLowerPane);
-  static_cast<void>(AppendMenuW(menu.get(), MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED),
-                                kShowHandlesId, Text(IDS_MENU_SHOW_HANDLES).c_str()));
-  if (TrackPopupMenuEx(menu.get(), TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, hwnd(),
-                       nullptr) == kShowHandlesId &&
-      controller_ != nullptr) {
-    const UiTask timed(*context_.dispatcher, L"Show Handles");  // The command, not the menu.
-    controller_->ShowLowerPane();
   }
 }
 
@@ -352,29 +335,6 @@ void ProcessesPage::SendColumns() {
       controller_->SetColumns(columns_.Read(list_));
     }
   });
-}
-
-void ProcessesPage::RequestIcons() {
-  if (icons_queued_) {
-    return;
-  }
-  context_.dispatcher->Defer(L"visible icons", [this, alive = std::weak_ptr<int>(alive_)] {
-    if (alive.expired()) {
-      return;
-    }
-    icons_queued_ = false;
-    const int top = ListView_GetTopIndex(list_);
-    const int shown = ListView_GetCountPerPage(list_) + 1;  // A row cut off at the bottom too.
-    std::vector<std::wstring> paths;
-    for (int i = top; i < top + shown; ++i) {
-      const ProcessRow* process = ProcessAt(i);
-      if (process != nullptr && process->image_path && *process->image_path) {
-        paths.push_back(**process->image_path);
-      }
-    }
-    icons_.Show(paths);
-  });
-  icons_queued_ = true;
 }
 
 LRESULT ProcessesPage::OnListNotify(LPARAM lparam) {

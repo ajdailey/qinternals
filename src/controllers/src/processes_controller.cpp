@@ -9,13 +9,16 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "qi/common/expected.h"
+#include "qi/common/process_key.h"
 #include "qi/history/published.h"
 #include "qi/services/busy.h"
 #include "qi/services/operation.h"
 #include "qi/services/settings_service.h"
 #include "qi/snapshot/arranged_rows.h"
+#include "qi/snapshot/highlight.h"
 #include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/system_snapshot.h"
 
@@ -119,6 +122,7 @@ constexpr double kPercent = 100.0;
 }  // namespace
 
 ProcessesController::ProcessesController(services::ProcessService& service,
+                                         services::DotNetService& dot_net,
                                          services::SettingsService& settings, Notices& notices,
                                          ProcessesView& view, snapshot::PseudoRowNames names,
                                          std::wstring own_sid)
@@ -129,7 +133,10 @@ ProcessesController::ProcessesController(services::ProcessService& service,
       view_(view),
       names_(std::move(names)),
       own_sid_(std::move(own_sid)),
-      choice_(Normalized(settings.processes_view())) {}
+      choice_(Normalized(settings.processes_view())),
+      dot_net_(dot_net, [this] { RequestArrangement(services::Busy::kContinuous); }) {
+  FollowDotNet();
+}
 
 ProcessesController::~ProcessesController() {
   if (!stopped()) {
@@ -165,6 +172,7 @@ void ProcessesController::Stop() {
   arrange_ = services::Ticket();
   queued_ = false;
   queued_busy_.Release();
+  dot_net_.Stop();
   if (started_) {
     service_.StopWatching();
   }
@@ -245,11 +253,22 @@ void ProcessesController::Select(std::optional<ProcessKey> key) {
   Publish();
 }
 
+void ProcessesController::ShowOnScreen(std::vector<ProcessKey> processes) {
+  if (!stopped()) {
+    dot_net_.Show(shown_, std::move(processes));
+  }
+}
+
+void ProcessesController::FollowDotNet() {
+  dot_net_.SetActive(visible_ && choice_.highlights.on(snapshot::HighlightCategory::kDotNet));
+}
+
 void ProcessesController::SetVisible(bool visible) {
   if (stopped()) {
     return;
   }
   visible_ = visible;
+  FollowDotNet();
   if (visible_ && stale_) {
     // What joined or left while the tab was hidden did so more than one update ago.
     shown_.reset();
@@ -333,6 +352,7 @@ void ProcessesController::StartArrangement(services::BusyGuard busy) {
        .previous = same_pair ? marked_against_ : shown_,
        .highlights = choice_.highlights,
        .own_sid = own_sid_,
+       .dot_net = dot_net_.results(),
        .heatmap = choice_.heatmap,
        .physical_bytes =
            pair_.system && pair_.system->memory ? pair_.system->memory->physical_total : 0},
@@ -401,6 +421,7 @@ void ProcessesController::Publish() {
   if (const snapshot::ProcessRow* selected =
           selection_ && pair_.processes ? pair_.processes->Find(*selection_) : nullptr) {
     state.selected_handles = selected->handle_count;
+    state.selected_virtual_size = selected->virtual_size;
   }
   state.updates = updates_;
   if (pair_.system) {

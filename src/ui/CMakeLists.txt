@@ -19,7 +19,7 @@ qi_add_ui_library(
   src/elevation_banner.cpp
   src/handle_cells.cpp
   src/handles_page.cpp
-  src/handles_page_rows.cpp
+  src/handles_pane.cpp
   src/highlight_dialog.cpp
   src/icons.cpp
   src/image_icons.cpp
@@ -28,16 +28,24 @@ qi_add_ui_library(
   src/main_window.cpp
   src/main_window_handles.cpp
   src/main_window_layout.cpp
+  src/main_window_menus.cpp
+  src/main_window_modules.cpp
   src/main_window_processes.cpp
   src/main_window_view.cpp
   src/metrics.cpp
   src/modal_shells.cpp
+  src/module_cells.cpp
+  src/modules_page.cpp
+  src/modules_pane.cpp
   src/process_cells.cpp
   src/processes_dialogs.cpp
   src/processes_page.cpp
   src/processes_page_rows.cpp
   src/redraw_pause.cpp
+  src/report_list.cpp
   src/row_colors.cpp
+  src/search_page.cpp
+  src/search_page_rows.cpp
   src/strings.cpp
   src/text_window.cpp
   src/theme.cpp
@@ -74,6 +82,7 @@ qi_add_test(
   test/main_window_test.cpp
   test/mock_processes.cpp
   test/modal_shells_test.cpp
+  test/modules_tab_test.cpp
   test/processes_choices_test.cpp
   test/processes_paint_test.cpp
   test/processes_tab_test.cpp

@@ -22,6 +22,9 @@ inline constexpr std::array<std::chrono::milliseconds, 5> kUpdateIntervals{
     std::chrono::milliseconds{10000}};
 inline constexpr std::chrono::milliseconds kDefaultUpdateInterval{1000};
 
+// The lower pane's view: View > Lower Pane.
+enum class LowerView : std::uint8_t { kHandles, kModules };
+
 // What the Processes tab keeps between runs.
 struct ProcessesViewChoice {
   snapshot::ProcessOrder order;
@@ -32,6 +35,7 @@ struct ProcessesViewChoice {
   bool heatmap = false;
   std::chrono::milliseconds interval = kDefaultUpdateInterval;
   bool lower_pane = true;  // View > Show Lower Pane.
+  LowerView lower_view = LowerView::kHandles;
 
   friend bool operator==(const ProcessesViewChoice&, const ProcessesViewChoice&) = default;
 };

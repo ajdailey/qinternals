@@ -169,19 +169,61 @@ TEST_F(ProcessesControllerTest, UpdateIntervalRestartsTheTimerAndIsSaved) {
   EXPECT_EQ(service().arranging(), 0U);
 }
 
-// Show Lower Pane toggles and is saved; Show Handles only shows. Neither rearranges the rows.
-TEST_F(ProcessesControllerTest, TheLowerPaneIsSavedAndShowHandlesShowsIt) {
+// Show Lower Pane toggles and is saved; a view's command shows the pane with it, also saved. None
+// rearranges the rows.
+TEST_F(ProcessesControllerTest, TheLowerPaneAndItsViewAreSaved) {
+  using services::LowerView;
   controller().Start();
   EXPECT_TRUE(controller().state().lower_pane) << "shown at first launch";
-  controller().ShowLowerPane();
+  EXPECT_EQ(controller().state().lower_view, LowerView::kHandles);
+  controller().ShowLowerPane(LowerView::kHandles);
   EXPECT_TRUE(controller().state().lower_pane);
   controller().ToggleLowerPane();
   EXPECT_FALSE(controller().state().lower_pane);
   EXPECT_FALSE(settings().processes_view().lower_pane);
-  controller().ShowLowerPane();
+  controller().ShowLowerPane(LowerView::kModules);
   EXPECT_TRUE(controller().state().lower_pane);
+  EXPECT_EQ(controller().state().lower_view, LowerView::kModules);
   EXPECT_TRUE(settings().processes_view().lower_pane);
+  EXPECT_EQ(settings().processes_view().lower_view, LowerView::kModules);
+  controller().ToggleLowerPane();
+  EXPECT_EQ(controller().state().lower_view, LowerView::kModules) << "kept while hidden";
   EXPECT_EQ(service().arranging(), 0U);
+}
+
+// The rows on screen are checked while the .NET highlight is on, and a process found arranges the
+// pair shown again, not busy, with the results; off, none is checked.
+TEST_F(ProcessesControllerTest, TheRowsOnScreenAreCheckedForDotNetWhileItsHighlightIsOn) {
+  controller().Start();
+  ShowPair(Pair(1, {kMockProcess}));
+  controller().ShowOnScreen({kMockProcess});
+  ASSERT_EQ(dot_net().batches().size(), 1U);
+  EXPECT_EQ(service().arranging(), 0U);
+  dot_net().Answer(true);
+  ASSERT_EQ(service().arranging(), 1U);
+  EXPECT_FALSE(service().arranging_busy());
+  const auto& request = service().requests().back();
+  const Result<bool>* found = snapshot::FindDotNet(request.dot_net.get(), kMockProcess);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(*found, Result<bool>(true));
+  EXPECT_TRUE(service().CompleteArrange());
+  static_cast<void>(dispatcher().Drain());
+
+  snapshot::HighlightPalette palette = controller().state().highlights;
+  palette.Switch(HighlightCategory::kDotNet, false);
+  controller().SetHighlights(palette);
+  EXPECT_TRUE(service().CompleteArrange());
+  static_cast<void>(dispatcher().Drain());
+  ShowPair(Pair(2, {kOtherProcess}));
+  controller().ShowOnScreen({kOtherProcess});
+  EXPECT_EQ(dot_net().batches().size(), 1U);
+
+  palette.Switch(HighlightCategory::kDotNet, true);
+  controller().SetVisible(false);
+  controller().SetHighlights(palette);
+  EXPECT_EQ(dot_net().batches().size(), 1U) << "the tab is hidden";
+  controller().SetVisible(true);
+  EXPECT_EQ(dot_net().batches().size(), 2U);
 }
 
 // The snapshot number is the one of the pair the list shows, frozen while paused.

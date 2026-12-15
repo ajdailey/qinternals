@@ -7,17 +7,18 @@ namespace qi::controllers {
 
 // What a status-bar notice reports; the view words it from its string table.
 enum class NoticeKind : std::uint8_t {
-  kDarkUnavailable,    // The dark-mode interfaces are unavailable: Light only.
-  kLogFileFailed,      // detail: the error.
-  kLogFolderFailed,    // detail: the error.
-  kDiagnosticsSaved,   // detail: the zip's path.
-  kDiagnosticsFailed,  // detail: the error.
-  kAboutFailed,        // detail: the error.
-  kProjectPageFailed,  // detail: the error.
-  kRefreshFailed,      // detail: the error.
-  kRestartUnsaved,     // Not restarted: the settings were not saved. detail: the error.
-  kRestartDeclined,    // The administrator prompt was declined.
-  kRestartFailed,      // detail: the error.
+  kDarkUnavailable,     // The dark-mode interfaces are unavailable: Light only.
+  kLogFileFailed,       // detail: the error.
+  kLogFolderFailed,     // detail: the error.
+  kDiagnosticsSaved,    // detail: the zip's path.
+  kDiagnosticsFailed,   // detail: the error.
+  kAboutFailed,         // detail: the error.
+  kProjectPageFailed,   // detail: the error.
+  kRefreshFailed,       // detail: the error.
+  kFileLocationFailed,  // detail: the error.
+  kRestartUnsaved,      // Not restarted: the settings were not saved. detail: the error.
+  kRestartDeclined,     // The administrator prompt was declined.
+  kRestartFailed,       // detail: the error.
 };
 
 // Unsolicited information: shown in the status bar's notice area, never in a modal. A later

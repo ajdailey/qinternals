@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <expected>
 #include <format>
+#include <stop_token>
 #include <utility>
 #include <vector>
 
@@ -21,6 +22,8 @@ constexpr DWORD kPollMilliseconds = 50;
 constexpr DWORD kExitWaitMilliseconds = 5000;
 
 }  // namespace
+
+Error CheckCanceled() { return Error::Win32(ERROR_CANCELLED, L"WOW64 layout check canceled"); }
 
 std::optional<std::filesystem::path> Wow64CommandProcessor() {
   std::wstring directory(GetSystemWow64DirectoryW(nullptr, 0), L'\0');
@@ -118,9 +121,12 @@ void Wow64Child::Terminate() noexcept {
   process_.reset();
 }
 
-Result<void> Wow64Child::WaitUntilRunning() const {
+Result<void> Wow64Child::WaitUntilRunning(const std::stop_token& stop) const {
   const auto deadline = std::chrono::steady_clock::now() + kStartDeadline;
   for (;;) {
+    if (stop.stop_requested()) {
+      return std::unexpected(CheckCanceled());
+    }
     DWORD available = 0;
     if (PeekNamedPipe(output_read_.get(), nullptr, 0, nullptr, &available, nullptr) == 0) {
       const DWORD error = GetLastError();  // ERROR_BROKEN_PIPE: the child exited.
@@ -138,7 +144,8 @@ Result<void> Wow64Child::WaitUntilRunning() const {
 }
 
 Result<void> RunWow64LayoutCheck(const PebLoaderOffsets& loader,
-                                 const ProcessParametersOffsets& parameters) {
+                                 const ProcessParametersOffsets& parameters,
+                                 const std::stop_token& stop) {
   const std::optional<std::filesystem::path> image = Wow64CommandProcessor();
   if (!image) {
     return std::unexpected(Error::Win32(ERROR_NOT_SUPPORTED, L"WOW64 is not installed"));
@@ -152,7 +159,7 @@ Result<void> RunWow64LayoutCheck(const PebLoaderOffsets& loader,
   if (!child) {
     return std::unexpected(child.error());
   }
-  if (Result<void> running = child->WaitUntilRunning(); !running) {
+  if (Result<void> running = child->WaitUntilRunning(stop); !running) {
     return running;
   }
   const DocumentedProcess expected{.image_path = image->wstring(),
@@ -167,7 +174,7 @@ Result<void> RunWow64LayoutCheck(const PebLoaderOffsets& loader,
   return CheckProcessParametersRow(child->process(), parameters, ProcessWidth::kWow64, expected);
 }
 
-Result<Wow64Rows> CheckedWow64Rows(std::uint32_t build) {
+Result<Wow64Rows> CheckedWow64Rows(std::uint32_t build, const std::stop_token& stop) {
   const Wow64Rows rows{.loader = FindRow(PebLoaderRows(), build, ProcessWidth::kWow64),
                        .parameters = FindRow(ProcessParametersRows(), build, ProcessWidth::kWow64)};
   if (rows.loader == nullptr || rows.parameters == nullptr) {
@@ -179,7 +186,10 @@ Result<Wow64Rows> CheckedWow64Rows(std::uint32_t build) {
   }
   static CachedCheck check;
   Result<void> checked = check.Get(
-      [&rows] { return RunWow64LayoutCheck(rows.loader->offsets, rows.parameters->offsets); });
+      [&rows, &stop] {
+        return RunWow64LayoutCheck(rows.loader->offsets, rows.parameters->offsets, stop);
+      },
+      stop);
   if (!checked) {
     return std::unexpected(checked.error());
   }

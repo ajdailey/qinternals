@@ -25,12 +25,12 @@
 #include <utility>
 #include <vector>
 
+#include "gdi_settle.h"
 #include "gui_fixture.h"
 #include "pool_gate.h"
 #include "qi/controllers/notice.h"
 #include "qi/controllers/shell_controller.h"
 #include "qi/settings/settings.h"
-#include "qi/test_support/gdi_user_count_guard.h"
 #include "qi/ui/icons.h"
 #include "qi/ui/window.h"
 #include "qi/workers/operation.h"
@@ -371,32 +371,33 @@ TEST_F(MainWindowTest, OpenAndCloseLeaveGdiAndUserCountsFlat) {
   for (int round = 0; round < 2; ++round) {
     Quiesce();
     const std::optional<GdiSettle> before = round == 1 ? std::optional(SettleGdi()) : std::nullopt;
-    const test_support::GdiUserCountGuard guard;
-    const Stall::Clock::time_point guard_at = Stall::Clock::now();
+    const CountsGuard guard;
     // The counts after each step, printed on a failure.
     std::wstring steps =
         std::format(L"{} | guard at {} us; ", before ? SettleText(*before) : L"not settled",
-                    Microseconds(guard_at));
+                    Microseconds(guard.at()));
     Command(IdOf(CommandId::kShowLog));
     ASSERT_TRUE(Pump([this] { return app().window().log_window() != nullptr; }));
-    steps.append(L"Show Log open: ").append(CountState(guard));
+    steps.append(L"Show Log open: ").append(CountState(guard.counts()));
     static_cast<void>(PostMessageW(app().window().log_window()->hwnd(), WM_CLOSE, 0, 0));
     ASSERT_TRUE(Pump([this] { return app().window().log_window() == nullptr; }));
-    steps.append(L"; closed: ").append(CountState(guard));
+    steps.append(L"; closed: ").append(CountState(guard.counts()));
     Command(IdOf(CommandId::kAbout));
     ASSERT_TRUE(Pump([this] { return app().window().about() != nullptr; }));
-    steps.append(L"; About open: ").append(CountState(guard));
+    steps.append(L"; About open: ").append(CountState(guard.counts()));
     static_cast<void>(PostMessageW(app().window().about()->hwnd(), WM_CLOSE, 0, 0));
     ASSERT_TRUE(Pump([this] { return app().window().about() == nullptr; }));
-    steps.append(L"; closed: ").append(CountState(guard));
+    steps.append(L"; closed: ").append(CountState(guard.counts()));
     Quiesce();
-    steps.append(L"; quiesced: ").append(CountState(guard));
+    steps.append(L"; quiesced: ").append(CountState(guard.counts()));
     if (before) {
       const GdiSettle after = SettleGdi();
-      steps.append(L" | ").append(SettleText(after)).append(L": ").append(CountState(guard));
-      RecordGdiReading(guard, guard_at);
-      EXPECT_EQ(guard.GdiDelta(), 0) << steps;
-      EXPECT_EQ(guard.UserDelta(), 0) << steps;
+      steps.append(L" | ")
+          .append(SettleText(after))
+          .append(L": ")
+          .append(CountState(guard.counts()));
+      RecordGdiReading(guard.counts(), guard.at());
+      guard.ExpectFlat(steps);
     }
   }
 }
@@ -476,8 +477,7 @@ TEST_F(MainWindowTest, ACloseBeforeTheIconsArriveLeavesCountsFlat) {
   static_cast<void>(PostMessageW(app().window().hwnd(), WM_CLOSE, 0, 0));
   ASSERT_TRUE(Pump([] { return quit(); }));
   const GdiSettle before = SettleGdi();
-  const test_support::GdiUserCountGuard guard;
-  const Stall::Clock::time_point guard_at = Stall::Clock::now();
+  const CountsGuard guard;
   gate.Open();
   ASSERT_TRUE(Pump([&build] {
     const workers::OperationStatus status = build.status();
@@ -489,9 +489,8 @@ TEST_F(MainWindowTest, ACloseBeforeTheIconsArriveLeavesCountsFlat) {
                                           SettleText(after), gui_threads);
   EXPECT_EQ(build.status(), workers::OperationStatus::kCanceled);
   EXPECT_EQ(app().window().icon_results(), results);
-  RecordGdiReading(guard, guard_at);
-  EXPECT_EQ(guard.GdiDelta(), 0) << detail;
-  EXPECT_EQ(guard.UserDelta(), 0) << detail;
+  RecordGdiReading(guard.counts(), guard.at());
+  guard.ExpectFlat(detail);
 }
 
 // A same-side DPI change whose cache a CPU worker builds and the window swaps in, both under the
@@ -518,8 +517,7 @@ TEST_F(MainWindowTest, AnIconBuildSwappedInLeavesCountsFlat) {
   ASSERT_TRUE(Pump([&gate] { return gate.holding(); }));
   const std::wstring gui_threads = RecordGuiThreads(users, gate);
   const GdiSettle before = SettleGdi();
-  const test_support::GdiUserCountGuard guard;
-  const Stall::Clock::time_point guard_at = Stall::Clock::now();
+  const CountsGuard guard;
   SendDpiChange(app().window().hwnd(), GetDpiForWindow(app().window().hwnd()));
   ASSERT_FALSE(app().window().icon_builds().empty());
   const workers::OperationHandle build = app().window().icon_builds().back();
@@ -534,9 +532,8 @@ TEST_F(MainWindowTest, AnIconBuildSwappedInLeavesCountsFlat) {
                                           SettleText(after), gui_threads);
   ASSERT_NE(app().window().icons(), nullptr);
   EXPECT_TRUE(app().window().icons()->prepared());
-  RecordGdiReading(guard, guard_at);
-  EXPECT_EQ(guard.GdiDelta(), 0) << detail;
-  EXPECT_EQ(guard.UserDelta(), 0) << detail;
+  RecordGdiReading(guard.counts(), guard.at());
+  guard.ExpectFlat(detail);
 }
 
 // A close queued ahead of About's deferred open: the open finds the window gone and opens nothing.

@@ -50,8 +50,9 @@ class ShellControllerTest : public ::testing::Test {
   FakeSettingsService settings_{check_, services::ThemeChoice::kLight};
   FakeRestartService restart_{check_};
   FakeShellView view_{check_};
+  FakeFileService files_{check_};
   ShellController controller_{
-      settings_, restart_, view_, {.dark_available = true, .elevated = false}};
+      settings_, restart_, files_, view_, {.dark_available = true, .elevated = false}};
 };
 
 TEST_F(ShellControllerTest, RestartFlushesSettingsBeforeLaunching) {
@@ -118,7 +119,9 @@ TEST_F(ShellControllerTest, RestartAndTheBannerFollowElevation) {
   FakeSettingsService settings(check, services::ThemeChoice::kLight);
   FakeRestartService restart(check);
   FakeShellView view(check);
-  ShellController elevated(settings, restart, view, {.dark_available = true, .elevated = true});
+  FakeFileService files(check);
+  ShellController elevated(settings, restart, files, view,
+                           {.dark_available = true, .elevated = true});
   elevated.Start();
   EXPECT_FALSE(elevated.state().banner);
   EXPECT_FALSE(elevated.state().enablement.enabled(ShellCommand::kRestartAsAdministrator));

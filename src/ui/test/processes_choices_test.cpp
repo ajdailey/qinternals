@@ -68,16 +68,25 @@ class ProcessesChoicesTest : public ProcessesTabTest {
     }
     return false;
   }
+  // Pumps until the background check has marked mockdotnet.exe; false past the bound.
+  [[nodiscard]] bool WaitForDotNet() {
+    return Pump([this] {
+      const int row = RowOf(L"mockdotnet.exe");
+      return row >= 0 && page().rows()->rows.at(static_cast<std::size_t>(row)).highlight ==
+                             HighlightCategory::kDotNet;
+    });
+  }
   void ExpectFills(bool dark) {
     const CapturedWindow captured(list());
     ASSERT_TRUE(captured.ok());
     const snapshot::HighlightPalette palette = app().processes().state().highlights;
-    const std::array<std::pair<const wchar_t*, HighlightCategory>, 6> rows{
+    const std::array<std::pair<const wchar_t*, HighlightCategory>, 7> rows{
         {{L"mocksuspended.exe", HighlightCategory::kSuspended},
          {L"mockprotected.exe", HighlightCategory::kProtected},
          {L"mockpackaged.exe", HighlightCategory::kPackaged},
          {L"mockjob.exe", HighlightCategory::kJob},
          {L"mockservice.exe", HighlightCategory::kService},
+         {L"mockdotnet.exe", HighlightCategory::kDotNet},
          {L"mockown.exe", HighlightCategory::kOwn}}};
     for (const auto& [name, category] : rows) {
       const int row = RowOf(name);
@@ -93,6 +102,7 @@ class ProcessesChoicesTest : public ProcessesTabTest {
 
 TEST_F(ProcessesChoicesTest, HighlightFillsAndStateIconsFollowTheTheme) {
   StartWithEveryHighlight(OnePerCategory());
+  ASSERT_TRUE(WaitForDotNet());
   ASSERT_NO_FATAL_FAILURE(ExpectFills(false));
   Command(static_cast<int>(CommandId::kThemeDark));
   ASSERT_TRUE(Pump([this] { return app().theme().dark(); }));

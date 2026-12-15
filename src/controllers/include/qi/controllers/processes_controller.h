@@ -6,13 +6,16 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/controllers/controller_base.h"
+#include "qi/controllers/dotnet_tracker.h"
 #include "qi/controllers/notice.h"
 #include "qi/history/published.h"
 #include "qi/services/busy.h"
+#include "qi/services/dotnet_service.h"
 #include "qi/services/operation.h"
 #include "qi/services/process_service.h"
 #include "qi/services/settings_service.h"
@@ -39,7 +42,7 @@ enum class ProcessCommand : std::uint8_t {
   kColumns,       // View > Columns, a header drag or a width change.
   kColumnSets,    // View > Column Sets: save, load, rename and delete.
   kInterval,      // View > Update Interval.
-  kLowerPane,     // View > Show Lower Pane, View > Lower Pane > Handles, Show Handles.
+  kLowerPane,     // View > Show Lower Pane, View > Lower Pane, Show Handles, Show Modules.
 };
 inline constexpr std::size_t kProcessCommandCount = 13;
 
@@ -61,6 +64,7 @@ struct ProcessesState : services::ProcessesViewChoice {
   std::uint64_t snapshot = 0;  // The number (history::Latest::ticks) of the pair the list shows.
   // The selection's handle count in that pair; nullopt when unknown.
   std::optional<std::uint32_t> selected_handles;
+  std::optional<std::uint64_t> selected_virtual_size;  // Likewise.
   UpdateMode updates = UpdateMode::kLive;
   SystemFigure cpu;     // Busy time of every processor.
   SystemFigure commit;  // Committed memory of the commit limit.
@@ -102,6 +106,9 @@ struct ColumnSetRename {
 // matches and the icons load from. Ambient updates never count as
 // busy; Refresh Now and an arrangement after a user change do.
 //
+// While the .NET highlight is on, the processes on screen are checked for .NET in the background
+// (DotNetTracker); a changed result arranges the pair shown again, continuous.
+//
 // One arrangement runs at a time. A later request waits for it and takes the newest state when it
 // starts; a user change also cancels the one in flight, whose result is dropped.
 //
@@ -114,9 +121,9 @@ class ProcessesController final : public ControllerBase {
   // `names` are the pseudo rows' shown names, which the filter and the name sort read; `own_sid`
   // is this program's user, for the own highlight, empty when it could not be read. The choices
   // start as `settings` holds them, and each change is saved; the filter is not.
-  ProcessesController(services::ProcessService& service, services::SettingsService& settings,
-                      Notices& notices, ProcessesView& view, snapshot::PseudoRowNames names,
-                      std::wstring own_sid);
+  ProcessesController(services::ProcessService& service, services::DotNetService& dot_net,
+                      services::SettingsService& settings, Notices& notices, ProcessesView& view,
+                      snapshot::PseudoRowNames names, std::wstring own_sid);
   ProcessesController(const ProcessesController&) = delete;
   ProcessesController& operator=(const ProcessesController&) = delete;
   ProcessesController(ProcessesController&&) = delete;
@@ -152,10 +159,14 @@ class ProcessesController final : public ControllerBase {
   void SetInterval(std::chrono::milliseconds interval);
   // View > Show Lower Pane.
   void ToggleLowerPane();
-  // Shows the lower pane: View > Lower Pane > Handles and the Process menu's Show Handles.
-  void ShowLowerPane();
+  // Shows the lower pane with `view`: View > Lower Pane, and the Process menu's Show Handles and
+  // Show Modules.
+  void ShowLowerPane(services::LowerView view);
   void Cancel();
 
+  // View input: the processes on screen, which are checked for .NET (DotNetTracker) while that
+  // highlight is on and the tab shows.
+  void ShowOnScreen(std::vector<ProcessKey> processes);
   // View input: the selected row, or none.
   void Select(std::optional<ProcessKey> key);
   // View input: whether the tab shows. Hidden, nothing is arranged; showing it arranges the newest
@@ -183,6 +194,8 @@ class ProcessesController final : public ControllerBase {
   // `choice` with the tree in place of a sort by a column that does not show.
   [[nodiscard]] static services::ProcessesViewChoice Normalized(
       services::ProcessesViewChoice choice);
+  // The .NET checks run while their highlight is on and the tab shows.
+  void FollowDotNet();
   // The columns the snapshots read for `choice`.
   [[nodiscard]] static snapshot::ColumnSet Requested(const services::ProcessesViewChoice& choice);
   // Arranges pair_ with the current choices: now, after the arrangement in flight, or when the tab
@@ -209,6 +222,7 @@ class ProcessesController final : public ControllerBase {
   std::wstring filter_;
   std::optional<ProcessKey> selection_;
   UpdateMode updates_ = UpdateMode::kLive;
+  DotNetTracker dot_net_;
   history::Latest newest_;  // The newest pair received.
   history::Latest pair_;    // The pair the list shows or is about to; frozen while paused.
   // The snapshot of the rows shown, and the one they were marked new and exiting against.

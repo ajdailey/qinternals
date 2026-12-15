@@ -29,17 +29,16 @@
 #include "gdi_settle.h"
 #include "gui_fixture.h"
 #include "mock_processes.h"
-#include "processes_tab_fixture.h"
 #include "qi/common/process_key.h"
 #include "qi/controllers/handles_controller.h"
 #include "qi/controllers/process_handles_controller.h"
 #include "qi/services/handle_service.h"
 #include "qi/settings/settings.h"
-#include "qi/test_support/gdi_user_count_guard.h"
 #include "qi/test_support/scoped_temp_dir.h"
 #include "qi/ui/handles_page.h"
-#include "qi/ui/lower_pane.h"
+#include "qi/ui/handles_pane.h"
 #include "qi/ui/main_window.h"
+#include "search_tab_fixture.h"
 
 namespace qi::ui::test {
 namespace {
@@ -47,14 +46,9 @@ namespace {
 using controllers::SearchState;
 using services::HandleColumn;
 
-constexpr std::chrono::milliseconds kSearchBound{60000};
-constexpr std::chrono::milliseconds kSystemBound{180000};
-constexpr int kTabSwitches = 50;
-constexpr std::chrono::milliseconds kMenuHold{150};  // Past the UI task limit.
-constexpr ProcessKey kMockOnly{.pid = 1200, .create_time = 600};
 constexpr std::size_t kClassLength = 64;
 
-// Refuses the Handles page and the lower pane while the main window is hidden, as it is during the
+// Refuses the search pages and the lower pane while the main window is hidden, as it is during the
 // open. No CALLBACK: x64 and ARM64 have one calling convention, and Semgrep's C++ parser stops at
 // CALLBACK here.
 LRESULT RefuseHandleViewsWhileHidden(int code, WPARAM wparam, LPARAM lparam) {
@@ -64,7 +58,8 @@ LRESULT RefuseHandleViewsWhileHidden(int code, WPARAM wparam, LPARAM lparam) {
         GetClassNameW(std::bit_cast<HWND>(wparam), name.data(), static_cast<int>(name.size())));
     const std::wstring_view made(name.data());
     const HWND parent = std::bit_cast<const CBT_CREATEWNDW*>(lparam)->lpcs->hwndParent;
-    if ((made == L"QInternalsHandlesPage" || made == L"QInternalsLowerPane") &&
+    if ((made == L"QInternalsHandlesPage" || made == L"QInternalsModulesPage" ||
+         made == L"QInternalsLowerPane") &&
         IsWindowVisible(GetAncestor(parent, GA_ROOT)) == FALSE) {
       return 1;
     }
@@ -72,21 +67,7 @@ LRESULT RefuseHandleViewsWhileHidden(int code, WPARAM wparam, LPARAM lparam) {
   return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
-// This process as the process list keys it.
-[[nodiscard]] ProcessKey OwnKey() {
-  FILETIME created{};
-  FILETIME exited{};
-  FILETIME kernel{};
-  FILETIME user{};
-  static_cast<void>(GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user));
-  constexpr unsigned kHighShift = 32;
-  return ProcessKey{
-      .pid = GetCurrentProcessId(),
-      .create_time = (static_cast<std::uint64_t>(created.dwHighDateTime) << kHighShift) |
-                     created.dwLowDateTime};
-}
-
-class HandlesTabTest : public ProcessesTabTest {
+class HandlesTabTest : public SearchTabTest {
  protected:
   [[nodiscard]] HandlesPage& handles() { return app().window().handles_page(); }
   [[nodiscard]] const controllers::HandlesState& state() { return app().handles().state(); }
@@ -141,63 +122,6 @@ class HandlesTabTest : public ProcessesTabTest {
     return -1;
   }
   [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
-  // A right click on display row `row` of `list`, or the menu key without one (the selected
-  // row's menu), as the list reports it to its parent. The menu stays open for kMenuHold,
-  // then takes `keys`, or closes without a choice when there are none.
-  void ContextMenu(HWND list, std::optional<int> row, const std::vector<WPARAM>& keys) {
-    POINT at{.x = -1, .y = -1};
-    if (row) {
-      RECT item{.left = LVIR_LABEL, .top = 0, .right = 0, .bottom = 0};
-      ASSERT_NE(SendMessageW(list, LVM_GETITEMRECT, static_cast<WPARAM>(*row),
-                             std::bit_cast<LPARAM>(&item)),
-                FALSE);
-      at = POINT{.x = (item.left + item.right) / 2, .y = (item.top + item.bottom) / 2};
-      static_cast<void>(ClientToScreen(list, &at));
-    }
-    // Shared: the task's copy must not throw.
-    auto shared = std::make_shared<const std::vector<WPARAM>>(keys);
-    static_cast<void>(dispatcher().After(kMenuHold, L"test menu keys", [shared] {
-      const HWND menu = FindWindowW(L"#32768", nullptr);
-      if (menu == nullptr || shared->empty()) {
-        static_cast<void>(EndMenu());
-        return;
-      }
-      for (const WPARAM key : *shared) {
-        static_cast<void>(PostMessageW(menu, WM_KEYDOWN, key, 0));
-      }
-    }));
-    static_cast<void>(SendMessageW(GetParent(list), WM_CONTEXTMENU, std::bit_cast<WPARAM>(list),
-                                   MakeLParam(at.x, at.y)));
-  }
-  // The clipboard's text; empty when it holds none.
-  [[nodiscard]] static std::wstring ClipboardText() {
-    std::wstring text;
-    if (OpenClipboard(nullptr) != FALSE) {
-      if (const HANDLE data = GetClipboardData(CF_UNICODETEXT); data != nullptr) {
-        if (const auto* chars = static_cast<const wchar_t*>(GlobalLock(data)); chars != nullptr) {
-          text = chars;
-          static_cast<void>(GlobalUnlock(data));
-        }
-      }
-      static_cast<void>(CloseClipboard());
-    }
-    return text;
-  }
-  // A control's notice `code` as its parent receives it.
-  static void Notify(HWND control, unsigned code) {
-    constexpr unsigned kHighWordShift = 16;
-    const auto command = static_cast<WPARAM>(static_cast<unsigned>(GetDlgCtrlID(control)) |
-                                             (code << kHighWordShift));
-    static_cast<void>(
-        SendMessageW(GetParent(control), WM_COMMAND, command, std::bit_cast<LPARAM>(control)));
-  }
-  // A button's click as its parent receives it.
-  static void Click(HWND button) { Notify(button, BN_CLICKED); }
-  // Item `index` chosen in a drop-down list.
-  static void Choose(HWND combo, int index) {
-    static_cast<void>(SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(index), 0));
-    Notify(combo, CBN_SELCHANGE);
-  }
 
  private:
   test_support::ScopedTempDir folder_;
@@ -272,19 +196,17 @@ TEST_F(HandlesTabTest, FiftyTabSwitchesWithRowsShownLeaveTheCountsFlat) {
   ASSERT_GE(RowNamed(path().filename().wstring()), 0);
   Quiesce();
   const GdiSettle before = SettleGdi();
-  const test_support::GdiUserCountGuard guard;
-  const Stall::Clock::time_point guard_at = Stall::Clock::now();
+  const CountsGuard guard;
   for (int i = 0; i < kTabSwitches; ++i) {
     SendCommand(static_cast<int>(CommandId::kTab1));
     SendCommand(static_cast<int>(CommandId::kTab3));
     Quiesce();
   }
   const GdiSettle after = SettleGdi();
-  RecordGdiReading(guard, guard_at);
+  RecordGdiReading(guard.counts(), guard.at());
   const std::wstring detail =
       std::format(L"before: {} | after: {}", SettleText(before), SettleText(after));
-  EXPECT_EQ(guard.GdiDelta(), 0) << detail;
-  EXPECT_EQ(guard.UserDelta(), 0) << detail;
+  guard.ExpectFlat(detail);
 }
 
 // Every handle of the system, the unnamed ones included: batches arrive for seconds, a second
@@ -327,16 +249,16 @@ TEST_F(HandlesTabTest, ContextMenusHeldOpenStallNoUiTask) {
   StartWith({own});
   SendCommand(static_cast<int>(CommandId::kShowLowerPane));
   ASSERT_FALSE(app().processes().state().lower_pane);
-  ContextMenu(list(), RowOf(own.name), {VK_DOWN, VK_RETURN});
+  ASSERT_NO_FATAL_FAILURE(ContextMenu(list(), RowOf(own.name), {VK_DOWN, VK_RETURN}));
   ASSERT_TRUE(Pump([this] { return app().processes().state().lower_pane; })) << "Show Handles";
-  LowerPane& lower = app().window().lower_pane();
+  HandlesPane& lower = app().window().handles_pane();
   ASSERT_TRUE(Pump([&lower] { return lower.row_count() > 0; }));
-  ContextMenu(lower.list(), 0, {});  // Closed without a choice.
+  ASSERT_NO_FATAL_FAILURE(ContextMenu(lower.list(), 0, {}));  // Closed without a choice.
 
   Search(path().filename().wstring());
   const int row = RowNamed(path().filename().wstring());
   ASSERT_GE(row, 0);
-  ContextMenu(handles().list(), row, {VK_DOWN, VK_RETURN});
+  ASSERT_NO_FATAL_FAILURE(ContextMenu(handles().list(), row, {VK_DOWN, VK_RETURN}));
   ASSERT_TRUE(Pump([this] { return ClipboardText().contains(path().filename().wstring()); }))
       << "Copy Name";
 
@@ -344,17 +266,15 @@ TEST_F(HandlesTabTest, ContextMenusHeldOpenStallNoUiTask) {
   // and its items are destroyed.
   Quiesce();
   const GdiSettle before = SettleGdi();
-  const test_support::GdiUserCountGuard guard;
-  const Stall::Clock::time_point guard_at = Stall::Clock::now();
-  ContextMenu(handles().list(), std::nullopt, {});
-  ContextMenu(lower.list(), 0, {});
+  const CountsGuard guard;
+  ASSERT_NO_FATAL_FAILURE(ContextMenu(handles().list(), std::nullopt, {}));
+  ASSERT_NO_FATAL_FAILURE(ContextMenu(lower.list(), 0, {}));
   Quiesce();
   const GdiSettle after = SettleGdi();
-  RecordGdiReading(guard, guard_at);
+  RecordGdiReading(guard.counts(), guard.at());
   const std::wstring detail =
       std::format(L"before: {} | after: {}", SettleText(before), SettleText(after));
-  EXPECT_EQ(guard.GdiDelta(), 0) << detail;
-  EXPECT_EQ(guard.UserDelta(), 0) << detail;
+  guard.ExpectFlat(detail);
   Settle();
 }
 
@@ -424,7 +344,7 @@ TEST_F(HandlesTabTest, TheHandleViewsAreMadeAfterTheFirstShow) {
       SetWindowsHookExW(WH_CBT, &RefuseHandleViewsWhileHidden, nullptr, GetCurrentThreadId()));
   ASSERT_TRUE(refuse);
   Start();
-  const LowerPane& lower = app().window().lower_pane();
+  const HandlesPane& lower = app().window().handles_pane();
   ASSERT_NE(lower.list(), nullptr) << "made after the first show";
   EXPECT_NE(IsWindowVisible(lower.hwnd()), FALSE);
   EXPECT_EQ(handles().hwnd(), nullptr) << "not before its tab is selected";
@@ -441,7 +361,8 @@ TEST_F(HandlesTabTest, TheHandleViewsAreMadeAfterTheFirstShow) {
 TEST_F(HandlesTabTest, AThemeSetBeforeAHandleViewIsMadeStylesIt) {
   Start(settings::ThemeSetting::kDark);
   ASSERT_TRUE(app().theme().dark());
-  EXPECT_EQ(ListView_GetBkColor(app().window().lower_pane().list()), app().theme().palette().field);
+  EXPECT_EQ(ListView_GetBkColor(app().window().handles_pane().list()),
+            app().theme().palette().field);
   SwitchTheme(false);
   SwitchTheme(true);
   ASSERT_EQ(handles().hwnd(), nullptr);
@@ -471,7 +392,7 @@ TEST_F(HandlesTabTest, TheLowerPaneFollowsTheSelection) {
   other.key = kMockOnly;
   other.name = L"mockonly.exe";
   StartWith({own, other});
-  LowerPane& lower = app().window().lower_pane();
+  HandlesPane& lower = app().window().handles_pane();
   ASSERT_NE(IsWindowVisible(lower.hwnd()), FALSE) << "shown at first launch";
   const auto select = [this](const std::wstring& name) {
     const int row = RowOf(name);
@@ -500,6 +421,37 @@ TEST_F(HandlesTabTest, TheLowerPaneFollowsTheSelection) {
   SendCommand(static_cast<int>(CommandId::kShowLowerPane));
   EXPECT_EQ(IsWindowVisible(lower.hwnd()), FALSE);
   EXPECT_FALSE(app().processes().state().lower_pane);
+  Settle();
+}
+
+// A sorted result longer than a page, replaced as an Auto-refresh replaces it, keeps its top row
+// and its selection.
+TEST_F(HandlesTabTest, ASortedListKeepsItsPlaceAcrossAReplacement) {
+  Start();
+  SendCommand(static_cast<int>(CommandId::kTab3));
+  // The view alone: no search runs.
+  const auto show = [this](int first) {
+    std::vector<services::FoundHandle> rows(kOrderedRows);
+    for (services::FoundHandle& row : rows) {
+      row.process = kMockOnly;
+      row.handle = static_cast<std::uint64_t>(first);
+      row.name = std::format(L"{}", first++);
+    }
+    handles().ShowRows(std::make_shared<const std::vector<services::FoundHandle>>(std::move(rows)),
+                       LastFirst());
+  };
+  ExpectPlaceKept(handles().list(), show,
+                  [this](int row) { return handles().CellText(row, HandleColumn::kName); });
+  Settle();
+}
+
+// At the window's least size, under the banner of an unelevated run.
+TEST_F(HandlesTabTest, ThePageFitsTheLeastWindowSize) {
+  set_elevated(false);
+  Start();
+  ASSERT_NE(IsWindowVisible(app().window().banner().hwnd()), FALSE);
+  SendCommand(static_cast<int>(CommandId::kTab3));
+  ExpectLeastSizeFits(handles(), {handles().type(), handles().unnamed(), handles().in_modules()});
   Settle();
 }
 

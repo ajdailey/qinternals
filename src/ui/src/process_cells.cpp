@@ -28,26 +28,6 @@ constexpr std::uint64_t kMib = kKib * kKib;
 constexpr std::uint64_t kGib = kMib * kKib;
 constexpr double kSmallestShown = 0.05;  // What {:.1f} rounds up to 0.1.
 
-// `pattern` over one value already formatted; the pattern unchanged when it does not format.
-[[nodiscard]] std::wstring Filled(const std::wstring& pattern, const std::wstring& value) {
-  try {
-    return std::vformat(pattern, std::make_wformat_args(value));
-  } catch (const std::format_error&) {
-    return pattern;
-  }
-}
-
-// Bytes as whole KiB, rounded up so that only 0 reads 0, then MiB and GiB with one decimal.
-[[nodiscard]] std::wstring SizeText(std::uint64_t bytes, const CellWords& words) {
-  if (bytes < kMib) {
-    return Filled(words.kib, std::to_wstring((bytes + kKib - 1) / kKib));
-  }
-  const bool mib = bytes < kGib;
-  return Filled(
-      mib ? words.mib : words.gib,
-      std::format(L"{:.1f}", static_cast<double>(bytes) / static_cast<double>(mib ? kMib : kGib)));
-}
-
 // Why `row`'s query failed with `error`.
 [[nodiscard]] std::wstring Reason(const ProcessRow& row, const Error& error,
                                   const CellWords& words) {
@@ -97,14 +77,15 @@ constexpr double kSmallestShown = 0.05;  // What {:.1f} rounds up to 0.1.
 [[nodiscard]] std::wstring MemoryText(const ProcessRow& row,
                                       const std::optional<std::uint64_t>& bytes,
                                       const CellWords& words) {
-  return bytes ? SizeText(*bytes, words) : MissingCounter(row, words);
+  return bytes ? SizeText(*bytes, words.sizes) : MissingCounter(row, words);
 }
 
 [[nodiscard]] std::wstring IoText(const ProcessRow& row, const CellWords& words) {
   if (!row.io_bytes_per_second) {
     return row.io ? std::wstring() : MissingCounter(row, words);
   }
-  return *row.io_bytes_per_second == 0 ? std::wstring() : SizeText(*row.io_bytes_per_second, words);
+  return *row.io_bytes_per_second == 0 ? std::wstring()
+                                       : SizeText(*row.io_bytes_per_second, words.sizes);
 }
 
 [[nodiscard]] std::wstring UserText(const ProcessRow& row, const CellWords& words) {
@@ -141,7 +122,7 @@ template <typename T>
 [[nodiscard]] std::wstring BytesText(const ProcessRow& row,
                                      std::uint64_t native::IoCounters::* count,
                                      const CellWords& words) {
-  return row.io ? SizeText((*row.io).*count, words) : MissingCounter(row, words);
+  return row.io ? SizeText((*row.io).*count, words.sizes) : MissingCounter(row, words);
 }
 
 // h:mm:ss.fff of 100 ns units.
@@ -205,6 +186,20 @@ template <typename T, typename ToText>
 
 }  // namespace
 
+SizeWords SizeWords::Load() {
+  return {.kib = Text(IDS_CELL_KIB), .mib = Text(IDS_CELL_MIB), .gib = Text(IDS_CELL_GIB)};
+}
+
+std::wstring SizeText(std::uint64_t bytes, const SizeWords& words) {
+  if (bytes < kMib) {
+    return Filled(words.kib, std::to_wstring((bytes + kKib - 1) / kKib));
+  }
+  const bool mib = bytes < kGib;
+  return Filled(
+      mib ? words.mib : words.gib,
+      std::format(L"{:.1f}", static_cast<double>(bytes) / static_cast<double>(mib ? kMib : kGib)));
+}
+
 CellWords CellWords::Load() {
   CellWords words{
       .names = {.idle = Text(IDS_PSEUDO_IDLE), .interrupts = Text(IDS_PSEUDO_INTERRUPTS)},
@@ -214,9 +209,7 @@ CellWords CellWords::Load() {
       .unavailable = Text(IDS_CELL_UNAVAILABLE),
       .failed = Text(IDS_CELL_FAILED),
       .below_tenth = Text(IDS_CELL_BELOW_TENTH),
-      .kib = Text(IDS_CELL_KIB),
-      .mib = Text(IDS_CELL_MIB),
-      .gib = Text(IDS_CELL_GIB),
+      .sizes = SizeWords::Load(),
       .yes = Text(IDS_CELL_YES),
       .state_unknown = Text(IDS_STATE_UNKNOWN),
       .categories = {},
@@ -317,8 +310,8 @@ std::wstring CategoryWord(snapshot::HighlightCategory category, const CellWords&
 }
 
 std::wstring StateReason(const ProcessRow& row, const snapshot::HighlightPalette& highlights,
-                         const CellWords& words) {
-  const Error* error = snapshot::ClassifyError(row, highlights);
+                         const CellWords& words, const Result<bool>* dot_net) {
+  const Error* error = snapshot::ClassifyError(row, highlights, dot_net);
   return error != nullptr ? Filled(words.state_unknown, Reason(row, *error, words))
                           : std::wstring();
 }

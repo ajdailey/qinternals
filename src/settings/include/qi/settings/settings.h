@@ -25,6 +25,7 @@ inline constexpr std::wstring_view kProcessesHighlightKey = L"processes.highligh
 inline constexpr std::wstring_view kProcessesHeatmapKey = L"processes.heatmap";
 inline constexpr std::wstring_view kProcessesIntervalKey = L"processes.interval_ms";
 inline constexpr std::wstring_view kProcessesLowerPaneKey = L"processes.lower_pane";
+inline constexpr std::wstring_view kProcessesLowerViewKey = L"processes.lower_view";
 
 // View > Theme: Light, Dark, or System, which follows Windows' app mode.
 enum class ThemeSetting : std::uint8_t { kLight, kDark, kSystem };

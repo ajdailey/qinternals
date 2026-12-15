@@ -24,7 +24,8 @@ class HandlesCommand::Output final : public controllers::HandlesView {
       : texts_(std::move(texts)), out_(std::move(out)), err_(std::move(err)), csv_(csv) {}
 
   // Prints the rows not printed yet: a search appends to the same vector.
-  void ShowRows(const std::shared_ptr<const std::vector<services::FoundHandle>>& rows) override {
+  void ShowRows(const std::shared_ptr<const std::vector<services::FoundHandle>>& rows,
+                const std::vector<std::uint32_t>& /*order*/) override {
     if (rows != shown_) {
       shown_ = rows;
       printed_ = 0;

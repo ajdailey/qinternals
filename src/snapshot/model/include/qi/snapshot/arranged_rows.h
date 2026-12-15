@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/dotnet.h"
 #include "qi/snapshot/heatmap.h"
 #include "qi/snapshot/highlight.h"
 #include "qi/snapshot/process_snapshot.h"
@@ -46,8 +47,9 @@ struct ArrangeRequest {
   // since keeps its row, exiting. Null marks neither.
   std::shared_ptr<const ProcessSnapshot> previous;
   HighlightPalette highlights;
-  std::wstring own_sid;              // This program's user, for HighlightCategory::kOwn.
-  bool heatmap = false;              // Computes ArrangedRow::heat.
+  std::wstring own_sid;  // This program's user, for HighlightCategory::kOwn.
+  std::shared_ptr<const DotNetResults> dot_net{};  // For HighlightCategory::kDotNet; null: none.
+  bool heatmap = false;                            // Computes ArrangedRow::heat.
   std::uint64_t physical_bytes = 0;  // The memory cells' scale; 0 leaves them unshaded.
 };
 
@@ -68,12 +70,17 @@ struct ArrangedRows {
   std::shared_ptr<const ProcessSnapshot> processes;
   std::shared_ptr<const ProcessSnapshot> previous;  // The request's; holds the exiting rows.
   std::vector<ArrangedRow> rows;
-  std::size_t matches = 0;  // Rows neither dimmed nor exiting.
-  std::wstring filter;      // The request's.
+  std::size_t matches = 0;                         // Rows neither dimmed nor exiting.
+  std::wstring filter;                             // The request's.
+  std::shared_ptr<const DotNetResults> dot_net{};  // The request's.
 
   // The process `row`, one of `rows`, shows.
   [[nodiscard]] const ProcessRow& Process(const ArrangedRow& row) const {
     return (row.exiting ? previous : processes)->rows.at(row.index);
+  }
+  // Whether `process` runs .NET; null when it was not checked.
+  [[nodiscard]] const Result<bool>* DotNetOf(const ProcessKey& process) const {
+    return FindDotNet(dot_net.get(), process);
   }
 };
 

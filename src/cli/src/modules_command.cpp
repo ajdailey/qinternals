@@ -23,7 +23,8 @@ class ModulesCommand::Output final : public controllers::ModulesView {
   Output(ModuleTexts texts, LineWriter out, LineWriter err, bool csv)
       : texts_(std::move(texts)), out_(std::move(out)), err_(std::move(err)), csv_(csv) {}
 
-  void ShowRows(const std::shared_ptr<const std::vector<services::FoundModule>>& rows) override {
+  void ShowRows(const std::shared_ptr<const std::vector<services::FoundModule>>& rows,
+                const std::vector<std::uint32_t>& /*order*/) override {
     for (const services::FoundModule& row : *rows) {
       if (write_failed_) {
         return;
@@ -32,6 +33,8 @@ class ModulesCommand::Output final : public controllers::ModulesView {
                                  : FormatModuleRow(row, nt_paths_, texts_));
     }
   }
+
+  void ShowOrder(const std::vector<std::uint32_t>& /*order*/) override {}
 
   void ShowState(const controllers::ModulesState& state) override {
     nt_paths_ = state.nt_paths;
@@ -86,7 +89,10 @@ ModulesCommand::ModulesCommand(log::ModulesArguments arguments, ModuleTexts text
 ModulesCommand::~ModulesCommand() { Finish(); }
 
 void ModulesCommand::Start(services::ModuleService& service, std::function<void()> finished) {
-  controller_ = std::make_unique<controllers::ModulesController>(service, *output_);
+  controller_ = std::make_unique<controllers::ModulesController>(
+      service, *output_,
+      services::ModuleQuery{
+          .pattern = {}, .pid = std::nullopt, .process = {}, .share_headers = true});
   controller_->Start();
   controller_->SetRegex(arguments_.regex);
   controller_->SetPattern(arguments_.pattern);

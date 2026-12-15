@@ -22,18 +22,19 @@ namespace qi::controllers {
 enum class HandleCommand : std::uint8_t {
   kSearch,
   kCancel,
-  kPattern,      // The Find box.
-  kRegex,        // The .* toggle.
-  kType,         // The Type list.
-  kUnnamed,      // The Unnamed check box.
-  kNtPaths,      // View > Show NT Paths.
-  kProcess,      // The process a search lists (qi handles -p).
-  kRefresh,      // Refresh: the rows' query again.
-  kAutoRefresh,  // The Auto-refresh interval.
-  kSort,         // A column header click.
-  kCopyName,     // The Handle context menu's Copy Name.
+  kPattern,        // The Find box.
+  kRegex,          // The .* toggle.
+  kType,           // The Type list.
+  kUnnamed,        // The Unnamed check box.
+  kNtPaths,        // View > Show NT Paths.
+  kProcess,        // The process a search lists (qi handles -p).
+  kRefresh,        // Refresh: the rows' query again.
+  kAutoRefresh,    // The Auto-refresh interval.
+  kSort,           // A column header click.
+  kCopyName,       // The Handle context menu's Copy Name.
+  kFindInModules,  // The Modules button: the pattern searched on the Modules tab.
 };
-inline constexpr std::size_t kHandleCommandCount = 12;
+inline constexpr std::size_t kHandleCommandCount = 13;
 
 // The Auto-refresh choices; 0 is off, the default.
 inline constexpr std::array<std::chrono::seconds, 5> kAutoRefreshIntervals{
@@ -85,8 +86,9 @@ class HandlesView {
 
   // The rows to show, in the order found: shared, and read only on the controller thread. While a
   // search runs, the controller appends to the same vector and calls again; a call with another
-  // vector replaces the rows and drops their order.
-  virtual void ShowRows(const std::shared_ptr<const std::vector<services::FoundHandle>>& rows) = 0;
+  // vector replaces the rows and their order: `order` as ShowOrder's, or empty for the order found.
+  virtual void ShowRows(const std::shared_ptr<const std::vector<services::FoundHandle>>& rows,
+                        const std::vector<std::uint32_t>& order) = 0;
   // The rows in the state's order: the index of each row shown, in display order. Rows appended
   // later follow it in the order found.
   virtual void ShowOrder(const std::vector<std::uint32_t>& order) = 0;
@@ -162,7 +164,8 @@ class HandlesController final : public ControllerBase {
   void RestartTimer();
   void OnTick(std::uint64_t generation);
   // Shows `rows` in place of the rows shown, which go to HandleService::Discard.
-  void ReplaceRows(std::shared_ptr<std::vector<services::FoundHandle>> rows);
+  void ReplaceRows(std::shared_ptr<std::vector<services::FoundHandle>> rows,
+                   const std::vector<std::uint32_t>& order = {});
   void CheckPattern();
   [[nodiscard]] bool Enabled(HandleCommand command) const;
   [[nodiscard]] EnablementInputs CurrentInputs() const;
