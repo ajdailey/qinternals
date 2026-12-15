@@ -1,0 +1,206 @@
+#include "module_join.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace qi::snapshot::detail {
+namespace {
+
+constexpr std::uint32_t kErrorAccessDenied = 5;   // ERROR_ACCESS_DENIED
+constexpr std::uint32_t kErrorNotSupported = 50;  // ERROR_NOT_SUPPORTED
+constexpr std::uint16_t kMachineX86 = 0x014C;     // IMAGE_FILE_MACHINE_I386
+constexpr std::uint16_t kMachineX64 = 0x8664;     // IMAGE_FILE_MACHINE_AMD64
+constexpr std::uint16_t kMachineArm64 = 0xAA64;   // IMAGE_FILE_MACHINE_ARM64
+constexpr std::wstring_view kGlobalRoot = L"\\\\?\\GLOBALROOT";
+
+[[nodiscard]] AbsentReason ReasonOfError(const Error& error,
+                                         std::optional<bool> protected_process) {
+  if (error.kind() == ErrorKind::kWin32 && error.code() == kErrorAccessDenied &&
+      protected_process) {
+    return AbsentReason{
+        .reason = *protected_process ? LoaderReason::kProtected : LoaderReason::kAccessDenied,
+        .detail = {}};
+  }
+  if (error.kind() == ErrorKind::kWin32 && error.code() == kErrorNotSupported) {
+    return AbsentReason{.reason = LoaderReason::kUnavailable, .detail = {}};
+  }
+  return AbsentReason{.reason = LoaderReason::kFailed, .detail = error.ToString()};
+}
+
+// The entry of `list` at `base`; null when the list failed or lacks it.
+[[nodiscard]] const native::LoaderModule* FindEntry(const Result<native::LoaderModuleList>* list,
+                                                    std::uint64_t base) {
+  if (list == nullptr || !*list) {
+    return nullptr;
+  }
+  const auto found = std::ranges::find((*list)->modules, base, &native::LoaderModule::base);
+  return found != (*list)->modules.end() ? &*found : nullptr;
+}
+
+[[nodiscard]] LoaderMembership MembershipOf(bool native, bool wow64) noexcept {
+  if (native && wow64) {
+    return LoaderMembership::kBoth;
+  }
+  if (native) {
+    return LoaderMembership::kNative;
+  }
+  return wow64 ? LoaderMembership::kWow64 : LoaderMembership::kNone;
+}
+
+void SetLoaderFields(ModuleRow& row, const native::LoaderModule& entry) {
+  row.loader_path = entry.path;
+  row.loader_reason = LoaderReason::kNone;
+  row.load_count = entry.load_count;
+  row.load_reason = entry.load_reason;
+  row.load_time = entry.load_time;
+}
+
+}  // namespace
+
+AbsentReason ReasonForAbsent(const native::LoaderLists& lists,
+                             std::optional<bool> protected_process) {
+  const auto list_reason = [protected_process](const Result<native::LoaderModuleList>& list) {
+    if (!list) {
+      return ReasonOfError(list.error(), protected_process);
+    }
+    return AbsentReason{.reason = list->end == native::LoaderListEnd::kComplete
+                                      ? LoaderReason::kNotListed
+                                      : LoaderReason::kIncomplete,
+                        .detail = {}};
+  };
+  AbsentReason reason = list_reason(lists.native);
+  if (reason.reason == LoaderReason::kNotListed && lists.wow64) {
+    reason = list_reason(*lists.wow64);
+  }
+  return reason;
+}
+
+std::vector<ModuleRow> JoinModules(const ProcessKey& process,
+                                   std::span<const native::MappedRegion> regions,
+                                   const native::LoaderLists& lists,
+                                   std::optional<bool> protected_process,
+                                   const NotExecutableQuery& not_executable) {
+  const AbsentReason absent = ReasonForAbsent(lists, protected_process);
+  const Result<native::LoaderModuleList>* wow64 = lists.wow64 ? &*lists.wow64 : nullptr;
+  std::vector<ModuleRow> rows;
+  std::vector<std::uint64_t> joined;
+  for (const native::MappedRegion& region : regions) {
+    if (region.kind == native::RegionKind::kMapped) {
+      if (!region.nt_name.empty()) {
+        rows.push_back(ModuleRow{.process = process,
+                                 .base = region.base,
+                                 .size = region.size,
+                                 .kind = ModuleKind::kMapped,
+                                 .nt_path = region.nt_name,
+                                 .loader_reason = LoaderReason::kNotListed});
+      }
+      continue;
+    }
+    ModuleRow row{.process = process,
+                  .base = region.base,
+                  .size = region.size,
+                  .kind = ModuleKind::kImage,
+                  .nt_path = region.nt_name};
+    const native::LoaderModule* in_native = FindEntry(&lists.native, region.base);
+    const native::LoaderModule* in_wow64 = FindEntry(wow64, region.base);
+    row.lists = MembershipOf(in_native != nullptr, in_wow64 != nullptr);
+    if (const native::LoaderModule* entry = in_native != nullptr ? in_native : in_wow64) {
+      SetLoaderFields(row, *entry);
+      joined.push_back(region.base);
+    } else {
+      row.loader_reason = absent.reason;
+      row.loader_detail = absent.detail;
+      row.image_resource = not_executable && not_executable(region.base).value_or(false);
+    }
+    rows.push_back(std::move(row));
+  }
+  // Loader entries no allocation holds: a module that came or went between the two walks.
+  const auto add_unjoined = [&](const Result<native::LoaderModuleList>* list, bool from_wow64) {
+    if (list == nullptr || !*list) {
+      return;
+    }
+    for (const native::LoaderModule& entry : (*list)->modules) {
+      if (std::ranges::find(joined, entry.base) != joined.end()) {
+        continue;
+      }
+      joined.push_back(entry.base);
+      ModuleRow row{
+          .process = process, .base = entry.base, .size = entry.size, .kind = ModuleKind::kImage};
+      const bool other = FindEntry(from_wow64 ? &lists.native : wow64, entry.base) != nullptr;
+      row.lists = from_wow64 ? MembershipOf(other, true) : MembershipOf(true, other);
+      SetLoaderFields(row, entry);
+      rows.push_back(std::move(row));
+    }
+  };
+  add_unjoined(&lists.native, false);
+  add_unjoined(wow64, true);
+  std::ranges::sort(rows, {}, &ModuleRow::base);
+  return rows;
+}
+
+std::vector<ModuleRow> DriverRows(const ProcessKey& system,
+                                  std::span<const native::KernelDriver> drivers) {
+  std::vector<ModuleRow> rows;
+  rows.reserve(drivers.size());
+  for (const native::KernelDriver& driver : drivers) {
+    rows.push_back(ModuleRow{.process = system,
+                             .base = driver.base,
+                             .kind = ModuleKind::kImage,
+                             .nt_path = driver.path,
+                             .loader_reason = LoaderReason::kNotListed});
+  }
+  std::ranges::stable_sort(rows, {}, &ModuleRow::base);
+  return rows;
+}
+
+std::wstring HeaderPath(const ModuleRow& row) {
+  if (row.kind != ModuleKind::kImage) {
+    return {};
+  }
+  if (row.nt_path.starts_with(L'\\')) {
+    return std::wstring(kGlobalRoot) + row.nt_path;
+  }
+  return row.loader_path;
+}
+
+void ApplyImageHeaders(ModuleRow& row, const std::optional<pe::ImageHeaders>& headers,
+                       bool size_from_file) {
+  if (!headers) {
+    if (row.lists == LoaderMembership::kWow64) {
+      row.architecture = ModuleArchitecture::kX86;
+    }
+    return;
+  }
+  row.preferred_base = headers->image_base;
+  switch (headers->machine) {
+    case kMachineX86:
+      row.architecture = ModuleArchitecture::kX86;
+      break;
+    case kMachineX64:
+      row.architecture = ModuleArchitecture::kX64;
+      break;
+    case kMachineArm64:
+      row.architecture = ModuleArchitecture::kArm64;
+      break;
+    default:
+      row.architecture = ModuleArchitecture::kOther;
+      break;
+  }
+  if (size_from_file) {
+    row.size = headers->size_of_image;
+  }
+  if (row.base == 0) {
+    row.relocation = Relocation::kUnknown;
+  } else if (row.base == headers->image_base) {
+    row.relocation = Relocation::kNone;
+  } else {
+    row.relocation = headers->dynamic_base() ? Relocation::kAslr : Relocation::kForced;
+  }
+}
+
+}  // namespace qi::snapshot::detail

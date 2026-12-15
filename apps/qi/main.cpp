@@ -15,6 +15,8 @@
 
 #include "qi/cli/handles_command.h"
 #include "qi/cli/handles_output.h"
+#include "qi/cli/modules_command.h"
+#include "qi/cli/modules_output.h"
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
@@ -25,6 +27,7 @@
 #include "qi/native/probes.h"
 #include "qi/native/scoped_privilege.h"
 #include "qi/services/handle_service.h"
+#include "qi/services/module_service.h"
 #include "qi/startup/about.h"
 #include "qi/startup/startup.h"
 #include "qi/startup/usage.h"
@@ -168,6 +171,64 @@ struct HandlesRun {
   return run.command->exit_code();
 }
 
+// What qi modules keeps until the workers' join, as HandlesRun.
+struct ModulesRun {
+  std::optional<qi::native::ScopedPrivilege> debug_privilege;
+  qi::native::ProbeReport report;
+  std::unique_ptr<qi::services::ModuleService> service;
+  std::optional<qi::cli::ModulesCommand> command;
+};
+
+// Runs qi modules as Handles runs qi handles.
+[[nodiscard]] int Modules(const qi::log::CommandLine& command_line, qi::log::Log& log,
+                          qi::workers::Workers& workers, qi::workers::ConsoleDispatcher& dispatcher,
+                          ModulesRun& run) {
+  static_cast<void>(workers.Submit(
+      qi::workers::Pool::kIo, L"modules startup",
+      [&command_line, &log, &workers, &dispatcher, &run](const std::stop_token& /*stop*/) {
+        bool started = false;
+        const auto close = wil::scope_exit([&dispatcher, &started]() noexcept {
+          if (!started) {
+            try {
+              dispatcher.Post(L"close", [&dispatcher] { dispatcher.Close(); });
+            } catch (...) {
+              dispatcher.Close();
+            }
+          }
+        });
+        static_cast<void>(
+            qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore));
+        qi::Result<qi::cli::ModuleTexts> texts = qi::cli::LoadModuleTexts();
+        if (!texts) {
+          static_cast<void>(WriteLine(StandardStream::kError,
+                                      std::wstring(kStringMissing) + texts.error().ToString()));
+          return;
+        }
+        run.debug_privilege = qi::startup::EnableDebugPrivilege(log, kComponent);
+        run.report = qi::native::RunProbes();
+        std::unique_ptr<qi::services::ModuleService> service = qi::services::MakeModuleService(
+            {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &run.report});
+        dispatcher.Post(
+            L"modules start", [&command_line, &dispatcher, &run, service = std::move(service),
+                               words = *std::move(texts)]() mutable {
+              run.service = std::move(service);
+              const auto write = [](StandardStream stream) {
+                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
+              };
+              run.command.emplace(*command_line.modules, std::move(words),
+                                  write(StandardStream::kOutput), write(StandardStream::kError));
+              run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
+            });
+        started = true;
+      }));
+  dispatcher.Run();
+  if (!run.command) {
+    return kExitFailure;
+  }
+  run.command->Finish();
+  return run.command->exit_code();
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -180,7 +241,7 @@ int wmain(int argc, wchar_t** argv) {
   if (!command_line) {
     return Usage(command_line.error());
   }
-  if (!command_line->version && !command_line->handles) {
+  if (!command_line->version && !command_line->handles && !command_line->modules) {
     return Usage(std::nullopt);
   }
 
@@ -207,9 +268,13 @@ int wmain(int argc, wchar_t** argv) {
       });
   int exit_code = kExitFailure;
   HandlesRun handles;
-  if (console) {
-    exit_code = command_line->handles ? Handles(*command_line, log, workers, dispatcher, handles)
-                                      : Version(*command_line, log, workers, dispatcher);
+  ModulesRun modules;
+  if (console && command_line->handles) {
+    exit_code = Handles(*command_line, log, workers, dispatcher, handles);
+  } else if (console && command_line->modules) {
+    exit_code = Modules(*command_line, log, workers, dispatcher, modules);
+  } else if (console) {
+    exit_code = Version(*command_line, log, workers, dispatcher);
   } else {
     log.Write(qi::LogLevel::kError, kComponent, console.error().ToString());
   }

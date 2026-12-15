@@ -59,6 +59,23 @@ struct PerformanceCounters {
 
 // GetProcessInformation(ProcessProtectionLevelInfo): who signed the program, and so which
 // protected processes may open it. The values are PROTECTION_LEVEL_* (winbase.h).
+// Why the loader mapped a module (LDR_DLL_LOAD_REASON, read from its loader entry), mapped from
+// the system's value in the native-access library; kUnknown for a value it does not know.
+enum class LoadReason : std::uint8_t {
+  kStaticDependency,
+  kStaticForwarderDependency,
+  kDynamicForwarderDependency,
+  kDelayloadDependency,
+  kDynamicLoad,
+  kAsImageLoad,
+  kAsDataLoad,
+  kEnclavePrimary,
+  kEnclaveDependency,
+  kPatchImage,
+  kUnknown,
+};
+inline constexpr std::size_t kLoadReasonCount = 11;
+
 enum class ProtectionLevel : std::uint32_t {
   kWinTcbLight = 0,
   kWindows = 1,

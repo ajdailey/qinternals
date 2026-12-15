@@ -54,6 +54,12 @@ class AppendFile {
 [[nodiscard]] Result<std::vector<std::byte>> ReadFileTail(const std::wstring& path,
                                                           std::uint64_t count);
 
+// Up to `count` bytes from the start of the file at `path`, fewer when the file is shorter. The
+// open shares read, write and delete access and follows links, for a parse of the bytes only (the
+// headers of a loaded image, which can be a hard link into WinSxS).
+[[nodiscard]] Result<std::vector<std::byte>> ReadFileHead(const std::wstring& path,
+                                                          std::uint64_t count);
+
 // Writes `bytes` to a new `<path>.<pid>.tmp` in the same folder (a file or link already at that
 // name is deleted first, never written through), flushes it, and moves it over `path`
 // (MoveFileExW, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH). A move that fails with

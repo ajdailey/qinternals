@@ -30,6 +30,7 @@ zeros.
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
 | `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, ordinal comparison without case, and the invariant upper-case table of every UTF-16 code unit |
 | `processes.h` | Process list, system counters and `ProcessHandle`. `AccountNameOfSid` can block on a domain controller |
+| `modules.h` | A process's loader lists, image and mapped-view regions and image flags, and the kernel drivers ([below](#reading-another-process)). Each blocks: call it from a worker. A load reason is a `LoadReason` (`values.h`), mapped from the system's value; a value outside 0 to 9 is `kUnknown` |
 | `handles.h` | The system handle table, the object types, `DuplicatedHandle` (another process's handle, opened with `ProcessAccess::kDuplicateHandles`), `ObjectNameQuery` and `DeviceNameQuery` (no allocation or lock in `Run`, for the terminable worker; block on pending synchronous I/O), key names, and the targets of process, thread and token handles |
 | `services.h` | The active Win32 services this process may query, with their processes |
 | `restart_event.h` | The wait for an elevated instance ([below](#restart-event)) |
@@ -144,8 +145,11 @@ returning success.
 Scopes in one token must end in reverse order: each restores the state it found, so an outer scope
 that ends first disables the privilege under an inner one. The process token has one scope per
 privilege, held by the program's entry point for the process life (`SeDebugPrivilege`).
-`qinternals.exe` enables `SeDebugPrivilege` in its start-up task, so an elevated run opens processes
-whose security descriptor does not admit Administrators; `qi.exe` does not enable it. A narrower
+`qinternals.exe` enables `SeDebugPrivilege` in its start-up task, and `qi.exe` in the start-up of
+`qi handles` and `qi modules` (not `--version`), so an elevated run opens processes whose security
+descriptor does not admit Administrators and reads the kernel drivers' bases. An unelevated token
+does not hold it: `qi modules` then lists what `PROCESS_QUERY_LIMITED_INFORMATION` and
+`PROCESS_VM_READ` reach. A narrower
 scope runs inside a `ScopedImpersonation` on its own thread.
 
 `ScopedImpersonation::Self` gives the calling thread a copy of the process token
@@ -199,6 +203,7 @@ first WOW64 read ([Layout tables](#layout-tables)).
 | `NtQueryInformationFile(FileVolumeNameInformation)` | The Windows directory's device: `QueryDosDeviceW` of its drive |
 | `NtQueryInformationProcess(ProcessCommandLineInformation)` | `GetCommandLineW` |
 | `NtQueryVirtualMemory(MemoryMappedFilenameInformation)` | This executable's file name |
+| `NtQueryVirtualMemory(MemoryImageInformation)` | `ImageNotExecutable` clear on this executable, set on `System32\cmd.exe` mapped with `LOAD_LIBRARY_AS_IMAGE_RESOURCE` |
 | `NtQueryInformationThread(ThreadQuerySetWin32StartAddress)` | The calling thread's start address lies in a module of this process |
 | PEB loader and `RTL_USER_PROCESS_PARAMETERS` layouts, 64-bit and WOW64 | [Layout tables](#layout-tables) |
 | `SystemProcessInformation` layout | Documented calls on this process |
@@ -274,8 +279,29 @@ system with more than 64 logical processors the per-processor counters cover one
 
 ### Reading another process
 
+The loader readers read through `RemoteMemory` (`src/remote_memory.h`): `ProcessRemoteMemory`
+calls `ReadProcessMemory`, `BufferRemoteMemory` serves a byte buffer to the tests and the
+`loader_walk` fuzz target. `layouts::ReadLoaderList` walks `InLoadOrderModuleList` from a PEB and
+reports where the walk ended (`LoaderWalkEnd`), never a hang:
+
+| End | When |
+|---|---|
+| `kComplete` | Back at the head, whose Blink names the last entry |
+| `kTooLong` | The link cap reached (`kMaxLoaderEntries`, 16,384, for `ReadLoaderLists`) |
+| `kCycle` | A link to an entry already decoded |
+| `kChanged` | A link of 0, an entry or name that cannot be read, or a Blink that does not name the entry before it: the walk takes no loader lock |
+
+`ReadLoaderLists` reads the native list and, for a WOW64 process, the PEB32 list
+(`CheckedWow64Rows`), each once more when it ended `kChanged`. `ReadMappedRegions` walks
+`VirtualQueryEx` on a `PROCESS_QUERY_LIMITED_INFORMATION` handle, one entry per image or mapped
+allocation, named by `GetMappedFileNameW`. `ReadKernelDrivers` fails with
+`ERROR_PRIVILEGE_NOT_HELD` when every base is 0 (withheld from a token without administrator
+rights; measured on 26300), and names only drivers with a nonzero base: the lookup by base would
+give a 0 base whichever driver it meets first.
+
 `layouts::ReadFirstLoaderEntries` and `layouts::ReadProcessParameters` decode a live process
-through a row; the first follows at most the number of loader links it is given. Until the
+through a row for the layout checks; the first follows at most the number of loader links it is
+given and fails on `kCycle` or `kChanged`. Until the
 target's loader normalizes the parameters block, `Flags` lacks `RTL_USER_PROC_PARAMS_NORMALIZED`
 and each string's `Buffer` is an offset from the block; `ReadProcessParametersAt` adds the
 block address in that case. Memory read from another process is untrusted: `ReadProcessBytes`
@@ -298,6 +324,8 @@ The executable is `qi_native_test` where the area names no other.
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |
 | Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache |
+| `LoaderWalkTest` | Over a buffer: whole 64-bit and WOW64 lists, an empty list, each `LoaderWalkEnd`, an unreadable PEB, buffer reads outside the bytes |
+| `FuzzCorpusTest` | The `loader_walk` and `process_params` seeds through their harnesses, each to its expected outcome |
 | `SystemInformationTest` | A cut reply, a name outside it, a parent PID past 32 bits, and a next-entry offset that is unaligned, past the end or inside the same entry are refused |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `HandlesTest` | This process's handles in the table (grown from one byte) with their types; named and unnamed objects, a key, the devices of the pipe root and `NUL`, and process, thread and token targets read through duplicates; a closed handle value refused |
@@ -306,7 +334,14 @@ The executable is `qi_native_test` where the area names no other.
 | Probe report (`native-access`) | Every probe is available on a build in `kVerifiedBuilds`; prints the report |
 | `SystemLayoutTest` (`native-access`) | The class 5 check refuses each offset moved by 8 bytes, naming the field. The decoder's 32-bit check refuses the shifted parent when any process on the host runs outside session 0, otherwise the Toolhelp32 comparison does |
 | `SuspendedProcessTest` (`native-access`) | The suspended state read from this build's thread records |
-| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, and the owner `CreateOwnerOnly` sets and accepts |
+| `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list |
+| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first |
+
+`qi_native_testing` (`testing/include`, sources in `src/testing`) holds the module fixtures the
+module tests link: a module loaded as a module, without references or as an image resource; the
+unlink routine, which takes one entry out of this process's load-order list under the loader lock
+and relinks it; and a write that links a child's last loader entry back to its second. The tests
+load the fixture DLLs `qi_add_test_dll` builds (`test/support/modules`).
 
 A row test skips on a build outside its range, and the WOW64 tests skip where WOW64 is not
 installed. Each handle-count assertion follows a first run of the same calls, which opens handles

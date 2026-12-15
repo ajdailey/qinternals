@@ -139,7 +139,7 @@ GdiSettle SettleGdi() {
                                ? std::optional(static_cast<std::int64_t>(threads_now->size()) -
                                                static_cast<std::int64_t>(threads->size()))
                                : std::nullopt,
-            .ended = EndedGuiThreads(threads, threads_now)});
+            .ended = EndedGuiThreads(threads)});
       } else {
         ++settle.changes_dropped;
       }
@@ -219,8 +219,17 @@ GuiThreadList GuiThreads() {
   return gui;
 }
 
-std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start, const GuiThreadList& now) {
-  return start && now ? test_support::EndedThreads(*start, *now) : std::vector<GuiThreadRecord>{};
+std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start) {
+  const auto threads = native::ListThisProcessThreads();
+  if (!start || !threads) {
+    return {};
+  }
+  std::vector<GuiThreadRecord> running;
+  running.reserve(threads->size());
+  for (const native::ThreadEntry& thread : *threads) {
+    running.push_back({.id = thread.id, .name = thread.name, .start_module = {}});
+  }
+  return test_support::EndedThreads(*start, running);
 }
 
 bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi, std::optional<std::int64_t> user,

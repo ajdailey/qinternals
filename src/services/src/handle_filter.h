@@ -22,7 +22,7 @@ struct HandleHolder {
 
 // A HandleQuery's filters. Selects runs before a handle is named (process and type); Shows after
 // (pattern and unnamed). The pattern is a substring compared without case (FindStringOrdinal) or
-// a regular expression over the upper-case table.
+// a regular expression over the upper-case table, compiled once. One search's thread uses it.
 class HandleFilter {
  public:
   // Fails with the regular expression's refusal.
@@ -38,6 +38,8 @@ class HandleFilter {
 
   HandleQuery query_;
   std::optional<query::Regex> regex_;
+  // The regular expression's lists, reused for every name of the search (one thread).
+  mutable query::Regex::Workspace workspace_;
 };
 
 }  // namespace qi::services::detail

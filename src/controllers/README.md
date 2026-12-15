@@ -203,6 +203,21 @@ Behind `ProcessHandlesView`, which receives the rows (shared, immutable) and the
 |---|---|
 | Copy Name | Not stopped |
 
+## ModulesController
+
+Behind `ModulesView`, which receives the rows of a completed search (shared, immutable) and the
+state (`ModulesState`), with no window yet: `qi modules` is its one view. It holds the query (pattern,
+regular expression switch, PID or name prefix), checks the pattern as it changes
+(`ModuleService::CheckPattern`) and runs one busy `ModuleService::Search` at a time. A search
+started over another cancels it and drops its result by generation; the rows of a completed search
+replace the shown ones. The state carries the processes read and those whose region walk failed.
+
+| Command | Enabled when |
+|---|---|
+| Search | Not stopped and the pattern compiles |
+| Cancel | Not stopped and a search runs |
+| Pattern, regular expression, NT paths, process | Not stopped |
+
 ## Testing
 
 Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. The fakes
@@ -213,6 +228,7 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 |---|---|
 | `ProcessesControllerTest` | The `ProcessesController` contract above, in three source files; also a submission that throws after its task was queued, a closed Dispatcher and a controller destroyed with results queued |
 | `HandlesControllerTest` | The `HandlesController` contract above: batches appended, a replaced search dropped, cancel, failure, a refused pattern, Refresh, Auto-refresh, the sort, a sort of replaced rows dropped, an Auto-refresh's rows shown with their order and leaving a sort running, hiding stopping an Auto-refresh, `Stop`, batches appended without moving the rows, a small result giving back its room |
+| `ModulesControllerTest` | The `ModulesController` contract above: rows and failures of a search, a replaced search dropped, cancel, failure, a refused pattern, `Stop` |
 | `ProcessHandlesControllerTest` | The `ProcessHandlesController` contract above: a query per selection while visible, the handle-count condition and the rest as long as the query, a hidden pane querying the newest selection when shown, a process change canceling with the stale batch and result dropped by generation alone, a PID reuse left out, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |
 | `ShellControllerTest` | The elevated restart: nothing starts before the settings are written, and the window closes only once the new instance shows |

@@ -11,6 +11,8 @@ qi_add_core_library(
   src/handle_snapshotter.cpp
   src/heatmap.cpp
   src/highlight.cpp
+  src/module_join.cpp
+  src/module_snapshotter.cpp
   src/process_handle_cache.cpp
   src/process_snapshotter.cpp
   src/sources.cpp
@@ -26,10 +28,14 @@ qi_add_test(
   test/handle_cache_test.cpp
   test/handle_snapshot_test.cpp
   test/highlight_test.cpp
+  test/module_join_test.cpp
+  test/module_snapshot_test.cpp
   test/process_snapshot_test.cpp
   test/system_snapshot_test.cpp
   test/toolhelp_list_test.cpp)
-target_link_libraries(qi_snapshot_test PRIVATE qi::test_support qi::wil)
+# module_join_test.cpp reaches the join (src/module_join.h).
+target_include_directories(qi_snapshot_test PRIVATE src)
+target_link_libraries(qi_snapshot_test PRIVATE qi::test_support qi::native_testing qi::wil)
 # Elevated: every Toolhelp process in the process list.
 qi_add_test(snapshot LANE admin test/admin_test.cpp)
 target_link_libraries(qi_snapshot_admin_test PRIVATE qi::test_support qi::wil)

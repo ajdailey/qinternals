@@ -38,7 +38,8 @@ bool HandleFilter::Selects(const HandleHolder& holder) const {
 }
 
 bool HandleFilter::Matches(std::wstring_view text, const std::stop_token& stop) const {
-  return regex_ ? regex_->Search(text, stop) : native::ContainsIgnoringCase(text, query_.pattern);
+  return regex_ ? regex_->Search(text, stop, workspace_)
+                : native::ContainsIgnoringCase(text, query_.pattern);
 }
 
 bool HandleFilter::Shows(const FoundHandle& found, const std::stop_token& stop) const {

@@ -19,6 +19,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The regex fuzz target's harness, compiled into this test.
@@ -200,6 +201,23 @@ TEST(RegexTest, AStopRequestEndsTheSearch) {
   stop.request_stop();
   EXPECT_FALSE(regex->Search(std::wstring(4096, L'a') + L"b", stop.get_token()));
   EXPECT_TRUE(regex->Search(std::wstring(4096, L'a') + L"b"));
+}
+
+// One workspace across searches and patterns gives the answers a fresh search gives.
+TEST(RegexTest, AWorkspaceServesManySearches) {
+  const std::expected<Regex, RegexError> long_pattern = Regex::Compile(L"(a|b)*c{2,5}d$");
+  const std::expected<Regex, RegexError> short_pattern = Regex::Compile(L"x");
+  ASSERT_TRUE(long_pattern.has_value());
+  ASSERT_TRUE(short_pattern.has_value());
+  Regex::Workspace workspace;
+  for (const std::wstring_view text : {L"ababccd", L"abd", L"", L"xccccd", L"ccx"}) {
+    EXPECT_EQ(long_pattern->Search(text, {}, workspace), long_pattern->Search(text))
+        << std::wstring(text);
+    EXPECT_EQ(short_pattern->Search(text, {}, workspace), short_pattern->Search(text))
+        << std::wstring(text);
+  }
+  Regex::Workspace moved = std::move(workspace);
+  EXPECT_TRUE(long_pattern->Search(L"cccd", {}, moved));
 }
 
 // Each seed of the regex fuzz target through the harness, and whether its pattern compiles.

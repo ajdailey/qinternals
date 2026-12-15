@@ -1,5 +1,6 @@
 // Elevated: every process Toolhelp32 lists is in the process list taken at the same time, with
-// the same parent PID and, where this token can open it, the same create time.
+// the same parent PID and, where this token can open it, the same create time; the System
+// process's kernel drivers carry bases and their files' sizes.
 
 #include <gtest/gtest.h>
 
@@ -15,6 +16,8 @@
 
 #include "qi/native/processes.h"
 #include "qi/native/scoped_privilege.h"
+#include "qi/native/text.h"
+#include "qi/snapshot/module_snapshotter.h"
 #include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/process_snapshotter.h"
 #include "qi/snapshot/sources.h"
@@ -83,6 +86,62 @@ TEST(SnapshotAdminTest, EveryToolhelpProcessIsInTheProcessList) {
   RecordProperty("create_times_compared", static_cast<int>(create_times));
   EXPECT_GT(compared, 0U);
   EXPECT_GT(create_times, 0U);
+}
+
+// With SeDebugPrivilege enabled, as qi.exe and qinternals.exe run elevated.
+TEST(SnapshotAdminTest, KernelDriversHaveBasesAndSizes) {
+  const Result<native::ScopedPrivilege> debug =
+      native::ScopedPrivilege::Enable(native::Privilege::kDebug);
+  ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
+  ModuleSnapshotter snapshotter(
+      ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                    .opener = std::make_unique<NativeProcessOpener>(),
+                    .loader = std::make_unique<PebLoaderWalk>(),
+                    .image_flags = std::make_unique<NtImageFlags>(),
+                    .protected_modules = std::make_unique<UnavailableProtectedModules>(),
+                    .drivers = std::make_unique<NativeKernelDriverList>()});
+  const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot = ValueOf(
+      snapshotter.TakeModules(ModuleScope{.pid = kSystemPid, .process = {}}, std::stop_token()));
+  ASSERT_TRUE(snapshot.has_value());
+  const auto kernel = std::ranges::find_if((*snapshot)->rows, [](const ModuleRow& row) {
+    return native::ContainsIgnoringCase(row.nt_path, L"ntoskrnl.exe");
+  });
+  ASSERT_NE(kernel, (*snapshot)->rows.end());
+  EXPECT_NE(kernel->base, 0U);
+  EXPECT_GT(kernel->size, 0U);
+  EXPECT_NE(kernel->relocation, Relocation::kUnknown);
+}
+
+// Elevated, as P4c measured: a protected process (csrss.exe) opens with
+// PROCESS_QUERY_LIMITED_INFORMATION and lists its regions, its images marked kProtected (P4 L8).
+TEST(SnapshotAdminTest, AProtectedProcessKeepsItsRegionsWithoutLoaderFields) {
+  const Result<native::ScopedPrivilege> debug =
+      native::ScopedPrivilege::Enable(native::Privilege::kDebug);
+  ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
+  ModuleSnapshotter snapshotter(
+      ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                    .opener = std::make_unique<NativeProcessOpener>(),
+                    .loader = std::make_unique<PebLoaderWalk>(),
+                    .image_flags = std::make_unique<NtImageFlags>(),
+                    .protected_modules = std::make_unique<UnavailableProtectedModules>(),
+                    .drivers = std::make_unique<NativeKernelDriverList>()});
+  const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot =
+      ValueOf(snapshotter.TakeModules(ModuleScope{.pid = std::nullopt, .process = L"csrss.exe"},
+                                      std::stop_token()));
+  ASSERT_TRUE(snapshot.has_value());
+  ASSERT_FALSE((*snapshot)->processes.empty());
+  for (const ModuleProcess& process : (*snapshot)->processes) {
+    EXPECT_TRUE(process.protected_process) << process.key.pid;
+    EXPECT_TRUE(process.failure.empty()) << process.failure;
+  }
+  const auto images = std::ranges::count((*snapshot)->rows, ModuleKind::kImage, &ModuleRow::kind);
+  EXPECT_GT(images, 0);
+  for (const ModuleRow& row : (*snapshot)->rows) {
+    if (row.kind == ModuleKind::kImage) {
+      EXPECT_EQ(row.loader_reason, LoaderReason::kProtected) << row.nt_path;
+    }
+  }
+  snapshotter.ReleaseHandles();
 }
 
 }  // namespace

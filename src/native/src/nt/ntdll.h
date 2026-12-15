@@ -41,6 +41,7 @@ inline constexpr ULONG kProcessWow64Information = 26;               // PROCESSIN
 inline constexpr ULONG kProcessCommandLineInformation = 60;         // PROCESSINFOCLASS
 inline constexpr ULONG kThreadQuerySetWin32StartAddress = 9;        // THREADINFOCLASS
 inline constexpr ULONG kMemoryMappedFilenameInformation = 2;        // MEMORY_INFORMATION_CLASS
+inline constexpr ULONG kMemoryImageInformation = 6;                 // MEMORY_INFORMATION_CLASS
 inline constexpr ULONG kFileVolumeNameInformation = 58;             // FILE_INFORMATION_CLASS
 
 // SYSTEM_HANDLE_INFORMATION_EX: this header, then number_of_handles entries.
@@ -104,6 +105,15 @@ struct FileVolumeNameInformation {
   ULONG device_name_length;
 };
 
+// MEMORY_IMAGE_INFORMATION. ImageFlags bit 0 is ImagePartialMap, bit 1 ImageNotExecutable (an
+// image mapped as a resource, LOAD_LIBRARY_AS_IMAGE_RESOURCE), bits 2-5 ImageSigningLevel.
+struct MemoryImageInformation {
+  void* image_base;
+  SIZE_T size_of_image;
+  ULONG image_flags;
+};
+inline constexpr ULONG kImageNotExecutable = 0x2U;
+
 // The 64-bit sizes of the structures above.
 inline constexpr std::size_t kSystemHandleInformationExSize = 16;
 inline constexpr std::size_t kSystemHandleTableEntryInfoExSize = 40;
@@ -111,6 +121,8 @@ inline constexpr std::size_t kObjectTypeInformationSize = 104;
 static_assert(sizeof(SystemHandleInformationEx) == kSystemHandleInformationExSize);
 static_assert(sizeof(SystemHandleTableEntryInfoEx) == kSystemHandleTableEntryInfoExSize);
 static_assert(sizeof(ObjectTypeInformation) == kObjectTypeInformationSize);
+inline constexpr std::size_t kMemoryImageInformationSize = 24;
+static_assert(sizeof(MemoryImageInformation) == kMemoryImageInformationSize);
 
 using NtQuerySystemInformationFn = NTSTATUS(NTAPI*)(ULONG information_class, void* information,
                                                     ULONG length, ULONG* return_length);

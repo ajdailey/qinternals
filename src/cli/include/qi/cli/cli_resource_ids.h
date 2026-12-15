@@ -1,9 +1,8 @@
 #pragma once
 
-// String table ids of qi handles' output, which qi.rc defines. rc.exe reads this header and
-// understands only preprocessor defines. String ids are unique across every *resource_ids.h
-// (cmake/QiResourceIds.cmake).
-// NOLINTBEGIN(cppcoreguidelines-macro-to-enum)
+// String table ids of qi handles' and qi modules' output, which qi.rc defines. rc.exe reads this
+// header and understands only preprocessor defines. String ids are unique across every
+// *resource_ids.h (cmake/QiResourceIds.cmake). NOLINTBEGIN(cppcoreguidelines-macro-to-enum)
 // NOLINTBEGIN(modernize-macro-to-enum)
 // NOLINTBEGIN(cppcoreguidelines-macro-usage)
 #define IDS_HANDLES_LINE 300  // {0} process, {1} PID, {2} type, {3} handle, {4} name.
@@ -29,6 +28,47 @@
 #define IDS_PATTERN_GROUP 326
 #define IDS_PATTERN_DEPTH 327
 #define IDS_PATTERN_SIZE 328
+// qi modules.
+#define IDS_MODULES_LINE 340  // {0} process, {1} PID, {2} base, {3} size, {4} kind, {5} path.
+#define IDS_MODULES_CSV_HEADER 341
+#define IDS_MODULES_FAILED 342            // {}: the error.
+#define IDS_MODULES_PROCESS_FAILED 343    // {0} process, {1} PID, {2} the error.
+#define IDS_MODULES_DRIVERS_WITHHELD 344  // {0} process, {1} PID.
+// The kinds: image, mapped view, image-resource mapping.
+#define IDS_KIND_IMAGE 345
+#define IDS_KIND_MAPPED 346
+#define IDS_KIND_RESOURCE 347
+// In snapshot::ModuleArchitecture order from kX86.
+#define IDS_ARCH_X86 350
+#define IDS_ARCH_X64 351
+#define IDS_ARCH_ARM64 352
+#define IDS_ARCH_OTHER 353
+// In snapshot::Relocation order from kNone.
+#define IDS_RELOCATION_NONE 355
+#define IDS_RELOCATION_ASLR 356
+#define IDS_RELOCATION_FORCED 357
+// In snapshot::LoaderMembership order from kNative.
+#define IDS_LISTS_NATIVE 360
+#define IDS_LISTS_WOW64 361
+#define IDS_LISTS_BOTH 362
+// In snapshot::LoaderReason order from kProtected; {} in IDS_LOADER_FAILED: the error.
+#define IDS_LOADER_PROTECTED 365
+#define IDS_LOADER_ACCESS_DENIED 366
+#define IDS_LOADER_UNAVAILABLE 367
+#define IDS_LOADER_INCOMPLETE 368
+#define IDS_LOADER_FAILED 369
+// In native::LoadReason order.
+#define IDS_LOAD_STATIC_DEPENDENCY 370
+#define IDS_LOAD_STATIC_FORWARDER 371
+#define IDS_LOAD_DYNAMIC_FORWARDER 372
+#define IDS_LOAD_DELAYLOAD 373
+#define IDS_LOAD_DYNAMIC 374
+#define IDS_LOAD_AS_IMAGE 375
+#define IDS_LOAD_AS_DATA 376
+#define IDS_LOAD_ENCLAVE_PRIMARY 377
+#define IDS_LOAD_ENCLAVE_DEPENDENCY 378
+#define IDS_LOAD_PATCH_IMAGE 379
+#define IDS_LOAD_UNKNOWN 380
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

@@ -24,7 +24,8 @@ Each program first starts the log writer (`Workers::DedicatedUntilRelease`, `qi-
 `qi.exe --version` runs `Start` and `QueryAboutInfo` in one I/O-pool task and prints the lines on
 the main thread through its `ConsoleDispatcher`. `qi.exe handles` runs `Start`, the enabling of
 `SeDebugPrivilege`, `native::RunProbes` and `services::MakeHandleService` in one I/O-pool task, then
-the search on the main thread ([cli README](../cli/README.md)).
+the search on the main thread ([cli README](../cli/README.md)); `qi.exe modules` does the same with
+`services::MakeModuleService`.
 
 `EnableDebugPrivilege` enables `SeDebugPrivilege` for the life of the scope it returns; a token that
 does not hold it (every run that is not elevated) is logged at DEBUG, another failure at WARN.

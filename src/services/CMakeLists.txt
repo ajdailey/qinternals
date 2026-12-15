@@ -8,6 +8,8 @@ qi_add_core_library(
   src/handle_filter.cpp
   src/handle_order.cpp
   src/handle_service.cpp
+  src/module_filter.cpp
+  src/module_service.cpp
   src/processes_view_setting.cpp
   src/restart.cpp
   src/shared_settings.cpp
@@ -34,6 +36,7 @@ qi_add_test(
   test/delivery_test.cpp
   test/elevated_launch_test.cpp
   test/handle_service_test.cpp
+  test/module_service_test.cpp
   test/process_service_test.cpp
   test/processes_view_setting_test.cpp
   test/services_test.rc

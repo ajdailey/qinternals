@@ -8,7 +8,8 @@
 
 namespace qi::services {
 
-inline constexpr std::uint32_t kErrorCancelled = 1223;  // ERROR_CANCELLED
+inline constexpr std::uint32_t kErrorCancelled = 1223;       // ERROR_CANCELLED
+inline constexpr std::uint32_t kErrorInvalidParameter = 87;  // ERROR_INVALID_PARAMETER
 
 // The one result of a service operation, run on the controller thread through the Dispatcher
 // with the generation the controller passed: the value, the failure, or ERROR_CANCELLED for an

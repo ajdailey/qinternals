@@ -19,6 +19,7 @@
 #include "layouts/layout_readers.h"
 #include "process_info.h"
 #include "process_memory.h"
+#include "remote_memory.h"
 
 namespace qi::native::layouts {
 namespace {
@@ -304,8 +305,12 @@ Result<void> CheckLoadCountInThisProcess(const PebLoaderOffsets& offsets) {
     return std::unexpected(first.error());
   }
   const auto base = static_cast<std::uint64_t>(std::bit_cast<std::uintptr_t>(first->get()));
-  Result<LoaderEntry> before =
-      FindLoaderEntry(GetCurrentProcess(), offsets, ProcessWidth::k64, base);
+  const ProcessRemoteMemory memory(GetCurrentProcess());
+  Result<std::uint64_t> peb = PebOfWidth(GetCurrentProcess(), ProcessWidth::k64);
+  if (!peb) {
+    return std::unexpected(peb.error());
+  }
+  Result<LoaderEntry> before = FindLoaderEntry(memory, *peb, offsets, ProcessWidth::k64, base);
   if (!before) {
     return std::unexpected(before.error());
   }
@@ -313,8 +318,7 @@ Result<void> CheckLoadCountInThisProcess(const PebLoaderOffsets& offsets) {
   if (!second) {
     return std::unexpected(second.error());
   }
-  Result<LoaderEntry> after =
-      FindLoaderEntry(GetCurrentProcess(), offsets, ProcessWidth::k64, base);
+  Result<LoaderEntry> after = FindLoaderEntry(memory, *peb, offsets, ProcessWidth::k64, base);
   if (!after) {
     return std::unexpected(after.error());
   }
@@ -332,12 +336,17 @@ bool PlausibleLoaderFlags(std::uint32_t flags) noexcept {
 
 Result<void> CheckPebLoaderRow(HANDLE process, const PebLoaderOffsets& offsets, ProcessWidth width,
                                std::wstring_view image_path) {
+  Result<std::uint64_t> peb = PebOfWidth(process, width);
+  if (!peb) {
+    return std::unexpected(peb.error());
+  }
+  const ProcessRemoteMemory memory(process);
   Result<std::vector<LoaderEntry>> entries =
-      ReadFirstLoaderEntries(process, offsets, width, kCheckedEntries);
+      ReadFirstLoaderEntries(memory, *peb, offsets, width, kCheckedEntries);
   if (!entries) {
     return std::unexpected(entries.error());
   }
-  Result<std::uint64_t> image_base = ReadImageBase(process, offsets, width);
+  Result<std::uint64_t> image_base = ReadImageBase(memory, *peb, offsets, width);
   if (!image_base) {
     return std::unexpected(image_base.error());
   }

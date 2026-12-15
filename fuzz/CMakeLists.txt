@@ -23,3 +23,14 @@ target_link_libraries(qi_fuzz_pe_version PRIVATE qi::pe)
 # The regular expression compiler and matcher (RegexTest replays the corpus).
 qi_add_fuzz_target(regex regex/regex_fuzz.cpp)
 target_link_libraries(qi_fuzz_regex PRIVATE qi::query)
+
+# The loader walk over a buffer (FuzzCorpusTest replays the corpus). It reads the native-access
+# library's private headers.
+qi_add_fuzz_target(loader_walk loader_walk/loader_walk_fuzz.cpp)
+target_include_directories(qi_fuzz_loader_walk PRIVATE "${PROJECT_SOURCE_DIR}/src/native/src")
+target_link_libraries(qi_fuzz_loader_walk PRIVATE qi::native)
+
+# The RTL_USER_PROCESS_PARAMETERS reader over this process (FuzzCorpusTest replays the corpus).
+qi_add_fuzz_target(process_params process_params/process_params_fuzz.cpp)
+target_include_directories(qi_fuzz_process_params PRIVATE "${PROJECT_SOURCE_DIR}/src/native/src")
+target_link_libraries(qi_fuzz_process_params PRIVATE qi::native)

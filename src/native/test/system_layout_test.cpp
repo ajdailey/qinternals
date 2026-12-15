@@ -79,8 +79,10 @@ TEST(SystemLayoutTest, TheClassFiveCheckRefusesEveryShiftedField) {
       {.field = &SystemProcessOffsets::io, .names = {L"OperationCount", L"TransferCount"}},
   };
   for (const Planted& plant : planted) {
-    // Right before its plant: the checks before it run kernel-mode work.
-    if (plant.field == &SystemProcessOffsets::user_time) {
+    // Right before each time plant: every check runs kernel-mode work, which can bring the two
+    // times within three ticks again.
+    if (plant.field == &SystemProcessOffsets::user_time ||
+        plant.field == &SystemProcessOffsets::kernel_time) {
       ASSERT_TRUE(SpinUntilTimesApart()) << "user and kernel time not three ticks apart in 2 s";
     }
     SystemProcessOffsets offsets = row->offsets;

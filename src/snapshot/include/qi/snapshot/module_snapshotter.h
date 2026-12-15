@@ -1,0 +1,163 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+#include "qi/common/expected.h"
+#include "qi/common/process_key.h"
+#include "qi/native/modules.h"
+#include "qi/native/probes.h"
+#include "qi/native/processes.h"
+#include "qi/snapshot/module_snapshot.h"
+#include "qi/snapshot/process_handle_cache.h"
+#include "qi/snapshot/sources.h"
+
+namespace qi::snapshot {
+
+// The loader lists of a process.
+class LoaderWalk {
+ public:
+  LoaderWalk() = default;
+  LoaderWalk(const LoaderWalk&) = delete;
+  LoaderWalk& operator=(const LoaderWalk&) = delete;
+  LoaderWalk(LoaderWalk&&) = delete;
+  LoaderWalk& operator=(LoaderWalk&&) = delete;
+  virtual ~LoaderWalk() = default;
+
+  [[nodiscard]] virtual native::LoaderLists Read(std::uint32_t pid) = 0;
+};
+
+// The PEB and PEB32 loader lists (native::ReadLoaderLists), through a handle opened with
+// PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ; a refused open fails the native list.
+class PebLoaderWalk final : public LoaderWalk {
+ public:
+  [[nodiscard]] native::LoaderLists Read(std::uint32_t pid) override;
+};
+
+// Where the PEB loader layout is unavailable: fails the native list with ERROR_NOT_SUPPORTED and
+// the probe's reason, so the rows come from the region walk alone.
+class RegionOnlyLoaderWalk final : public LoaderWalk {
+ public:
+  explicit RegionOnlyLoaderWalk(std::wstring reason) : reason_(std::move(reason)) {}
+  [[nodiscard]] native::LoaderLists Read(std::uint32_t pid) override;
+
+ private:
+  std::wstring reason_;
+};
+
+// Whether an image is mapped not executable: an image-resource mapping.
+class ImageFlags {
+ public:
+  ImageFlags() = default;
+  ImageFlags(const ImageFlags&) = delete;
+  ImageFlags& operator=(const ImageFlags&) = delete;
+  ImageFlags(ImageFlags&&) = delete;
+  ImageFlags& operator=(ImageFlags&&) = delete;
+  virtual ~ImageFlags() = default;
+
+  // `process` is a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION.
+  [[nodiscard]] virtual Result<bool> NotExecutable(void* process, std::uint64_t base) = 0;
+};
+
+// native::QueryImageNotExecutable.
+class NtImageFlags final : public ImageFlags {
+ public:
+  [[nodiscard]] Result<bool> NotExecutable(void* process, std::uint64_t base) override;
+};
+
+// Fails every call with ERROR_NOT_SUPPORTED and the probe's reason: an image in no loader list is
+// then not marked an image-resource mapping.
+class UnavailableImageFlags final : public ImageFlags {
+ public:
+  explicit UnavailableImageFlags(std::wstring reason) : reason_(std::move(reason)) {}
+  [[nodiscard]] Result<bool> NotExecutable(void* process, std::uint64_t base) override;
+
+ private:
+  std::wstring reason_;
+};
+
+// The images of a protected process from a source that needs no PROCESS_VM_READ, merged into the
+// rows the region walk found.
+class ProtectedModules {
+ public:
+  ProtectedModules() = default;
+  ProtectedModules(const ProtectedModules&) = delete;
+  ProtectedModules& operator=(const ProtectedModules&) = delete;
+  ProtectedModules(ProtectedModules&&) = delete;
+  ProtectedModules& operator=(ProtectedModules&&) = delete;
+  virtual ~ProtectedModules() = default;
+
+  [[nodiscard]] virtual Result<std::vector<ModuleRow>> Read(const ProcessKey& process) = 0;
+};
+
+// Fails every call with ERROR_NOT_SUPPORTED: a protected process shows its region walk only.
+class UnavailableProtectedModules final : public ProtectedModules {
+ public:
+  [[nodiscard]] Result<std::vector<ModuleRow>> Read(const ProcessKey& process) override;
+};
+
+// The loaded kernel drivers, the System process's rows.
+class KernelDriverList {
+ public:
+  KernelDriverList() = default;
+  KernelDriverList(const KernelDriverList&) = delete;
+  KernelDriverList& operator=(const KernelDriverList&) = delete;
+  KernelDriverList(KernelDriverList&&) = delete;
+  KernelDriverList& operator=(KernelDriverList&&) = delete;
+  virtual ~KernelDriverList() = default;
+
+  [[nodiscard]] virtual Result<std::vector<native::KernelDriver>> Read() = 0;
+};
+
+// native::ReadKernelDrivers.
+class NativeKernelDriverList final : public KernelDriverList {
+ public:
+  [[nodiscard]] Result<std::vector<native::KernelDriver>> Read() override {
+    return native::ReadKernelDrivers();
+  }
+};
+
+// PebLoaderWalk where the probe report lists the 64-bit PEB loader layout available.
+[[nodiscard]] std::unique_ptr<LoaderWalk> ChooseLoaderWalk(const native::ProbeReport& report);
+// NtImageFlags where the probe report lists MemoryImageInformation available.
+[[nodiscard]] std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report);
+
+struct ModuleSources {
+  std::unique_ptr<ProcessList> processes;
+  std::unique_ptr<ProcessOpener> opener;  // For a process list that opens processes.
+  std::unique_ptr<LoaderWalk> loader;
+  std::unique_ptr<ImageFlags> image_flags;
+  std::unique_ptr<ProtectedModules> protected_modules;
+  std::unique_ptr<KernelDriverList> drivers;
+};
+
+// Takes module snapshots. Per process: the region walk (native::ReadMappedRegions) on a handle
+// opened with PROCESS_QUERY_LIMITED_INFORMATION alone through the handle cache, so a PID reused
+// since the process list fails the open (the process exited) instead of reading another process;
+// joined by base with the loader lists, so
+// an image in both lists of a WOW64 process is one row; then each image's file headers for its
+// relocation and architecture, read once per file per snapshot. A protected process keeps its
+// region rows, with the loader fields LoaderReason::kProtected, plus the ProtectedModules rows the
+// region walk lacks. The System process lists the kernel drivers (KernelDriverList), each
+// sized by its file's SizeOfImage. A process whose region walk fails keeps no rows and its
+// ModuleProcess::failure. TakeModules may run on several threads at once; ReleaseHandles runs
+// after the last.
+class ModuleSnapshotter {
+ public:
+  explicit ModuleSnapshotter(ModuleSources sources);
+
+  // Fails with the process list's error, or ERROR_CANCELLED when `stop` is requested. Blocks: a
+  // WOW64 process's first read on an unverified build starts a 32-bit child (up to 15 s).
+  [[nodiscard]] Result<std::shared_ptr<const ModuleSnapshot>> TakeModules(
+      const ModuleScope& scope, const std::stop_token& stop);
+  void ReleaseHandles() { handles_.Clear(); }
+
+ private:
+  ProcessHandleCache handles_;  // Takes the opener; sources_ keeps the others.
+  ModuleSources sources_;
+};
+
+}  // namespace qi::snapshot

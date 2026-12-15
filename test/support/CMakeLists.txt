@@ -16,4 +16,5 @@ qi_add_test(test_support test/ended_gui_threads_test.cpp test/handle_count_guard
             test/scoped_temp_dir_test.cpp)
 target_link_libraries(qi_test_support_test PRIVATE qi::wil)
 
+add_subdirectory(modules)
 add_subdirectory(ui)

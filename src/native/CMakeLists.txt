@@ -14,6 +14,7 @@ qi_add_core_library(
   src/layouts/process_parameters.cpp
   src/layouts/system_information.cpp
   src/layouts/wow64_check.cpp
+  src/modules.cpp
   src/nt/ntdll.cpp
   src/nt/query_buffer.cpp
   src/probes/layout_probes.cpp
@@ -23,6 +24,7 @@ qi_add_core_library(
   src/process_info.cpp
   src/process_memory.cpp
   src/processes.cpp
+  src/remote_memory.cpp
   src/restart_event.cpp
   src/scoped_impersonation.cpp
   src/scoped_privilege.cpp
@@ -42,15 +44,23 @@ target_include_directories(qi_native PRIVATE src)
 set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
 target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32)
 
+# Module fixtures for the module tests (testing/include): loads, the unlink routine, a cycle in a
+# child's loader list. Its sources are here because they resolve ntdll exports and load modules.
+qi_add_core_library(native_testing src/testing/module_fixtures.cpp src/testing/unlinked_module.cpp)
+target_include_directories(qi_native_testing PUBLIC testing/include PRIVATE src)
+target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi::wil)
+
 # Default lane; string_table_test.rc gives the executable a string table.
 qi_add_test(
   native
   test/elevation_test.cpp
   test/files_test.cpp
   test/folders_test.cpp
+  test/fuzz_corpus_test.cpp
   test/handles_test.cpp
   test/layout_check_test.cpp
   test/layout_table_test.cpp
+  test/loader_walk_test.cpp
   test/owners_test.cpp
   test/probes_test.cpp
   test/processes_test.cpp
@@ -63,10 +73,27 @@ qi_add_test(
   test/system_info_test.cpp
   test/system_information_test.cpp
   test/text_test.cpp
-  test/threads_test.cpp)
-# Each layout row and probe against this build.
-qi_add_test(native LANE native-access test/layout_rows_test.cpp test/probes_build_test.cpp
-            test/suspended_process_test.cpp test/system_layout_test.cpp test/wow64_check_test.cpp)
+  test/threads_test.cpp
+  ../../fuzz/loader_walk/loader_walk_fuzz.cpp
+  ../../fuzz/process_params/process_params_fuzz.cpp)
+# Both native harnesses are compiled in, with QI_FUZZ_REPLAY so neither defines
+# LLVMFuzzerTestOneInput; FuzzCorpusTest replays each seed corpus through them.
+target_compile_definitions(
+  qi_native_test
+  PRIVATE QI_FUZZ_REPLAY
+          "QI_LOADER_WALK_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/loader_walk/corpus\""
+          "QI_PROCESS_PARAMS_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/process_params/corpus\"")
+# Each layout row and probe against this build; the module sources against this process and its
+# children.
+qi_add_test(
+  native
+  LANE native-access
+  test/layout_rows_test.cpp
+  test/modules_test.cpp
+  test/probes_build_test.cpp
+  test/suspended_process_test.cpp
+  test/system_layout_test.cpp
+  test/wow64_check_test.cpp)
 # Elevated: SeDebugPrivilege, ETW sessions.
 qi_add_test(native LANE admin test/admin_test.cpp)
 
@@ -74,5 +101,5 @@ qi_add_test(native LANE admin test/admin_test.cpp)
 # privilege seam.
 foreach(test qi_native_test qi_native_native_access_test qi_native_admin_test)
   target_include_directories(${test} PRIVATE src)
-  target_link_libraries(${test} PRIVATE qi::wil qi::test_support advapi32)
+  target_link_libraries(${test} PRIVATE qi::wil qi::test_support qi::native_testing advapi32)
 endforeach()

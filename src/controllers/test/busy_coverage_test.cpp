@@ -45,6 +45,8 @@ const Table& CoverageTable() {
       {"handle resort", Busy::kContinuous},     // Sort after an Auto-refresh.
       {"handle discard", Busy::kContinuous},    // HandleService::Discard: a replaced result.
       {"handle auto-refresh", Busy::kContinuous},  // HandleService::RunEvery: the interval.
+      {"module snapshot", Busy::kBusy},            // ModuleService::Search: qi modules.
+      {"module refresh", Busy::kContinuous},       // ModuleService::Search without a busy guard.
       {"names", Busy::kContinuous},                // HandleService's qi-names terminable worker.
       {"token-sid", Busy::kContinuous},            // HandleService's token account lookups.
       {"ambient refresh", Busy::kContinuous},      // AmbientRefresh's Every: the ambient tick.
@@ -52,6 +54,7 @@ const Table& CoverageTable() {
       {"qi log", Busy::kContinuous},               // The log writer thread.
       {"qi startup", Busy::kContinuous},           // qi --version: Start and the About facts.
       {"qi handles startup", Busy::kContinuous},   // qi handles: Start, probes, the service.
+      {"qi modules startup", Busy::kContinuous},   // qi modules: Start, probes, the service.
       {"qinternals log", Busy::kContinuous},
       {"qinternals startup", Busy::kContinuous},  // Start, probes and UI icons, before any window.
       {"icon cache", Busy::kContinuous},     // MainWindow::RequestIcons: the icons for a new DPI.

@@ -81,8 +81,6 @@ struct HandleSearchResult {
   std::chrono::system_clock::time_point taken;
 };
 
-inline constexpr std::uint32_t kErrorInvalidParameter = 87;  // ERROR_INVALID_PARAMETER
-
 // A column of the handle lists, for their sort.
 enum class HandleColumn : std::uint8_t { kProcess, kPid, kHandle, kType, kName, kAccess, kObject };
 

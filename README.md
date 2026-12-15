@@ -20,8 +20,9 @@ QInternals is written in C++23. No release exists yet. The Processes tab
 works: the process tree with a filter, highlights, columns and live counters,
 and a lower pane with the selected process's handles. The Handles tab
 searches the open handles of every process by name and type; `qi.exe`
-(`qi handles`) also by process. Capture, modules, the network list and file
-unlocking are not built yet.
+(`qi handles`) also by process. `qi modules` lists each process's modules and
+mapped files; the GUI has no modules view yet. Capture, the network list and
+file unlocking are not built yet.
 
 ## Building
 
@@ -43,6 +44,7 @@ gate steps; [Continuous integration](docs/ci.md) covers what runs on hosted runn
 ```
 qi [-d error|warn|info|debug|trace] [-l] --version
 qi [-d ...] [-l] handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [[--] <pattern>]
+qi [-d ...] [-l] modules [-p <pid or name>] [-r] [-n] [-v] [[--] <pattern>]
 ```
 
 `qi handles` lists the handles whose name contains `<pattern>`, compared without case, or every
@@ -64,6 +66,21 @@ the reason: pending synchronous I/O, a protected process, access denied, a proce
 handle closed since the snapshot. Run elevated to read other users' processes. The exit code is 0
 when the search ends, 1 when it fails or Ctrl+C stops it, and 2 for a refused command line or
 pattern.
+
+`qi modules` lists each process's images and mapped data views whose path contains `<pattern>`,
+with `-p`, `-r`, `--`, `-n` and `-v` as for `qi handles`. A text row is the process, PID, base,
+size, kind and path; the kinds are `image`, `mapped` (a data view) and `resource` (an image mapped
+with `LOAD_LIBRARY_AS_IMAGE_RESOURCE`). The CSV adds the architecture, the relocation (`none`,
+`ASLR`, or `forced` for an image moved although it is not dynamic-base), the preferred base, the
+loader lists that hold the image (`native`, `WOW64` or both), the load count and the load reason.
+A protected process lists its images and views with "(unavailable: protected process)" for the
+load count and reason. The System process lists the kernel drivers when run elevated; without
+administrator rights the system withholds every driver address (measured on 26300) and System is
+reported on stderr instead. A process whose memory cannot be read is reported on stderr and the
+search goes on.
+
+A CSV field that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a
+leading `'`, so a spreadsheet does not run it as a formula.
 
 ## Targets
 

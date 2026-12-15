@@ -53,12 +53,11 @@ TEST(HandlesOutputTest, AReasonTakesTheNameColumn) {
   EXPECT_EQ(NameText(row, false, texts), L"");
 }
 
-TEST(HandlesOutputTest, CsvFieldsQuoteWhatNeedsIt) {
-  EXPECT_EQ(CsvField(L"plain"), L"plain");
-  EXPECT_EQ(CsvField(L""), L"");
-  EXPECT_EQ(CsvField(L"a,b"), L"\"a,b\"");
-  EXPECT_EQ(CsvField(L"say \"hi\""), L"\"say \"\"hi\"\"\"");
-  EXPECT_EQ(CsvField(L"line\nbreak"), L"\"line\nbreak\"");
+TEST(HandlesOutputTest, AFormulaNameIsEscapedInCsv) {
+  services::FoundHandle row = MockRow();
+  row.name = L"=cmd|' /C calc'!A0";
+  EXPECT_EQ(CsvRow(row, false, test::MockTexts()),
+            L"explorer.exe,5412,0x1C4,File,0x0012019F,0xFFFF0000ABCD,'=cmd|' /C calc'!A0");
 }
 
 TEST(HandlesOutputTest, RefusalsAndFailuresAsLines) {

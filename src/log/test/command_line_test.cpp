@@ -137,6 +137,42 @@ TEST(CommandLineTest, RefusesWhatTheHandlesCommandDoesNotTake) {
             (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"handles"}));
 }
 
+TEST(CommandLineTest, ParsesTheModulesCommand) {
+  const auto parsed = ParseCommandLine(
+      Arguments{L"modules", L"-p", L"explorer", L"-r", L"-n", L"-v", L"-d", L"info", L"mock.dll"},
+      Program::kQi);
+  ASSERT_TRUE(parsed);
+  EXPECT_FALSE(parsed->handles.has_value());
+  EXPECT_EQ(parsed->debug_level, LogLevel::kInfo);
+  EXPECT_EQ(parsed->modules, (ModulesArguments{.pattern = L"mock.dll",
+                                               .regex = true,
+                                               .process = L"explorer",
+                                               .nt_paths = true,
+                                               .csv = true}));
+  const auto dashed = ParseCommandLine(Arguments{L"modules", L"--", L"-mock"}, Program::kQi);
+  ASSERT_TRUE(dashed);
+  EXPECT_EQ(dashed->modules.value_or(ModulesArguments{}).pattern, L"-mock");
+}
+
+TEST(CommandLineTest, RefusesWhatTheModulesCommandDoesNotTake) {
+  const auto refused = [](Arguments arguments, Program program) {
+    const auto parsed = ParseCommandLine(arguments, program);
+    return parsed ? UsageError{} : parsed.error();
+  };
+  EXPECT_EQ(refused({L"modules", L"-p"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kMissingValue, .argument = L"-p"}));
+  EXPECT_EQ(refused({L"modules", L"-t", L"File"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"-t"}));
+  EXPECT_EQ(refused({L"modules", L"a", L"b"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"b"}));
+  EXPECT_EQ(refused({L"modules", L"-a"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"-a"}));
+  EXPECT_EQ(refused({L"--version", L"modules"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"modules"}));
+  EXPECT_EQ(refused({L"modules"}, Program::kQinternals),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"modules"}));
+}
+
 // Each seed of the cmdline fuzz target, run through the harness, and its outcome for qi.exe.
 TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
   using Outcome = std::optional<UsageProblem>;  // nullopt: parses.
@@ -147,6 +183,8 @@ TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
       {L"handles.bin", std::nullopt},
       {L"handles_missing_value.bin", UsageProblem::kMissingValue},
       {L"missing_level.bin", UsageProblem::kMissingLevel},
+      {L"modules.bin", std::nullopt},
+      {L"modules_missing_value.bin", UsageProblem::kMissingValue},
       {L"unknown.bin", UsageProblem::kUnknownArgument},
       {L"unknown_level.bin", UsageProblem::kUnknownLevel},
       {L"version.bin", std::nullopt},

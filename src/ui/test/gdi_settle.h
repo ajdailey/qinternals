@@ -64,9 +64,9 @@ struct GdiSettle {
 // has the input queue the call needs. A GUI thread that ends releases its USER objects, which
 // are not the test's. Each is listed with its name and start module.
 [[nodiscard]] GuiThreadList GuiThreads();
-// The threads of `start` that `now` does not list; empty when either is unread.
-[[nodiscard]] std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start,
-                                                           const GuiThreadList& now);
+// The threads of `start` missing from this process's whole thread list read now: ended, not only
+// without an input queue. Empty when `start` or the list is unread.
+[[nodiscard]] std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start);
 // EndedThreadsAccountFor with this executable as the test module; false when a count is unread.
 [[nodiscard]] bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi,
                                               std::optional<std::int64_t> user,

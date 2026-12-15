@@ -11,6 +11,8 @@ split, jump, anchors, match), each construct a contiguous block whose relative t
 quantifier copy or wrap it. `Search` runs the program as a Thompson NFA simulation: one list of
 states per subject position, each instruction entered at most once per position, so a search costs
 at most (subject length + 1) times the program size. Nothing recurses, in compiling or matching.
+`Search` with a `Regex::Workspace` keeps the lists in it, so a filter matching many names on one
+thread allocates them once; a `Workspace` is not shared between threads.
 
 | Supported | Not supported |
 |---|---|
@@ -41,7 +43,7 @@ ASCII letter, and `\W` does not. `Search` reads its stop token every 1,024 code 
 
 | Test | Covers |
 |---|---|
-| `RegexTest` | Each construct matching and refused with its offset, the case table, nesting at the limit, the length limit and a pattern of the widest class items compiled in under 1 s, a stop request, and patterns exponential for a backtracking engine (`(a\|aa)*b` over 100,000 code units) |
+| `RegexTest` | Each construct matching and refused with its offset, the case table, nesting at the limit, the length limit and a pattern of the widest class items compiled in under 1 s, a stop request, one workspace across searches and patterns, and patterns exponential for a backtracking engine (`(a\|aa)*b` over 100,000 code units) |
 | `RegexTest.ReplaysTheFuzzCorpus` | Each seed of the `regex` fuzz target through its harness |
 
 The `regex` fuzz target (`fuzz/regex`) compiles any pattern with and without a case table and

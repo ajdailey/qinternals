@@ -22,12 +22,28 @@ the row layout, the CSV header, the failure lines and one text per `names::NameR
 a console event's shutdown closed it in step 1: the controller stops on its own thread, never on
 the console handler's.
 
+## qi modules
+
+`ModulesCommand` runs `qi modules` over a `controllers::ModulesController` the same way: it applies
+the arguments (`-p` as for `qi handles`), runs one search, and prints every row once the search
+completes, then each process whose regions could not be read on stderr. The exit codes are those of
+`qi handles`. Its words are in the same string table (`LoadModuleTexts`): the row layout, the CSV
+header, the kinds, architectures, relocations, loader lists, loader reasons and load reasons.
+
+Both commands write CSV fields through `CsvField` (`csv.h`), which puts a `'` before a field that
+starts with `=`, `+`, `-`, `@`, a tab or a carriage return, then quotes a field holding a comma,
+quote or line break.
+
 ## Testing
 
 | Test | Covers |
 |---|---|
-| `HandlesOutputTest` | Text and CSV rows, CSV quoting, reasons in the name column, the refusal and failure lines |
+| `CsvTest` | Quoting and the formula escape |
+| `HandlesOutputTest` | Text and CSV rows, an escaped formula name, reasons in the name column, the refusal and failure lines |
+| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the failure lines |
+| `ModulesCommandTest` | The arguments reaching the query, rows then process failures, the exit codes |
 | `HandlesCommandTest` | The arguments reaching the query, the exit codes, a failed write canceling the search, and, in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 
 `cmake/QiCheckHandles.cmake` (ctest `qi_handles`) runs `qi.exe` itself: its own handles as CSV, a
-refused pattern and an option without its value.
+refused pattern and an option without its value. `cmake/QiCheckModules.cmake` (ctest `qi_modules`):
+its own modules as CSV, `ntdll.dll` among them from the loader list, and a refused pattern.

@@ -326,6 +326,51 @@ Outcome ProbeMappedFileName(const Context& /*context*/) {
   return {};
 }
 
+Outcome ProbeImageInformation(const Context& /*context*/) {
+  const nt::NtQueryVirtualMemoryFn query = nt::Ntdll().query_virtual_memory;
+  if (query == nullptr) {
+    return MissingExport(L"NtQueryVirtualMemory");
+  }
+  const auto not_executable = [query](void* base) -> Result<bool> {
+    nt::MemoryImageInformation information{};
+    const NTSTATUS status = query(GetCurrentProcess(), base, nt::kMemoryImageInformation,
+                                  &information, sizeof(information), nullptr);
+    if (status < 0) {
+      return std::unexpected(
+          Error::NtStatus(status, L"NtQueryVirtualMemory(MemoryImageInformation)"));
+    }
+    return (information.image_flags & nt::kImageNotExecutable) != 0;
+  };
+  const Result<bool> executable = not_executable(GetModuleHandleW(nullptr));
+  if (!executable || *executable) {
+    return Unavailable(executable ? std::wstring(L"this executable is marked not executable")
+                                  : executable.error().ToString());
+  }
+  const Result<std::wstring> windows = WindowsDirectory();
+  if (!windows) {
+    return Unavailable(windows.error().ToString());
+  }
+  // cmd.exe, which this process has not loaded, mapped as a resource: this executable mapped so
+  // read executable on 20348 and 26100 (the loaded module returned, assumed). The handle's low
+  // bits mark the mapping kind.
+  const std::wstring command = *windows + L"\\System32\\cmd.exe";
+  const wil::unique_hmodule resource(
+      LoadLibraryExW(command.c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE));
+  if (!resource) {
+    const DWORD error = GetLastError();
+    return Unavailable(
+        Error::Win32(error, L"LoadLibraryExW(LOAD_LIBRARY_AS_IMAGE_RESOURCE)").ToString());
+  }
+  constexpr std::uintptr_t kHandleFlags = 0x3;
+  const Result<bool> mapped = not_executable(
+      std::bit_cast<void*>(std::bit_cast<std::uintptr_t>(resource.get()) & ~kHandleFlags));
+  if (!mapped || !*mapped) {
+    return Unavailable(mapped ? std::wstring(L"an image-resource mapping is not marked")
+                              : mapped.error().ToString());
+  }
+  return {};
+}
+
 Outcome ProbeVolumeNameInformation(const Context& /*context*/) {
   if (nt::Ntdll().query_information_file == nullptr) {
     return MissingExport(L"NtQueryInformationFile");

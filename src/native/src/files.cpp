@@ -175,6 +175,15 @@ Result<std::vector<std::byte>> ReadFileTail(const std::wstring& path, std::uint6
   return ReadBytes(file->get(), *size - start, path);
 }
 
+Result<std::vector<std::byte>> ReadFileHead(const std::wstring& path, std::uint64_t count) {
+  const wil::unique_hfile file(CreateFileW(path.c_str(), GENERIC_READ, kShareAll, nullptr,
+                                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!file) {
+    return std::unexpected(LastError(std::format(L"CreateFileW({}, read)", path)));
+  }
+  return ReadBytes(file.get(), count, path);
+}
+
 Result<void> WriteFileReplacing(const std::wstring& path, std::span<const std::byte> bytes) {
   if (bytes.size() > std::numeric_limits<DWORD>::max()) {
     return std::unexpected(Error::Win32(ERROR_FILE_TOO_LARGE, std::format(L"write {}", path)));

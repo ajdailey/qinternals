@@ -59,8 +59,15 @@ struct Regex::Scratch {
   std::vector<std::uint32_t> stack;
   // The position whose list each instruction was last added to.
   std::vector<std::size_t> stamps;
+  std::vector<std::uint32_t> current;
+  std::vector<std::uint32_t> next;
   std::size_t entered = 0;
 };
+
+Regex::Workspace::Workspace() : scratch_(std::make_unique<Scratch>()) {}
+Regex::Workspace::Workspace(Workspace&&) noexcept = default;
+Regex::Workspace& Regex::Workspace::operator=(Workspace&&) noexcept = default;
+Regex::Workspace::~Workspace() = default;
 
 bool Regex::Close(std::vector<std::uint32_t>& list, std::uint32_t pc, Cursor cursor,
                   Scratch& scratch) const {
@@ -115,19 +122,30 @@ bool Regex::Search(std::wstring_view text, const std::stop_token& stop) const {
 
 bool Regex::Search(std::wstring_view text, const std::stop_token& stop,
                    std::size_t& entered) const {
-  Scratch scratch{
-      .stack = {}, .stamps = std::vector<std::size_t>(program_.size(), kNone), .entered = 0};
-  scratch.stack.reserve(program_.size() * 2);
-  const bool found = Run(text, stop, scratch);
-  entered += scratch.entered;
+  Workspace workspace;
+  const bool found = Search(text, stop, workspace);
+  entered += workspace.scratch_->entered;
   return found;
 }
 
+bool Regex::Search(std::wstring_view text, const std::stop_token& stop,
+                   Workspace& workspace) const {
+  if (!workspace.scratch_) {
+    workspace.scratch_ = std::make_unique<Scratch>();
+  }
+  Scratch& scratch = *workspace.scratch_;
+  scratch.stamps.assign(program_.size(), kNone);
+  scratch.stack.reserve(program_.size() * 2);
+  scratch.current.clear();
+  scratch.current.reserve(program_.size());
+  scratch.next.reserve(program_.size());
+  scratch.entered = 0;
+  return Run(text, stop, scratch);
+}
+
 bool Regex::Run(std::wstring_view text, const std::stop_token& stop, Scratch& scratch) const {
-  std::vector<std::uint32_t> current;
-  std::vector<std::uint32_t> next;
-  current.reserve(program_.size());
-  next.reserve(program_.size());
+  std::vector<std::uint32_t>& current = scratch.current;
+  std::vector<std::uint32_t>& next = scratch.next;
   for (std::size_t pos = 0;; ++pos) {
     // Unanchored: a new thread starts at every position.
     if (Close(current, 0, Cursor{.pos = pos, .size = text.size()}, scratch)) {

@@ -1,0 +1,105 @@
+// qi modules' rows as text and CSV: the kinds, the loader reasons in the load count and load reason
+// columns, the NT path with -n, and the failure lines.
+
+#include "qi/cli/modules_output.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <string>
+
+#include "cli_texts.h"
+#include "qi/services/module_service.h"
+#include "qi/snapshot/module_snapshot.h"
+
+namespace qi::cli {
+namespace {
+
+using snapshot::LoaderReason;
+
+constexpr std::uint32_t kMockPid = 5412;
+constexpr std::uint64_t kMockBase = 0x7FFA12340000;
+constexpr std::uint64_t kMockPreferred = 0x180000000;
+constexpr std::uint64_t kMockSize = 0x1F000;
+constexpr std::uint32_t kMockLoadCount = 3;
+
+[[nodiscard]] services::FoundModule MockModule() {
+  services::FoundModule module;
+  module.process_name = L"explorer.exe";
+  module.path = L"C:\\mock\\mock,one.dll";
+  module.row.process = {.pid = kMockPid, .create_time = 1};
+  module.row.base = kMockBase;
+  module.row.size = kMockSize;
+  module.row.kind = snapshot::ModuleKind::kImage;
+  module.row.nt_path = L"\\Device\\HarddiskVolume3\\mock\\mock,one.dll";
+  module.row.loader_path = module.path;
+  module.row.lists = snapshot::LoaderMembership::kNative;
+  module.row.load_count = kMockLoadCount;
+  module.row.load_reason = native::LoadReason::kDynamicLoad;
+  module.row.relocation = snapshot::Relocation::kAslr;
+  module.row.preferred_base = kMockPreferred;
+  module.row.architecture = snapshot::ModuleArchitecture::kX64;
+  return module;
+}
+
+TEST(ModulesOutputTest, ARowAsTextAndAsCsv) {
+  const ModuleTexts texts = test::MockModuleTexts();
+  EXPECT_EQ(FormatModuleRow(MockModule(), false, texts),
+            L"explorer.exe             pid: 5412   0x00007FFA12340000 0x0001F000 image    "
+            L"C:\\mock\\mock,one.dll");
+  EXPECT_EQ(ModuleCsvRow(MockModule(), false, texts),
+            L"explorer.exe,5412,0x7FFA12340000,0x1F000,image,x64,ASLR,0x180000000,native,3,"
+            L"dynamic load,\"C:\\mock\\mock,one.dll\"");
+  EXPECT_EQ(ModulePathText(MockModule(), true), L"\\Device\\HarddiskVolume3\\mock\\mock,one.dll");
+}
+
+TEST(ModulesOutputTest, TheLoaderReasonFillsTheLoaderColumns) {
+  const ModuleTexts texts = test::MockModuleTexts();
+  services::FoundModule module = MockModule();
+  module.row.load_count.reset();
+  module.row.load_reason.reset();
+  module.row.loader_reason = LoaderReason::kProtected;
+  module.row.lists = snapshot::LoaderMembership::kNone;
+  EXPECT_EQ(ModuleCsvRow(module, true, texts),
+            L"explorer.exe,5412,0x7FFA12340000,0x1F000,image,x64,ASLR,0x180000000,,"
+            L"(unavailable: protected process),(unavailable: protected process),"
+            L"\"\\Device\\HarddiskVolume3\\mock\\mock,one.dll\"");
+  module.row.loader_reason = LoaderReason::kFailed;
+  module.row.loader_detail = L"mock error";
+  EXPECT_NE(ModuleCsvRow(module, false, texts).find(L",(unavailable: mock error),"),
+            std::wstring::npos);
+  module.row.loader_reason = LoaderReason::kNotListed;
+  module.row.image_resource = true;
+  module.row.relocation = snapshot::Relocation::kUnknown;
+  module.row.preferred_base = 0;
+  EXPECT_EQ(ModuleCsvRow(module, false, texts),
+            L"explorer.exe,5412,0x7FFA12340000,0x1F000,resource,x64,,,,,,"
+            L"\"C:\\mock\\mock,one.dll\"");
+}
+
+TEST(ModulesOutputTest, AnUnknownLoadReasonHasWords) {
+  const ModuleTexts texts = test::MockModuleTexts();
+  services::FoundModule module = MockModule();
+  module.row.load_reason = native::LoadReason::kUnknown;
+  EXPECT_NE(ModuleCsvRow(module, false, texts).find(L",3,unknown,"), std::wstring::npos);
+}
+
+TEST(ModulesOutputTest, FailuresAsLines) {
+  const ModuleTexts texts = test::MockModuleTexts();
+  EXPECT_EQ(ModuleSearchFailure(L"mock error", texts), L"qi: module search failed: mock error");
+  EXPECT_EQ(
+      ModuleProcessFailure(services::ModuleFailure{.process = {.pid = kMockPid, .create_time = 1},
+                                                   .process_name = L"mock.exe",
+                                                   .error = L"mock error"},
+                           texts),
+      L"qi: mock.exe (5412): mock error");
+  EXPECT_EQ(ModuleProcessFailure(services::ModuleFailure{.process = {.pid = 4, .create_time = 1},
+                                                         .process_name = L"System",
+                                                         .error = L"mock error",
+                                                         .drivers_withheld = true},
+                                 texts),
+            L"qi: System (4): the driver list needs administrator rights (addresses withheld)");
+}
+
+}  // namespace
+}  // namespace qi::cli

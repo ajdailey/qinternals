@@ -16,6 +16,8 @@
 #include "qi/common/expected.h"
 #include "qi/native/processes.h"
 #include "qi/native/services.h"
+#include "qi/snapshot/process_handle_cache.h"
+#include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/sources.h"
 
 namespace qi::snapshot {
@@ -147,6 +149,18 @@ class FakeOpener final : public ProcessOpener {
 
  private:
   std::shared_ptr<FakeSystem> system_;
+};
+
+// A process list that returns `rows` on every Take.
+class ListedProcesses final : public ProcessList {
+ public:
+  explicit ListedProcesses(std::vector<ProcessRow> rows) : rows_(std::move(rows)) {}
+  [[nodiscard]] Result<RawProcesses> Take(ProcessHandleCache& /*handles*/) override {
+    return RawProcesses{.rows = rows_, .system_times = {}, .taken = {}, .buffer_bytes = 0};
+  }
+
+ private:
+  std::vector<ProcessRow> rows_;
 };
 
 }  // namespace qi::snapshot

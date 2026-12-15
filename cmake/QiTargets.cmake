@@ -179,6 +179,23 @@ function(qi_add_test component)
   endif()
 endfunction()
 
+# qi_add_test_dll(<name> <source> [BASE <address>])
+# A DLL the module tests load, <name>.dll beside the test executables. It takes none of the
+# QInternals compile options (the sanitizer included): it exports one function and calls nothing.
+# BASE links it at that preferred base without /DYNAMICBASE, so the loader moves it only when that
+# range is taken (a forced relocation); x64 only, since the ARM64 linker requires /DYNAMICBASE.
+function(qi_add_test_dll name source)
+  cmake_parse_arguments(PARSE_ARGV 2 arg "" "BASE" "")
+  _qi_check_sources(${name} ${source})
+  add_library(${name} SHARED ${source})
+  set_property(TARGET ${name} PROPERTY COMPILE_OPTIONS "")
+  target_compile_options(${name} PRIVATE /W4 /WX)
+  if(DEFINED arg_BASE)
+    target_link_options(${name} PRIVATE /BASE:${arg_BASE} /DYNAMICBASE:NO /HIGHENTROPYVA:NO)
+  endif()
+  add_dependencies(${name} format)
+endfunction()
+
 # qi_add_fuzz_target(<name> <sources>...)
 # The libFuzzer executable qi_fuzz_<name>, built by the fuzz presets only. It defines
 # LLVMFuzzerTestOneInput; libFuzzer supplies main. Link the library under test with

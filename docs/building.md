@@ -77,7 +77,7 @@ failure. Every preset builds from an empty directory.
 | `format` | clang-format 22.1.8 over `src`, `apps`, `test` and `fuzz`; no clang-format or clang-tidy configuration below the root; no file there with an extension outside `cmake/cpp_extensions.txt` and `cmake/other_extensions.txt` |
 | `clang-tidy` | `.clang-tidy` over the x64 and ARM64 Debug compile databases, each parsed for its own target (`scripts\clang-tidy.ps1 -Arch`), so every host checks both the `_M_X64` and `_M_ARM64` code; every finding is an error |
 | `build` | x64 Debug, x64 Release and ARM64 Release; the ARM64 executables are ARM64 |
-| `test` | The x64 tests outside the `admin` and `gui` lanes, and the output of `qi.exe`; on an ARM64 host, the ARM64 Release tests and `qi.exe` output instead |
+| `test` | The x64 tests outside the `admin` and `gui` lanes, and the output of `qi.exe`; on an ARM64 host, the ARM64 Release tests and `qi.exe` output instead. Then prints the probe table of the Release build |
 | `admin` | The `admin` lane, x64 Debug and Release; fails when the shell is not elevated |
 | `gui` | The `gui` lane, x64 Debug and Release ([GUI lane](#gui-lane)) |
 | `gui-stalls` | The stalls and GDI counts of a traced GUI lane ([Traced GUI lane](#traced-gui-lane)) |

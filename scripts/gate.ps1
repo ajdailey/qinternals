@@ -12,7 +12,8 @@ Runs these steps in order, each timed; the gate stops at the first failure, prin
               for its target triple
   build       x64 Debug, x64 Release and ARM64 Release; ARM64 machine check
   test        x64 Debug and Release tests and qi.exe output, except the admin and gui lanes; on
-              an ARM64 host, the ARM64 Release tests and qi.exe output instead
+              an ARM64 host, the ARM64 Release tests and qi.exe output instead. Prints the probe
+              table of the Release build (ctest prints no output of a passing test)
   admin       the admin lane (ctest label admin), x64 Debug and Release; needs an elevated shell
   gui         the GUI lane (ctest label gui), x64 Debug and Release: windows on this session's
               interactive desktop, ModalStackingCheck, theme switches with a modal open, GDI and
@@ -164,6 +165,14 @@ function Invoke-Check([string] $Script, [string[]] $Arguments) {
 
 # qi --version prints the About title and facts and exits 0; an unknown argument prints nothing
 # to stdout, the refusal and the usage line to stderr, and exits 2.
+# Prints the native-access probe report of one build: ProbesBuildTest run directly.
+function Show-ProbeTable([string] $Preset) {
+    Set-Detail "probe table $Preset"
+    $test = Join-Path $repo "build\$Preset\bin\qi_native_native_access_test.exe"
+    Invoke-QiNative $test @('--gtest_filter=ProbesBuildTest.*') | Out-Host
+    Assert-QiExitCode 'probe table'
+}
+
 function Test-QiOutput([string] $Preset, [string] $Version, [string] $Arch) {
     Set-Detail "qi output $Preset"
     $qi = Join-Path $repo "build\$Preset\bin\qi.exe"
@@ -390,11 +399,13 @@ try {
         if ($armHost) {
             Invoke-Tests 'arm64-release'
             Test-QiOutput 'arm64-release' $version 'arm64'
+            Show-ProbeTable 'arm64-release'
         } else {
             foreach ($preset in 'x64-debug', 'x64-release') {
                 Invoke-Tests $preset
                 Test-QiOutput $preset $version 'x64'
             }
+            Show-ProbeTable 'x64-release'
         }
     }
 

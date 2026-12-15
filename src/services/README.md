@@ -18,10 +18,11 @@ headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futur
 
 | Header | Contents |
 |---|---|
-| `operation.h` | `Completion<T>`, `Updates<T>`, `Ticket`, `kErrorCancelled` |
+| `operation.h` | `Completion<T>`, `Updates<T>`, `Ticket`, `kErrorCancelled`, `kErrorInvalidParameter` |
 | `busy.h` | `ActivityCounts`, `BusyGuard`, `Busy` |
 | `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
 | `handle_service.h` | `HandleService`, `HandleQuery`, `FoundHandle`, `HandleBatch`, `HandleSearchResult`, `MakeHandleService` |
+| `module_service.h` | `ModuleService`, `ModuleQuery`, `FoundModule`, `ModuleFailure`, `ModuleSearchResult`, `MakeModuleService` |
 | `log_service.h`, `about_service.h`, `settings_service.h` | `LogService`, `AboutService`, `SettingsService`: the shell's services |
 | `restart_service.h` | `RestartService`: File > Restart as Administrator |
 | `shell_services.h` | `ShellContext`, `ShellServices`, `MakeShellServices`; component types are only forward-declared |
@@ -108,8 +109,27 @@ without a name, with or without a reason, shows only with `HandleQuery::unnamed`
 does not filter it. A refused pattern fails with `ERROR_INVALID_PARAMETER`; a canceled search with
 `ERROR_CANCELLED`, after any batch already posted.
 
+The pattern compiles once per search, and one `query::Regex::Workspace` serves every name the search
+matches.
+
 `SortHandles` compares text without case (`native::CompareIgnoringCase`), numbers by value and the
 name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows keep the order found.
+
+## ModuleService
+
+`MakeModuleService` builds the service over the process list, loader walk and image flags the probe
+report allows (`snapshot::ModuleSnapshotter`, with `UnavailableProtectedModules`), the path map
+and the upper-case table; it blocks, so a program calls it from a worker.
+
+| Method | Pool | Busy | Delivers |
+|---|---|---|---|
+| `CheckPattern` | The caller's thread | - | As `HandleService::CheckPattern` |
+| `Search` | I/O | Busy or continuous, as the guard passed | One result: the rows, the processes read and the processes whose region walk failed |
+
+A search takes one module snapshot of the query's processes (PID or name prefix). A row's `path` is
+the loader path, else the path map's display form of the NT path. The pattern, a substring or a
+`query::Regex` compiled once, matches either form. A refused pattern fails with
+`ERROR_INVALID_PARAMETER`, a canceled search with `ERROR_CANCELLED`.
 
 ## Shell services
 
@@ -213,11 +233,14 @@ states none: a component's own timer or thread holds no busy guard.
 | `handle auto-refresh` | Continuous | `HandleService::RunEvery`: the Auto-refresh interval |
 | `names` | Continuous | `HandleService`'s terminable `qi-names` thread |
 | `token-sid` | Continuous | `HandleService`'s `qi-token-sid` thread: token account lookups |
+| `module snapshot` | Busy | `ModuleService::Search` with a busy guard: `qi modules` |
+| `module refresh` | Continuous | `ModuleService::Search` without one |
 | `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |
 | `sid` | Continuous | `AmbientRefresh`'s `qi-sid` thread |
 | `qi log` | Continuous | `qi.exe`'s log writer thread |
 | `qi startup` | Continuous | `qi --version`: `startup::Start` and the About facts |
 | `qi handles startup` | Continuous | `qi handles`: `startup::Start`, the probes and `MakeHandleService` |
+| `qi modules startup` | Continuous | `qi modules`: `startup::Start`, the probes and `MakeModuleService` |
 | `qinternals log` | Continuous | `qinternals.exe`'s log writer thread |
 | `qinternals startup` | Continuous | `qinternals.exe`'s start-up before any window ([startup README](../startup/README.md#start)) |
 | `icon cache` | Continuous | `MainWindow::RequestIcons`: the UI icons for a new DPI |
@@ -247,6 +270,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `ElevatedLaunchTest` | The prompt's answer, also after the waiting task gave up (its process is closed); no prompt after a stop |
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
+| `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern |
+| `ModuleFilterTest` | The pattern over both path forms; one filter over many rows |
 | `TokenAccountsTest` | A shutdown while an account lookup blocks ends inside the join bound with no WARN, and the waiting search gets no name |
 | `ProcessServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: coalesced publications, the busy count back to 0 on every outcome, and ERROR_CANCELLED for a refresh canceled while queued |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default |

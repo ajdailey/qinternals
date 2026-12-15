@@ -202,28 +202,48 @@ TEST_F(ProcessesPaintTest, FiftySwitchesWithThePopulatedTabLeaveCountsFlat) {
   ASSERT_NO_FATAL_FAILURE(switch_to(false));
   Quiesce();
   const GdiSettle before = SettleGdi();
-  // Read before the guard, so a GUI thread ending in between is listed without a guarded change.
-  const GuiThreadList threads_at_guard = GuiThreads();
-  const test_support::GdiUserCountGuard guard;
+  // Each thread list is read where the counts hold still around it, so a GUI thread that ends
+  // between a list and a count reading is seen by both or by neither.
+  constexpr int kTries = 5;
+  auto guard = std::make_unique<test_support::GdiUserCountGuard>();
+  GuiThreadList threads_at_guard = GuiThreads();
+  for (int i = 1; i < kTries && (guard->UserDelta() != 0 || guard->GdiDelta() != 0); ++i) {
+    guard = std::make_unique<test_support::GdiUserCountGuard>();
+    threads_at_guard = GuiThreads();
+  }
+  const test_support::GdiUserCountGuard& counts = *guard;
   const Stall::Clock::time_point guard_at = Stall::Clock::now();
   for (int i = 0; i < kSwitches; ++i) {
     ASSERT_NO_FATAL_FAILURE(switch_to(i % 2 == 0));
   }
   Quiesce();
   const GdiSettle after = SettleGdi();
-  RecordGdiReading(guard, guard_at);
-  const std::optional<std::int64_t> gdi = guard.GdiDelta();
-  const std::optional<std::int64_t> user = guard.UserDelta();
-  const GuiThreadList threads_now = GuiThreads();
-  const std::vector<GuiThreadRecord> ended = EndedGuiThreads(threads_at_guard, threads_now);
+  RecordGdiReading(counts, guard_at);
+  std::optional<std::int64_t> gdi;
+  std::optional<std::int64_t> user;
+  GuiThreadList threads_now;
+  std::vector<GuiThreadRecord> ended;
+  for (int i = 0; i < kTries; ++i) {
+    gdi = counts.GdiDelta();
+    user = counts.UserDelta();
+    threads_now = GuiThreads();
+    ended = EndedGuiThreads(threads_at_guard);
+    if (counts.GdiDelta() == gdi && counts.UserDelta() == user) {
+      break;
+    }
+  }
   const std::wstring detail =
       std::format(L"before: {} | after: {} | {} | {}", SettleText(before), SettleText(after),
-                  CountState(guard), GuiThreadsText(threads_at_guard, threads_now, ended));
+                  CountState(counts), GuiThreadsText(threads_at_guard, threads_now, ended));
   EXPECT_EQ(gdi, 0) << detail;
   // A USER change of -N with GDI flat is discounted when exactly N GUI threads ended, none a qi-
   // thread or one starting in this executable. Observed in a Release run: USER -1 beside GUI
   // threads 7 -> 6. Assumed: a thread the system created, ended on an idle timeout.
   EXPECT_TRUE(user == 0 || UserChangeFromEndedThreads(gdi, user, ended)) << detail;
+  // A GUI thread that ended released its USER object inside the window (Assumed: one each).
+  if (user && !ended.empty()) {
+    EXPECT_EQ(*user + static_cast<std::int64_t>(ended.size()), 0) << detail;
+  }
 }
 
 }  // namespace

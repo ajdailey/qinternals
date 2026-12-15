@@ -38,6 +38,10 @@ inline constexpr std::wstring_view kHandleTableProbe =
 inline constexpr std::wstring_view kObjectTypesProbe = L"NtQueryObject(ObjectTypesInformation)";
 inline constexpr std::wstring_view kObjectNameProbe = L"NtQueryObject(ObjectNameInformation)";
 inline constexpr std::wstring_view kKeyNameProbe = L"NtQueryKey(KeyNameInformation)";
+inline constexpr std::wstring_view kImageInformationProbe =
+    L"NtQueryVirtualMemory(MemoryImageInformation)";
+inline constexpr std::wstring_view kPebLoader64Probe = L"PEB loader layout, 64-bit";
+inline constexpr std::wstring_view kPebLoaderWow64Probe = L"PEB loader layout, WOW64";
 inline constexpr std::wstring_view kVolumeNameProbe =
     L"NtQueryInformationFile(FileVolumeNameInformation)";
 

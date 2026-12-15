@@ -41,17 +41,6 @@ class FakeHandleTable final : public HandleTable {
   std::vector<native::SystemHandle> handles_;
 };
 
-class FakeProcessList final : public ProcessList {
- public:
-  explicit FakeProcessList(std::vector<ProcessRow> rows) : rows_(std::move(rows)) {}
-  [[nodiscard]] Result<RawProcesses> Take(ProcessHandleCache& /*handles*/) override {
-    return RawProcesses{.rows = rows_, .system_times = {}, .taken = {}, .buffer_bytes = 0};
-  }
-
- private:
-  std::vector<ProcessRow> rows_;
-};
-
 [[nodiscard]] ProcessRow Row(std::uint32_t pid, std::uint64_t create_time, std::wstring name) {
   ProcessRow row;
   row.key = ProcessKey{.pid = pid, .create_time = create_time};
@@ -62,7 +51,7 @@ class FakeProcessList final : public ProcessList {
 [[nodiscard]] HandleSnapshotter FakeSnapshotter(std::vector<native::SystemHandle> handles,
                                                 std::vector<ProcessRow> rows) {
   return {std::make_unique<FakeHandleTable>(std::move(handles)),
-          std::make_unique<FakeProcessList>(std::move(rows)),
+          std::make_unique<ListedProcesses>(std::move(rows)),
           std::make_unique<FakeOpener>(std::make_shared<FakeSystem>())};
 }
 

@@ -1,13 +1,14 @@
 # snapshot
 
-Process, system and handle snapshots: the process list with its pseudo rows, parents and deltas,
-the requested per-process columns through one cached handle per process, the system counters, and
-the system handle table joined with the process list. A core library over `native`, `workers`,
-`paths` and `pe`. It starts no thread; its callers run it on `Workers` (the ambient task in
-`history`, the handle search in `services`).
+Process, system, handle and module snapshots: the process list with its pseudo rows, parents and
+deltas, the requested per-process columns through one cached handle per process, the system
+counters, the system handle table joined with the process list, and each process's images and
+mapped views. A core library over `native`, `workers`, `paths` and `pe`. It starts no thread; its
+callers run it on `Workers` (the ambient task in `history`, the handle and module searches in
+`services`).
 
 The `snapshot_model` library (`model/include`) holds the snapshot values (`process_snapshot.h`,
-`system_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`
+`system_snapshot.h`, `module_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`
 and `heatmap.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
 through `services`; of `native` it includes only the value-only `qi/native/values.h`. The
 snapshotters and sources are in `include`, which `services`, lower layers and the `qinternals`
@@ -29,6 +30,10 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | `ProcessOpener` | `NativeProcessOpener` (`OpenProcess`) | - |
 | `GuiResources` | `ui::Win32GuiResources` (`GetGuiResources`), `UnavailableGuiResources` (`ERROR_NOT_SUPPORTED`) | - (the program: the call is in `user32`, which no core library imports) |
 | `ServiceList` | `NativeServiceList` (`EnumServicesStatusExW`) | - |
+| `LoaderWalk` | `PebLoaderWalk` (PEB and PEB32 loader lists), `RegionOnlyLoaderWalk` (fails the list, so rows come from the region walk) | `kPebLoader64Probe` |
+| `ImageFlags` | `NtImageFlags` (`MemoryImageInformation`), `UnavailableImageFlags` | `kImageInformationProbe` |
+| `ProtectedModules` | `UnavailableProtectedModules` (`ERROR_NOT_SUPPORTED`) | - |
+| `KernelDriverList` | `NativeKernelDriverList` (`native::ReadKernelDrivers`) | - |
 
 `ChooseProcessList` takes `ToolhelpProcessList` when the probe of the `SystemProcessInformation`
 (class 5) layout is unavailable or absent, appends "; process list from Toolhelp32" to that probe's
@@ -159,6 +164,47 @@ handles; past that `Take` fails with that status. `Take` may run on several thre
 process lists keep no state of their own, and the handle cache serves the Toolhelp32 list's opens.
 Names are read by `src/names`.
 
+## Module snapshot
+
+`ModuleSnapshotter::TakeModules(scope, stop)` lists, for each process of the scope (a PID, a name
+prefix, or all), its image and mapped-view allocations:
+
+1. The region walk (`native::ReadMappedRegions`) on a handle opened with
+   `PROCESS_QUERY_LIMITED_INFORMATION` alone, through the handle cache: a PID reused since the
+   process list fails the open as an exited process. Without `PROCESS_VM_READ` the walk also reads
+   protected processes other than System (Observed on 26300, elevated, 17 of 18). A process whose
+   open or walk fails has no rows and its `ModuleProcess::failure`.
+2. The loader lists (`LoaderWalk`), joined by base: an image in both lists of a WOW64 process is one
+   `LoaderMembership::kBoth` row with the native entry's fields. A loader entry no allocation holds
+   (loaded or unloaded between the walks) is a row too.
+3. Each image's file headers (`pe::ParseHeaders` over its first 8 KiB, read through
+   `\\?\GLOBALROOT` and the NT path), once per file per snapshot: the preferred base, the
+   architecture, and the relocation (none, ASLR, or forced when the file lacks
+   `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE`).
+
+A mapped view without a file name (a pagefile-backed section) is left out. An image in no loader
+list that `ImageFlags` reports mapped not executable is an image-resource mapping
+(`LOAD_LIBRARY_AS_IMAGE_RESOURCE`); with `UnavailableImageFlags` no row is marked.
+
+`ModuleRow::loader_reason` says why the load count, load reason and load time are empty:
+
+| Reason | When |
+|---|---|
+| `kNotListed` | Both lists were read whole and lack the row; always for a mapped view |
+| `kProtected` | A protected process refused `PROCESS_VM_READ` (no source without a driver gives these fields) |
+| `kAccessDenied` | Another process refused `PROCESS_VM_READ` |
+| `kUnavailable` | `RegionOnlyLoaderWalk`, or no loader row for the build |
+| `kIncomplete` | A list read ended at a cycle, at 16,384 entries, or changed twice in a row |
+| `kFailed` | Any other failure, or `PROCESS_VM_READ` refused with the protection level unread; the error in `loader_detail` |
+
+A protected process also gets the `ProtectedModules` rows its region walk lacks; the only
+implementation fails, so it shows its region walk alone. System (PID 4) lists the kernel drivers
+(`KernelDriverList`), each sized by its file's `SizeOfImage`. Under a token without administrator
+rights every base is 0 (242 of 242 under a UAC limited token, measured on 26300):
+`native::ReadKernelDrivers` fails with `ERROR_PRIVILEGE_NOT_HELD`, and System has no rows, its
+failure and `drivers_withheld`. A single base of 0 among others gives a row without a path or a
+relocation.
+
 ## Columns, highlights and heatmap
 
 Values a controller holds and `Arrange` reads, with no query of their own.
@@ -263,4 +309,6 @@ every group.
 | `ToolhelpListTest` | Through fakes: a PID reused between the listing and the open, refused opens, and the choice of list |
 | `SystemSnapshotTest` | The delta rules above. Every wait is for the times to pass the previous snapshot by more than two ticks per processor, so that a later read inside the tolerance still advanced. Not tested: the `logical_processors` count `FillDeltas` passes to `SystemCpuUsage`, checked by reading |
 | `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error |
-| `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads |
+| `ModuleJoinTest` | The join on made-up regions and lists: a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
+| `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
+| `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads. With `SeDebugPrivilege` enabled, `ntoskrnl.exe` has a base, a size and a relocation, and `csrss.exe` (protected) lists region rows marked `kProtected` |

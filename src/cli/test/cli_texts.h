@@ -1,10 +1,11 @@
-// HandleTexts with the words qi.rc gives them, for the cli tests.
+// HandleTexts and ModuleTexts with the words qi.rc gives them, for the cli tests.
 
 #pragma once
 
 #include <string>
 
 #include "qi/cli/handles_output.h"
+#include "qi/cli/modules_output.h"
 
 namespace qi::cli::test {
 
@@ -32,6 +33,43 @@ namespace qi::cli::test {
                     L"unsupported group",
                     L"groups nested too deep",
                     L"pattern too large"};
+  return texts;
+}
+
+[[nodiscard]] inline ModuleTexts MockModuleTexts() {
+  ModuleTexts texts;
+  texts.line = L"{0:<24} pid: {1:<6} 0x{2:016X} 0x{3:08X} {4:<8} {5}";
+  texts.csv_header =
+      L"Process,PID,Base,Size,Kind,Architecture,Relocation,Preferred base,Lists,Load count,Load "
+      L"reason,Path";
+  texts.failed = L"qi: module search failed: {}";
+  texts.process_failed = L"qi: {0} ({1}): {2}";
+  texts.drivers_withheld =
+      L"qi: {0} ({1}): the driver list needs administrator rights (addresses withheld)";
+  texts.invalid_pattern = MockTexts().invalid_pattern;
+  texts.problems = MockTexts().problems;
+  texts.kinds = {L"image", L"mapped", L"resource"};
+  texts.architectures = {L"", L"x86", L"x64", L"ARM64", L"other"};
+  texts.relocations = {L"", L"none", L"ASLR", L"forced"};
+  texts.lists = {L"", L"native", L"WOW64", L"native and WOW64"};
+  texts.loader_reasons = {L"",
+                          L"",
+                          L"(unavailable: protected process)",
+                          L"(unavailable: access denied)",
+                          L"(unavailable on this Windows build)",
+                          L"(unavailable: loader list read stopped early)",
+                          L"(unavailable: {})"};
+  texts.load_reasons = {L"static dependency",
+                        L"static forwarder dependency",
+                        L"dynamic forwarder dependency",
+                        L"delay-load dependency",
+                        L"dynamic load",
+                        L"as image",
+                        L"as data",
+                        L"enclave primary",
+                        L"enclave dependency",
+                        L"patch image",
+                        L"unknown"};
   return texts;
 }
 

@@ -30,12 +30,25 @@ struct HandlesArguments {
   friend bool operator==(const HandlesArguments&, const HandlesArguments&) = default;
 };
 
+// qi modules [-p <pid or name>] [-r] [-n] [-v] [[--] <pattern>], with the letters of qi handles.
+struct ModulesArguments {
+  std::wstring pattern{};  // Substring of the path, or a regular expression with -r.
+  bool regex = false;      // -r
+  std::wstring process{};  // -p: a PID, or a prefix of the process name.
+  bool nt_paths = false;   // -n: NT paths instead of drive letters.
+  bool csv = false;        // -v: CSV with a header line.
+
+  friend bool operator==(const ModulesArguments&, const ModulesArguments&) = default;
+};
+
 struct CommandLine {
   std::optional<LogLevel> debug_level{};  // -d <level>
   bool log_file = false;                  // -l: attach the debug log file for this run.
   bool version = false;                   // --version (qi.exe only)
   // The handles command and its options (qi.exe only): the arguments after "handles" are its own.
   std::optional<HandlesArguments> handles{};
+  // The modules command and its options (qi.exe only).
+  std::optional<ModulesArguments> modules{};
   // --restart-event <name> (qinternals.exe only): the instance given it sets the event of that name
   // once its window shows (native::SignalRestart). The one it replaces, which passed it, waits for
   // the event and then closes.
@@ -46,7 +59,8 @@ enum class UsageProblem : std::uint8_t {
   kUnknownArgument,  // Not an option of this program, or a value where none is taken.
   kMissingLevel,     // -d last, without its level.
   kUnknownLevel,     // -d followed by a word ParseLevel does not know.
-  kMissingValue,     // An option of qi handles last, without its value; `argument` is the option.
+  kMissingValue,     // An option of qi handles or qi modules last, without its value; `argument` is
+                     // it.
 };
 
 struct UsageError {
@@ -63,9 +77,9 @@ inline constexpr std::wstring_view kRestartEventOption = L"--restart-event";
 [[nodiscard]] std::wstring JoinArguments(std::span<const std::wstring> arguments);
 
 // Parses the arguments after the program name. Both programs take -d <level> and -l; qi.exe
-// also takes --version or the handles command, and qinternals.exe --restart-event <name>, any name.
-// After "handles" come its options, then -d and -l still, and one pattern. A repeated option takes
-// its last value.
+// also takes --version, the handles command or the modules command, and qinternals.exe
+// --restart-event <name>, any name. After "handles" or "modules" come its options, then -d and -l
+// still, and one pattern. A repeated option takes its last value.
 [[nodiscard]] std::expected<CommandLine, UsageError> ParseCommandLine(
     std::span<const std::wstring_view> arguments, Program program);
 

@@ -26,7 +26,9 @@
 #include "qi/native/etw_owners.h"
 #include "qi/native/files.h"
 #include "qi/native/folders.h"
+#include "qi/native/modules.h"
 #include "qi/native/scoped_privilege.h"
+#include "qi/native/text.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/result_value.h"
 #include "qi/test_support/scoped_temp_dir.h"
@@ -352,6 +354,18 @@ TEST(AdminTest, ANewOwnerOnlyFolderBelongsToTheUser) {
   const Result<std::wstring> user = CurrentUserSidText();
   ASSERT_TRUE(user);
   EXPECT_EQ(LogsFolder(dir.path()).Read().second, *user);
+}
+
+// Elevated with SeDebugPrivilege enabled, as qi.exe and qinternals.exe run, the driver list carries
+// bases and names; the kernel comes first.
+TEST(AdminTest, KernelDriversHaveBasesAndPaths) {
+  const Result<ScopedPrivilege> debug = ScopedPrivilege::Enable(Privilege::kDebug);
+  ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
+  const Result<std::vector<KernelDriver>> drivers = ReadKernelDrivers();
+  ASSERT_TRUE(drivers) << drivers.error().ToString();
+  ASSERT_FALSE(drivers->empty());
+  EXPECT_NE(drivers->front().base, 0U);
+  EXPECT_TRUE(ContainsIgnoringCase(drivers->front().path, L"ntoskrnl")) << drivers->front().path;
 }
 
 }  // namespace

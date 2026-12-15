@@ -25,6 +25,9 @@ inline constexpr std::size_t kCaseTableSize = 0x10000;
 // {m,n}`, each optionally followed by `?`, which changes nothing in a yes-or-no match. No
 // back-references, look-around or capture.
 class Regex {
+  // A search's working lists (regex.cpp).
+  struct Scratch;
+
  public:
   // Compiles `pattern`. With `fold`, a literal or class matches every code unit of the same folded
   // form (case-insensitive under an upper-case table); `fold` must have kCaseTableSize entries,
@@ -39,6 +42,26 @@ class Regex {
   // per position, so at most (text.size() + 1) * instructions() per call.
   [[nodiscard]] bool Search(std::wstring_view text, const std::stop_token& stop,
                             std::size_t& entered) const;
+
+  // A search's working lists, kept from one Search to the next so that a run of searches on one
+  // thread allocates once. Not shared between threads.
+  class Workspace {
+   public:
+    Workspace();
+    Workspace(const Workspace&) = delete;
+    Workspace& operator=(const Workspace&) = delete;
+    Workspace(Workspace&&) noexcept;
+    Workspace& operator=(Workspace&&) noexcept;
+    ~Workspace();
+
+   private:
+    friend class Regex;
+    std::unique_ptr<Scratch> scratch_;
+  };
+
+  // Search with the lists in `workspace`.
+  [[nodiscard]] bool Search(std::wstring_view text, const std::stop_token& stop,
+                            Workspace& workspace) const;
 
   [[nodiscard]] std::size_t instructions() const noexcept { return program_.size(); }
 
@@ -61,9 +84,6 @@ class Regex {
     std::size_t pos = 0;
     std::size_t size = 0;
   };
-  // A search's working lists (regex.cpp).
-  struct Scratch;
-
   Regex() = default;
   [[nodiscard]] wchar_t Fold(wchar_t unit) const;
   // Adds `pc` and every instruction it reaches without reading a code unit to `list`, at the

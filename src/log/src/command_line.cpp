@@ -75,6 +75,31 @@ namespace {
   return true;
 }
 
+// One argument after "modules" at `it`, as ParseHandlesArgument.
+[[nodiscard]] std::expected<bool, UsageError> ParseModulesArgument(
+    std::span<const std::wstring_view>::iterator& it,
+    std::span<const std::wstring_view>::iterator end, ModulesArguments& modules) {
+  const std::wstring_view argument = *it;
+  if (argument == L"-r") {
+    modules.regex = true;
+  } else if (argument == L"-n") {
+    modules.nt_paths = true;
+  } else if (argument == L"-v") {
+    modules.csv = true;
+  } else if (argument == L"-p" || (argument == L"--" && modules.pattern.empty())) {
+    if (std::next(it) == end) {
+      return std::unexpected(
+          UsageError{.problem = UsageProblem::kMissingValue, .argument = std::wstring(argument)});
+    }
+    (argument == L"-p" ? modules.process : modules.pattern) = *++it;
+  } else if (!argument.starts_with(L'-') && modules.pattern.empty() && !argument.empty()) {
+    modules.pattern = argument;
+  } else {
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 std::expected<CommandLine, UsageError> ParseCommandLine(
@@ -103,10 +128,21 @@ std::expected<CommandLine, UsageError> ParseCommandLine(
       if (!*parsed) {
         return std::unexpected(Unknown(argument));
       }
-    } else if (argument == L"--version" && program == Program::kQi && !line.handles) {
+    } else if (line.modules) {
+      const std::expected<bool, UsageError> parsed =
+          ParseModulesArgument(it, arguments.end(), *line.modules);
+      if (!parsed) {
+        return std::unexpected(parsed.error());
+      }
+      if (!*parsed) {
+        return std::unexpected(Unknown(argument));
+      }
+    } else if (argument == L"--version" && program == Program::kQi) {
       line.version = true;
     } else if (argument == L"handles" && program == Program::kQi && !line.version) {
       line.handles.emplace();
+    } else if (argument == L"modules" && program == Program::kQi && !line.version) {
+      line.modules.emplace();
     } else if (argument == kRestartEventOption && program == Program::kQinternals &&
                std::next(it) != arguments.end()) {
       line.restart_event = *++it;

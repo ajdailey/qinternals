@@ -11,6 +11,7 @@
 #include "layouts/peb_loader.h"
 #include "layouts/process_parameters.h"
 #include "qi/common/expected.h"
+#include "remote_memory.h"
 
 namespace qi::native::layouts {
 
@@ -28,19 +29,48 @@ struct LoaderEntry {
   std::uint32_t load_reason = 0;
 };
 
-// The first `count` entries of the process's InLoadOrderModuleList, fewer when the list ends.
-// `process` needs PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ. A check of a layout row
-// against a live process, not the loader walk: it follows at most `count` links.
+// How a walk of InLoadOrderModuleList ended.
+enum class LoaderWalkEnd : std::uint8_t {
+  kComplete,  // Back at the list head.
+  kStopped,   // The caller's visit stopped it.
+  kTooLong,   // The link cap reached before the head.
+  kCycle,     // A link to an entry already decoded.
+  // A link of 0, an entry or name that cannot be read, or a Blink that does not name the entry
+  // before it: the list changed during the walk (no loader lock is taken).
+  kChanged,
+};
+
+struct LoaderList {
+  std::vector<LoaderEntry> entries;  // In list order, up to where the walk ended.
+  LoaderWalkEnd end = LoaderWalkEnd::kComplete;
+};
+
+// The PEB of `width` (QueryPebAddress); fails with ERROR_NOT_SUPPORTED for a process without one
+// (a native process read as WOW64). `process` needs PROCESS_QUERY_LIMITED_INFORMATION.
+[[nodiscard]] Result<std::uint64_t> PebOfWidth(HANDLE process, ProcessWidth width);
+
+// The InLoadOrderModuleList of the process whose PEB is at `peb`, decoded entry by entry, at most
+// `max_links` entries. Fails only when the PEB, PEB.Ldr or the list head cannot be read; a cycle or
+// a list that changes during the walk ends it with the entries decoded so far.
+[[nodiscard]] Result<LoaderList> ReadLoaderList(const RemoteMemory& memory, std::uint64_t peb,
+                                                const PebLoaderOffsets& offsets, ProcessWidth width,
+                                                std::size_t max_links);
+
+// The first `count` entries, fewer when the list ends: a check of a layout row against a live
+// process, not the loader walk. A cycle or a changed list fails with ERROR_INVALID_DATA.
 [[nodiscard]] Result<std::vector<LoaderEntry>> ReadFirstLoaderEntries(
-    HANDLE process, const PebLoaderOffsets& offsets, ProcessWidth width, std::size_t count);
+    const RemoteMemory& memory, std::uint64_t peb, const PebLoaderOffsets& offsets,
+    ProcessWidth width, std::size_t count);
 
 // The entry of the module loaded at `dll_base`, found within the first 4096 links; fails with
-// ERROR_NOT_FOUND when the list has none. Access as for ReadFirstLoaderEntries.
-[[nodiscard]] Result<LoaderEntry> FindLoaderEntry(HANDLE process, const PebLoaderOffsets& offsets,
+// ERROR_NOT_FOUND when the list has none, ERROR_INVALID_DATA when it changed during the walk.
+[[nodiscard]] Result<LoaderEntry> FindLoaderEntry(const RemoteMemory& memory, std::uint64_t peb,
+                                                  const PebLoaderOffsets& offsets,
                                                   ProcessWidth width, std::uint64_t dll_base);
 
-// The executable's base address from the PEB (PEB.ImageBaseAddress through `offsets`).
-[[nodiscard]] Result<std::uint64_t> ReadImageBase(HANDLE process, const PebLoaderOffsets& offsets,
+// The executable's base address (PEB.ImageBaseAddress through `offsets`).
+[[nodiscard]] Result<std::uint64_t> ReadImageBase(const RemoteMemory& memory, std::uint64_t peb,
+                                                  const PebLoaderOffsets& offsets,
                                                   ProcessWidth width);
 
 // RTL_USER_PROCESS_PARAMETERS fields decoded through a ProcessParametersOffsets row.
@@ -53,7 +83,8 @@ struct ProcessParameters {
   std::uint64_t environment_size = 0;
 };
 
-// The process's parameters; `process` needs the same access as ReadFirstLoaderEntries.
+// The process's parameters; `process` needs PROCESS_QUERY_LIMITED_INFORMATION and
+// PROCESS_VM_READ.
 [[nodiscard]] Result<ProcessParameters> ReadProcessParameters(
     HANDLE process, const ProcessParametersOffsets& offsets, ProcessWidth width);
 
