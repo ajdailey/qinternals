@@ -17,6 +17,7 @@
 #include <semaphore>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -24,6 +25,7 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/log/log.h"
+#include "qi/native/symbols.h"
 #include "qi/services/busy.h"
 #include "qi/services/launcher.h"
 #include "qi/services/operation.h"
@@ -43,6 +45,9 @@ inline constexpr std::chrono::milliseconds kMockBound{
     200};  // For an elevated instance that never shows.
 inline constexpr std::uint64_t kGeneration = 7;
 inline constexpr std::uint32_t kErrorPathNotFound = 3;
+// The symbols line of About for the Harness's mock engine facts.
+inline constexpr std::wstring_view kSymbolsLine =
+    L"Symbols: dbghelp.dll 1.2.3.4, symsrv.dll 5.6.7.8, msdia140.dll 9.1.2.3 in C:\\mock";
 
 // Records every target it is asked to open, and every file it is asked to show.
 class FakeLauncher final : public Launcher {
@@ -150,6 +155,7 @@ class Harness {
                                    .launcher = launcher_,
                                    .location = location_.get(),
                                    .store = store_.get(),
+                                   .symbols = &symbols_,
                                    .program = L"qinternals",
                                    .probe_report = L"mock probe report\r\n",
                                    .arguments = {L"-d", L"mock level"},
@@ -224,6 +230,10 @@ class Harness {
   std::unique_ptr<settings::SettingsLocation> location_;
   std::unique_ptr<settings::SettingsStore> store_;
   std::shared_ptr<ActivityCounts> counts_ = std::make_shared<ActivityCounts>(1);
+  native::SymbolEngineInfo symbols_{.folder = L"C:\\mock",
+                                    .dbghelp_version = L"1.2.3.4",
+                                    .symsrv_version = L"5.6.7.8",
+                                    .msdia_version = L"9.1.2.3"};
   ShellServices services_;
 };
 

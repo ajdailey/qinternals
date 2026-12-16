@@ -32,6 +32,9 @@ zeros.
 | `processes.h` | Process list, system counters and `ProcessHandle`. `AccountNameOfSid` can block on a domain controller |
 | `modules.h` | A process's loader lists, image and mapped-view regions and image flags, and the kernel drivers ([below](#reading-another-process)). Each blocks: call it from a worker. A load reason is a `LoadReason` (`values.h`), mapped from the system's value; a value outside 0 to 9 is `kUnknown` |
 | `handles.h` | The system handle table, the object types, `DuplicatedHandle` (another process's handle, opened with `ProcessAccess::kDuplicateHandles`), `ObjectNameQuery` and `DeviceNameQuery` (no allocation or lock in `Run`, for the terminable worker; block on pending synchronous I/O), key names, and the targets of process, thread and token handles |
+| `symbols.h` | The symbol DLLs of a folder, and the name of an address ([below](#symbol-session)) |
+| `kits_feedback.h` | The Windows Kits feedback setting ([below](#windows-kits-feedback-setting)) |
+| `loader_rules.h` | Where the process loads DLLs from ([below](#loader-rules)); called first in each entry point |
 | `services.h` | The active Win32 services this process may query, with their processes |
 | `restart_event.h` | The wait for an elevated instance ([below](#restart-event)) |
 | `values.h` | The value types the queries return, with no query: the one native header the model libraries include |
@@ -54,6 +57,80 @@ emulation works on Arm"). `Workers` runs the probe at construction and logs a fa
 Under x64 emulation the walk stops after two ntdll frames, and capturing a thread that held the
 heap lock hung the test process (both Observed on the hosted `windows-11-arm` runner; cause of
 the short walk assumed: the x64 unwind cannot walk the ARM64X ntdll; the hang not analyzed).
+
+## Symbol session
+
+`SymbolSession::Open(folder)` loads `symsrv.dll`, `msdia140.dll` and `dbghelp.dll` from `folder`,
+the program's own, and opens a DbgHelp session. `msdia140.dll` reads the PDBs: without it
+`dbghelp.dll` names nothing from a PDB (measured on 26300). Nothing links `dbghelp.lib`: the
+functions are resolved from the loaded module. [`enrich`](../enrich/README.md) owns the one session
+and runs its calls one at a time.
+
+Each DLL is the pinned one or does not load. `PinnedFile` opens the file with read sharing only,
+hashes it through that handle, compares the SHA-256 compiled in from
+`third_party/symbol_dlls/pins.txt` and keeps the handle until the load has returned, so the file
+cannot be replaced in between. The folder is held against rename and delete only: files can still be
+added to it. A DLL that is a link is refused, told by the handle's final path; a OneDrive or
+deduplicated file is read in place (not verified). This covers a portable copy in a folder the user
+can write to, whose programs could otherwise plant a DLL for the next elevated start.
+
+`Find` searches the image's folder for the PDB. It ignores the PDB path the image records
+(`SYMOPT_IGNORE_CVREC`), which can name a share, `_NT_SYMBOL_PATH`, and symbol stores found by
+folder layout, and shows no dialog. It refuses an image on a network drive or share and one in a
+folder whose name holds `;`, which separates search paths. Only the drive is checked: a folder link
+on a local drive that leads to a share passes. A lookup cannot be interrupted. After the first one
+`msdia140.dll` stays loaded until the process ends, also when the session is closed: `dbghelp.dll`
+keeps a reference to it (measured).
+
+### Windows Kits feedback setting
+
+`dbghelp.dll` reads the machine's opt-in to the Windows Kits feedback program: `OptIn` under
+`HKLM\SOFTWARE\Microsoft\Windows Kits\Ceip`, then under the `Wow6432Node` copy. QInternals has no
+telemetry, so it keeps the setting from the DLL. It changes no registry value.
+
+| `QueryKitsFeedback` | `SymbolSession::Open` |
+|---|---|
+| `kOff`: each key or its value is absent, or a `REG_DWORD` of 0 | Nothing to hide |
+| `kOn`: anything else, a failed read included | `LocalMachineRedirect` covers the `SymInitializeW` call. When it cannot be set, `Open` fails; it never initializes without it |
+
+`LocalMachineRedirect` makes `HKEY_LOCAL_MACHINE` name `HKLM\HARDWARE`, which has no `SOFTWARE` key
+(`RegOverridePredefKey`), and restores it when it is destroyed. A failed restore ends the process
+with exit code 72 and a line on stderr and the debugger output; the GUI program's user sees it end
+only.
+
+The redirect is process-wide: meanwhile an `HKLM` open on any thread fails. So with the setting on,
+the caller opens the session before it starts a thread
+([enrich](../enrich/README.md#symbol-engine)). The DLL loads are left out: `symsrv.dll` reads the
+Winsock settings from `HKLM` while it loads.
+
+Measured on 26300 with these DLL versions: the setting is read in the first `SymInitializeW` after
+`dbghelp.dll` is loaded and at no other step tried, that call opens no other `HKLM` key, and with
+`HKLM` redirected to an empty private key, for 0.9 to 2.7 ms, no read reached the real keys. Not
+measured: the programs themselves, whose redirect goes to `HKLM\HARDWARE`, and a machine where the
+setting is 1.
+
+### Loader rules
+
+`ApplyLoaderRules` is the first call of both programs, before any thread starts. It changes the
+whole process for good, shell extensions included:
+
+| Rule | Effect |
+|---|---|
+| `SetDefaultDllDirectories` | A DLL loaded by name comes from System32 or an `AddDllDirectory` folder, not the program's folder, the current folder or `PATH`. `dbghelp.dll` loads `srcsrv.dll` and `symaudit.dll` by name; neither ships |
+| Every `DBGHELP_*` variable removed | An elevated process starts with variables the user's programs can set, and `dbghelp.dll` takes paths and behavior from them |
+
+The pinned DLLs hold the names `DBGHELP_ASSERT_BREAK`, `DBGHELP_DBGOUT`, `DBGHELP_DIA_ISTREAM`,
+`DBGHELP_DIA_PATH`, `DBGHELP_DISABLEACCESSTIMEUPDATE`, `DBGHELP_HOMEDIR`, `DBGHELP_LOG`,
+`DBGHELP_SERVICE`, `DBGHELP_TOKEN`, `DBGHELP_WINHTTP` and `DBGHELP_WININET`. The rule removes by
+prefix, so a name a later version adds goes too. The DLLs also hold names of `SYMSRV_*` and `_NT_*`
+variables, which stay set, in an elevated run too. They concern symbol search paths and the symbol
+server. `Find` sets its own search path, and the server is not used.
+
+`EntryPointTest` ([startup](../startup/README.md#testing)) fails when a program's entry point does
+not start with the call, or its image lacks the link flag below.
+
+`/DEPENDENTLOADFLAG:0x800` (`qi_add_executable`) gives the programs' static imports the same limit:
+System32 only. Sanitizer builds leave it out, since their runtime DLL is found on `PATH`.
 
 ## Files and folders
 
@@ -320,6 +397,9 @@ The executable is `qi_native_test` where the area names no other.
 | Area | Guards |
 |---|---|
 | Owners, token state | Owner failure values and handle counts; a scope restores the state it found |
+| `KitsFeedbackTest`, `LocalMachineRedirectTest` | The setting in a private hive: absent, 0, 1, other types, the second key alone. The redirect hides both keys and restores `HKLM`, for another thread and after an exception too |
+| `CallHidingFeedbackTest` | With a mock in place of `SymInitializeW`: the redirect is on during the call and off after it, also when the call fails; when the redirect cannot be set, the call never runs |
+| `PinnedFileTest` | Another content and a link to the right content are refused; a held file cannot be written, replaced, renamed or deleted; a file open for writing is refused |
 | Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp` |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |

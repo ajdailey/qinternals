@@ -19,6 +19,8 @@
 #define IDS_ABOUT_ON 111
 #define IDS_ABOUT_OFF 112
 #define IDS_ABOUT_UNKNOWN 113
+#define IDS_ABOUT_SYMBOLS 114
+#define IDS_ABOUT_NO_SYMBOLS 115
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

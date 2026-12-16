@@ -18,24 +18,28 @@ The start-up work both programs share, the About facts and the usage lines. A co
 
 `Started` carries the location, the store (for later saves), the settings and the attached file.
 
-Each program first starts the log writer (`Workers::DedicatedUntilRelease`, `qi-log`) and registers
-`Log::Close` first, so it runs last in step 5.
+Each program first applies the process's loader rules ([native
+README](../native/README.md#loader-rules)), parses the command line, calls
+`enrich::OpenEarlySession` (`qi.exe` for `--version` only), then starts the log writer
+(`Workers::DedicatedUntilRelease`, `qi-log`) and registers `Log::Close` first, so it runs last in
+step 5.
 
-`qi.exe --version` runs `Start` and `QueryAboutInfo` in one I/O-pool task and prints the lines on
-the main thread through its `ConsoleDispatcher`. `qi.exe handles` runs `Start`, the enabling of
-`SeDebugPrivilege`, `native::RunProbes` and `services::MakeHandleService` in one I/O-pool task, then
-the search on the main thread ([cli README](../cli/README.md)); `qi.exe modules` does the same with
-`services::MakeModuleService`.
+`qi.exe --version` runs `Start`, `enrich::MakeProgramSymbolEngine` and `QueryAboutInfo` in one
+I/O-pool task and prints the lines on the main thread through its `ConsoleDispatcher`. `qi.exe
+handles` runs `Start`, the enabling of `SeDebugPrivilege`, `native::RunProbes` and
+`services::MakeHandleService` in one I/O-pool task, then the search on the main thread ([cli
+README](../cli/README.md)); `qi.exe modules` does the same with `services::MakeModuleService`.
 
 `EnableDebugPrivilege` enables `SeDebugPrivilege` for the life of the scope it returns; a token that
 does not hold it (every run that is not elevated) is logged at DEBUG, another failure at WARN.
 
 `qinternals.exe` runs these in one I/O-pool task: the enabling of `SeDebugPrivilege`, `Start`,
-`native::RunProbes`, the GUI's probe and loads (`ui::ProbeUi`: the UI and window icons, the fonts
-and `oleacc.dll`), the reads of its user and elevation, `services::MakeHandleService` over a copy
-of the probe report, and the construction of its `AmbientRefresh`. It then opens its window on the UI thread through its `Win32Dispatcher` ([ui
-README](../ui/README.md)). A failed start-up ends the message loop: the process exits with 1 and
-writes the reason to stderr when its parent redirected one.
+`enrich::MakeProgramSymbolEngine` ([enrich README](../enrich/README.md)), `native::RunProbes`, the
+GUI's probe and loads (`ui::ProbeUi`: the UI and window icons, the fonts and `oleacc.dll`), the
+reads of its user and elevation, `services::MakeHandleService` over a copy of the probe report, and
+the construction of its `AmbientRefresh`. It then opens its window on the UI thread through its
+`Win32Dispatcher` ([ui README](../ui/README.md)). A failed start-up ends the message loop: the
+process exits with 1 and writes the reason to stderr when its parent redirected one.
 
 ## About facts
 
@@ -51,6 +55,7 @@ field unknown:
 | Process architecture | The build target; an x64 build on ARM64 shows `x64 on ARM64` |
 | Elevation, `SeDebugPrivilege` | The process token: enabled, not enabled, or not held |
 | Settings folder, portable mode | The chosen `SettingsLocation` |
+| Symbol DLLs | `enrich::SymbolEngine::info`: the folder and file versions, or why symbols are unavailable |
 
 `FormatAbout` lays the facts out with patterns from the string table (`about_resource_ids.h`,
 `apps/about_strings.rc`):
@@ -61,6 +66,7 @@ Version: 0.1.0
 Windows: 11 Pro 26H2, build 26300.10075, x64
 Process: x64, elevated, SeDebugPrivilege enabled
 Settings: C:\Users\user\AppData\Local\QInternals (portable off)
+Symbols: dbghelp.dll 10.0.1.2, symsrv.dll 10.0.1.2, msdia140.dll 14.1.2.3 in C:\QInternals
 ```
 
 The Common Controls version is the GUI's own line.
@@ -76,5 +82,6 @@ ids are in `usage_resource_ids.h`; `qi.rc` and `qinternals.rc` each define the s
 |---|---|
 | `StartupTest` | When the log file is attached, under a portable location; a `qi` run without `-l` creates no `logs` folder |
 | `AboutTest` | `EditionName`, the formatted lines with missing facts, and the facts read on this system |
+| `EntryPointTest` | The first statement of both entry points applies the loader rules, and both images limit static imports to System32; the early symbol session opens after the command line is parsed and before any thread; planted sources and an image without the flag fail the checks |
 | `UsageTest` | Each refusal and the usage line |
 | `qi_version` (ctest, `cmake/QiCheckVersion.cmake`) | `qi --version` exits 0, writes nothing to stderr, and prints the title and every fact line |

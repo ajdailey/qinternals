@@ -39,3 +39,6 @@ fuzz/*/corpus/** -text
 *.msi  binary
 *.etl  binary
 *.pml  binary
+
+# Microsoft's license terms, as published.
+*.rtf  binary

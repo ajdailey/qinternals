@@ -13,6 +13,7 @@ namespace {
 
 constexpr std::size_t kInitialPathLength = 260;
 constexpr DWORD kPollMilliseconds = 10;
+constexpr DWORD kEndMilliseconds = 10000;  // For a terminated child to end.
 
 // This executable's full path (GetModuleFileNameW, any length).
 [[nodiscard]] Result<std::wstring> ThisExecutable() {
@@ -64,6 +65,11 @@ Result<ChildOutcome> RunThisExecutable(std::wstring_view arguments,
   if (!image) {
     return std::unexpected(image.error());
   }
+  return RunExecutable(*image, arguments, bound);
+}
+
+Result<ChildOutcome> RunExecutable(const std::wstring& image, std::wstring_view arguments,
+                                   std::chrono::milliseconds bound) {
   wil::unique_handle read_end;
   wil::unique_handle write_end;
   if (CreatePipe(&read_end, &write_end, nullptr, 0) == 0) {
@@ -96,9 +102,9 @@ Result<ChildOutcome> RunThisExecutable(std::wstring_view arguments,
   startup.StartupInfo.hStdOutput = write_end.get();
   startup.StartupInfo.hStdError = write_end.get();
   startup.lpAttributeList = list;
-  std::wstring command_line = std::format(L"\"{}\" {}", *image, arguments);
+  std::wstring command_line = std::format(L"\"{}\" {}", image, arguments);
   wil::unique_process_information process;
-  if (CreateProcessW(image->c_str(), command_line.data(), nullptr, nullptr, TRUE,
+  if (CreateProcessW(image.c_str(), command_line.data(), nullptr, nullptr, TRUE,
                      CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
                      &startup.StartupInfo, &process) == 0) {
     return std::unexpected(Error::Win32(GetLastError(), L"CreateProcessW"));
@@ -117,6 +123,8 @@ Result<ChildOutcome> RunThisExecutable(std::wstring_view arguments,
     }
     if (std::chrono::steady_clock::now() >= deadline) {
       TerminateProcess(process.hProcess, ERROR_TIMEOUT);
+      // Its files are free once it has ended.
+      WaitForSingleObject(process.hProcess, kEndMilliseconds);
       return std::unexpected(Error::Win32(ERROR_TIMEOUT, std::format(L"child {}", arguments)));
     }
     // Wakes when the child ends; output written meanwhile is read on the next pass.
@@ -124,6 +132,7 @@ Result<ChildOutcome> RunThisExecutable(std::wstring_view arguments,
   }
   if (WaitForSingleObject(process.hProcess, static_cast<DWORD>(bound.count())) != WAIT_OBJECT_0) {
     TerminateProcess(process.hProcess, ERROR_TIMEOUT);
+    WaitForSingleObject(process.hProcess, kEndMilliseconds);
     return std::unexpected(Error::Win32(ERROR_TIMEOUT, std::format(L"child {} exit", arguments)));
   }
   outcome.ended = std::chrono::steady_clock::now();

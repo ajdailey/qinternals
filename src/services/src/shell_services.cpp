@@ -173,13 +173,12 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
 };
 
 // The About lines as text, one fact per line.
-[[nodiscard]] Result<std::vector<std::wstring>> AboutLinesOf(
-    const settings::SettingsLocation* location) {
+[[nodiscard]] Result<std::vector<std::wstring>> AboutLinesOf(const ShellContext& context) {
   const Result<startup::AboutStrings> strings = startup::LoadAboutStrings();
   if (!strings) {
     return std::unexpected(strings.error());
   }
-  return startup::FormatAbout(startup::QueryAboutInfo(location), *strings);
+  return startup::FormatAbout(startup::QueryAboutInfo(context.location, context.symbols), *strings);
 }
 
 class ShellLogService final : public LogService, ServiceBase {
@@ -304,7 +303,7 @@ class ShellLogService final : public LogService, ServiceBase {
     } else {
       input.recent_lines = context().log->RecentLines();
     }
-    const Result<std::vector<std::wstring>> about = AboutLinesOf(context().location);
+    const Result<std::vector<std::wstring>> about = AboutLinesOf(context());
     if (about) {
       for (const std::wstring& line : *about) {
         input.windows.append(line).append(L"\r\n");
@@ -338,8 +337,8 @@ class ShellAboutService final : public AboutService, ServiceBase {
         DeliveringTask(
             MakeDelivery(L"about result", generation, std::move(busy), Busy::kBusy,
                          std::move(done)),
-            [location = context().location](const std::stop_token& /*stop*/) -> Result<AboutLines> {
-              Result<std::vector<std::wstring>> lines = AboutLinesOf(location);
+            [context = context()](const std::stop_token& /*stop*/) -> Result<AboutLines> {
+              Result<std::vector<std::wstring>> lines = AboutLinesOf(context);
               if (!lines) {
                 return std::unexpected(lines.error());
               }

@@ -15,6 +15,22 @@ GoogleTest v1.18.0 (test programs only; not in the shipped programs)
   BSD 3-Clause License: third_party/googletest/LICENSE
   Source archive SHA-256: 6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5
 
+Microsoft debugging DLLs dbghelp.dll and symsrv.dll (in the shipped programs' folder; not in this
+repository)
+  NuGet packages Microsoft.Debugging.Platform.DbgEng and Microsoft.Debugging.Platform.SymSrv
+  20260319.1511.0, unmodified; SHA-256 values: third_party/symbol_dlls/pins.txt
+  Copyright (c) Microsoft Corporation. All rights reserved.
+  Microsoft Software License Terms: third_party/symbol_dlls/symbol-dlls-license.rtf, shipped beside
+  the DLLs; from the packages' license URL, https://aka.ms/WinSDKLicenseURL
+
+Microsoft Debug Interface Access library msdia140.dll (in the shipped programs' folder; not in this
+repository)
+  Visual Studio 2026, DIA SDK 14.52.37032 (Microsoft.VisualCpp.DIA.SDK), unmodified; SHA-256 values:
+  third_party/symbol_dlls/pins.txt
+  Copyright (c) Microsoft Corporation. All rights reserved.
+  Distributable under the Visual Studio 2026 redistribution list,
+  https://aka.ms/vs/18/redistribution, "DIA SDK"
+
 NT declarations in src/native/src/nt and the layout offsets in src/native/src/layouts are written
 from the System Informer NT headers (phnt),
 commit 53fbbdc5b5d2b08761db1c7b26bfa8c820924356

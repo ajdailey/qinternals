@@ -8,6 +8,8 @@ Runs these steps in order, each timed; the gate stops at the first failure, prin
   format      clang-format 22.1.8 check over src, apps, test and fuzz; no nested .clang-format
               or .clang-tidy (check-tool-config.ps1); no file there with an extension outside
               cmake\cpp_extensions.txt and cmake\other_extensions.txt (check-source-extensions.ps1)
+  symbol-dlls fetch-symbol-dlls.ps1: the pinned DLLs in build\symbol-dlls, checked against
+              their hashes; downloads them when they are not there
   clang-tidy  configure x64 Debug and ARM64 Debug; clang-tidy 22.1.8 over each compile database,
               for its target triple
   build       x64 Debug, x64 Release and ARM64 Release; ARM64 machine check
@@ -184,7 +186,8 @@ function Test-QiOutput([string] $Preset, [string] $Version, [string] $Arch) {
         '^Windows: .+, build \d+(\.\d+)?, (x64|ARM64)$',
         ("^Process: $machine( on ARM64)?, (elevated|not elevated), " +
             'SeDebugPrivilege (enabled|not enabled|not held)$'),
-        '^Settings: .+ \(portable (on|off)\)$')
+        '^Settings: .+ \(portable (on|off)\)$',
+        '^Symbols: dbghelp\.dll [0-9.]+, symsrv\.dll [0-9.]+, msdia140\.dll [0-9.]+ in .+$')
     if ($out.Count -ne $patterns.Count) {
         throw "qi --version printed $($out.Count) lines, expected $($patterns.Count): $($out -join ' | ')"
     }
@@ -344,6 +347,9 @@ try {
             throw 'unformatted sources; run scripts\format.ps1'
         }
     }
+
+    # Every configure but the fuzz build's reads the cache this fills.
+    Invoke-Step 'symbol-dlls' { Invoke-Check 'fetch-symbol-dlls.ps1' @() | Out-Null }
 
     # clang-tidy reads the x64 and ARM64 Debug compile databases, so it configures those presets.
     $script:DebugConfigured = $false

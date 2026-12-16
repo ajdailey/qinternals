@@ -13,9 +13,12 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <semaphore>
 #include <stop_token>
 #include <string>
@@ -154,6 +157,13 @@ TEST(ShellServicesTest, SaveDiagnosticsWritesTheZipInTheSettingsFolder) {
   EXPECT_EQ(zip.extension(), L".zip");
   EXPECT_TRUE(std::filesystem::exists(zip));
   EXPECT_EQ(std::filesystem::path(zip).parent_path().filename(), harness.folder().filename());
+  // The entries are stored without compression.
+  std::ifstream file(zip, std::ios::binary);
+  const std::string bytes(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>{});
+  const std::string line(std::from_range, kSymbolsLine | std::views::transform([](wchar_t c) {
+                                            return static_cast<char>(c);
+                                          }));
+  EXPECT_NE(bytes.find(line), std::string::npos);
 }
 
 TEST(ShellServicesTest, SaveThemeWritesViewTheme) {
@@ -191,6 +201,7 @@ TEST(ShellServicesTest, AboutLinesAndTheProjectPage) {
   ASSERT_TRUE(about.result && *about.result && **about.result);
   ASSERT_FALSE((***about.result).empty());
   EXPECT_TRUE((***about.result).front().starts_with(L"QInternals "));
+  EXPECT_EQ((***about.result).back(), kSymbolsLine);
 
   Received<void> opened;
   static_cast<void>(harness.services().about->OpenProjectPage(kGeneration, harness.Guard(),

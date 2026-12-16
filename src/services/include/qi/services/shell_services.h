@@ -21,6 +21,10 @@ namespace qi::log {
 class Log;
 }  // namespace qi::log
 
+namespace qi::native {
+struct SymbolEngineInfo;
+}  // namespace qi::native
+
 namespace qi::settings {
 class Settings;
 class SettingsLocation;
@@ -42,6 +46,8 @@ struct ShellContext {
   // Folder and Save Diagnostics fail with ERROR_PATH_NOT_FOUND.
   const settings::SettingsLocation* location = nullptr;
   settings::SettingsStore* store = nullptr;
+  // For About and Save Diagnostics; null: no symbol engine was made.
+  const native::SymbolEngineInfo* symbols = nullptr;
   std::wstring program;       // The debug log file is <program>.log.
   std::wstring probe_report;  // The diagnostics bundle's probes.txt.
   // What an elevated restart passes on: this run's arguments, without --restart-event.

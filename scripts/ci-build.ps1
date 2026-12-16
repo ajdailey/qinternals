@@ -4,7 +4,7 @@ Configures and builds one x64 preset from an empty build directory, for the CI b
 jobs.
 .DESCRIPTION
 Runs in the x64 developer environment with the Spectre-mitigated libraries, as the gate builds
-the product presets. -ListTests then runs ctest -N on the preset, which writes every test
+the product presets, after fetch-symbol-dlls.ps1. -ListTests then runs ctest -N on the preset, which writes every test
 executable's test list (GoogleTest discovery runs at test time) into the build directory, so a
 runner given the build as an artifact runs ctest without discovering again.
 .PARAMETER Preset
@@ -30,6 +30,8 @@ $format = Resolve-QiClangFormat $ClangFormat
 Set-ProcessEnvironment (Get-DevEnvironment (Get-VsInstallPath) 'x64')
 Push-Location $repo
 try {
+    Invoke-QiScript 'fetch-symbol-dlls.ps1' @() | Out-Host
+    Assert-QiExitCode 'fetch-symbol-dlls.ps1'
     $binary = Join-Path $repo "build\$Preset"
     if (Test-Path $binary) { Remove-Item -LiteralPath $binary -Recurse -Force }
     Invoke-QiNative cmake @('--preset', $Preset, "-DQI_CLANG_FORMAT=$format") | Out-Host

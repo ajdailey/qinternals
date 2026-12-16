@@ -8,15 +8,18 @@ qi_add_core_library(
   src/files.cpp
   src/folders.cpp
   src/handles.cpp
+  src/kits_feedback.cpp
   src/layouts/layout_check.cpp
   src/layouts/layout_readers.cpp
   src/layouts/peb_loader.cpp
   src/layouts/process_parameters.cpp
   src/layouts/system_information.cpp
   src/layouts/wow64_check.cpp
+  src/loader_rules.cpp
   src/modules.cpp
   src/nt/ntdll.cpp
   src/nt/query_buffer.cpp
+  src/pinned_file.cpp
   src/probes/layout_probes.cpp
   src/probes/nt_probes.cpp
   src/probes/probes.cpp
@@ -31,22 +34,26 @@ qi_add_core_library(
   src/services.cpp
   src/stack_capture.cpp
   src/string_table.cpp
+  src/symbols.cpp
   src/system_info.cpp
   src/system_queries.cpp
   src/text.cpp
   src/threads.cpp
   src/token_info.cpp
   src/windows_build.cpp)
-target_include_directories(qi_native PRIVATE src)
+qi_write_symbol_dll_pins("${CMAKE_CURRENT_SOURCE_DIR}/src/symbol_dll_pins.h.in"
+                         "${CMAKE_CURRENT_BINARY_DIR}/generated/symbol_dll_pins.h")
+target_include_directories(qi_native PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # C6258 (TerminateThread) on the one source that ends a thread blocked in a name query: the query
 # cannot be canceled, and nothing else ends it. Rule no-warning-overrides allows this exact line and
 # no other.
 set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
-target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32)
+target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt)
 
 # Module fixtures for the module tests (testing/include): loads, the unlink routine, a cycle in a
 # child's loader list. Its sources are here because they resolve ntdll exports and load modules.
-qi_add_core_library(native_testing src/testing/module_fixtures.cpp src/testing/unlinked_module.cpp)
+qi_add_core_library(native_testing src/testing/load_observer.cpp src/testing/module_fixtures.cpp
+                     src/testing/unlinked_module.cpp)
 target_include_directories(qi_native_testing PUBLIC testing/include PRIVATE src)
 target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi::wil)
 
@@ -58,10 +65,12 @@ qi_add_test(
   test/folders_test.cpp
   test/fuzz_corpus_test.cpp
   test/handles_test.cpp
+  test/kits_feedback_test.cpp
   test/layout_check_test.cpp
   test/layout_table_test.cpp
   test/loader_walk_test.cpp
   test/owners_test.cpp
+  test/pinned_file_test.cpp
   test/probes_test.cpp
   test/processes_test.cpp
   test/query_buffer_test.cpp

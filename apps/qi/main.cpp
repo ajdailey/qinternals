@@ -20,10 +20,12 @@
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
+#include "qi/enrich/symbol_engine.h"
 #include "qi/log/command_line.h"
 #include "qi/log/log.h"
 #include "qi/native/console_control.h"
 #include "qi/native/console_output.h"
+#include "qi/native/loader_rules.h"
 #include "qi/native/probes.h"
 #include "qi/native/scoped_privilege.h"
 #include "qi/services/handle_service.h"
@@ -63,22 +65,25 @@ using qi::native::StandardStream;
 // The About lines, or the text of the failure to read their strings.
 using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
 
-[[nodiscard]] AboutText ReadAbout(const qi::startup::Started& started) {
+[[nodiscard]] AboutText ReadAbout(const qi::startup::Started& started,
+                                  const qi::native::SymbolEngineInfo& symbols) {
   const qi::Result<qi::startup::AboutStrings> strings = qi::startup::LoadAboutStrings();
   if (!strings) {
     return std::unexpected(std::wstring(kStringMissing) + strings.error().ToString());
   }
-  return qi::startup::FormatAbout(qi::startup::QueryAboutInfo(started.location.get()), *strings);
+  return qi::startup::FormatAbout(qi::startup::QueryAboutInfo(started.location.get(), &symbols),
+                                  *strings);
 }
 
 // Runs qi --version: the start-up and the About facts on a worker, printed here.
 [[nodiscard]] int Version(const qi::log::CommandLine& command_line, qi::log::Log& log,
-                          qi::workers::Workers& workers,
-                          qi::workers::ConsoleDispatcher& dispatcher) {
+                          qi::workers::Workers& workers, qi::workers::ConsoleDispatcher& dispatcher,
+                          qi::enrich::EarlySession& session) {
   std::optional<AboutText> about;
   static_cast<void>(workers.Submit(
       qi::workers::Pool::kIo, L"startup",
-      [&command_line, &log, &dispatcher, &about](const std::stop_token& /*stop*/) {
+      [&command_line, &log, &workers, &dispatcher, &session,
+       &about](const std::stop_token& /*stop*/) {
         // Posted last, also when the task throws: Run returns once the result is applied.
         const auto close = wil::scope_exit([&dispatcher]() noexcept {
           try {
@@ -89,8 +94,11 @@ using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
         });
         const qi::startup::Started started =
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore);
-        dispatcher.Post(L"about",
-                        [&about, text = ReadAbout(started)]() mutable { about = std::move(text); });
+        const std::unique_ptr<qi::enrich::SymbolEngine> symbols =
+            qi::enrich::MakeProgramSymbolEngine(std::move(session), workers, log);
+        dispatcher.Post(L"about", [&about, text = ReadAbout(started, symbols->info())]() mutable {
+          about = std::move(text);
+        });
       }));
   // Returns once the task's result is applied, or when a console event's shutdown closes the
   // dispatcher.
@@ -232,6 +240,10 @@ struct ModulesRun {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  if (const qi::Result<void> rules = qi::native::ApplyLoaderRules(); !rules) {
+    static_cast<void>(WriteLine(StandardStream::kError, L"qi: " + rules.error().ToString()));
+    return kExitFailure;
+  }
   const std::span<wchar_t*> all(argv, static_cast<std::size_t>(argc));
   std::vector<std::wstring_view> arguments;
   for (const wchar_t* argument : all.subspan(all.empty() ? 0 : 1)) {
@@ -244,6 +256,10 @@ int wmain(int argc, wchar_t** argv) {
   if (!command_line->version && !command_line->handles && !command_line->modules) {
     return Usage(std::nullopt);
   }
+  // Before any thread starts, for the one command that makes a symbol engine. The others never use
+  // `session`.
+  qi::enrich::EarlySession session =
+      command_line->version ? qi::enrich::OpenEarlySession() : qi::enrich::FeedbackOff{};
 
   qi::log::Log log({.debug_level = command_line->debug_level, .to_stderr = true});
   qi::workers::Workers workers({}, log);
@@ -274,7 +290,7 @@ int wmain(int argc, wchar_t** argv) {
   } else if (console && command_line->modules) {
     exit_code = Modules(*command_line, log, workers, dispatcher, modules);
   } else if (console) {
-    exit_code = Version(*command_line, log, workers, dispatcher);
+    exit_code = Version(*command_line, log, workers, dispatcher, session);
   } else {
     log.Write(qi::LogLevel::kError, kComponent, console.error().ToString());
   }

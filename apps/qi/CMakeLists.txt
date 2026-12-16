@@ -1,6 +1,8 @@
 qi_add_executable(qi CORE main.cpp qi.rc)
 target_link_libraries(qi PRIVATE qi::common qi::native qi::workers qi::log qi::startup
-                                 qi::services qi::cli qi::wil)
+                                 qi::services qi::cli qi::enrich qi::wil)
+qi_use_symbol_dlls(qi)
+add_dependencies(qi_startup_test qi)
 
 # qi --version: exit code 0, no stderr, the About title and facts; qi handles and qi modules: this
 # process's own handles and modules as CSV, and a refused pattern (the fuzz build does not build qi).

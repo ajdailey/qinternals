@@ -48,6 +48,11 @@ jobs:
           $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
           "QI_CI_CLANG_FORMAT=$scripts\clang-format.exe", "QI_CI_CLANG_TIDY=$scripts\clang-tidy.exe" |
             Out-File -Append -Encoding ascii -FilePath $env:GITHUB_ENV
+      - name: Cache the symbol DLLs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/symbol-dlls
+          key: symbol-dlls-${{ hashFiles('third_party/symbol_dlls/pins.txt') }}
       # Windows PowerShell 5.1, the shell the gate is written for.
       - name: Gate
         shell: powershell
@@ -81,6 +86,11 @@ jobs:
         with:
           python-version: "3.12"
           architecture: x64
+      - name: Cache the symbol DLLs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/symbol-dlls
+          key: symbol-dlls-${{ hashFiles('third_party/symbol_dlls/pins.txt') }}
       - name: Build
         shell: powershell
         run: |
@@ -89,7 +99,8 @@ jobs:
           $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
           scripts\ci-build.ps1 -Preset x64-release -ClangFormat "$scripts\clang-format.exe" -ListTests
       # What ctest reads: the test files, test lists and executables. Checkout paths match across
-      # hosted Windows runners, so the absolute paths in them hold.
+      # hosted Windows runners, so the absolute paths in them hold. Microsoft's DLLs stay out: anyone
+      # can download an artifact of a public repository, and the license terms decide how they ship.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: x64-release
@@ -99,6 +110,9 @@ jobs:
             !build/x64-release/**/*.lib
             !build/x64-release/**/*.exp
             !build/x64-release/**/*.ilk
+            !build/x64-release/**/dbghelp.dll
+            !build/x64-release/**/symsrv.dll
+            !build/x64-release/**/msdia140.dll
           if-no-files-found: error
           retention-days: 3
 
@@ -122,6 +136,18 @@ jobs:
         with:
           name: x64-release
           path: build/x64-release
+      - name: Cache the symbol DLLs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/symbol-dlls
+          key: symbol-dlls-${{ hashFiles('third_party/symbol_dlls/pins.txt') }}
+      - name: Put the symbol DLLs beside the programs
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          scripts\fetch-symbol-dlls.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item -Path build\symbol-dlls\x64\*.dll -Destination build\x64-release\bin
       - name: Run the native-access and admin lanes
         shell: powershell
         run: |
@@ -134,6 +160,9 @@ jobs:
           ctest --preset x64-release -L native-access --output-log build\native-access.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --preset x64-release-admin --output-log build\admin.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The shipped symbol DLLs on this Windows build.
+          ctest --preset x64-release -R '^Symbol(Engine|Feedback)Test' --output-log build\symbols.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Keep the test output
         if: ${{ !cancelled() }}
@@ -190,6 +219,11 @@ jobs:
         with:
           python-version: "3.12"
           architecture: x64
+      - name: Cache the symbol DLLs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/symbol-dlls
+          key: symbol-dlls-${{ hashFiles('third_party/symbol_dlls/pins.txt') }}
       - name: Build x64 Debug
         shell: powershell
         run: |

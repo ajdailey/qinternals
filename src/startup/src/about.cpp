@@ -34,6 +34,25 @@ constexpr std::wstring_view kTen = L"10 ";
   return L"?";
 }
 
+[[nodiscard]] std::wstring SymbolsLine(const std::optional<native::SymbolEngineInfo>& symbols,
+                                       const AboutStrings& strings) {
+  if (!symbols) {
+    return std::vformat(strings.no_symbols, std::make_wformat_args(strings.unknown));
+  }
+  if (symbols->unavailable) {
+    const std::wstring reason = symbols->unavailable->ToString();
+    return std::vformat(strings.no_symbols, std::make_wformat_args(reason));
+  }
+  const std::wstring& dbghelp =
+      symbols->dbghelp_version.empty() ? strings.unknown : symbols->dbghelp_version;
+  const std::wstring& symsrv =
+      symbols->symsrv_version.empty() ? strings.unknown : symbols->symsrv_version;
+  const std::wstring& msdia =
+      symbols->msdia_version.empty() ? strings.unknown : symbols->msdia_version;
+  return std::vformat(strings.symbols,
+                      std::make_wformat_args(dbghelp, symsrv, msdia, symbols->folder));
+}
+
 }  // namespace
 
 std::wstring EditionName(std::wstring_view product_name, std::optional<std::uint32_t> build,
@@ -49,7 +68,8 @@ std::wstring EditionName(std::wstring_view product_name, std::optional<std::uint
   return edition;
 }
 
-AboutInfo QueryAboutInfo(const settings::SettingsLocation* location) {
+AboutInfo QueryAboutInfo(const settings::SettingsLocation* location,
+                         const native::SymbolEngineInfo* symbols) {
   AboutInfo info{.version = std::wstring(kVersion), .process_machine = BuildMachine()};
   if (const Result<native::WindowsBuild> build = native::QueryWindowsBuild()) {
     info.build = *build;
@@ -75,12 +95,15 @@ AboutInfo QueryAboutInfo(const settings::SettingsLocation* location) {
     info.settings_folder = location->folder();
     info.portable = location->portable();
   }
+  if (symbols != nullptr) {
+    info.symbols = *symbols;
+  }
   return info;
 }
 
 Result<AboutStrings> LoadAboutStrings() {
   AboutStrings strings;
-  const std::array<std::pair<std::uint16_t, std::wstring*>, 14> table = {{
+  const std::array<std::pair<std::uint16_t, std::wstring*>, 16> table = {{
       {IDS_ABOUT_TITLE, &strings.title},
       {IDS_ABOUT_VERSION, &strings.version},
       {IDS_ABOUT_WINDOWS, &strings.windows},
@@ -95,6 +118,8 @@ Result<AboutStrings> LoadAboutStrings() {
       {IDS_ABOUT_ON, &strings.on},
       {IDS_ABOUT_OFF, &strings.off},
       {IDS_ABOUT_UNKNOWN, &strings.unknown},
+      {IDS_ABOUT_SYMBOLS, &strings.symbols},
+      {IDS_ABOUT_NO_SYMBOLS, &strings.no_symbols},
   }};
   for (const auto& [id, field] : table) {
     Result<std::wstring> text = native::LoadResourceString(id);
@@ -145,6 +170,7 @@ std::vector<std::wstring> FormatAbout(const AboutInfo& info, const AboutStrings&
       std::vformat(strings.windows, std::make_wformat_args(windows_name, build, os)),
       std::vformat(strings.process, std::make_wformat_args(machine, elevation, *debug)),
       std::vformat(strings.settings, std::make_wformat_args(folder, portable)),
+      SymbolsLine(info.symbols, strings),
   };
 }
 

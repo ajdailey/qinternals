@@ -25,6 +25,11 @@ struct ChildOutcome {
 [[nodiscard]] Result<ChildOutcome> RunThisExecutable(std::wstring_view arguments,
                                                      std::chrono::milliseconds bound);
 
+// RunThisExecutable for the executable at `image`: a copy of this one in another folder.
+[[nodiscard]] Result<ChildOutcome> RunExecutable(const std::wstring& image,
+                                                 std::wstring_view arguments,
+                                                 std::chrono::milliseconds bound);
+
 // The arguments that run the disabled test `suite.DISABLED_name` alone.
 [[nodiscard]] std::wstring DisabledTestArguments(std::wstring_view suite, std::wstring_view name);
 

@@ -47,6 +47,7 @@ desktop.ini
 !/docs/ci.md
 !/src/cli/README.md
 !/src/controllers/README.md
+!/src/enrich/README.md
 !/src/history/README.md
 !/src/log/README.md
 !/src/names/README.md

@@ -285,6 +285,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `dotnet check` | Continuous | `DotNetService::Detect`: processes on screen |
 | `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |
 | `sid` | Continuous | `AmbientRefresh`'s `qi-sid` thread |
+| `symbol lookup` | Continuous | `enrich::SymbolEngine::Find`: one request, then the next |
 | `qi log` | Continuous | `qi.exe`'s log writer thread |
 | `qi startup` | Continuous | `qi --version`: `startup::Start` and the About facts |
 | `qi handles startup` | Continuous | `qi handles`: `startup::Start`, the probes and `MakeHandleService` |

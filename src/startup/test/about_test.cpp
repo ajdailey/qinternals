@@ -8,7 +8,9 @@
 #include <string>
 #include <vector>
 
+#include "qi/common/error.h"
 #include "qi/common/version.h"
+#include "qi/native/symbols.h"
 #include "qi/settings/location.h"
 
 namespace qi::startup {
@@ -19,7 +21,7 @@ constexpr std::uint32_t kLtsc2021Build = 19044;
 constexpr std::uint32_t kServer2022Build = 20348;
 constexpr std::uint32_t kOldestBuild = 19041;
 constexpr std::uint32_t kRevision = 10075;
-constexpr std::size_t kLineCount = 5;
+constexpr std::size_t kLineCount = 6;
 
 TEST(AboutTest, EditionNameDropsWindowsAndNamesWindows11) {
   EXPECT_EQ(EditionName(L"Windows 10 Pro", kWindows11Build, L"Client"), L"11 Pro");
@@ -43,11 +45,18 @@ TEST(AboutTest, FormatsTheTitleAndEachFact) {
                        .elevated = true,
                        .debug_privilege = native::PrivilegeState::kEnabled,
                        .settings_folder = L"C:\\Users\\user\\AppData\\Local\\QInternals",
-                       .portable = false};
+                       .portable = false,
+                       .symbols = native::SymbolEngineInfo{.folder = L"C:\\q",
+                                                           .dbghelp_version = L"10.0.1.2",
+                                                           .symsrv_version = L"10.0.1.3",
+                                                           .msdia_version = L"14.5.1.4"}};
   const std::vector<std::wstring> expected = {
-      L"QInternals 0.1.0", L"Version: 0.1.0", L"Windows: 11 Pro 26H2, build 26300.10075, ARM64",
+      L"QInternals 0.1.0",
+      L"Version: 0.1.0",
+      L"Windows: 11 Pro 26H2, build 26300.10075, ARM64",
       L"Process: x64 on ARM64, elevated, SeDebugPrivilege enabled",
-      L"Settings: C:\\Users\\user\\AppData\\Local\\QInternals (portable off)"};
+      L"Settings: C:\\Users\\user\\AppData\\Local\\QInternals (portable off)",
+      L"Symbols: dbghelp.dll 10.0.1.2, symsrv.dll 10.0.1.3, msdia140.dll 14.5.1.4 in C:\\q"};
   EXPECT_EQ(FormatAbout(info, *strings), expected);
 }
 
@@ -60,11 +69,25 @@ TEST(AboutTest, MissingFactsReadUnknown) {
   EXPECT_EQ(lines.at(2), L"Windows: unknown, build unknown, unknown");
   EXPECT_EQ(lines.at(3), L"Process: x64, unknown, unknown");
   EXPECT_EQ(lines.at(4), L"Settings: unknown (portable off)");
+  EXPECT_EQ(lines.at(5), L"Symbols: unavailable: unknown");
+}
+
+TEST(AboutTest, UnavailableSymbolsShowTheReason) {
+  const Result<AboutStrings> strings = LoadAboutStrings();
+  ASSERT_TRUE(strings);
+  constexpr std::uint32_t kModuleNotFound = 126;
+  const AboutInfo info{
+      .version = L"0.1.0",
+      .symbols = native::SymbolEngineInfo{
+          .unavailable = Error::Win32(kModuleNotFound, L"LoadLibraryExW(C:\\q\\symsrv.dll)")}};
+  EXPECT_EQ(
+      FormatAbout(info, *strings).back(),
+      L"Symbols: unavailable: LoadLibraryExW(C:\\q\\symsrv.dll): Win32 error 126 (0x0000007E)");
 }
 
 TEST(AboutTest, QueryReadsThisSystem) {
   const settings::PortableLocation location(L"C:\\portable");
-  const AboutInfo info = QueryAboutInfo(&location);
+  const AboutInfo info = QueryAboutInfo(&location, nullptr);
   EXPECT_EQ(info.version, kVersion);
   ASSERT_TRUE(info.build);
   EXPECT_GE(info.build.value_or(native::WindowsBuild{}).build, kOldestBuild);

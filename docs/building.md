@@ -19,6 +19,7 @@ Building needs Windows on x64 with:
 ## Single builds
 
 ```powershell
+scripts\fetch-symbol-dlls.ps1
 cmake --preset x64-release
 cmake --build --preset x64-release
 ctest --preset x64-release
@@ -42,7 +43,30 @@ Configure fails when:
 - clang-format is missing or another version;
 - the compiler is not MSVC `cl` (clang-cl ignores the UI-thread bans);
 - a core target links a UI library, or a target other than `ui` links `ui_native`;
+- a symbol DLL is missing from `build\symbol-dlls` or is not the pinned one, except in the `fuzz`
+  presets ([Symbol DLLs](#symbol-dlls));
 - a target helper is given a source extension outside `cmake/cpp_extensions.txt` (exact case).
+
+### Symbol DLLs
+
+`scripts\fetch-symbol-dlls.ps1` downloads the DLLs for x64 and ARM64 into `build\symbol-dlls`:
+
+| DLL | From |
+|---|---|
+| `dbghelp.dll`, `symsrv.dll` | NuGet `Microsoft.Debugging.Platform.DbgEng` and `.SymSrv` |
+| `msdia140.dll` | The DIA SDK package of Visual Studio 2026, from Visual Studio's download host; not the copy in the DbgEng package |
+
+`third_party/symbol_dlls/pins.txt` pins the packages and the DLLs by SHA-256, and each DLL must carry a
+valid signature of Microsoft Corporation. With every pinned file in the cache the script downloads
+nothing. The gate and `ci-build.ps1` run it themselves.
+
+Every preset but `fuzz` copies the architecture's DLLs and `symbol-dlls-license.rtf`, the terms the
+NuGet packages link, beside the executables in `build\<preset>\bin`. The hashes are compiled into the
+programs, which load no other file.
+
+To move to another version, change the package and file lines in `pins.txt` together and compare the
+packages' license terms with the file. The DIA SDK's line comes from the `Microsoft.VisualCpp.DIA.SDK`
+entry of the `VisualStudio.vsman` that `https://aka.ms/vs/18/stable/channel` names.
 
 ### SourceLink
 
@@ -75,6 +99,7 @@ failure. Every preset builds from an empty directory.
 | Step | Checks |
 |---|---|
 | `format` | clang-format 22.1.8 over `src`, `apps`, `test` and `fuzz`; no clang-format or clang-tidy configuration below the root; no file there with an extension outside `cmake/cpp_extensions.txt` and `cmake/other_extensions.txt` |
+| `symbol-dlls` | `fetch-symbol-dlls.ps1`: the cached DLLs are the pinned ones, or are downloaded and checked |
 | `clang-tidy` | `.clang-tidy` over the x64 and ARM64 Debug compile databases, each parsed for its own target (`scripts\clang-tidy.ps1 -Arch`), so every host checks both the `_M_X64` and `_M_ARM64` code; every finding is an error |
 | `build` | x64 Debug, x64 Release and ARM64 Release; the ARM64 executables are ARM64 |
 | `test` | The x64 tests outside the `admin` and `gui` lanes, and the output of `qi.exe`; on an ARM64 host, the ARM64 Release tests and `qi.exe` output instead. Then prints the probe table of the Release build |
@@ -93,8 +118,8 @@ only` and do not run: they run x64 test executables, which an ARM64 host runs em
 clang-tidy gives the same result on an x64 host. The gate there tests the ARM64 build natively. CI
 runs the x64 stack-capture tests emulated on an ARM64 runner ([Continuous integration](ci.md)).
 
-The first run downloads Semgrep from PyPI and BinSkim from NuGet into `build\tools`, each checked
-against a pinned hash.
+The first run downloads Semgrep from PyPI and BinSkim from NuGet into `build\tools` and the symbol
+DLLs into `build\symbol-dlls`, each checked against a pinned hash.
 
 | Option | Effect |
 |---|---|

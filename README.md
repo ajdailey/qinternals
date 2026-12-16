@@ -30,6 +30,7 @@ Building needs Windows on x64, Visual Studio Build Tools 2026, clang-format and 
 CMake 3.28 or later, Ninja and Git. From a developer prompt with the Spectre-mitigated libraries:
 
 ```powershell
+scripts\fetch-symbol-dlls.ps1
 cmake --preset x64-release
 cmake --build --preset x64-release
 ctest --preset x64-release
@@ -88,9 +89,11 @@ leading `'`, so a spreadsheet does not run it as a formula.
 QInternals targets Windows 10 22H2 and LTSC 2021, Windows 11 and Windows Server 2022, on x64 and
 ARM64. CI runs the ARM64 tests on an ARM64 runner; the GUI and administrator lanes run on x64 only.
 The x64 build run emulated on ARM64 reports stack capture unavailable in its log; use the ARM64
-build there.
-Each program is one executable with the C++ runtime linked statically. The first release is planned
-as a portable archive and an installer for each architecture:
+build there. Each program is one executable with the C++ runtime linked statically. Beside them ship
+Microsoft's `dbghelp.dll`, `symsrv.dll` and `msdia140.dll`, which read symbols. QInternals loads
+these three from its own folder only, and only the files it was built with; without them it runs
+with symbols unavailable. The first release is planned as a portable archive and an installer for
+each architecture:
 
 | Target | Portable archive | Installer |
 |---|---|---|
@@ -113,6 +116,7 @@ as a portable archive and an installer for each architecture:
 | [`src/paths/`](src/paths/README.md) | NT path translation and file identity |
 | [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle and module snapshots, with the process handle cache |
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
+| [`src/enrich/`](src/enrich/README.md) | The symbol engine over the shipped `dbghelp.dll` |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
@@ -128,7 +132,7 @@ as a portable archive and an installer for each architecture:
 | `test/planted/` | Planted violations, one per check, built and scanned only by the gate |
 | `test/fixtures/` | Byte-exact test inputs |
 | `assets/icons/` | Application, UI and handle type icons: SVG sources and rendered `.ico` files |
-| `third_party/` | WIL and GoogleTest at pinned releases (`VERSIONS.txt`) |
+| `third_party/` | WIL and GoogleTest at pinned releases (`VERSIONS.txt`); the pins and license terms of the symbol DLLs (`symbol_dlls/`) |
 
 ## Documents
 

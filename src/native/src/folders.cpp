@@ -207,10 +207,17 @@ class ProcessUser {
   }
 }
 
+[[nodiscard]] bool SamePath(const std::wstring& a, const std::wstring& b) noexcept {
+  return CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(),
+                              static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+}
+
+}  // namespace
+
 // The handle's final path in Canonical form: the DOS name, or, when the DOS form fails with
 // ERROR_PATH_NOT_FOUND (what a volume mounted without a drive letter gives), the volume GUID
 // name. Any other DOS failure, or both failing, reports the DOS error.
-[[nodiscard]] Result<std::wstring> FinalPathOf(HANDLE handle, const std::wstring& name) {
+Result<std::wstring> FinalPathOf(HANDLE handle, const std::wstring& name) {
   Result<std::wstring> dos = FinalPathAs(handle, name, VOLUME_NAME_DOS);
   if (dos || dos.error().code() != ERROR_PATH_NOT_FOUND) {
     return dos;
@@ -221,13 +228,6 @@ class ProcessUser {
   }
   return std::unexpected(dos.error());
 }
-
-[[nodiscard]] bool SamePath(const std::wstring& a, const std::wstring& b) noexcept {
-  return CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(),
-                              static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
-}
-
-}  // namespace
 
 struct HeldDirectory::State {
   wil::unique_hfile handle;

@@ -8,6 +8,7 @@
 
 #include "qi/common/expected.h"
 #include "qi/native/scoped_privilege.h"
+#include "qi/native/symbols.h"
 #include "qi/native/system_info.h"
 #include "qi/native/windows_build.h"
 #include "qi/settings/location.h"
@@ -27,6 +28,7 @@ struct AboutInfo {
   std::optional<native::PrivilegeState> debug_privilege{};
   std::wstring settings_folder{};
   bool portable = false;
+  std::optional<native::SymbolEngineInfo> symbols{};
 };
 
 // The edition from ProductName without its "Windows " prefix. On a client build 22000 or later,
@@ -37,8 +39,9 @@ struct AboutInfo {
 
 // Reads the facts: the Windows build and edition, the OS machine, elevation, SeDebugPrivilege
 // in the process token. Blocks on registry and token queries: call it from a worker. `location`
-// is null when no settings folder was chosen.
-[[nodiscard]] AboutInfo QueryAboutInfo(const settings::SettingsLocation* location);
+// is null when no settings folder was chosen, `symbols` when no symbol engine was made.
+[[nodiscard]] AboutInfo QueryAboutInfo(const settings::SettingsLocation* location,
+                                       const native::SymbolEngineInfo* symbols);
 
 // The patterns and words the About lines use, from the program's string table
 // (about_resource_ids.h); {} is a std::format field.
@@ -57,12 +60,14 @@ struct AboutStrings {
   std::wstring on{};
   std::wstring off{};
   std::wstring unknown{};
+  std::wstring symbols{};     // "Symbols: ... {}, ... {}, ... {} in {}": versions, folder.
+  std::wstring no_symbols{};  // "Symbols: unavailable: {}": the reason.
 };
 
 // The strings from the running executable's string table.
 [[nodiscard]] Result<AboutStrings> LoadAboutStrings();
 
-// The title line, then one line per fact: version, Windows, process, settings. Throws
+// The title line, then one line per fact: version, Windows, process, settings, symbols. Throws
 // std::format_error for a pattern with a bad field.
 [[nodiscard]] std::vector<std::wstring> FormatAbout(const AboutInfo& info,
                                                     const AboutStrings& strings);

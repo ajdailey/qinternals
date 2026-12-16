@@ -16,6 +16,7 @@
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/enrich/symbol_engine.h"
 #include "qi/history/ambient_refresh.h"
 #include "qi/log/command_line.h"
 #include "qi/log/log.h"
@@ -57,6 +58,7 @@ struct StartedGui {
   // SeDebugPrivilege, enabled for the process life; first, so it outlives `ambient`.
   std::optional<qi::native::ScopedPrivilege> debug_privilege;
   qi::startup::Started started;
+  std::unique_ptr<qi::enrich::SymbolEngine> symbols;
   std::wstring probe_report;
   qi::ui::UiProbe ui;
   qi::ui::AppFacts facts;
@@ -127,6 +129,9 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     return qi::log::kUsageExitCode;
   }
 
+  // Before any thread starts.
+  qi::enrich::EarlySession session = qi::enrich::OpenEarlySession();
+
   qi::log::Log log({.debug_level = command_line->debug_level});
   qi::workers::Workers workers({}, log);
   static_cast<void>(workers.DedicatedUntilRelease(
@@ -166,6 +171,7 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
                                              .launcher = launcher,
                                              .location = gui->started.location.get(),
                                              .store = gui->started.store.get(),
+                                             .symbols = &gui->symbols->info(),
                                              .program = L"qinternals",
                                              .probe_report = gui->probe_report,
                                              .arguments = RestartArguments(arguments)};
@@ -217,6 +223,7 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     }
     started->started =
         qi::startup::Start(*command_line, log, L"qinternals", qi::startup::LogFileSetting::kFollow);
+    started->symbols = qi::enrich::MakeProgramSymbolEngine(std::move(session), workers, log);
     qi::native::ProbeReport report = qi::native::RunProbes();
     started->ui = qi::ui::ProbeUi(report.build);
     report.results.push_back(started->ui.result);
