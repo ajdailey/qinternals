@@ -113,9 +113,9 @@ class Workers {
   // in ProcessTrace). The thread ends when the task returns.
   OperationHandle Dedicated(const std::wstring& role, Task task);
   // Dedicated for a thread the shutdown's other steps depend on (the log writer): its stop token
-  // stops after step 5 instead of at step 2, and step 3 does not wait for it. The shutdown then
-  // waits for it at most Config::release_bound; past that it ends the process with
-  // kShutdownIncompleteExitCode.
+  // stops after step 5 instead of at step 2, and step 3 does not wait for it. The task runs also
+  // when its thread is first scheduled after that stop. The shutdown then waits for it at most
+  // Config::release_bound; past that it ends the process with kShutdownIncompleteExitCode.
   OperationHandle DedicatedUntilRelease(const std::wstring& role, Task task);
   // Dedicated for a call that can block without end and must not be terminated
   // (LookupAccountSidW waiting on a domain controller: LSA RPC state): its stop token stops after

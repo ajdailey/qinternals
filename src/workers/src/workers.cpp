@@ -133,13 +133,16 @@ OperationHandle Workers::StartDedicated(const std::wstring& role, Task task, std
     // forward_log_, which it holds, and the registry outlives it through its own reference.
     std::shared_ptr<LogSink> forward =
         join_group == detail::JoinGroup::kAbandonable ? forward_log_ : nullptr;
+    const detail::StoppedBefore stopped = join_group == detail::JoinGroup::kUntilRelease
+                                              ? detail::StoppedBefore::kRun
+                                              : detail::StoppedBefore::kSkip;
     entry = registry_->Start(
         std::format(L"qi-{}", role),
-        [registry = registry_.get(), log = log_, forward = std::move(forward), operation,
+        [registry = registry_.get(), log = log_, forward = std::move(forward), operation, stopped,
          body = std::move(task)](detail::ThreadEntry& self,
                                  const std::stop_token& /*stop*/) mutable {
           registry->SetTask(&self, operation->name);
-          detail::RunTask(*operation, body, false, forward ? *forward : *log);
+          detail::RunTask(*operation, body, false, stopped, forward ? *forward : *log);
         },
         join_group);
   }

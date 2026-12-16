@@ -91,7 +91,7 @@ void Pool::Run(ThreadEntry& self, const std::stop_token& stop) {
     tasks_.pop_front();
     lock.unlock();
     registry_->SetTask(&self, task.operation->name);
-    RunTask(*task.operation, task.body, task.background, *log_);
+    RunTask(*task.operation, task.body, task.background, StoppedBefore::kSkip, *log_);
     registry_->SetTask(&self, {});
     task = {};  // Releases the body's captures before the next wait.
     lock.lock();
@@ -109,7 +109,7 @@ void Pool::Run(ThreadEntry& self, const std::stop_token& stop) {
   });
   for (QueuedTask& task : left) {
     registry_->SetTask(&self, task.operation->name);
-    RunTask(*task.operation, task.body, task.background, *log_);
+    RunTask(*task.operation, task.body, task.background, StoppedBefore::kSkip, *log_);
   }
 }
 

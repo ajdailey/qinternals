@@ -52,7 +52,7 @@ task wrapper sets the `OperationStatus`:
 
 | Status | When |
 |---|---|
-| `kCanceled` | A stop was requested before the task started (it never runs), or before it returned |
+| `kCanceled` | A stop was requested before the task started (it never runs, except a `DedicatedUntilRelease` task, which runs with its token stopped), or before it returned |
 | `kSucceeded` | The task returned |
 | `kFailed` | The task threw: the exception text is in `failure()` and logged at ERROR. The thread keeps running |
 | `kRefused` | Submitted after the shutdown began |
@@ -195,9 +195,10 @@ the test instead of hanging it.
 | Test | Covers |
 |---|---|
 | `WorkersTest` | Task running: thread names, the wrapper, cancellation, pool size, refusal after shutdown, the timer |
+| `TaskWrapperTest` | A task whose stop came first is skipped, or runs as a `DedicatedUntilRelease` task does |
 | `PoolTest` | A task still queued at the stop runs only with `AtStop::kRun`; a thread that cannot start neither runs a refused task later nor stops an `Every` entry |
 | `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
-| `ShutdownTest` | Step order, the same steps for every trigger, later calls, and stop during work. In a child process: Ctrl+C and Ctrl+Break, and join expiry with exit code 70 within 6 s, also with the loader lock held |
+| `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, and join expiry with exit code 70 within 6 s, also with the loader lock held |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
 | `StackCaptureLockTest` | The walker does not wait on a heap lock another thread holds, the module list and capture not on a held loader lock, nor `Submit` on the loader lock. Allocations are counted in Debug only |
 | `DispatchWatchdogTest` | One stall gives one report, with the stack and the delay; a dispatcher drained in time gives none |

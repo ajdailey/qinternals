@@ -23,9 +23,10 @@ void Run(TaskBody& body, const std::stop_token& stop, bool background) {
 
 }  // namespace
 
-void RunTask(Operation& operation, TaskBody& body, bool background, LogSink& log) noexcept {
+void RunTask(Operation& operation, TaskBody& body, bool background, StoppedBefore stopped,
+             LogSink& log) noexcept {
   const std::stop_token stop = operation.source.get_token();
-  if (stop.stop_requested()) {
+  if (stopped == StoppedBefore::kSkip && stop.stop_requested()) {
     operation.status.store(OperationStatus::kCanceled);
     return;
   }

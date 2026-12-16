@@ -385,6 +385,39 @@ TEST(ShutdownTest, JoinExpiryWithTheLoaderLockHeldEndsTheProcess) {
   EXPECT_LT(child->ended - started, kExpiryBound);
 }
 
+// Starts a task with `start` on a thread parked before its body, cancels it, then lets the thread
+// go: the stop always comes first. How often the task ran; -1 when the thread did not park.
+[[nodiscard]] int RunsWhenStoppedFirst(OperationHandle (Workers::*start)(const std::wstring&,
+                                                                         Task)) {
+  RecordingLogSink log;
+  Workers workers({}, log);
+  const Result<test_util::LockHold> park = test_util::LockHold::Create(kChildBound);
+  if (!park) {
+    return -1;
+  }
+  std::atomic<int> runs{0};
+  test_util::ParkNextThreadStart(*park);
+  const OperationHandle task = (workers.*start)(L"parked", [&runs](const std::stop_token& stop) {
+    EXPECT_TRUE(stop.stop_requested());
+    ++runs;
+  });
+  const bool parked = park->holding.WaitFor(kChildBound);
+  if (!parked) {
+    test_util::DisarmThreadStartPark();
+  }
+  task.Cancel();
+  park->release.Set();
+  EXPECT_TRUE(WaitUntil([&task] { return task.status() == OperationStatus::kCanceled; }));
+  workers.Shutdown(Trigger::kRunEnd);
+  return parked ? runs.load() : -1;
+}
+
+// The log writer's queued lines would be lost if its task were skipped.
+TEST(ShutdownTest, OnlyAnUntilReleaseTaskRunsWhenItsStopComesBeforeItsThread) {
+  EXPECT_EQ(RunsWhenStoppedFirst(&Workers::DedicatedUntilRelease), 1);
+  EXPECT_EQ(RunsWhenStoppedFirst(&Workers::Dedicated), 0);
+}
+
 // Child: a console control event from the system's handler thread runs the shutdown once; the
 // main thread's end-of-run call then waits for it.
 void RunConsoleEventChild(DWORD event, const wchar_t* trigger_name) {

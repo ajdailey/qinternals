@@ -25,7 +25,8 @@ class OperationHandle {
  public:
   explicit OperationHandle(std::shared_ptr<detail::Operation> operation) noexcept;
 
-  // Requests a stop through the task's std::stop_token; a queued task never runs.
+  // Requests a stop through the task's std::stop_token; a queued task never runs, except
+  // Workers::DedicatedUntilRelease's.
   void Cancel() const noexcept;
   [[nodiscard]] OperationStatus status() const noexcept;
   // What the task threw, once status() is kFailed.
