@@ -216,7 +216,7 @@ class MainWindow final : public Window,
   void CreateChildren();
   // True while the window exists and is not ending: a deferred open runs only then.
   [[nodiscard]] bool Accepting() const noexcept { return hwnd() != nullptr && !quitting_; }
-  void Layout();  // This, SelectTab and OnDpiChanged: main_window_layout.cpp.
+  void Layout();  // With PlacePage, SelectTab and OnDpiChanged in main_window_layout.cpp.
   void OnCommand(CommandId id);
   // `lparam` is the WM_NOTIFY parameter: an NMHDR at the start of the control's structure.
   [[nodiscard]] LRESULT OnNotify(LPARAM lparam);
@@ -230,7 +230,11 @@ class MainWindow final : public Window,
   // Swaps in `icons`, the result of request `generation`, applies them and lays out; a stale
   // result, or one after the window ended, is destroyed.
   void SwapIcons(std::unique_ptr<IconCache> icons, std::uint64_t generation);
+  // Selects tab `index`, its page made first when it is not yet.
   void SelectTab(int index);
+  // Gives `page`, just made, the Processes page's place and the place after it in the Tab order.
+  // The other windows keep theirs: no Layout.
+  void PlacePage(HWND page);
   // Cancels the icon builds, stops the controllers and closes every dialog: the first step of every
   // way the window ends.
   void Quit(workers::Trigger trigger);
@@ -254,6 +258,8 @@ class MainWindow final : public Window,
   void FollowSelection();
   // The icons of both search pages and the Handles view's types, in the theme's ink.
   void ApplyListIcons(bool dark);
+  // The icons of one search page; nothing for one not made yet.
+  void ApplyPageIcons(SearchPage& page, bool dark);
   // View > Show Lower Pane and Lower Pane, and the Find menu, into the menu bar `bar`, whose last
   // menu is View.
   void AddHandlesMenus(HMENU bar);
@@ -262,9 +268,14 @@ class MainWindow final : public Window,
   void ShowBoundViews();
   // The Handles page, made when its tab is first selected; null on failure.
   [[nodiscard]] HWND CreateHandlesPage();
-  // Gives a search page just made its place in the Tab order and the fonts, icons, metrics, theme
-  // and names of the moment.
+  // Gives a search page just made the icons, metrics and theme of the moment and its place; its
+  // names follow in a task of their own.
   void AdoptSearchPage(SearchPage& page);
+  // The focus in `page`'s Find from a task of its own, which follows the one showing the page:
+  // SetFocus also activates the window when it is not active. Dropped when another tab is
+  // selected, the window ends or a modal disables it first, and by a later request. Posted
+  // messages come before input, so a key pressed after the command goes to Find.
+  void DeferFocusFind(SearchPage& page);
   // Shows the lower pane's view the state names, or hides it; after the first show, a view shown
   // that is not made yet is made first.
   void PlaceLowerPane();
@@ -345,7 +356,8 @@ class MainWindow final : public Window,
   // The queries of the lower pane's two views, while they run.
   std::size_t handles_background_ = 0;
   std::size_t modules_background_ = 0;
-  int tab_ = 0;  // The tab selected.
+  int tab_ = 0;                   // The tab selected.
+  std::uint64_t find_focus_ = 0;  // The latest DeferFocusFind; SelectTab of another tab drops it.
   bool minimized_ = false;
   bool first_shown_ = false;  // The first show's deferred task ran: the lower pane can be made.
   // The creation of that view failed and was logged: not tried again.

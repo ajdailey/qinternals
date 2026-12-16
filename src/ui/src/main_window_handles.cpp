@@ -31,7 +31,7 @@ namespace qi::ui {
 
 HWND MainWindow::CreateHandlesPage() {
   const UiTask timed(*context_.dialogs.dispatcher, L"create Handles page");
-  if (!handles_page_.Create(hwnd())) {
+  if (!handles_page_.Create(hwnd(), metrics_.font.get())) {
     context_.dialogs.dispatcher->log().Write(LogLevel::kWarn, L"ui",
                                              L"the Handles page was not made: its tab stays empty");
     return nullptr;
@@ -41,13 +41,11 @@ HWND MainWindow::CreateHandlesPage() {
 }
 
 void MainWindow::AdoptSearchPage(SearchPage& page) {
-  // After the Processes page, so after the tab strip and the banner in the Tab order.
-  static_cast<void>(SetWindowPos(page.hwnd(), pages_.front(), 0, 0, 0, 0,
-                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
-  SetChildFonts(page.hwnd(), metrics_.font.get());
-  ApplyListIcons(context_.dialogs.theme->dark());  // First: SetMetrics builds one image list.
+  // First: SetMetrics builds one image list.
+  ApplyPageIcons(page, context_.dialogs.theme->dark());
   page.SetMetrics(metrics_);
   context_.dialogs.theme->ApplyChildren(page.hwnd());
+  PlacePage(page.hwnd());  // Last: its size lays it out, once.
   Defer(L"search page names", [&page] { page.NameControls(); });
 }
 
@@ -114,7 +112,7 @@ bool MainWindow::OnHandlesCommand(CommandId id) {
     case CommandId::kFindHandle:
       if (shell_state_.enablement.enabled(controllers::ShellCommand::kFindHandle)) {
         SelectTab(kHandlesTab);
-        handles_page_.FocusFind();
+        DeferFocusFind(handles_page_);
       }
       return true;
     case CommandId::kShowNtPaths: {
@@ -142,19 +140,33 @@ void MainWindow::ShowHandlesState(const controllers::HandlesState& state) {
   UpdateCounts();
 }
 
-void MainWindow::ApplyListIcons(bool dark) {
+void MainWindow::DeferFocusFind(SearchPage& page) {
+  Defer(L"focus Find", [this, &page, request = ++find_focus_] {
+    if (request == find_focus_ && Accepting() && IsWindowEnabled(hwnd()) != FALSE) {
+      page.FocusFind();
+    }
+  });
+}
+
+void MainWindow::ApplyPageIcons(SearchPage& page, bool dark) {
+  if (page.hwnd() == nullptr) {
+    return;  // Not made yet: it takes its icons when it is.
+  }
+  if (&page != &handles_page_) {
+    page.SetIcons(icons_->Icon(UiIcon::kProgram, dark), {});
+    return;
+  }
   std::array<HICON, kHandleIconCount> types{};
   for (std::size_t i = 0; i < types.size(); ++i) {
     types.at(i) =
         icons_->Icon(static_cast<UiIcon>(static_cast<std::size_t>(UiIcon::kHandleFile) + i), dark);
   }
-  // A view not made yet takes its icons when it is.
-  if (handles_page_.hwnd() != nullptr) {
-    handles_page_.SetIcons(icons_->Icon(UiIcon::kProgram, dark), types);
-  }
-  if (modules_page_.hwnd() != nullptr) {
-    modules_page_.SetIcons(icons_->Icon(UiIcon::kProgram, dark), {});
-  }
+  page.SetIcons(icons_->Icon(UiIcon::kProgram, dark), types);
+}
+
+void MainWindow::ApplyListIcons(bool dark) {
+  ApplyPageIcons(handles_page_, dark);
+  ApplyPageIcons(modules_page_, dark);
   if (handles_pane_.hwnd() != nullptr) {
     handles_pane_.SetTypeImages(icons_->HandleImages(dark));
   }

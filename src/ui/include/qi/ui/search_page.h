@@ -32,6 +32,8 @@ class Workers;
 
 namespace qi::ui {
 
+class WindowMoves;
+
 // What the controls both search pages have show of their controller's state.
 struct SearchShown {
   std::wstring pattern;
@@ -76,9 +78,10 @@ class SearchPage : public Window {
   SearchPage& operator=(SearchPage&&) = delete;
   ~SearchPage() override = default;
 
-  // Creates the page hidden in `parent`, with its controls showing what the controller showed
-  // before; the caller sets their fonts, the icons, then the metrics. False on failure.
-  [[nodiscard]] bool Create(HWND parent);
+  // Creates the page hidden in `parent`, its controls in `font` and showing what the controller
+  // showed before; the caller sets the icons, then the metrics, and places the page last, which
+  // lays it out. False on failure.
+  [[nodiscard]] bool Create(HWND parent, HFONT font);
   // After Create, as SetIcons and FocusFind.
   void SetMetrics(const Metrics& metrics);
   // The generic program icon and the icons the derived page's cells use (ImageIconCache's fixed
@@ -147,6 +150,8 @@ class SearchPage : public Window {
   void AddAction(const BarControl& control) { actions_.push_back(control); }
   // A child control of the page; `text` 0 for none.
   [[nodiscard]] HWND MakeControl(const wchar_t* type, int text, DWORD style, int id) const;
+  // Gives a control just made the page's font, without a redraw.
+  void SetNewFont(HWND control) const;
   virtual void NameFilters(AccessibleNames& names) { static_cast<void>(names); }
   // Enables `control`, or moves the focus off it and disables it.
   void Enable(HWND control, bool enabled) const;
@@ -201,11 +206,9 @@ class SearchPage : public Window {
   void Layout();
   // Lays out `controls` from left to right over the page's width, from `top`, and returns the last
   // row's top. A control that does not fit starts another row, a static text with the control after
-  // it; `stretched` takes what the others on its row leave.
-  [[nodiscard]] int LayoutRows(const std::vector<BarControl>& controls, HWND stretched,
-                               int top) const;
-  // `control` at `left`, `top`; `left` moves past it.
-  void Place(const BarControl& control, int& left, int control_width, int top) const;
+  // it; `stretched` takes what the others on its row leave. The places go to `moves`.
+  [[nodiscard]] int LayoutRows(const std::vector<BarControl>& controls, HWND stretched, int top,
+                               WindowMoves& moves) const;
   [[nodiscard]] int WidthOf(const BarControl& control) const;
   // WM_COMMAND from a control: its id in the low word, the notification in the high word.
   void OnCommand(WPARAM wparam);
@@ -229,6 +232,7 @@ class SearchPage : public Window {
   HICON program_icon_ = nullptr;    // The window's icon cache owns it.
   std::vector<HICON> fixed_icons_;  // Likewise.
   std::unique_ptr<AccessibleNames> names_;
+  HFONT font_ = nullptr;  // The new controls' font, while Create runs; the caller owns it.
   HWND find_label_ = nullptr;
   HWND find_ = nullptr;
   HWND regex_ = nullptr;

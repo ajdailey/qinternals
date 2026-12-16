@@ -377,7 +377,7 @@ TEST_F(HandlesTabTest, FindHandleOpensTheTabWithTheFocusInFind) {
   static_cast<void>(SendMessageW(app().window().hwnd(), WM_ACTIVATE, WA_ACTIVE, 0));
   SendCommand(static_cast<int>(CommandId::kFindHandle));
   EXPECT_EQ(TabCtrl_GetCurSel(app().window().tabs()), kHandlesTab);
-  EXPECT_EQ(GetFocus(), handles().find());
+  EXPECT_TRUE(Pump([this] { return GetFocus() == handles().find(); }));
   EXPECT_NE(IsWindowVisible(handles().hwnd()), FALSE);
 }
 

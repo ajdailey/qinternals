@@ -53,7 +53,8 @@ qi_add_ui_library(
   src/win32_dispatcher_spans.cpp
   src/win32_gui_resources.cpp
   src/win32_launcher.cpp
-  src/window.cpp)
+  src/window.cpp
+  src/window_moves.cpp)
 qi_allow_ui_native(qi_ui)
 target_include_directories(qi_ui PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/rc")
 target_link_libraries(
@@ -88,6 +89,7 @@ qi_add_test(
   test/processes_tab_test.cpp
   test/program_test.cpp
   ../../apps/qinternals/program.cpp
+  test/search_tab_open_test.cpp
   test/stall_file.cpp
   test/theme_test.cpp
   test/toolbar_test.cpp
@@ -95,7 +97,8 @@ qi_add_test(
   test/ui_strings_test.cpp
   test/uia_names_test.cpp
   test/win32_dispatcher_test.cpp
-  test/window_focus_test.cpp)
+  test/window_focus_test.cpp
+  test/window_moves_test.cpp)
 target_link_libraries(qi_ui_gui_test PRIVATE qi::test_support qi::test_support_ui qi::log qi::startup
                                              qi::settings qi::history qi::snapshot qi::enrich qi::wil
                                              comctl32 dwmapi gdi32 ole32 oleaut32 propsys user32)

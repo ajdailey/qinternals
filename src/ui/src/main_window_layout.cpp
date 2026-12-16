@@ -71,7 +71,20 @@ void MainWindow::Layout() {
                                metrics_.row, TRUE));
 }
 
+void MainWindow::PlacePage(HWND page) {
+  RECT place{};
+  static_cast<void>(GetWindowRect(pages_.front(), &place));
+  POINT corner{.x = place.left, .y = place.top};
+  static_cast<void>(ScreenToClient(hwnd(), &corner));
+  // After the Processes page, so after the tab strip and the banner in the Tab order.
+  static_cast<void>(SetWindowPos(page, pages_.front(), corner.x, corner.y, place.right - place.left,
+                                 place.bottom - place.top, SWP_NOACTIVATE));
+}
+
 void MainWindow::SelectTab(int index) {
+  if (index != tab_) {
+    ++find_focus_;  // A focus in Find still queued was for the tab left.
+  }
   static_cast<void>(TabCtrl_SetCurSel(tabs_, index));
   if (HWND& page = pages_.at(static_cast<std::size_t>(index)); page == nullptr) {
     page = index == kHandlesTab   ? CreateHandlesPage()
@@ -80,8 +93,8 @@ void MainWindow::SelectTab(int index) {
     if (page == nullptr) {
       page = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT, 0, 0, 0, 0, hwnd(), nullptr,
                              GetModuleHandleW(nullptr), nullptr);
+      PlacePage(page);
     }
-    Layout();
   }
   for (std::size_t i = 0; i < kTabCount; ++i) {
     const HWND page = pages_.at(i);

@@ -17,7 +17,7 @@ namespace qi::ui {
 
 HWND MainWindow::CreateModulesPage() {
   const UiTask timed(*context_.dialogs.dispatcher, L"create Modules page");
-  if (!modules_page_.Create(hwnd())) {
+  if (!modules_page_.Create(hwnd(), metrics_.font.get())) {
     context_.dialogs.dispatcher->log().Write(LogLevel::kWarn, L"ui",
                                              L"the Modules page was not made: its tab stays empty");
     return nullptr;
@@ -32,7 +32,7 @@ void MainWindow::FindInModules(const services::HandleQuery& query) {
   }
   SelectTab(kModulesTab);
   modules_->SearchFor(query.pattern, query.regex);
-  modules_page_.FocusFind();
+  DeferFocusFind(modules_page_);
 }
 
 void MainWindow::ShowModulesState(const controllers::ModulesState& state) {

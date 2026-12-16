@@ -23,6 +23,7 @@ every source. It is the one target allowed to link [`ui_native`](../ui_native/RE
 | `search_page.h`, `handles_page.h`, `modules_page.h` | `SearchPage`, the frame of the Handles and Modules tabs' pages `HandlesPage` and `ModulesPage` |
 | `report_list.h`, `handle_cells.h`, `module_cells.h` | What those lists share: columns, sort arrow, `ListAnchor`, context menus; each kind's columns, cell texts and context menu |
 | `list_columns.h`, `row_colors.h`, `redraw_pause.h` | The list's columns and colors; `RedrawPause` draws a change of several steps once |
+| `window_moves.h` | `WindowMoves`: new places for several children in one step |
 | `processes_dialogs.h`, `column_dialogs.h`, `highlight_dialog.h`, `check_list.h`, `color_chooser.h` | The tab's dialogs; `ColorChooser`, a seam over `ChooseColorW` |
 | `elevation_banner.h` | `ElevationBanner`: what an unelevated run lacks |
 | `image_icons.h` | `ImageIconCache`: the programs' own icons |
@@ -166,10 +167,17 @@ shows the view, whose time includes it:
 |---|---|
 | Lower pane | After the first show (deferred task `lower pane`), or when first shown (`create lower pane`); the Processes page keeps its share empty until then. Each view is made when it is first the one shown |
 | Accessible names | After the lower pane (deferred task `accessible names`); a view made later names its controls in a deferred task of its own |
-| Handles and Modules pages | When their tab is first selected (`create Handles page`, `create Modules page`) |
+| Handles and Modules pages | When their tab is first selected (`create Handles page`, `create Modules page`): hidden, in the window's font, and placed last (`PlacePage`), which lays them out once |
 | The other tabs' pages | When first selected |
 
 A view not made yet keeps the rows and state its controller shows and renders them when made.
+
+Find Handle or DLL and the Handles tab's Modules button set the focus in Find from a deferred task,
+`focus Find` (`MainWindow::DeferFocusFind`), since `SetFocus` also activates a window that is not
+active. Selecting another tab, the end of the window or a modal over it drops the task. Windows
+delivers posted messages before input, so a key pressed after the command goes to Find; only where
+`Defer` falls back to its timer does a key come first, and it goes to the control that has the
+focus, if any.
 
 ### Toolbar
 
@@ -247,9 +255,9 @@ path into an item ID list and passes that to `SHOpenFolderAndSelectItems`. Do no
 
 `ListColumns` applies the state's `ColumnLayout`, changing only the columns that differ, under a
 `RedrawPause`: a shown list scrolls and lays out its header after each step. A DPI change pauses the
-page the same way, and the Type box of the Handles tab pauses while it is filled. The Process column
-is always subitem 0, the only one that draws an indent and icons; the header's display order follows
-the layout.
+page the same way, and the search tabs' drop-down lists pause while they are filled. The Process
+column is always subitem 0, the only one that draws an indent and icons; the header's display order
+follows the layout.
 
 A header drag, a width change or a double click on a divider sends the list's columns to the
 controller from a deferred task, since the header reports each before it is done. Widths are saved
@@ -320,7 +328,7 @@ The Find bar and the snapshot row wrap (`LayoutRows`): a control that does not f
 row, a static text with the control after it. Find, at least 5 text heights wide, and the reason a
 pattern is refused, at least 12, take what the others on their row leave. At the window's least size
 (480 by 480 px at 96 DPI) every control is whole, and the list has its header and at least three
-rows under the elevation banner.
+rows under the elevation banner. `WindowMoves` places the controls in one step (`DeferWindowPos`).
 
 | | Handles | Modules |
 |---|---|---|
@@ -522,6 +530,8 @@ is assumed, not measured.
 | `WindowFocusTest` | The focus across activation, tabs and a disabled page |
 | `ProcessesTabTest` | Rows and cell texts, sort, filter, pause, selection, shortcuts and a hidden tab |
 | `HandlesTabTest` | Over the real handle service: a search finding this process's file by name; Cancel; a refused pattern's reason as typed; a theme switch with rows shown; GDI and USER counts over 50 tab switches with rows shown; two searches with Unnamed and an Auto-refresh over the whole system with no UI task over 100 ms; Find Handle or DLL; the lower pane following the selection and hidden by Show Lower Pane; the three context menus held open 150 ms, with Copy Name and Show Handles chosen, the menu key's menu, and GDI and USER counts; a sorted list's top row and selection across a replacement; the page at the window's least size under the elevation banner; the selection kept across two sorts, a Refresh and an Auto-refresh; no lower-pane query while minimized; both handle views made after the first show (a hook refuses every search page and pane while the window is hidden), in a theme set before |
+| `SearchTabOpenTest` | The first selection of the Handles or Modules tab lays the page out once, in the Processes page's place and the window's font, and moves no other part of the window; the focus in Find comes in a task of its own, and a tab switch, a disabled window or the end of the window drops it |
+| `WindowMovesTest` | Children placed in one step; a child that is gone is left out, without a USER object left behind |
 | `ModulesTabTest` | Over the real module service: a search finding this process's `ntdll.dll`, with its NT path; Cancel; the filters and a refused pattern; a theme switch with rows shown; GDI and USER counts over 50 tab switches with rows shown; two searches and an Auto-refresh over the whole system, sorted, with no UI task over 100 ms; the Handles tab's Modules button; Copy Path and Open File Location, and which is disabled without a file or for a process not read; a sorted list's top row and selection across a replacement; the page at the window's least size under the elevation banner; the reasons of processes not read; "pinned"; the lower pane switched between Handles and Modules across selection changes, with only the view shown querying; Show Modules; a theme set before a view is made |
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; an update sends `LVM_SETITEMCOUNT` only for a new row count; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |

@@ -26,6 +26,7 @@
 #include "qi/ui/theme.h"
 #include "qi/ui/ui_resource_ids.h"
 #include "qi/ui/win32_dispatcher.h"
+#include "qi/ui/window_moves.h"
 
 namespace qi::ui {
 namespace {
@@ -94,13 +95,16 @@ void SearchPage::CloseInput() noexcept {
   icons_.Close();
 }
 
-bool SearchPage::Create(HWND parent) {
+bool SearchPage::Create(HWND parent, HFONT font) {
   if (!Window::Create(identity_.window_class, WS_EX_CONTROLPARENT,
                       WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, L"", parent, RECT{})) {
     return false;
   }
+  font_ = font;
+  const auto borrowed = wil::scope_exit([this]() noexcept { font_ = nullptr; });
   CreateControls();
   list_ = CreateReportList(hwnd(), kListId);
+  SetNewFont(list_);  // The list gives it to its header.
   if (find_ == nullptr || list_ == nullptr) {
     // Destroyed with its controls: hwnd() is null again, so nothing treats the page as made.
     static_cast<void>(DestroyWindow(hwnd()));
@@ -116,10 +120,16 @@ bool SearchPage::Create(HWND parent) {
 
 HWND SearchPage::MakeControl(const wchar_t* type, int text, DWORD style, int id) const {
   const DWORD edge = id == kFindId ? WS_EX_CLIENTEDGE : 0;
-  return CreateWindowExW(edge, type, text == 0 ? L"" : Text(text).c_str(),
-                         WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, hwnd(),
-                         id == 0 ? nullptr : std::bit_cast<HMENU>(static_cast<std::intptr_t>(id)),
-                         GetModuleHandleW(nullptr), nullptr);
+  const HWND control = CreateWindowExW(
+      edge, type, text == 0 ? L"" : Text(text).c_str(), WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0,
+      hwnd(), id == 0 ? nullptr : std::bit_cast<HMENU>(static_cast<std::intptr_t>(id)),
+      GetModuleHandleW(nullptr), nullptr);
+  SetNewFont(control);
+  return control;
+}
+
+void SearchPage::SetNewFont(HWND control) const {
+  static_cast<void>(SendMessageW(control, WM_SETFONT, std::bit_cast<WPARAM>(font_), FALSE));
 }
 
 void SearchPage::CreateControls() {
@@ -143,14 +153,13 @@ void SearchPage::CreateControls() {
   status_ = MakeControl(L"STATIC", 0, kLabel | SS_ENDELLIPSIS, 0);
   progress_ = MakeControl(PROGRESS_CLASSW, 0, 0, 0);
   static_cast<void>(SendMessageW(progress_, PBM_SETRANGE32, 0, kPercent));
-  static_cast<void>(ShowWindow(progress_, SW_HIDE));
+  std::vector<std::wstring> intervals;
+  intervals.reserve(controllers::kAutoRefreshIntervals.size());
   for (const std::chrono::seconds interval : controllers::kAutoRefreshIntervals) {
-    const std::wstring text = interval.count() == 0
-                                  ? Text(IDS_HANDLES_AUTO_OFF)
-                                  : Format(IDS_HANDLES_AUTO_SECONDS, interval.count());
-    static_cast<void>(
-        SendMessageW(auto_refresh_, CB_ADDSTRING, 0, std::bit_cast<LPARAM>(text.c_str())));
+    intervals.push_back(interval.count() == 0 ? Text(IDS_HANDLES_AUTO_OFF)
+                                              : Format(IDS_HANDLES_AUTO_SECONDS, interval.count()));
   }
+  detail::FillCombo(auto_refresh_, intervals);
   static_cast<void>(SendMessageW(auto_refresh_, CB_SETCURSEL, 0, 0));
 }
 
@@ -232,16 +241,16 @@ int SearchPage::WidthOf(const BarControl& control) const {
   return TextWidth(control.window) + (check ? text_ * kCheckBoxWidth : 0);
 }
 
-void SearchPage::Place(const BarControl& control, int& left, int control_width, int top) const {
-  static_cast<void>(MoveWindow(control.window, left, top, control_width,
-                               control.combo ? row_ * kDropRows : row_, TRUE));
-  left += control_width + gap_;
-}
-
-int SearchPage::LayoutRows(const std::vector<BarControl>& controls, HWND stretched, int top) const {
+int SearchPage::LayoutRows(const std::vector<BarControl>& controls, HWND stretched, int top,
+                           WindowMoves& moves) const {
   RECT client{};
   static_cast<void>(GetClientRect(hwnd(), &client));
   const int width = client.right - client.left;
+  std::vector<int> widths;
+  widths.reserve(controls.size());
+  for (const BarControl& control : controls) {
+    widths.push_back(WidthOf(control));
+  }
   struct Row {
     std::size_t count = 0;
     int spare = 0;  // What its controls leave.
@@ -249,24 +258,26 @@ int SearchPage::LayoutRows(const std::vector<BarControl>& controls, HWND stretch
   std::vector<Row> rows(1);
   int left = gap_;
   for (std::size_t i = 0; i < controls.size(); ++i) {
-    const BarControl& control = controls.at(i);
-    const bool text = GetDlgCtrlID(control.window) == 0 && i + 1 < controls.size();
-    const int next = text ? gap_ + WidthOf(controls.at(i + 1)) : 0;
-    if (rows.back().count > 0 && left + WidthOf(control) + next + gap_ > width) {
+    const bool text = GetDlgCtrlID(controls.at(i).window) == 0 && i + 1 < controls.size();
+    const int next = text ? gap_ + widths.at(i + 1) : 0;
+    if (rows.back().count > 0 && left + widths.at(i) + next + gap_ > width) {
       rows.push_back({});
       left = gap_;
     }
     ++rows.back().count;
-    left += WidthOf(control) + gap_;
+    left += widths.at(i) + gap_;
     rows.back().spare = std::max(0, width - left);
   }
-  auto control = controls.begin();
+  std::size_t next = 0;
   for (const Row& row : rows) {
-    top += control == controls.begin() ? 0 : row_ + gap_;
+    top += next == 0 ? 0 : row_ + gap_;
     left = gap_;
-    for (std::size_t i = 0; i < row.count; ++i, ++control) {
-      Place(*control, left, WidthOf(*control) + (control->window == stretched ? row.spare : 0),
-            top);
+    for (const std::size_t end = next + row.count; next < end; ++next) {
+      const BarControl& control = controls.at(next);
+      const int right = left + widths.at(next) + (control.window == stretched ? row.spare : 0);
+      const int height = control.combo ? row_ * kDropRows : row_;
+      moves.Add(control.window, {.left = left, .top = top, .right = right, .bottom = top + height});
+      left = right + gap_;
     }
   }
   return top;
@@ -279,6 +290,7 @@ void SearchPage::Layout() {
   if (width == 0) {
     return;  // Not laid out yet: the window's size comes with WM_SIZE.
   }
+  WindowMoves moves;
   std::vector<BarControl> bar{{.window = find_label_, .width = 0, .combo = false},
                               {.window = find_, .width = kButtonWidth, .combo = false},
                               {.window = regex_, .width = kToggleWidth, .combo = false}};
@@ -286,7 +298,7 @@ void SearchPage::Layout() {
   bar.push_back({.window = search_, .width = kButtonWidth, .combo = false});
   bar.push_back({.window = cancel_, .width = kButtonWidth, .combo = false});
   bar.insert(bar.end(), actions_.begin(), actions_.end());
-  const int bar_top = LayoutRows(bar, find_, gap_);
+  const int bar_top = LayoutRows(bar, find_, gap_, moves);
   const std::vector<BarControl> snapshot{
       {.window = refresh_, .width = kButtonWidth, .combo = false},
       {.window = taken_, .width = kTakenWidth, .combo = false},
@@ -294,17 +306,23 @@ void SearchPage::Layout() {
       {.window = auto_refresh_, .width = kAutoWidth, .combo = true},
       {.window = pattern_error_, .width = kPatternErrorWidth, .combo = false},
       {.window = count_, .width = kCountWidth, .combo = false}};
-  const int top = LayoutRows(snapshot, pattern_error_, bar_top + row_ + gap_);
+  const int top = LayoutRows(snapshot, pattern_error_, bar_top + row_ + gap_, moves);
   // The list, then the progress row at the bottom.
   const int list_top = top + row_ + gap_;
   const int status_top = std::max(list_top, static_cast<int>(client.bottom) - row_ - gap_);
-  static_cast<void>(
-      MoveWindow(list_, 0, list_top, width, std::max(0, status_top - gap_ - list_top), TRUE));
-  const int progress = text_ * kProgressWidth;
-  static_cast<void>(MoveWindow(status_, gap_, status_top,
-                               std::max(0, width - progress - (3 * gap_)), row_, TRUE));
-  static_cast<void>(
-      MoveWindow(progress_, width - progress - gap_, status_top, progress, row_, TRUE));
+  moves.Add(list_, {.left = 0,
+                    .top = list_top,
+                    .right = width,
+                    .bottom = std::max(list_top, status_top - gap_)});
+  const int progress = width - (text_ * kProgressWidth) - gap_;
+  moves.Add(status_, {.left = gap_,
+                      .top = status_top,
+                      .right = std::max(gap_, progress - gap_),
+                      .bottom = status_top + row_});
+  moves.Add(
+      progress_,
+      {.left = progress, .top = status_top, .right = width - gap_, .bottom = status_top + row_});
+  moves.Apply();
 }
 
 void SearchPage::OnCommand(WPARAM wparam) {
