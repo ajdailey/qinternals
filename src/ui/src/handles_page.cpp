@@ -23,6 +23,7 @@
 #include "qi/ui/handle_cells.h"
 #include "qi/ui/icons.h"
 #include "qi/ui/image_icons.h"
+#include "qi/ui/redraw_pause.h"
 #include "qi/ui/report_list.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/ui_resource_ids.h"
@@ -157,6 +158,8 @@ void HandlesPage::ShowFilters() {
 
 void HandlesPage::ShowTypes(const std::vector<std::wstring>& types) {
   shown_types_ = types;
+  // Each added string lays out the closed drop-down list again while the box draws.
+  const RedrawPause pause(type_);
   static_cast<void>(SendMessageW(type_, CB_RESETCONTENT, 0, 0));
   const std::wstring all = Text(IDS_HANDLES_ALL_TYPES);
   static_cast<void>(SendMessageW(type_, CB_ADDSTRING, 0, std::bit_cast<LPARAM>(all.c_str())));

@@ -247,8 +247,9 @@ path into an item ID list and passes that to `SHOpenFolderAndSelectItems`. Do no
 
 `ListColumns` applies the state's `ColumnLayout`, changing only the columns that differ, under a
 `RedrawPause`: a shown list scrolls and lays out its header after each step. A DPI change pauses the
-page the same way. The Process column is always subitem 0, the only one that draws an indent and
-icons; the header's display order follows the layout.
+page the same way, and the Type box of the Handles tab pauses while it is filled. The Process column
+is always subitem 0, the only one that draws an indent and icons; the header's display order follows
+the layout.
 
 A header drag, a width change or a double click on a divider sends the list's columns to the
 controller from a deferred task, since the header reports each before it is done. Widths are saved
