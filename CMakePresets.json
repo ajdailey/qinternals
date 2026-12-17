@@ -146,7 +146,7 @@
       "inherits": "test-base",
       "filter": {
         "exclude": {
-          "label": "^(admin|gui)$"
+          "label": "^(admin|gui|online)$"
         }
       }
     },
@@ -167,6 +167,16 @@
       "filter": {
         "include": {
           "label": "^gui$"
+        }
+      }
+    },
+    {
+      "name": "online-lane",
+      "hidden": true,
+      "inherits": "test-base",
+      "filter": {
+        "include": {
+          "label": "^online$"
         }
       }
     },
@@ -228,6 +238,16 @@
     {
       "name": "x64-release-gui",
       "inherits": "gui-lane",
+      "configurePreset": "x64-release"
+    },
+    {
+      "name": "x64-debug-online",
+      "inherits": "online-lane",
+      "configurePreset": "x64-debug"
+    },
+    {
+      "name": "x64-release-online",
+      "inherits": "online-lane",
       "configurePreset": "x64-release"
     }
   ]

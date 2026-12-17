@@ -1,4 +1,5 @@
-// RunModuleSearch over fake sources: which queries read the image headers of a file on a share.
+// RunModuleSearch over fake sources: which queries read the image headers of a file on a share, and
+// which check the files.
 
 #include "module_search.h"
 
@@ -12,8 +13,11 @@
 #include <utility>
 #include <vector>
 
+#include "enricher_fakes.h"
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
+#include "qi/enrich/enricher.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/native/modules.h"
 #include "qi/paths/path_map.h"
 #include "qi/pe/pe_image.h"
@@ -22,6 +26,8 @@
 #include "qi/snapshot/process_handle_cache.h"
 #include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/sources.h"
+#include "qi/test_support/recording_log_sink.h"
+#include "qi/workers/workers.h"
 
 namespace qi::services::detail {
 namespace {
@@ -66,29 +72,70 @@ class RecordingReader final : public snapshot::HeaderReader {
   std::shared_ptr<std::vector<std::wstring>> paths_;
 };
 
-TEST(ModuleSearchTest, HeadersOnAShareAreReadOnlyWhenTheQueryAsks) {
-  const auto paths = std::make_shared<std::vector<std::wstring>>();
-  ModuleSearchSources sources(
+// One driver on a share, whose file has a good signature.
+class ModuleSearchTest : public ::testing::Test {
+ protected:
+  void SetUp() override { files_->Set(std::wstring(L"\\\\?\\GLOBALROOT") + kOnShare, {.id = 1}); }
+  void TearDown() override { workers_.Shutdown(workers::Trigger::kRunEnd); }
+
+  // The rows `query` finds; empty after a test failure.
+  [[nodiscard]] std::vector<FoundModule> Search(const ModuleQuery& query) {
+    const Result<ModuleSearchResult> result =
+        RunModuleSearch(sources_, query, std::nullopt, std::stop_token());
+    if (!result) {
+      ADD_FAILURE() << result.error().ToString();
+      return {};
+    }
+    EXPECT_EQ(result->modules, result->rows->size());
+    return *result->rows;
+  }
+  [[nodiscard]] const std::vector<std::wstring>& headers_read() const { return *paths_; }
+  [[nodiscard]] int files_opened() const { return files_->counts().opened; }
+
+ private:
+  test_support::RecordingLogSink log_;
+  workers::Workers workers_{{}, log_};
+  std::shared_ptr<std::vector<std::wstring>> paths_ = std::make_shared<std::vector<std::wstring>>();
+  std::shared_ptr<enrich::test::FakeFiles> files_ = std::make_shared<enrich::test::FakeFiles>();
+  ModuleSearchSources sources_{
       {.processes = std::make_unique<SystemOnly>(),
        .opener = std::make_unique<snapshot::NativeProcessOpener>(),
        .loader = std::make_unique<snapshot::RegionOnlyLoaderWalk>(L"mock"),
        .image_flags = std::make_unique<snapshot::UnavailableImageFlags>(L"mock"),
        .drivers = std::make_unique<OneDriver>(),
-       .headers = std::make_unique<RecordingReader>(paths)},
-      std::make_unique<paths::SystemDeviceSource>());
-  const auto relocation = [&sources](const ModuleQuery& query) {
-    const Result<ModuleSearchResult> result =
-        RunModuleSearch(sources, query, std::nullopt, std::stop_token());
-    return result && result->rows->size() == 1U
-               ? std::optional(result->rows->front().row.relocation)
-               : std::nullopt;
+       .headers = std::make_unique<RecordingReader>(paths_)},
+      std::make_unique<paths::SystemDeviceSource>(),
+      std::make_unique<enrich::Enricher>(workers_, files_)};
+};
+
+TEST_F(ModuleSearchTest, HeadersOnAShareAreReadOnlyWhenTheQueryAsks) {
+  const auto relocation = [this](const ModuleQuery& query) {
+    const std::vector<FoundModule> rows = Search(query);
+    return rows.size() == 1U ? std::optional(rows.front().row.relocation) : std::nullopt;
   };
   ModuleQuery query;
   EXPECT_EQ(relocation(query), snapshot::Relocation::kUnknown);
-  EXPECT_TRUE(paths->empty());
+  EXPECT_TRUE(headers_read().empty());
   query.share_headers = true;
   EXPECT_EQ(relocation(query), snapshot::Relocation::kNone);
-  EXPECT_EQ(*paths, std::vector<std::wstring>{std::wstring(L"\\\\?\\GLOBALROOT") + kOnShare});
+  EXPECT_EQ(headers_read(),
+            std::vector<std::wstring>{std::wstring(L"\\\\?\\GLOBALROOT") + kOnShare});
+}
+
+// A file on a share is checked too: the user asked.
+TEST_F(ModuleSearchTest, FilesAreCheckedOnlyWhenTheQueryAsks) {
+  ModuleQuery query;
+  std::vector<FoundModule> rows = Search(query);
+  ASSERT_EQ(rows.size(), 1U);
+  EXPECT_EQ(rows.front().facts, nullptr);
+  EXPECT_EQ(files_opened(), 0);
+  query.check = ModuleCheck{};
+  rows = Search(query);
+  ASSERT_EQ(rows.size(), 1U);
+  ASSERT_NE(rows.front().facts, nullptr);
+  EXPECT_EQ(enrich::test::SignatureIn(*rows.front().facts).verdict, enrich::Verdict::kVerified);
+  query.check = ModuleCheck{.unverified_only = true};
+  EXPECT_TRUE(Search(query).empty());
 }
 
 }  // namespace

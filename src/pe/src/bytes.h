@@ -4,9 +4,19 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <string>
 #include <type_traits>
+#include <utility>
+
+#include "qi/common/error.h"
+#include "qi/pe/pe_image.h"
 
 namespace qi::pe::detail {
+
+// kErrorBadExeFormat, with what is malformed and where.
+[[nodiscard]] inline Error BadImage(std::wstring what) {
+  return Error::Win32(kErrorBadExeFormat, std::move(what));
+}
 
 // A T copied from `bytes` at `offset`; nullopt when it does not fit. Needs no alignment.
 template <typename T>

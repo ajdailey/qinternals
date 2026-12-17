@@ -181,9 +181,8 @@ prefix, or all), its image and mapped-view allocations:
 3. Each image's file headers (`pe::ParseHeaders` over its first 8 KiB, read through
    `\\?\GLOBALROOT` and the NT path), once per file per snapshot: the preferred base, the
    architecture, and the relocation (none, ASLR, or forced when the file lacks
-   `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE`). A file on a share (an NT path under `\Device\Mup` or
-   `\Device\LanmanRedirector`, or a loader path that is not on a local drive) is read only with
-   `ModuleScope::share_headers`, since its server can hold the call without end. Otherwise its
+   `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE`). A file on a share ([`paths::OnShare`](../paths/README.md#shares))
+   is read only with `ModuleScope::share_headers`, since its server can hold the call without end. Otherwise its
    relocation is unknown, and its architecture too unless the WOW64 list gives it.
 
 `ReleaseHandles` closes the cached process handles; it may run beside `TakeModules`.

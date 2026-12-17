@@ -89,6 +89,12 @@ enum class ProtectionLevel : std::uint32_t {
   kNone = 0xFFFFFFFE,
 };
 
+// Where a signature check looks for revocation data.
+enum class RevocationMode : std::uint8_t {
+  kOnline,     // The certificates' servers, where the cache has no answer. Waits for them.
+  kCacheOnly,  // The data Windows has cached: no network request.
+};
+
 // A token user SID: its binary form and its S-1-... string.
 struct UserSid {
   std::vector<std::byte> binary;

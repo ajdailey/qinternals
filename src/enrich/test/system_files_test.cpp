@@ -1,0 +1,191 @@
+// The Enricher over this system's files in cache-only mode, which makes no network request: a
+// system program, the shipped dbghelp.dll and an unsigned image the test writes.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <ios>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <span>
+#include <string>
+#include <utility>
+
+#include "enricher_fakes.h"
+#include "pe_builder.h"
+#include "qi/enrich/enricher.h"
+#include "qi/enrich/file_facts.h"
+#include "qi/enrich/file_source.h"
+#include "qi/native/devices.h"
+#include "qi/native/open_file.h"
+#include "qi/native/signatures.h"
+#include "qi/native/symbols.h"
+#include "qi/native/system_info.h"
+#include "qi/pe/pe_image.h"
+#include "qi/test_support/recording_log_sink.h"
+#include "qi/test_support/result_value.h"
+#include "qi/test_support/scoped_temp_dir.h"
+#include "qi/workers/workers.h"
+
+namespace qi::enrich {
+namespace {
+
+using test_support::ValueOf;
+
+class SystemFilesTest : public ::testing::Test {
+ protected:
+  void TearDown() override { workers_.Shutdown(workers::Trigger::kRunEnd); }
+
+  // The facts of the file at `path`; empty ones after a test failure.
+  [[nodiscard]] FileFacts FactsOf(const std::filesystem::path& path) {
+    test::Answer answer;
+    static_cast<void>(enricher_.Request({.path = path.wstring(),
+                                         .signature = true,
+                                         .version = true,
+                                         .mode = native::RevocationMode::kCacheOnly,
+                                         .priority = workers::Priority::kNormal},
+                                        answer.Done()));
+    const std::shared_ptr<const FileFacts> facts = answer.Wait();
+    if (!facts) {
+      ADD_FAILURE() << "no facts of " << path;
+      return {};
+    }
+    return *facts;
+  }
+
+ private:
+  test_support::RecordingLogSink log_;
+  workers::Workers workers_{{}, log_};
+  Enricher enricher_{workers_, std::make_shared<SystemFiles>()};
+};
+
+// Whether the verdict is one a good signature gets from the cache alone.
+[[nodiscard]] bool IsGood(const Signature& signature) {
+  return signature.verdict == Verdict::kVerified ||
+         signature.verdict == Verdict::kRevocationUnknown;
+}
+
+TEST_F(SystemFilesTest, ASystemProgram) {
+  const FileFacts facts =
+      FactsOf(std::filesystem::path(ValueOf(native::WindowsDirectory()).value_or(std::wstring())) /
+              L"System32" / L"cmd.exe");
+  EXPECT_TRUE(IsGood(test::SignatureIn(facts))) << std::hex << test::SignatureIn(facts).code;
+  EXPECT_TRUE(test::SignatureIn(facts).catalog);
+  EXPECT_EQ(test::SignatureIn(facts).signer, L"Microsoft Windows");
+  const VersionFacts version = test::VersionIn(facts);
+  EXPECT_EQ(version.company, L"Microsoft Corporation");
+  EXPECT_FALSE(version.description.empty());
+  EXPECT_TRUE(version.file_version.starts_with(L"10.0.")) << version.file_version;
+}
+
+TEST_F(SystemFilesTest, AShippedDll) {
+  const FileFacts facts =
+      FactsOf(std::filesystem::path(ValueOf(native::ExecutableFolder()).value_or(std::wstring())) /
+              native::kDbgHelpFile);
+  EXPECT_TRUE(IsGood(test::SignatureIn(facts))) << std::hex << test::SignatureIn(facts).code;
+  EXPECT_FALSE(test::SignatureIn(facts).catalog);
+  EXPECT_EQ(test::VersionIn(facts).company, L"Microsoft Corporation");
+}
+
+// What Windows reports of a file with signature data.
+[[nodiscard]] native::SignatureFacts RawFactsOf(const std::filesystem::path& path) {
+  return ValueOf(native::OpenFile::Open(path.wstring()).and_then([](const native::OpenFile& file) {
+           return native::ReadSignature(file, native::RevocationMode::kCacheOnly,
+                                        native::SignatureData::kPresent);
+         }))
+      .value_or(native::SignatureFacts{});
+}
+
+[[nodiscard]] std::string BytesOf(const std::filesystem::path& path) {
+  std::ifstream file(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// A file signed in a catalog, with a certificate table that holds no signature put at its end: the
+// catalog still lists it, since its hash leaves the table out.
+TEST_F(SystemFilesTest, ACatalogDecidesForAFileWhoseCertificateTableDoesNotDecode) {
+  std::string bytes =
+      BytesOf(std::filesystem::path(ValueOf(native::WindowsDirectory()).value_or(std::wstring())) /
+              L"System32" / L"cmd.exe");
+  const Result<pe::ImageHeaders> headers = pe::ParseHeaders(std::as_bytes(std::span(bytes)));
+  ASSERT_TRUE(headers) << headers.error().ToString();
+  ASSERT_TRUE(headers->pe32_plus);
+  ASSERT_EQ(headers->certificate_table.size, 0U);
+  constexpr std::size_t kLfanewField = 0x3C;
+  // Past the PE signature and the file header: entry 4 of a PE32+ image's data directories.
+  constexpr std::size_t kCertificateEntry = 4 + 20 + 112 + (4 * 8);
+  constexpr std::uint32_t kTableBytes = 0x100;
+  const auto put = [&bytes](std::size_t at, std::uint32_t value) {
+    std::memcpy(std::span(bytes).subspan(at, sizeof(value)).data(), &value, sizeof(value));
+  };
+  std::uint32_t lfanew = 0;
+  std::memcpy(&lfanew, std::span(bytes).subspan(kLfanewField, sizeof(lfanew)).data(),
+              sizeof(lfanew));
+  const std::size_t table = bytes.size();
+  ASSERT_EQ(table % 8, 0U);
+  bytes.resize(table + kTableBytes);
+  put(lfanew + kCertificateEntry, static_cast<std::uint32_t>(table));
+  put(lfanew + kCertificateEntry + sizeof(std::uint32_t), kTableBytes);
+  put(table, kTableBytes);
+  constexpr std::uint32_t kPkcs7Revision2 = 0x00020200;  // wCertificateType 2, wRevision 0x200.
+  put(table + sizeof(std::uint32_t), kPkcs7Revision2);
+  const test_support::ScopedTempDir dir;
+  const std::filesystem::path path = dir.path() / L"listed.exe";
+  std::ofstream(path, std::ios::binary) << bytes;
+  const Signature signature = test::SignatureIn(FactsOf(path));
+  EXPECT_TRUE(IsGood(signature)) << std::hex << signature.code << " " << signature.error;
+  EXPECT_TRUE(signature.catalog);
+}
+
+// A certificate table whose signature does not decode names no signer, as no signature does.
+TEST_F(SystemFilesTest, ASignatureThatDoesNotDecodeIsDamaged) {
+  const std::filesystem::path dll =
+      std::filesystem::path(ValueOf(native::ExecutableFolder()).value_or(std::wstring())) /
+      native::kDbgHelpFile;
+  const std::string whole = BytesOf(dll);
+  const Result<pe::ImageHeaders> headers = pe::ParseHeaders(std::as_bytes(std::span(whole)));
+  ASSERT_TRUE(headers) << headers.error().ToString();
+  const auto table = static_cast<std::size_t>(headers->certificate_table.offset);
+  ASSERT_TRUE(table != 0 && table < whole.size());
+  const test_support::ScopedTempDir dir;
+  // After the table's own 8-byte header: the first bytes of the PKCS #7 message.
+  constexpr std::size_t kTableHeader = 8;
+  constexpr std::size_t kOverwritten = 16;
+  std::string overwritten = whole;
+  overwritten.replace(table + kTableHeader, kOverwritten, kOverwritten, '\0');
+  for (const auto& [name, bytes] :
+       {std::pair(L"overwritten.dll", overwritten),
+        std::pair(L"short.dll", whole.substr(0, table + ((whole.size() - table) / 2)))}) {
+    const std::filesystem::path path = dir.path() / name;
+    std::ofstream(path, std::ios::binary) << bytes;
+    const native::SignatureFacts raw = RawFactsOf(path);
+    std::cout << std::filesystem::path(name).string() << ": code 0x" << std::hex << raw.code
+              << ", last error 0x" << raw.last_error << std::dec << "\n";
+    const Signature signature = test::SignatureIn(FactsOf(path));
+    EXPECT_EQ(signature.verdict, Verdict::kDamagedSignature) << path << " " << signature.error;
+    EXPECT_FALSE(signature.catalog) << path;
+  }
+}
+
+TEST_F(SystemFilesTest, AnUnsignedImage) {
+  const test_support::ScopedTempDir dir;
+  const std::filesystem::path path = dir.path() / L"mock.exe";
+  const pe::testing::Bytes image = pe::testing::BuildImage(pe::testing::MockImageSpec());
+  std::string text(image.size(), '\0');
+  std::ranges::transform(image, text.begin(), [](std::byte b) { return static_cast<char>(b); });
+  std::ofstream(path, std::ios::binary) << text;
+  const FileFacts facts = FactsOf(path);
+  EXPECT_EQ(test::SignatureIn(facts).verdict, Verdict::kUnsigned)
+      << std::hex << test::SignatureIn(facts).code;
+  EXPECT_EQ(test::VersionIn(facts).description, L"Mock tool");
+  EXPECT_EQ(test::SignatureIn(FactsOf(dir.path() / L"missing.exe")).verdict, Verdict::kUnreadable);
+}
+
+}  // namespace
+}  // namespace qi::enrich

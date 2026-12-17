@@ -5,6 +5,10 @@
 // ruleid: ui-thread-no-blocking
 #include <latch>
 #include <memory>
+// ruleid: ui-thread-no-blocking
+#include "qi/native/signatures.h"
+// ok: ui-thread-no-blocking
+#include "qi/enrich/file_facts.h"
 
 void Bad() {
   // ruleid: ui-thread-no-blocking
@@ -48,6 +52,8 @@ void Bad() {
   CoWaitForMultipleHandles(0, INFINITE, 1, &event, &index);
   // ruleid: ui-thread-no-blocking
   CoWaitForMultipleObjects(0, INFINITE, 1, &event, &index);
+  // ruleid: ui-thread-no-blocking
+  auto facts = qi::native::ReadSignature(file, mode);
   // ruleid: ui-thread-no-blocking
   const auto url = L"http://example.invalid"; worker.join();
 }

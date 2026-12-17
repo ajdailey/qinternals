@@ -60,6 +60,7 @@ $cases = @(
     @{ Name = 'bans-winsock'; Stage = 'build'; Pattern = "C4995: 'recv'" },
     @{ Name = 'bans-scm'; Stage = 'build'; Pattern = "C4995: 'OpenSCManagerW'" },
     @{ Name = 'bans-reg-legacy'; Stage = 'build'; Pattern = "C4995: 'RegOpenKeyW'" },
+    @{ Name = 'bans-trust'; Stage = 'build'; Pattern = "C4995: 'WTHelperProvDataFromStateData'" },
     @{ Name = 'bans-ui-inputidle'; Stage = 'build'; Pattern = "C4995: 'WaitForInputIdle'" },
     @{ Name = 'controller-component-include'; Stage = 'build'
         Pattern = "C1083: Cannot open include file: 'qi/planted/component\.h'" },

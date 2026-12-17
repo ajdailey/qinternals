@@ -15,6 +15,8 @@
 #include "delivery.h"
 #include "module_search.h"
 #include "qi/common/log_sink.h"
+#include "qi/enrich/enricher.h"
+#include "qi/enrich/file_source.h"
 #include "qi/native/probes.h"
 #include "qi/paths/path_map.h"
 #include "qi/query/regex.h"
@@ -44,7 +46,9 @@ class SystemModuleService final : public ModuleService {
       : workers_(context.workers),
         dispatcher_(context.dispatcher),
         sources_(std::make_shared<detail::ModuleSearchSources>(
-            SystemSources(context), std::make_unique<paths::SystemDeviceSource>())) {}
+            SystemSources(context), std::make_unique<paths::SystemDeviceSource>(),
+            std::make_unique<enrich::Enricher>(*context.workers,
+                                               std::make_shared<enrich::SystemFiles>()))) {}
 
   [[nodiscard]] std::optional<query::RegexError> CheckPattern(std::wstring_view pattern,
                                                               bool regex) const override {

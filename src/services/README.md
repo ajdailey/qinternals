@@ -4,13 +4,14 @@ Asynchronous adapters between the controllers and the components: each method st
 call on the right `Workers` pool and delivers the result to the controller thread through the
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
 restart](#elevated-restart)), `qi-file-location` ([Open File Location](#open-file-location)),
-`qi-names` and `qi-token-sid` ([HandleService](#handleservice)).
+`qi-names` and `qi-token-sid` ([HandleService](#handleservice)). The `Enricher` of
+[ModuleService](#moduleservice) starts `qi-verify-<n>` for a query with a check.
 
 ## Dependencies
 
-`services` links the components (`snapshot`, `history`, `names`, `paths`, `query`, `log`,
+`services` links the components (`snapshot`, `history`, `names`, `paths`, `query`, `enrich`, `log`,
 `settings`, `startup`) and `native` `PRIVATE`, and the model libraries (`snapshot_model`,
-`history_model`, `names_model`, `query_model`) `PUBLIC`, with `common` and `workers`. A controller
+`history_model`, `names_model`, `query_model`, `enrich_model`) `PUBLIC`, with `common` and `workers`. A controller
 can therefore use the values a component produces but cannot name a component call: a component
 header does not compile in `controllers` (planted case `controller-component-include`). Public
 headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futures`).
@@ -120,8 +121,8 @@ name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows kee
 ## ModuleService
 
 `MakeModuleService` builds the service over the process list, loader walk and image flags the probe
-report allows (`snapshot::ModuleSnapshotter`), the path map and the upper-case table; it blocks, so
-a program calls it from a worker.
+report allows (`snapshot::ModuleSnapshotter`), the path map, the upper-case table and an
+`enrich::Enricher` of its own; it blocks, so a program calls it from a worker.
 
 | Method | Pool | Busy | Delivers |
 |---|---|---|---|
@@ -142,11 +143,25 @@ its filters (`ModuleFilter`) show:
 |---|---|
 | `path` | The loader path, else the path map's display form of the NT path. For an image in the WOW64 loader list, the mapped file's drive or UNC path when it has one (`ShownPath`), since a 32-bit process's loader path can name the 64-bit file in `System32` |
 | `file` | The mapped file as a drive or UNC path, for Open File Location: from the NT path, else the loader path; empty without one |
+| `facts` | The signature and version of the file, for a query with a `check`; null for a row without a file |
 | `failure` | Why the process's modules could not be read. Such a row stands for its process under `failed_processes`, while neither a pattern nor `relocated_only` filters the rows |
 
 `share_headers` also reads the image headers of files on a share ([snapshot
 README](../snapshot/README.md#module-snapshot)). `qi modules` sets it. The GUI does not: Auto-refresh
 and the lower pane query by themselves, and a server that does not answer would hold I/O workers.
+
+`check` reads the facts of each row's file through the [`Enricher`](../enrich/README.md#enricher), with
+one normal request per distinct path, files on a share included. Paths are compared exactly, since a
+folder can tell names apart by case. The search waits for every answer on its I/O worker and delivers
+the rows with their facts. Under `unverified_only` it then leaves out the `kVerified` rows.
+
+- The file checked is the one the NT path names, under `\\?\GLOBALROOT`. A row without an NT path is
+  checked by the path its process reports in its loader list, which that process can write.
+- A canceled search, or the shutdown, drops the checks that have not started and does not wait for
+  one that runs. A check that ends unanswered as the shutdown begins cancels the search too.
+- When a thread for a check or an answer cannot start, the search fails with that error.
+- Each such search holds one of the I/O pool's 4 threads and needs another for its answers: 4 at once
+  wait for each other until canceled. Only `qi modules -s` asks for a check, once.
 
 The snapshotter's process handles are closed after each search (`ReleaseHandles`), as
 `HandleService`'s are.
@@ -286,6 +301,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |
 | `sid` | Continuous | `AmbientRefresh`'s `qi-sid` thread |
 | `symbol lookup` | Continuous | `enrich::SymbolEngine::Find`: one request, then the next |
+| `verify-{}` | Continuous | `enrich::Enricher`'s `qi-verify-<n>` threads: one file's signature and version at a time |
+| `file facts` | Continuous | `enrich::Enricher`: the answers of one check |
 | `qi log` | Continuous | `qi.exe`'s log writer thread |
 | `qi startup` | Continuous | `qi --version`: `startup::Start` and the About facts |
 | `qi handles startup` | Continuous | `qi handles`: `startup::Start`, the probes and `MakeHandleService` |
@@ -323,7 +340,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
 | `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, the timer; the two `ntdll.dll` files of a 32-bit child |
-| `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read only for a query that asks |
+| `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks |
+| `ModuleChecksTest`, `ModuleChecksThreadTest`, `CheckedPathTest` | One check per file, names that differ in case, rows without a file, the unverified filter, a shutdown while a check is held and as one ends, a missing thread; the NT path before the loader path |
 | `ModuleFilterTest` | The pattern over both path forms, the kind and relocation filters, when failed processes show; one filter over many rows |
 | `SortModulesTest`, `ShownPathTest`, `ShellPathTest` | Each column's order; the path shown by loader list; which path forms the shell is given |
 | `DotNetServiceTest` | A result per process, delivered once; a cancel between two processes |

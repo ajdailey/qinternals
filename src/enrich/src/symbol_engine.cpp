@@ -17,6 +17,7 @@
 #include <utility>
 #include <variant>
 
+#include "qi/enrich/version_facts.h"
 #include "qi/native/kits_feedback.h"
 #include "qi/native/system_info.h"
 #include "qi/pe/pe_image.h"
@@ -26,18 +27,10 @@ namespace {
 
 constexpr std::wstring_view kComponent = L"symbols";
 
-// "a.b.c.d" from the file version of an RT_VERSION resource; empty when it holds none.
+// The file version of an RT_VERSION resource; empty when it holds none.
 [[nodiscard]] std::wstring FileVersion(std::span<const std::byte> resource) {
-  constexpr unsigned kPartBits = 16;
-  constexpr std::uint64_t kPartMask = 0xFFFF;
   const Result<pe::VersionInfo> version = pe::ParseVersionResource(resource);
-  if (!version || !version->fixed) {
-    return {};
-  }
-  const std::uint64_t value = version->fixed->file_version;
-  return std::format(L"{}.{}.{}.{}", (value >> (3 * kPartBits)) & kPartMask,
-                     (value >> (2 * kPartBits)) & kPartMask, (value >> kPartBits) & kPartMask,
-                     value & kPartMask);
+  return version && version->fixed ? FileVersionText(*version->fixed) : std::wstring();
 }
 
 // The session, with its requests run one at a time: one I/O-pool task at most is queued or running,

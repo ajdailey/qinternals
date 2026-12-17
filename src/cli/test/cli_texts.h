@@ -70,6 +70,25 @@ namespace qi::cli::test {
                         L"enclave dependency",
                         L"patch image",
                         L"unknown"};
+  texts.facts_line = L"{0} | {1} | {2} | {3} | {4} | {5}";
+  texts.facts_csv_header = L"Signature,Signer,Company,Description,File version";
+  texts.no_file = L"(no file)";
+  texts.not_checked_online = L"verified, revocation not checked online";
+  texts.verdicts = {L"verified",
+                    L"verified, revocation unknown: no answer from the servers",
+                    L"unsigned",
+                    L"damaged signature",
+                    L"not trusted: {}",
+                    L"revoked",
+                    L"(could not be read: {})",
+                    L"(changed during the check)",
+                    L"(not checked: on a share)"};
+  texts.trust_problems = {L"the file was changed after it was signed ({})",
+                          L"untrusted root certificate ({})",
+                          L"issuer certificate missing ({})",
+                          L"certificate expired ({})",
+                          L"certificate blocked ({})",
+                          L"{}"};
   return texts;
 }
 

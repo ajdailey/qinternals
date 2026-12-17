@@ -13,9 +13,10 @@
 namespace qi::cli {
 
 // qi modules over a ModulesController: applies the arguments, runs one search and prints its rows,
-// as text or CSV after a header line, then each process whose regions could not be read on stderr.
-// Exit codes as qi handles (kHandlesOk, kHandlesFailed, kHandlesUsage). Runs on the dispatcher
-// thread of qi.exe, which also runs Finish once the dispatcher has stopped.
+// as text or CSV after a header line, with the facts of their files under -s and -u, then each
+// process whose regions could not be read on stderr. Exit codes as qi handles (kHandlesOk,
+// kHandlesFailed, kHandlesUsage). Runs on the dispatcher thread of qi.exe, which also runs Finish
+// once the dispatcher has stopped.
 class ModulesCommand {
  public:
   ModulesCommand(log::ModulesArguments arguments, ModuleTexts texts, LineWriter out,

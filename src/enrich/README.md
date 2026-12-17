@@ -1,9 +1,90 @@
 # enrich
 
-Facts looked up about files and addresses. This version names addresses: `SymbolEngine` over the
-`dbghelp.dll`, `symsrv.dll` and `msdia140.dll` shipped beside the programs. A core library over
-`native`, `workers` and `pe`; the DbgHelp calls are in `native` ([Symbol
+Facts looked up about files and addresses: `Enricher` reads the signature and the version of a file,
+and `SymbolEngine` names addresses through the `dbghelp.dll`, `symsrv.dll` and `msdia140.dll` shipped
+beside the programs. A core library over `native`, `workers`, `paths` and `pe`. The trust, catalog
+and DbgHelp calls are in `native` ([Signatures](../native/README.md#signatures), [Symbol
 session](../native/README.md#symbol-session)).
+
+`file_facts.h`, the values a controller may use (`FileFacts`, `Signature`, `Verdict`,
+`VersionFacts`), is the model library `enrich_model`.
+
+## Signature verdicts
+
+`Judge` turns what Windows reported into a `Verdict`. The return code alone gives none: it is 0 for a
+signature whose revocation status Windows could not find, a damaged signature has the code of no
+signature, and the user's policy settings can change it. `kUnreadable` comes first, since a failed
+read leaves the marks of a damaged signature.
+
+| Verdict | When |
+|---|---|
+| `kVerified` | Code 0, every certificate below the roots has a revocation answer, and the chains of the signer and of the time stamp report no error |
+| `kRevocationUnknown` | The same without an answer for each certificate, or a code that says only that: the two revocation bits are the only chain errors. `Signature::mode` tells a check that did not ask the servers from servers that gave no answer |
+| `kUnsigned` | A code of no signature with no signer, no certificate table in the file and no catalog that lists it |
+| `kDamagedSignature` | The same code with any of the three, or a code or last error for bytes that do not decode (`CRYPT_E_BAD_MSG`, ASN.1): the file has a signature that cannot be read whole, or the catalog has |
+| `kRevoked` | A code that says so, or a chain that does under any code |
+| `kNotTrusted` | Every other code, with the code and a `TrustProblem`; also code 0 with an untrusted root, a missing issuer, a blocked certificate or any other error in a chain but the two revocation bits (`Signature::chain_errors`, set where the chain is the reason): the user's policy can make Windows accept an expired certificate |
+| `kUnreadable` | The file or the catalogs could not be read, or memory ran out: `Signature::error`. With a code of no signature, Windows' last error tells it: any but the three for no signature and those for bytes that do not decode |
+| `kChanged` | The identity of the file differs after the check. The content can be the same: a rename, a new link or an attribute change also moves the change time |
+| `kNotChecked` | A lazy request for a file on a share |
+
+`kRevocationUnknown` must never be shown as plain "verified". The signer's name is proof of nothing
+under another verdict than the first two.
+
+## Version facts
+
+`ReadVersionFacts` gives company, description, product and file version. It reads the first 64 KiB of
+the file, the resource directory and the version resource, never the whole file. A file that is no
+PE image or has no version resource has empty facts.
+
+The three strings come from one string table, so they never mix languages. `pe::LanguageRank` gives
+the order: US English, another English, no language, then the file's own order. It chooses the
+version resource among one per language, then the first string table in it that holds one of the
+strings; the user's language plays no part. Spaces around a string are left out, and a string of
+spaces is none. The file version is the fixed `a.b.c.d`; without it, the `FileVersion` string of
+that table.
+
+Signer names and version strings are their author's choice, so each control character becomes a
+space.
+
+## Enricher
+
+`Request` takes a path, the facts wanted, a `RevocationMode` and a priority, and returns at once.
+`done` gets the facts on an I/O-pool thread. A check opens the file once and reads the identity, the
+signature, the version and the identity again through that open.
+
+| Rule | Behavior |
+|---|---|
+| One file, one check | Requests for one path and mode wait for one check. A check whose file another one is reading, under any name, joins it when that one gives every fact it wants. A normal check joins no lazy one, which background mode can hold up without end: the file is then read twice |
+| Kept answers | In memory for the life of the object, by `paths::FileIdentity`, for at most 8,192 files; the file used longest ago makes room |
+| Modes | An online verdict answers a cache-only request, never the reverse |
+| Not kept | An online verdict a server can change: revocation unknown, an issuer missing, a root not trusted (Windows downloads both issuers and roots). A `TrustProblem::kOther`, which a check that failed itself gives too. Also a file that could not be read, changed or was not checked |
+| Priority | Normal requests first. `kLazy` ones read the file in background mode, with no lock taken in it, and do not open a file on a share ([`paths::OnShare`](../paths/README.md#shares)) |
+| `Drop` | Forgets a request. Its check does not start when nobody else waits for it |
+
+No lock is held across a check, a call of `done` or its end. When no thread can start for the check or
+the answer, `done` gets that error on the thread that tried, except the `done` of the `Request` that
+throws it. It is destroyed uncalled when its request is dropped, when the shutdown overtakes it, or
+for lack of memory.
+
+A file patched at the same size with its last write time set back is checked again: the identity
+holds the change time. A rename, a new link or an attribute change also costs a new check.
+
+### Threads and shutdown
+
+Every check runs on a `qi-verify-<n>` thread (`Workers::DedicatedAbandonable`), a cache-only one too:
+a signature check cannot be interrupted. Online, Windows gives each certificate chain 20 s and a
+missing issuer 15 s more, the signer's and the time stamp's chain each, so a check can take 40 s or
+more. A file of 383 MB took 1.1 to 1.9 s, and a slow disk takes longer. Either can pass the shutdown's
+5 s join bound.
+
+- At most 4 checks run at once: four threads checked 3,472 files in 10 to 12 s, one in 31 to 47 s. At
+  most 3 of them are lazy, so a request the user makes finds a thread while servers that do not
+  answer hold the lazy ones.
+- Shutdown step 2 drops every waiting request. A check still running is left to end with the
+  process, with the exit code unchanged ([workers
+  README](../workers/README.md#abandonable-threads)).
+- A `qi-verify` thread uses only what it shares, never the `LogSink`, and `Workers` only until step 2.
 
 ## Symbol engine
 
@@ -43,10 +124,17 @@ to another function: show it as such.
 ## Testing
 
 `SymbolEngineTest` and `SymbolFeedbackTest` run on the shipped DLLs, copied beside the test
-executable.
+executable. No test here uses the network; the online check is
+[`SignaturesOnlineTest`](../native/README.md#tests).
 
 | Test | Guards |
 |---|---|
+| `JudgeTest`, `CanKeepTest` | Each verdict from the codes, the last error and every chain error bit, and which are kept |
+| `VersionFactsTest` | The language order among string tables and among version resources, strings of spaces, the fixed version before the string, the size of the reads of an 8 GiB file, files without a version |
+| `FactsCacheTest`, `CheckQueueTest` | The bound and the two modes; the order of the checks, the lazy limit, joining across files and priorities, and dropping |
+| `EnricherTest`, `EnricherThreadTest` | Over fake files: a shared check, a replaced file, the mode rule, a network failure, a file written meanwhile, a share, a dropped request, a normal request beside a lazy check, background mode for the reads alone, no thread for a check or an answer |
+| `EnricherShutdownTest` | A check held at the shutdown is left behind with no WARN, and its late return touches nothing; an answer refused as the shutdown begins is destroyed with no lock held; idle threads end |
+| `SystemFilesTest` | Cache only: a system program signed in a catalog, the shipped `dbghelp.dll`, copies of it whose certificate table does not decode or is cut short, a copy of the program with a table that does not decode, an unsigned image |
 | `TheDllsLoadFromTheProgramFolder` | The folder, the versions and, after a lookup, one loaded copy of each DLL |
 | `AMissingDllMakesItUnavailable`, `AChangedDllMakesItUnavailable` | Each DLL in turn: the reason names it, and no copy from elsewhere loads |
 | `PlantedDllsAreNotLoaded` | In a child process under the loader rules, a copy of the test in a temporary folder: DLLs planted in the program's folder, the current folder and on `PATH` do not load by name, a lookup uses the shipped copies, and the `DBGHELP_*` variables are gone. A control loads the planted DLLs before the rules apply |

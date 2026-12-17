@@ -1,5 +1,6 @@
 // PE file parser: any input parses or is refused, with the parser's documented error code,
-// without a read outside it; a version resource found in an image lies inside the input.
+// without a read outside it; a version resource found in an image lies inside the input, and a
+// packed sign names a section of the image.
 
 #include <algorithm>
 #include <bit>
@@ -11,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "qi/pe/packed_image.h"
 #include "qi/pe/pe_image.h"
 
 namespace qi::pe::fuzz {
@@ -22,6 +24,10 @@ int HeadersOneInput(const std::uint8_t* data, std::size_t size) {
     return 0;
   }
   if (headers->sections.size() > kMaxSections) {
+    std::abort();
+  }
+  if (const std::optional<PackedMatch> packed = FindPackedSign(*headers);
+      packed && packed->section >= headers->sections.size()) {
     std::abort();
   }
   // Each parser fails only with its documented code.

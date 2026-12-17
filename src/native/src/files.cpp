@@ -14,7 +14,9 @@
 #include <string_view>
 #include <utility>
 
+#include "file_handles.h"
 #include "qi/native/folders.h"
+#include "qi/native/open_file.h"
 #include "qi/native/text.h"
 
 namespace qi::native {
@@ -73,30 +75,6 @@ constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
   return static_cast<std::uint64_t>(size.QuadPart);
 }
 
-// Reads `count` bytes from the file's current position; stops early at the end of the file.
-[[nodiscard]] Result<std::vector<std::byte>> ReadBytes(HANDLE file, std::uint64_t count,
-                                                       const std::wstring& path) {
-  if (count > std::numeric_limits<std::size_t>::max()) {
-    return std::unexpected(Error::Win32(ERROR_FILE_TOO_LARGE, std::format(L"read {}", path)));
-  }
-  std::vector<std::byte> bytes(static_cast<std::size_t>(count));
-  std::size_t filled = 0;
-  while (filled < bytes.size()) {
-    const auto chunk = static_cast<DWORD>(
-        std::min<std::size_t>(bytes.size() - filled, std::numeric_limits<DWORD>::max()));
-    DWORD read = 0;
-    if (ReadFile(file, std::span(bytes).subspan(filled).data(), chunk, &read, nullptr) == 0) {
-      return std::unexpected(LastError(std::format(L"ReadFile({})", path)));
-    }
-    if (read == 0) {
-      break;  // The file shrank since its size was read.
-    }
-    filled += read;
-  }
-  bytes.resize(filled);
-  return bytes;
-}
-
 // The root of `path` as GetDriveTypeW takes it; empty for a UNC path or one without a root.
 [[nodiscard]] std::wstring RootOf(std::wstring_view path) {
   constexpr std::wstring_view kPrefix = LR"(\\?\)";
@@ -118,6 +96,29 @@ constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
 }
 
 }  // namespace
+
+Result<std::vector<std::byte>> ReadBytes(HANDLE file, std::uint64_t count,
+                                         const std::wstring& path) {
+  if (count > std::numeric_limits<std::size_t>::max()) {
+    return std::unexpected(Error::Win32(ERROR_FILE_TOO_LARGE, std::format(L"read {}", path)));
+  }
+  std::vector<std::byte> bytes(static_cast<std::size_t>(count));
+  std::size_t filled = 0;
+  while (filled < bytes.size()) {
+    const auto chunk = static_cast<DWORD>(
+        std::min<std::size_t>(bytes.size() - filled, std::numeric_limits<DWORD>::max()));
+    DWORD read = 0;
+    if (ReadFile(file, std::span(bytes).subspan(filled).data(), chunk, &read, nullptr) == 0) {
+      return std::unexpected(LastError(std::format(L"ReadFile({})", path)));
+    }
+    if (read == 0) {
+      break;  // The file shrank since its size was read.
+    }
+    filled += read;
+  }
+  bytes.resize(filled);
+  return bytes;
+}
 
 struct AppendFile::State {
   wil::unique_hfile file;
@@ -203,17 +204,11 @@ Result<std::vector<std::byte>> ReadFileHead(const std::wstring& path, std::uint6
 }
 
 Result<std::vector<std::byte>> ReadFileRange(const std::wstring& path, ByteRange range) {
-  const wil::unique_hfile file(CreateFileW(path.c_str(), GENERIC_READ, kShareAll, nullptr,
-                                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  const Result<OpenFile> file = OpenFile::Open(path);
   if (!file) {
-    return std::unexpected(LastError(std::format(L"CreateFileW({}, read)", path)));
+    return std::unexpected(file.error());
   }
-  LARGE_INTEGER start{};
-  start.QuadPart = static_cast<LONGLONG>(range.offset);
-  if (SetFilePointerEx(file.get(), start, nullptr, FILE_BEGIN) == 0) {
-    return std::unexpected(LastError(std::format(L"SetFilePointerEx({})", path)));
-  }
-  return ReadBytes(file.get(), range.count, path);
+  return file->Read(range);
 }
 
 bool OnLocalDrive(std::wstring_view path, const DriveTypeOf& drive_type) {

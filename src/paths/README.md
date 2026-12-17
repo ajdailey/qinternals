@@ -1,6 +1,6 @@
 # paths
 
-NT path translation and file identity. `PathMap` turns the NT paths the system reports into the
+NT path translation, file identity and the paths on a share. `PathMap` turns the NT paths the system reports into the
 drive, UNC and registry forms an operator reads, and back; `Identify` returns the identity that
 `enrich` caches by and `unlock` matches holders by. A core library over `native`; every Win32 call
 is in `native` (`devices.h`, `text.h`).
@@ -47,9 +47,19 @@ A miss during a rebuild waits for it and retries with the new table.
 `Identify` opens the path with `FILE_READ_ATTRIBUTES`, every share mode and
 `FILE_FLAG_BACKUP_SEMANTICS`, so another process's open does not block it and a folder opens too.
 `FileIdentity` holds the volume serial number and 128-bit file ID (`FileIdInfo`; ReFS uses all 128
-bits), the last write time and the size. `SameFile` compares volume and file ID: two hard links to
-one file are the same file, and a file replaced by a move over its name is not. `operator==` also
-compares last write and size, so a cache keyed by it misses after a write in place.
+bits), the last write time, the change time and the size. `SameFile` compares volume and file ID:
+two hard links to one file are the same file, and a file replaced by a move over its name is not.
+`operator==` also compares the times and the size, so a cache keyed by it misses after a write in
+place. The change time moves also when `SetFileTime` sets the last write time back, and with a
+rename, a new link or an attribute change, which leave the content as it was.
+
+`Identify` over a `native::OpenFile` reads the identity through that open handle.
+
+## Shares
+
+`OnShare` tells a file on a share or a mapped drive from its path alone, in NT form, under
+`\\?\GLOBALROOT` or in Win32 form. The server of such a file can hold an open without end, so work that
+starts by itself leaves the file out. A folder link on a local drive that leads to a share passes.
 
 ## Testing
 
@@ -57,3 +67,4 @@ compares last write and size, so a cache keyed by it misses after a write in pla
 |---|---|
 | `PathMapTest` | Translation both ways over a fixed table and on this system; unknown drives and relative paths refused; the rebuild interval |
 | `FileIdentityTest` | Hard links share an identity, a replaced file gets a new one; a folder; a missing file's error; handle count unchanged |
+| `OnShareTest` | Each path form of a share, and local files |

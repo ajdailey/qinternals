@@ -56,6 +56,8 @@ const Table& CoverageTable() {
       {"ambient refresh", Busy::kContinuous},      // AmbientRefresh's Every: the ambient tick.
       {"sid", Busy::kContinuous},                  // AmbientRefresh's qi-sid account lookups.
       {"symbol lookup", Busy::kContinuous},        // SymbolEngine::Find: one request.
+      {"verify-{}", Busy::kContinuous},            // Enricher's qi-verify-<n> threads.
+      {"file facts", Busy::kContinuous},           // Enricher: the answers of one check.
       {"qi log", Busy::kContinuous},               // The log writer thread.
       {"qi startup", Busy::kContinuous},           // qi --version: Start and the About facts.
       {"qi handles startup", Busy::kContinuous},   // qi handles: Start, probes, the service.

@@ -289,6 +289,111 @@ TEST(PeImageTest, OverlappingAndOutsideTablesStayInsideTheFile) {
   EXPECT_EQ(looped.error().code(), kErrorBadExeFormat);
 }
 
+// The directory is a file offset, and says what the file has even when it is cut short.
+TEST(PeImageTest, ReadsWhereTheCertificateTableIs) {
+  constexpr std::uint32_t kOffset = 0x12345678;
+  constexpr std::uint32_t kSize = 0x100;
+  for (const bool pe32_plus : {true, false}) {
+    testing::ImageSpec spec = MockImageSpec();
+    spec.pe32_plus = pe32_plus;
+    ImageOffsets offsets;
+    Bytes image = BuildImage(spec, &offsets);
+    const Result<ImageHeaders> without = ParseHeaders(View(image));
+    ASSERT_TRUE(without);
+    EXPECT_EQ(without->certificate_table.size, 0U);
+    Put(image, offsets.certificate_table, kOffset);
+    Put(image, offsets.certificate_table + sizeof(std::uint32_t), kSize);
+    const Result<ImageHeaders> headers = ParseHeaders(View(image));
+    ASSERT_TRUE(headers);
+    EXPECT_EQ(headers->certificate_table.offset, kOffset);
+    EXPECT_EQ(headers->certificate_table.size, kSize);
+  }
+}
+
+// Among several version resources of one name, the language order chooses, not the place.
+TEST(PeImageTest, TheLanguageOrderChoosesTheVersionResource) {
+  constexpr std::uint32_t kEnglishUk = 0x0809;
+  constexpr std::uint32_t kNeutral = 0;
+  constexpr std::uint32_t kFrench = 0x040C;
+  constexpr std::uint32_t kNamed = 0x80000000U;  // A name instead of an ID.
+  const auto chosen =
+      [](const std::vector<std::uint32_t>& languages) -> std::optional<std::uint32_t> {
+    testing::ImageSpec spec = MockImageSpec();
+    spec.version.reset();
+    for (const std::uint32_t language : languages) {
+      Bytes own;
+      Put(own, 0, language);
+      spec.others.push_back({.language = language, .bytes = own});
+    }
+    const Bytes image = BuildImage(spec);
+    const Result<ImageHeaders> headers = ParseHeaders(View(image));
+    if (!headers) {
+      return std::nullopt;
+    }
+    const auto found = ValueOf(FindVersionResource(View(image), *headers));
+    if (!found || found->size() != sizeof(std::uint32_t)) {
+      return std::nullopt;
+    }
+    std::uint32_t language = 0;
+    std::memcpy(&language, found->data(), sizeof(language));
+    return language;
+  };
+  EXPECT_EQ(chosen({kNeutral, kLanguageGerman, kLanguageEnglish, kEnglishUk}), kLanguageEnglish);
+  EXPECT_EQ(chosen({kNeutral, kLanguageGerman, kEnglishUk}), kEnglishUk);
+  EXPECT_EQ(chosen({kNeutral, kLanguageGerman}), kNeutral);
+  EXPECT_EQ(chosen({kLanguageGerman, kFrench}), kLanguageGerman) << "the first of equals";
+  EXPECT_EQ(chosen({kNamed, kFrench}), kFrench);
+  EXPECT_EQ(chosen({kNamed}), kNamed);
+}
+
+// A file read piece by piece gives the same resource, with small reads whatever its size.
+TEST(PeImageTest, TheVersionResourceIsReadWithoutTheWholeFile) {
+  ImageOffsets offsets;
+  const Bytes image = BuildImage(MockImageSpec(), &offsets);
+  const Result<ImageHeaders> headers = ParseHeaders(View(image));
+  ASSERT_TRUE(headers);
+  std::uint64_t most = 0;
+  const ReadRange read = [&image, &most](FileRange range) -> Result<Bytes> {
+    most = std::max(most, range.size);
+    const auto start = image.begin() + static_cast<std::ptrdiff_t>(range.offset);
+    return Bytes(start, start + static_cast<std::ptrdiff_t>(range.size));
+  };
+  const Result<Bytes> resource = ReadVersionResource(*headers, image.size(), read);
+  ASSERT_TRUE(resource);
+  EXPECT_EQ(*resource, Encode(MockVersion()));
+  EXPECT_EQ(most, resource->size()) << "the directories are smaller";
+
+  // A resource longer than a version can be is read as far as one can.
+  testing::ImageSpec long_spec = MockImageSpec();
+  long_spec.version = Encode(MockVersion());
+  long_spec.version->resize(static_cast<std::size_t>(kMaxVersionResource) + 1);
+  const Bytes long_image = BuildImage(long_spec);
+  const Result<ImageHeaders> long_headers = ParseHeaders(View(long_image));
+  ASSERT_TRUE(long_headers);
+  most = 0;
+  const Result<Bytes> part = ReadVersionResource(
+      *long_headers, long_image.size(), [&long_image, &most](FileRange range) -> Result<Bytes> {
+        most = std::max(most, range.size);
+        const auto start = long_image.begin() + static_cast<std::ptrdiff_t>(range.offset);
+        return Bytes(start, start + static_cast<std::ptrdiff_t>(range.size));
+      });
+  ASSERT_TRUE(part);
+  EXPECT_EQ(part->size(), kMaxVersionResource);
+  EXPECT_EQ(most, kMaxVersionResource);
+
+  // The file's error, and a file that ended since its size was read.
+  const auto failing = [](FileRange /*range*/) -> Result<Bytes> {
+    return std::unexpected(Error::Win32(kErrorInvalidData, L"mock read"));
+  };
+  const Result<Bytes> failed = ReadVersionResource(*headers, image.size(), failing);
+  ASSERT_FALSE(failed);
+  EXPECT_EQ(failed.error().operation(), L"mock read");
+  const Result<Bytes> cut = ReadVersionResource(
+      *headers, image.size(), [](FileRange /*range*/) -> Result<Bytes> { return Bytes(); });
+  ASSERT_FALSE(cut);
+  EXPECT_EQ(cut.error().code(), kErrorBadExeFormat);
+}
+
 TEST(PeImageTest, VersionValueLengthsInBytesOrCharactersReadTheSameText) {
   testing::VersionBlock in_bytes = MockVersion();
   testing::VersionBlock& entry = in_bytes.children.at(0).children.at(0).children.at(0);

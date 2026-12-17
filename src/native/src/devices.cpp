@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "file_handles.h"
 #include "qi/native/processes.h"
 
 namespace qi::native {
@@ -85,22 +86,26 @@ Result<FileIdentityFields> QueryFileIdentity(const std::wstring& path) {
   if (!file) {
     return std::unexpected(LastError(std::format(L"CreateFileW({})", path)));
   }
+  return IdentityOfHandle(file.get());
+}
+
+Result<FileIdentityFields> IdentityOfHandle(HANDLE file) {
   FILE_ID_INFO id{};
-  if (GetFileInformationByHandleEx(file.get(), FileIdInfo, &id, sizeof(id)) == FALSE) {
+  if (GetFileInformationByHandleEx(file, FileIdInfo, &id, sizeof(id)) == FALSE) {
     return std::unexpected(LastError(L"GetFileInformationByHandleEx(FileIdInfo)"));
   }
   FILE_BASIC_INFO basic{};
-  if (GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof(basic)) == FALSE) {
+  if (GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic)) == FALSE) {
     return std::unexpected(LastError(L"GetFileInformationByHandleEx(FileBasicInfo)"));
   }
   FILE_STANDARD_INFO standard{};
-  if (GetFileInformationByHandleEx(file.get(), FileStandardInfo, &standard, sizeof(standard)) ==
-      FALSE) {
+  if (GetFileInformationByHandleEx(file, FileStandardInfo, &standard, sizeof(standard)) == FALSE) {
     return std::unexpected(LastError(L"GetFileInformationByHandleEx(FileStandardInfo)"));
   }
   FileIdentityFields info{.volume_serial = id.VolumeSerialNumber,
                           .file_id = {},
                           .last_write = static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart),
+                          .change_time = static_cast<std::uint64_t>(basic.ChangeTime.QuadPart),
                           .size = static_cast<std::uint64_t>(standard.EndOfFile.QuadPart)};
   static_assert(sizeof(id.FileId.Identifier) == sizeof(info.file_id));
   std::memcpy(info.file_id.data(), static_cast<const void*>(id.FileId.Identifier),

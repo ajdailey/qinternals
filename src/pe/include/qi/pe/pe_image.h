@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -30,6 +31,12 @@ struct DataDirectory {
   std::uint32_t size = 0;
 };
 
+// Bytes of a file.
+struct FileRange {
+  std::uint64_t offset = 0;
+  std::uint64_t size = 0;
+};
+
 inline constexpr std::size_t kSectionNameBytes = 8;
 
 struct Section {
@@ -38,18 +45,23 @@ struct Section {
   std::uint32_t virtual_size = 0;
   std::uint32_t raw_offset = 0;
   std::uint32_t raw_size = 0;
+  std::uint32_t characteristics = 0;  // IMAGE_SCN_*
 };
 
 struct ImageHeaders {
   std::uint16_t machine = 0;  // IMAGE_FILE_MACHINE_*: 0x8664 x64, 0xAA64 ARM64, 0x14C x86.
   bool pe32_plus = false;     // Optional header magic 0x20B; 0x10B is PE32.
   std::uint64_t image_base = 0;
+  std::uint32_t entry_point = 0;  // RVA; 0 for an image without one.
   std::uint32_t size_of_image = 0;
   std::uint32_t time_date_stamp = 0;
   std::uint16_t characteristics = 0;
   std::uint16_t dll_characteristics = 0;
   DataDirectory export_directory;
   DataDirectory resource_directory;
+  // The embedded signatures, as the header states it: it can lie past the end of the file. Empty
+  // for an image without one.
+  FileRange certificate_table;
   std::vector<Section> sections;
 
   [[nodiscard]] bool dynamic_base() const noexcept {
@@ -70,11 +82,6 @@ inline constexpr std::uint32_t kMaxExportNames = 65536;
 [[nodiscard]] Result<std::vector<std::string>> ExportNames(std::span<const std::byte> image,
                                                            const ImageHeaders& headers);
 
-// Bytes of a file.
-struct FileRange {
-  std::uint64_t offset = 0;
-  std::uint64_t size = 0;
-};
 // Where the file holds the export data directory's bytes; nullopt when the image has none, or the
 // directory lies outside its section's file data. Linkers put the export directory, its tables and
 // its names inside it (the loader tells a forwarder by that range), so a caller can read these
@@ -85,11 +92,30 @@ struct FileRange {
 [[nodiscard]] Result<std::vector<std::string>> ExportNamesInBlock(std::span<const std::byte> block,
                                                                   const ImageHeaders& headers);
 
-// The file bytes of the first RT_VERSION resource (first name, first language). Fails with
-// kErrorResourceTypeNotFound when the image has none, kErrorBadExeFormat when the resource
-// directory is malformed.
+// The order in which the languages of a version are preferred, lowest first: US English, another
+// English, no language, any other. It chooses among version resources (FindVersionRange) and among
+// the string tables of one.
+[[nodiscard]] int LanguageRank(std::uint16_t language) noexcept;
+
+// The file bytes of the RT_VERSION resource under the first name, in the language LanguageRank
+// puts first; the first of equals. Fails with kErrorResourceTypeNotFound when the image has none,
+// kErrorBadExeFormat when the resource directory is malformed.
 [[nodiscard]] Result<std::span<const std::byte>> FindVersionResource(
     std::span<const std::byte> image, const ImageHeaders& headers);
+
+// Reads `range` of a file: fewer bytes when the file ends first.
+using ReadRange = std::function<Result<std::vector<std::byte>>(FileRange range)>;
+// Where the file holds that resource, found by reading the resource directory alone, with at most
+// 1 MiB in one read, however large the file is. Every range asked of `read` lies inside
+// `file_size`. Fails as FindVersionResource, or with the error of `read`.
+[[nodiscard]] Result<FileRange> FindVersionRange(const ImageHeaders& headers,
+                                                 std::uint64_t file_size, const ReadRange& read);
+// The bytes at FindVersionRange, at most kMaxVersionResource: the length field of a version
+// resource has 16 bits.
+inline constexpr std::uint64_t kMaxVersionResource = 0x10000;
+[[nodiscard]] Result<std::vector<std::byte>> ReadVersionResource(const ImageHeaders& headers,
+                                                                 std::uint64_t file_size,
+                                                                 const ReadRange& read);
 
 // VS_FIXEDFILEINFO.
 struct FixedFileInfo {

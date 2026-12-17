@@ -54,6 +54,17 @@ template <typename Enum, std::size_t N>
   return Word(texts.load_reasons, *row.load_reason);
 }
 
+[[nodiscard]] std::wstring SignerOf(const services::FoundModule& module) {
+  return module.facts && module.facts->signature ? module.facts->signature->signer : std::wstring();
+}
+
+// Empty for a file without a version, and one whose version could not be read.
+[[nodiscard]] enrich::VersionFacts VersionOf(const services::FoundModule& module) {
+  return module.facts && module.facts->version
+             ? module.facts->version->value_or(enrich::VersionFacts{})
+             : enrich::VersionFacts{};
+}
+
 }  // namespace
 
 Result<ModuleTexts> LoadModuleTexts() {
@@ -75,7 +86,13 @@ Result<ModuleTexts> LoadModuleTexts() {
             return LoadRun(IDS_LOADER_PROTECTED, texts.loader_reasons,
                            static_cast<std::size_t>(LoaderReason::kProtected));
           })
-          .and_then([&] { return LoadRun(IDS_LOAD_STATIC_DEPENDENCY, texts.load_reasons, 0); });
+          .and_then([&] { return LoadRun(IDS_LOAD_STATIC_DEPENDENCY, texts.load_reasons, 0); })
+          .and_then([&] { return load(IDS_FACTS_LINE, texts.facts_line); })
+          .and_then([&] { return load(IDS_FACTS_CSV_HEADER, texts.facts_csv_header); })
+          .and_then([&] { return load(IDS_FACTS_NO_FILE, texts.no_file); })
+          .and_then([&] { return load(IDS_FACTS_NOT_ONLINE, texts.not_checked_online); })
+          .and_then([&] { return LoadRun(IDS_VERDICT_VERIFIED, texts.verdicts, 0); })
+          .and_then([&] { return LoadRun(IDS_PROBLEM_CONTENT_CHANGED, texts.trust_problems, 0); });
   if (!loaded) {
     return std::unexpected(loaded.error());
   }
@@ -111,6 +128,45 @@ std::wstring ModuleCsvRow(const services::FoundModule& module, bool nt_paths,
                      CsvField(LoaderField(row, count, texts)),
                      CsvField(LoaderField(row, LoadReasonText(row, texts), texts)),
                      CsvField(ModulePathText(module, nt_paths)));
+}
+
+std::wstring ModuleVerdictText(const services::FoundModule& module, const ModuleTexts& texts) {
+  if (!module.facts) {
+    return texts.no_file;
+  }
+  const enrich::Signature signature = module.facts->signature.value_or(enrich::Signature{});
+  const std::wstring& words = Word(texts.verdicts, signature.verdict);
+  switch (signature.verdict) {
+    case enrich::Verdict::kRevocationUnknown:
+      return signature.mode == native::RevocationMode::kCacheOnly ? texts.not_checked_online
+                                                                  : words;
+    case enrich::Verdict::kNotTrusted: {
+      // The chain's error bits where they are the reason, else Windows' code.
+      const std::wstring code = signature.chain_errors != 0
+                                    ? std::format(L"chain 0x{:08X}", signature.chain_errors)
+                                    : std::format(L"0x{:08X}", signature.code);
+      return FormatText(words, FormatText(Word(texts.trust_problems, signature.problem), code));
+    }
+    case enrich::Verdict::kUnreadable:
+      return FormatText(words, signature.error);
+    default:
+      return words;
+  }
+}
+
+std::wstring WithModuleFacts(std::wstring_view line, const services::FoundModule& module,
+                             const ModuleTexts& texts) {
+  const enrich::VersionFacts version = VersionOf(module);
+  return FormatText(texts.facts_line, line, ModuleVerdictText(module, texts), SignerOf(module),
+                    version.company, version.description, version.file_version);
+}
+
+std::wstring WithModuleFactsCsv(std::wstring_view line, const services::FoundModule& module,
+                                const ModuleTexts& texts) {
+  const enrich::VersionFacts version = VersionOf(module);
+  return std::format(L"{},{},{},{},{},{}", line, CsvField(ModuleVerdictText(module, texts)),
+                     CsvField(SignerOf(module)), CsvField(version.company),
+                     CsvField(version.description), CsvField(version.file_version));
 }
 
 std::wstring ModuleSearchFailure(std::wstring_view error, const ModuleTexts& texts) {

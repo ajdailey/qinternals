@@ -16,7 +16,7 @@
 STRINGTABLE
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 BEGIN
-    IDS_USAGE "usage: qi [-d error|warn|info|debug|trace] [-l] --version | handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [<pattern>] | modules [-p <pid or name>] [-r] [-n] [-v] [<pattern>]"
+    IDS_USAGE "usage: qi [-d error|warn|info|debug|trace] [-l] --version | handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [<pattern>] | modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [<pattern>]"
     IDS_UNKNOWN_ARGUMENT "qi: unknown argument {}"
     IDS_MISSING_LEVEL "qi: -d needs a level"
     IDS_UNKNOWN_LEVEL "qi: unknown level {}"
@@ -76,6 +76,25 @@ BEGIN
     IDS_LOAD_ENCLAVE_DEPENDENCY "enclave dependency"
     IDS_LOAD_PATCH_IMAGE "patch image"
     IDS_LOAD_UNKNOWN "unknown"
+    IDS_FACTS_LINE "{0} | {1} | {2} | {3} | {4} | {5}"
+    IDS_FACTS_CSV_HEADER "Signature,Signer,Company,Description,File version"
+    IDS_FACTS_NO_FILE "(no file)"
+    IDS_FACTS_NOT_ONLINE "verified, revocation not checked online"
+    IDS_VERDICT_VERIFIED "verified"
+    IDS_VERDICT_REVOCATION_UNKNOWN "verified, revocation unknown: no answer from the servers"
+    IDS_VERDICT_UNSIGNED "unsigned"
+    IDS_VERDICT_DAMAGED "damaged signature"
+    IDS_VERDICT_NOT_TRUSTED "not trusted: {}"
+    IDS_VERDICT_REVOKED "revoked"
+    IDS_VERDICT_UNREADABLE "(could not be read: {})"
+    IDS_VERDICT_CHANGED "(changed during the check)"
+    IDS_VERDICT_NOT_CHECKED "(not checked: on a share)"
+    IDS_PROBLEM_CONTENT_CHANGED "the file was changed after it was signed ({})"
+    IDS_PROBLEM_UNTRUSTED_ROOT "untrusted root certificate ({})"
+    IDS_PROBLEM_INCOMPLETE_CHAIN "issuer certificate missing ({})"
+    IDS_PROBLEM_EXPIRED "certificate expired ({})"
+    IDS_PROBLEM_DISTRUSTED "certificate blocked ({})"
+    IDS_PROBLEM_OTHER "{}"
 END
 
 #include "../about_strings.rc"

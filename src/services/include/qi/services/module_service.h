@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+#include "qi/enrich/file_facts.h"
+#include "qi/native/values.h"
 #include "qi/query/regex_error.h"
 #include "qi/services/busy.h"
 #include "qi/services/operation.h"
@@ -30,6 +32,18 @@ class Workers;
 
 namespace qi::services {
 
+// The signature and the version of each row's file.
+struct ModuleCheck {
+  // kOnline asks the certificates' servers for revocation data and missing issuer certificates;
+  // kCacheOnly makes no network request.
+  native::RevocationMode revocation = native::RevocationMode::kOnline;
+  // Only rows without a verified signature, one whose revocation status is unknown and a row
+  // without a file among them.
+  bool unverified_only = false;
+
+  friend bool operator==(const ModuleCheck&, const ModuleCheck&) = default;
+};
+
 // What a module search lists.
 struct ModuleQuery {
   // Matched without case against a row's drive-form path and its NT path; empty matches every
@@ -49,6 +63,11 @@ struct ModuleQuery {
   // snapshot::ModuleScope::share_headers: qi modules sets it; the GUI's queries, some of which
   // start by themselves, do not.
   bool share_headers = false;
+  // Reads FoundModule::facts, files on a share included: the search then takes as long as the
+  // checks. Not read without it. Such a search holds an I/O worker (workers::Config::io_threads)
+  // while it waits, and its answers need another one: as many at once as there are I/O workers wait
+  // for each other until canceled.
+  std::optional<ModuleCheck> check{};
 
   friend bool operator==(const ModuleQuery&, const ModuleQuery&) = default;
 };
@@ -66,6 +85,9 @@ struct FoundModule {
   // Why the process's modules could not be read; `row` then holds the process alone.
   std::wstring failure{};
   bool drivers_withheld = false;  // ModuleFailure::drivers_withheld.
+  // The signature and version of the file, for a query with a check; null for a row without a
+  // file. Rows of one path share one object, and == compares the pointer.
+  std::shared_ptr<const enrich::FileFacts> facts{};
 
   friend bool operator==(const FoundModule&, const FoundModule&) = default;
 };
@@ -134,7 +156,8 @@ class ModuleService {
   // A module snapshot of the query's processes on the I/O pool (snapshot::ModuleSnapshotter),
   // filtered by the query and sorted by `order` when there is one. Busy when `busy` raises the
   // busy count (Search, Refresh), continuous when it does not or is empty (Auto-refresh, the lower
-  // pane). Fails with ERROR_INVALID_PARAMETER for a refused pattern, the snapshot's error, or
+  // pane). With a check, the task waits for the facts of every file (enrich::Enricher). Fails with
+  // ERROR_INVALID_PARAMETER for a refused pattern, the snapshot's error, or
   // ERROR_CANCELLED after Cancel.
   [[nodiscard]] virtual Ticket Search(ModuleQuery query, std::optional<ModuleOrder> order,
                                       std::uint64_t generation, BusyGuard busy,

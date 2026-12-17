@@ -105,6 +105,7 @@ TEST(PeCorpusTest, ReplaysTheHeadersCorpus) {
       {"truncated.bin", kErrorBadExeFormat},
       {"huge_sections.bin", kErrorBadExeFormat},
       {"huge_names.bin", kErrorBadExeFormat},
+      {"packed.bin", std::nullopt},
   };
   Replay(QI_PE_HEADERS_CORPUS, testing::HeaderSeeds(), expected, &fuzz::HeadersOneInput,
          &ImageOutcome);

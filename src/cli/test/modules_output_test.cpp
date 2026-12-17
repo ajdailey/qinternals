@@ -1,14 +1,19 @@
 // qi modules' rows as text and CSV: the kinds, the loader reasons in the load count and load reason
-// columns, the NT path with -n, and the failure lines.
+// columns, the NT path with -n, the facts of the file, and the failure lines.
 
 #include "qi/cli/modules_output.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <utility>
 
 #include "cli_texts.h"
+#include "qi/enrich/file_facts.h"
+#include "qi/native/signatures.h"
+#include "qi/native/values.h"
 #include "qi/services/module_service.h"
 #include "qi/snapshot/module_snapshot.h"
 
@@ -106,6 +111,62 @@ TEST(ModulesOutputTest, FailuresAsLines) {
                                                          .drivers_withheld = true},
                                  texts),
             L"qi: System (4): the driver list needs administrator rights (addresses withheld)");
+}
+
+[[nodiscard]] services::FoundModule WithSignature(enrich::Signature signature) {
+  services::FoundModule module = MockModule();
+  module.facts = std::make_shared<const enrich::FileFacts>(
+      enrich::FileFacts{.signature = std::move(signature),
+                        .version = enrich::VersionFacts{.company = L"Mock, Inc.",
+                                                        .description = L"=mock",
+                                                        .product = L"Mock Suite",
+                                                        .file_version = L"1.2.3.4"}});
+  return module;
+}
+
+TEST(ModulesOutputTest, TheFactsFollowTheRow) {
+  const ModuleTexts texts = test::MockModuleTexts();
+  const services::FoundModule module =
+      WithSignature({.verdict = enrich::Verdict::kVerified, .signer = L"Mock Signer"});
+  EXPECT_EQ(WithModuleFacts(L"row", module, texts),
+            L"row | verified | Mock Signer | Mock, Inc. | =mock | 1.2.3.4");
+  EXPECT_EQ(WithModuleFactsCsv(L"a,b", module, texts),
+            L"a,b,verified,Mock Signer,\"Mock, Inc.\",'=mock,1.2.3.4");
+  EXPECT_EQ(WithModuleFacts(L"row", MockModule(), texts), L"row | (no file) |  |  |  | ");
+  EXPECT_EQ(WithModuleFactsCsv(L"a,b", MockModule(), texts), L"a,b,(no file),,,,");
+}
+
+TEST(ModulesOutputTest, EachVerdictHasItsWords) {
+  const ModuleTexts texts = test::MockModuleTexts();
+  const auto text = [&texts](enrich::Signature signature) {
+    return ModuleVerdictText(WithSignature(std::move(signature)), texts);
+  };
+  EXPECT_EQ(text({.verdict = enrich::Verdict::kRevocationUnknown,
+                  .mode = native::RevocationMode::kCacheOnly}),
+            L"verified, revocation not checked online");
+  EXPECT_EQ(text({.verdict = enrich::Verdict::kRevocationUnknown,
+                  .mode = native::RevocationMode::kOnline}),
+            L"verified, revocation unknown: no answer from the servers");
+  EXPECT_EQ(text({.verdict = enrich::Verdict::kNotTrusted,
+                  .problem = enrich::TrustProblem::kUntrustedRoot,
+                  .code = native::kTrustUntrustedRoot}),
+            L"not trusted: untrusted root certificate (0x800B0109)");
+  constexpr std::uint32_t kUnlistedCode = 0x800B0110;
+  EXPECT_EQ(text({.verdict = enrich::Verdict::kNotTrusted, .code = kUnlistedCode}),
+            L"not trusted: 0x800B0110");
+  EXPECT_EQ(
+      text({.verdict = enrich::Verdict::kNotTrusted, .chain_errors = native::kChainBadSignature}),
+      L"not trusted: chain 0x00000008");
+  EXPECT_EQ(text({.verdict = enrich::Verdict::kNotTrusted,
+                  .problem = enrich::TrustProblem::kExpired,
+                  .code = native::kTrustRevocationFailure,
+                  .chain_errors = native::kChainNotTimeValid}),
+            L"not trusted: certificate expired (chain 0x00000001)")
+      << "the code names the missing revocation status";
+  EXPECT_EQ(text({.verdict = enrich::Verdict::kUnreadable, .error = L"mock error"}),
+            L"(could not be read: mock error)");
+  EXPECT_EQ(text({.verdict = enrich::Verdict::kDamagedSignature}), L"damaged signature");
+  EXPECT_EQ(text({.verdict = enrich::Verdict::kNotChecked}), L"(not checked: on a share)");
 }
 
 }  // namespace

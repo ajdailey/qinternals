@@ -39,6 +39,8 @@ zeros.
 | `restart_event.h` | The wait for an elevated instance ([below](#restart-event)) |
 | `values.h` | The value types the queries return, with no query: the one native header the model libraries include |
 | `devices.h` | Drive devices, the Windows directory, the user SID and file identity; used by [`src/paths`](../paths/README.md) |
+| `open_file.h` | `OpenFile`: one open of a file that others can still write, replace and delete, for its bytes, its identity and its signature |
+| `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
 | `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)) |
 
 ## Stack capture
@@ -157,6 +159,51 @@ other users and lower-integrity processes; a process of the same user can still 
 DOS name against a volume GUID name. Final paths compare in one form: `\\?\` dropped, `\\?\UNC\` as
 `\\`, `\\?\Volume{guid}\` kept for a volume without a drive letter.
 
+## Signatures
+
+`ReadSignature` runs `WinVerifyTrust` on an `OpenFile`: the signature in the file first, then, when
+the table below says so, the one a catalog holds for the file's hash. Every call reads through the
+one handle. It shows no window, and closes the trust state on every path. A certificate signed over
+an MD2 or MD4 hash is refused (`WTD_DISABLE_MD2_MD4`).
+
+- The caller says whether the file has signature data (`SignatureData`): `native` does not parse PE
+  headers.
+- The result of the file's own signature decides whether the catalogs are searched:
+
+  | The file's own signature | Catalogs |
+  |---|---|
+  | None | Searched: any catalog that lists the file decides |
+  | Signature data that does not decode | Searched: only a catalog that verifies (code 0) replaces the file's result, and a failed search leaves it. A catalog's hash leaves that data out |
+  | `kTrustUntrustedRoot` or `kTrustIncompleteChain`, no chain with a revoked or distrusted certificate | Searched, with the same rule. A DLL of a Windows system app has a signature under a root the system does not trust, and a good catalog |
+  | Anything else: good, revoked, distrusted, expired, a changed file, a damaged value | Not searched |
+
+- A search finds only the catalogs that list their files by its hash: SHA-256 first, then SHA-1, which
+  older driver packages use. A search that finds no catalog therefore hashes the
+  file twice.
+- Of several catalogs the first that verifies decides, else the first whose signature names a signer.
+- For a file without a signature, a catalog search that does not reach its end fails the call, unless
+  it has found a signer.
+
+`SignatureFacts` gives no verdict; [`enrich`](../enrich/README.md#signature-verdicts) does. A caller
+must not read the code alone:
+
+| Code | Also read |
+|---|---|
+| 0 | `revocation_known` and `chain_errors`, from the chains of the signer and of the time stamp: Windows returns 0 also when it has no revocation data (measured on 26300) |
+| `kTrustNoSignature` | `has_signer`: a signature with a damaged value has this code and a signer, an unsigned file none (measured on 26300). `undecoded`: the file has signature data and no signer could be read. `last_error`: a code other than Windows' three for no signature (`SaysNoSignature`) and those for bytes that do not decode (`SaysUndecodable`) is a failure to read |
+| `kCryptBadMessage` | The signature's first bytes are overwritten (measured on 20348 and 26100). One cut short gives `kTrustNoSignature` and no signer |
+
+The mode decides what goes to the network:
+
+| `RevocationMode` | Network |
+|---|---|
+| `kOnline` | Windows asks the servers the certificates name for revocation data, and downloads an issuer certificate the signature lacks |
+| `kCacheOnly` | No request (`WTD_CACHE_ONLY_URL_RETRIEVAL`; measured on 26300) |
+
+The call cannot be interrupted. Online it can wait 40 s or more for servers that do not answer, so
+it runs on an abandonable thread. The process can end during it. Each check asks for a catalog
+context of its own, which takes about 0.1 ms.
+
 ## Restart event
 
 `RestartEvent::Create` makes a manual-reset event, `Local\QInternals.Restart.<32 random hexadecimal
@@ -181,6 +228,9 @@ value its API returns.
 | `CreateFileW` | `wil::unique_hfile` | `INVALID_HANDLE_VALUE` |
 | `CreateToolhelp32Snapshot` | `wil::unique_tool_help_snapshot` | `INVALID_HANDLE_VALUE` |
 | `FindFirstFileExW` | `wil::unique_hfind` | `INVALID_HANDLE_VALUE` |
+| `CryptCATAdminAcquireContext2` | `wil::unique_hcatadmin` | null |
+| `CryptCATAdminEnumCatalogFromHash` | `CatalogContext` (`signatures.cpp`): `CryptCATAdminReleaseCatalogContext` with its admin context | null |
+| `WinVerifyTrust` (`WTD_STATEACTION_VERIFY`) | `wil::unique_wintrust_data`: `WTD_STATEACTION_CLOSE` | null state handle |
 | `RegOpenKeyExW` | `wil::unique_hkey` | null |
 | `GetModuleHandleExW` (adds a reference) | `wil::unique_hmodule` | null |
 | `MapViewOfFile` | `wil::unique_mapview_ptr<void>` | null |
@@ -390,6 +440,7 @@ fails unless every byte is read, and every field is bounds-checked against the b
 |---|---|---|
 | `qi_native_test` | none | Standard user |
 | `qi_native_native_access_test` | `native-access` | Standard user |
+| `qi_native_online_test` | `online` | The Internet; neither the gate nor CI runs it |
 | `qi_native_admin_test` | `admin` | Elevated; a file symbolic link needs no developer mode there |
 
 The executable is `qi_native_test` where the area names no other.
@@ -400,6 +451,10 @@ The executable is `qi_native_test` where the area names no other.
 | `KitsFeedbackTest`, `LocalMachineRedirectTest` | The setting in a private hive: absent, 0, 1, other types, the second key alone. The redirect hides both keys and restores `HKLM`, for another thread and after an exception too |
 | `CallHidingFeedbackTest` | With a mock in place of `SymInitializeW`: the redirect is on during the call and off after it, also when the call fails; when the redirect cannot be set, the call never runs |
 | `PinnedFileTest` | Another content and a link to the right content are refused; a held file cannot be written, replaced, renamed or deleted; a file open for writing is refused |
+| `OpenFileTest` | A replaced file is read as it was opened; a write by another program shows in a second identity, one of the same size with its last write time set back too |
+| `CatalogSearchTest`, `DecidingSignatureTest` | Over fake searches: SHA-1 after SHA-256, the catalog that decides among several, a search that fails part way; which of the file's own results are searched for, and that only a catalog that verifies replaces one |
+| `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
+| `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
 | Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp` |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |

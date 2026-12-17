@@ -34,6 +34,7 @@ struct FileIdentityFields {
   std::uint64_t volume_serial = 0;                   // FileIdInfo
   std::array<std::uint8_t, kFileIdBytes> file_id{};  // FileIdInfo, 128 bits (ReFS)
   std::uint64_t last_write = 0;                      // FileBasicInfo, FILETIME units
+  std::uint64_t change_time = 0;                     // FileBasicInfo ChangeTime, the same
   std::uint64_t size = 0;                            // FileStandardInfo EndOfFile
 };
 

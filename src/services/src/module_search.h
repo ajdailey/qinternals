@@ -5,6 +5,7 @@
 #include <stop_token>
 
 #include "qi/common/expected.h"
+#include "qi/enrich/enricher.h"
 #include "qi/paths/path_map.h"
 #include "qi/query/regex.h"
 #include "qi/services/module_service.h"
@@ -15,11 +16,13 @@ namespace qi::services::detail {
 // What the search tasks share with the service; held by shared_ptr so a queued task keeps it.
 // Building it blocks (the path map, the case table).
 struct ModuleSearchSources {
-  ModuleSearchSources(snapshot::ModuleSources system, std::unique_ptr<paths::DeviceSource> devices);
+  ModuleSearchSources(snapshot::ModuleSources system, std::unique_ptr<paths::DeviceSource> devices,
+                      std::unique_ptr<enrich::Enricher> files);
 
   snapshot::ModuleSnapshotter snapshotter;
   paths::PathMap paths;
   std::shared_ptr<const query::CaseTable> fold;
+  std::unique_ptr<enrich::Enricher> enricher;
 };
 
 // One ModuleService::Search, run on an I/O worker. No process handle stays open after it.

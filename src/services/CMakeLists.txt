@@ -8,6 +8,7 @@ qi_add_core_library(
   src/handle_filter.cpp
   src/handle_order.cpp
   src/handle_service.cpp
+  src/module_checks.cpp
   src/module_filter.cpp
   src/module_order.cpp
   src/module_search.cpp
@@ -20,7 +21,9 @@ qi_add_core_library(
 target_link_libraries(
   qi_services
   PUBLIC qi::common qi::workers qi::snapshot_model qi::history_model qi::names_model qi::query_model
-  PRIVATE qi::history
+         qi::enrich_model
+  PRIVATE qi::enrich
+          qi::history
           qi::snapshot
           qi::names
           qi::paths
@@ -39,6 +42,7 @@ qi_add_test(
   test/delivery_test.cpp
   test/dotnet_service_test.cpp
   test/handle_service_test.cpp
+  test/module_checks_test.cpp
   test/module_search_test.cpp
   test/module_service_test.cpp
   test/process_service_test.cpp
@@ -48,6 +52,8 @@ qi_add_test(
   test/shell_launch_test.cpp
   test/shell_services_test.cpp
   test/token_accounts_test.cpp)
-target_include_directories(qi_services_test PRIVATE src)
+# enricher_fakes.h comes from the enrich tests.
+target_include_directories(qi_services_test PRIVATE src "${PROJECT_SOURCE_DIR}/src/enrich/test")
 target_link_libraries(qi_services_test PRIVATE qi::test_support qi::history qi::snapshot qi::log
-                                               qi::settings qi::startup qi::query qi::names qi::wil)
+                                               qi::settings qi::startup qi::query qi::names qi::enrich
+                                               qi::wil)

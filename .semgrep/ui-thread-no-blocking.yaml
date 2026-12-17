@@ -39,6 +39,9 @@ rules:
           - pattern-regex: '\bsleep_(for|until)\s*\('
           # Compiled out of controllers (NOUSER) by the bans header; banned here instead.
           - pattern-regex: '\bCoWaitForMultiple(Handles|Objects)\b'
+          # A signature check, which can wait for a server: enrich::Enricher runs it.
+          - pattern-regex: '\bReadSignature\s*\('
+          - pattern-regex: '#\s*include\s*[<"]qi/native/signatures\.h[>"]'
           - pattern-regex: '#\s*include\s*<(filesystem|fstream|future|condition_variable|latch|barrier|semaphore)>'
       # Comments may name the banned calls: a comment line, or a trailing comment with no quote
       # or */ after the slashes (a // inside a string or a block comment is not one).

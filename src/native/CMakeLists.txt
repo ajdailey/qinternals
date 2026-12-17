@@ -1,5 +1,6 @@
 qi_add_core_library(
   native
+  src/catalog_search.cpp
   src/console_control.cpp
   src/console_output.cpp
   src/devices.cpp
@@ -19,6 +20,7 @@ qi_add_core_library(
   src/modules.cpp
   src/nt/ntdll.cpp
   src/nt/query_buffer.cpp
+  src/open_file.cpp
   src/pinned_file.cpp
   src/probes/layout_probes.cpp
   src/probes/nt_probes.cpp
@@ -32,6 +34,7 @@ qi_add_core_library(
   src/scoped_impersonation.cpp
   src/scoped_privilege.cpp
   src/services.cpp
+  src/signatures.cpp
   src/stack_capture.cpp
   src/string_table.cpp
   src/symbols.cpp
@@ -48,7 +51,7 @@ target_include_directories(qi_native PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/ge
 # cannot be canceled, and nothing else ends it. Rule no-warning-overrides allows this exact line and
 # no other.
 set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
-target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt)
+target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 wintrust)
 
 # Module fixtures for the module tests (testing/include): loads, the unlink routine, a cycle in a
 # child's loader list. Its sources are here because they resolve ntdll exports and load modules.
@@ -60,6 +63,7 @@ target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi:
 # Default lane; string_table_test.rc gives the executable a string table.
 qi_add_test(
   native
+  test/catalog_search_test.cpp
   test/elevation_test.cpp
   test/files_test.cpp
   test/folders_test.cpp
@@ -77,6 +81,7 @@ qi_add_test(
   test/restart_event_test.cpp
   test/scoped_state_test.cpp
   test/services_test.cpp
+  test/signatures_test.cpp
   test/string_table_test.cpp
   test/string_table_test.rc
   test/system_info_test.cpp
@@ -105,10 +110,19 @@ qi_add_test(
   test/wow64_check_test.cpp)
 # Elevated: SeDebugPrivilege, ETW sessions.
 qi_add_test(native LANE admin test/admin_test.cpp)
+# The Internet: revocation data from the certificates' servers.
+qi_add_test(native LANE online test/signatures_online_test.cpp)
+# The signature tests read the signed dbghelp.dll beside the executable and build unsigned images.
+qi_use_symbol_dlls(qi_native_test qi_native_online_test)
+target_include_directories(qi_native_test PRIVATE "${PROJECT_SOURCE_DIR}/src/pe/test")
+foreach(test qi_native_test qi_native_online_test)
+  target_link_libraries(${test} PRIVATE crypt32)
+endforeach()
 
 # The tests reach the private headers: NT declarations, layout tables, ETW handle adoption, the
 # privilege seam.
-foreach(test qi_native_test qi_native_native_access_test qi_native_admin_test)
+foreach(test qi_native_test qi_native_native_access_test qi_native_admin_test
+             qi_native_online_test)
   target_include_directories(${test} PRIVATE src)
   target_link_libraries(${test} PRIVATE qi::wil qi::test_support qi::native_testing advapi32)
 endforeach()

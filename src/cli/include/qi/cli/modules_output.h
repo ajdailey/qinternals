@@ -7,6 +7,7 @@
 
 #include "qi/cli/handles_output.h"
 #include "qi/common/expected.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/native/values.h"
 #include "qi/services/module_service.h"
 #include "qi/snapshot/module_snapshot.h"
@@ -31,6 +32,14 @@ struct ModuleTexts {
   std::array<std::wstring, snapshot::kLoaderMembershipCount> lists;
   std::array<std::wstring, snapshot::kLoaderReasonCount> loader_reasons;  // kFailed's has {}.
   std::array<std::wstring, native::kLoadReasonCount> load_reasons;        // By native::LoadReason.
+  // The columns of a search with a check.
+  std::wstring facts_line;  // {0} row, {1} verdict, {2} signer, {3} company, {4} description,
+                            // {5} file version.
+  std::wstring facts_csv_header;
+  std::wstring no_file;
+  std::wstring not_checked_online;  // Verdict::kRevocationUnknown of a cache-only check.
+  std::array<std::wstring, enrich::kVerdictCount> verdicts;  // kNotTrusted's and kUnreadable's: {}.
+  std::array<std::wstring, enrich::kTrustProblemCount> trust_problems;  // {}: its code.
 };
 
 // Every string of ModuleTexts from the running executable; fails with the first that cannot be
@@ -49,6 +58,18 @@ struct ModuleTexts {
 // count or load reason the row lacks holds the loader reason's words.
 [[nodiscard]] std::wstring ModuleCsvRow(const services::FoundModule& module, bool nt_paths,
                                         const ModuleTexts& texts);
+// The verdict column of a search with a check: a row without a file says so.
+[[nodiscard]] std::wstring ModuleVerdictText(const services::FoundModule& module,
+                                             const ModuleTexts& texts);
+// `line`, the row as FormatModuleRow gives it, with the facts of its file, through
+// ModuleTexts::facts_line.
+[[nodiscard]] std::wstring WithModuleFacts(std::wstring_view line,
+                                           const services::FoundModule& module,
+                                           const ModuleTexts& texts);
+// `line`, the row as ModuleCsvRow gives it, with the columns of ModuleTexts::facts_csv_header.
+[[nodiscard]] std::wstring WithModuleFactsCsv(std::wstring_view line,
+                                              const services::FoundModule& module,
+                                              const ModuleTexts& texts);
 // A failed search as a line, through ModuleTexts::failed.
 [[nodiscard]] std::wstring ModuleSearchFailure(std::wstring_view error, const ModuleTexts& texts);
 // A process whose regions could not be read, through ModuleTexts::process_failed, or System's

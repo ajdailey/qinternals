@@ -77,14 +77,16 @@ carry no SourceLink, and the gate's `binskim` step fails.
 
 ## Tests
 
-The test presets named like a build preset leave out two lanes, which have x64 presets of their own:
+The test presets named like a build preset leave out three lanes, which have x64 presets of their own:
 
 | Lane | Presets | Needs |
 |---|---|---|
 | `admin` | `x64-debug-admin`, `x64-release-admin` | An elevated prompt |
 | `gui` | `x64-debug-gui`, `x64-release-gui` | An interactive desktop |
+| `online` | `x64-debug-online`, `x64-release-online` | The Internet: one signature check that asks the certificates' servers |
 
-The gate runs the GUI lane elevated. For the standard-user pass, run `x64-release-gui` from a prompt
+Neither the gate nor CI runs the `online` lane, so no test depends on the network. The gate runs the
+GUI lane elevated. For the standard-user pass, run `x64-release-gui` from a prompt
 that is not elevated.
 
 ## The gate
@@ -102,7 +104,7 @@ failure. Every preset builds from an empty directory.
 | `symbol-dlls` | `fetch-symbol-dlls.ps1`: the cached DLLs are the pinned ones, or are downloaded and checked |
 | `clang-tidy` | `.clang-tidy` over the x64 and ARM64 Debug compile databases, each parsed for its own target (`scripts\clang-tidy.ps1 -Arch`), so every host checks both the `_M_X64` and `_M_ARM64` code; every finding is an error |
 | `build` | x64 Debug, x64 Release and ARM64 Release; the ARM64 executables are ARM64 |
-| `test` | The x64 tests outside the `admin` and `gui` lanes, and the output of `qi.exe`; on an ARM64 host, the ARM64 Release tests and `qi.exe` output instead. Then prints the probe table of the Release build |
+| `test` | The x64 tests outside the `admin`, `gui` and `online` lanes, and the output of `qi.exe`; on an ARM64 host, the ARM64 Release tests and `qi.exe` output instead. Then prints the probe table of the Release build |
 | `admin` | The `admin` lane, x64 Debug and Release; fails when the shell is not elevated |
 | `gui` | The `gui` lane, x64 Debug and Release ([GUI lane](#gui-lane)) |
 | `gui-stalls` | The stalls and GDI counts of a traced GUI lane ([Traced GUI lane](#traced-gui-lane)) |

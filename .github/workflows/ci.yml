@@ -28,7 +28,7 @@ jobs:
       matrix:
         os: [windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,8 +161,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --preset x64-release-admin --output-log build\admin.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The shipped symbol DLLs on this Windows build.
-          ctest --preset x64-release -R '^Symbol(Engine|Feedback)Test' --output-log build\symbols.log
+          # The shipped symbol DLLs, the cache-only signature checks and the file identity on this
+          # Windows build. Verbose: some tests print what the file system or Windows does here.
+          ctest --preset x64-release -V -R '^(Symbol(Engine|Feedback)|Signatures|OpenFile|SystemFiles)Test' --output-log build\symbols.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Keep the test output
         if: ${{ !cancelled() }}

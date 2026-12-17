@@ -45,7 +45,7 @@ gate steps; [Continuous integration](docs/ci.md) covers what runs on hosted runn
 ```
 qi [-d error|warn|info|debug|trace] [-l] --version
 qi [-d ...] [-l] handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [[--] <pattern>]
-qi [-d ...] [-l] modules [-p <pid or name>] [-r] [-n] [-v] [[--] <pattern>]
+qi [-d ...] [-l] modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [[--] <pattern>]
 ```
 
 `qi handles` lists the handles whose name contains `<pattern>`, compared without case, or every
@@ -81,6 +81,40 @@ reason. The System process lists the kernel drivers when run elevated; without a
 the system withholds every driver address (measured on 26300) and System is reported on stderr
 instead. A process whose memory cannot be read is reported on stderr and the search goes on.
 
+Three options add the signature and the version of each row's file:
+
+| Option | Effect |
+|---|---|
+| `-s` | After each row, its file's verdict, signer, company, description and file version, separated by `\|`; with `-v`, five more CSV columns. A version that could not be read prints as empty columns, like a file without one. The rows print once every file is checked |
+| `-u` | As `-s`, with only the rows that are not plain `verified`: a file whose revocation status is unknown and a row without a file stay in |
+| `-c` | With `-s` or `-u`: revocation data from Windows' cache only; no certificate server is asked. Alone it has no effect |
+
+```
+qi modules -u -c -p explorer
+```
+
+A signature check is online by default. Windows then asks the servers named in the certificates for
+revocation data, and downloads an issuer certificate that a signature lacks; `-c` stops both. A
+server that does not answer can hold one check for 40 s or more; four run at once, and Ctrl+C ends
+the run meanwhile. Files on a network share are checked too.
+
+| Verdict | Meaning |
+|---|---|
+| `verified` | A trusted signature in the file or in a Windows catalog, with no certificate revoked |
+| `verified, revocation not checked online` | The same under `-c`, with no revocation data in the cache |
+| `verified, revocation unknown: ...` | The same online: the servers gave no answer |
+| `unsigned` | No signature in the file or in a catalog |
+| `damaged signature` | The file, or a catalog that lists it, has a signature that cannot be read whole |
+| `not trusted: ...` | The reason, such as a file changed after it was signed, with Windows' code, or with `chain` and the error bits of the certificate chain where those are the reason |
+| `revoked` | A certificate of the signature was revoked |
+| `(could not be read: ...)` | The error |
+| `(changed during the check)` | The file's content, name, links or attributes changed meanwhile |
+| `(no file)` | The row has no path |
+
+The verdict is for the file on disk now, which can differ from what a process loaded from that path.
+For a row whose mapped file Windows does not name, it is for the file the process itself reports.
+The signer's name of a file that is not verified proves nothing.
+
 A CSV field that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a
 leading `'`, so a spreadsheet does not run it as a formula.
 
@@ -111,12 +145,12 @@ each architecture:
 | [`src/log/`](src/log/README.md) | App log and debug log file |
 | [`src/settings/`](src/settings/README.md) | Settings file and its location |
 | [`src/startup/`](src/startup/README.md) | The start-up sequence both programs share |
-| [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers |
+| [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers, and the signs of a packed image |
 | [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
-| [`src/paths/`](src/paths/README.md) | NT path translation and file identity |
+| [`src/paths/`](src/paths/README.md) | NT path translation, file identity and the paths on a share |
 | [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle and module snapshots, with the process handle cache |
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
-| [`src/enrich/`](src/enrich/README.md) | The symbol engine over the shipped `dbghelp.dll` |
+| [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, and the symbol engine over the shipped `dbghelp.dll` |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |

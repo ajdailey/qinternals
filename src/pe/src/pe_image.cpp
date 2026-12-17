@@ -19,6 +19,7 @@
 namespace qi::pe {
 namespace {
 
+using detail::BadImage;
 using detail::ReadAt;
 using detail::Slice;
 
@@ -34,6 +35,7 @@ constexpr std::size_t kDataDirectorySize = 8;
 constexpr std::uint32_t kMaxDataDirectories = 16;
 constexpr std::size_t kExportDirectoryIndex = 0;
 constexpr std::size_t kResourceDirectoryIndex = 2;
+constexpr std::size_t kCertificateDirectoryIndex = 4;
 
 // File header fields, from its start.
 constexpr std::size_t kMachine = 0;
@@ -53,6 +55,7 @@ constexpr OptionalLayout kPe32Layout{
     .image_base = 28, .image_base_size = 4, .directory_count = 92, .directories = 96};
 constexpr OptionalLayout kPe32PlusLayout{
     .image_base = 24, .image_base_size = 8, .directory_count = 108, .directories = 112};
+constexpr std::size_t kEntryPoint = 16;
 constexpr std::size_t kSizeOfImage = 56;
 constexpr std::size_t kDllCharacteristics = 70;
 
@@ -61,24 +64,12 @@ constexpr std::size_t kVirtualSize = 8;
 constexpr std::size_t kVirtualAddress = 12;
 constexpr std::size_t kSizeOfRawData = 16;
 constexpr std::size_t kPointerToRawData = 20;
+constexpr std::size_t kSectionCharacteristics = 36;
 
 // IMAGE_EXPORT_DIRECTORY.
 constexpr std::size_t kExportDirectorySize = 40;
 constexpr std::size_t kNumberOfNames = 24;
 constexpr std::size_t kAddressOfNames = 32;
-
-// Resource directory.
-constexpr std::size_t kResourceDirectorySize = 16;
-constexpr std::size_t kNamedEntries = 12;
-constexpr std::size_t kIdEntries = 14;
-constexpr std::size_t kResourceEntrySize = 8;
-constexpr std::size_t kResourceDataEntrySize = 16;
-constexpr std::uint32_t kHighBit = 0x80000000U;
-constexpr std::uint32_t kRtVersion = 16;
-
-[[nodiscard]] Error BadImage(std::wstring what) {
-  return Error::Win32(kErrorBadExeFormat, std::move(what));
-}
 
 // An RVA and a byte count.
 struct RvaRange {
@@ -163,14 +154,16 @@ Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image) {
           : ReadAt<std::uint32_t>(*optional, layout.image_base).transform([](std::uint32_t value) {
               return std::uint64_t{value};
             });
+  const auto entry_point = ReadAt<std::uint32_t>(*optional, kEntryPoint);
   const auto size_of_image = ReadAt<std::uint32_t>(*optional, kSizeOfImage);
   const auto dll_characteristics = ReadAt<std::uint16_t>(*optional, kDllCharacteristics);
   const auto directory_count = ReadAt<std::uint32_t>(*optional, layout.directory_count);
-  if (!base || !size_of_image || !dll_characteristics || !directory_count) {
+  if (!base || !entry_point || !size_of_image || !dll_characteristics || !directory_count) {
     return std::unexpected(BadImage(std::format(L"optional header at 0x{:X}: {} bytes, truncated",
                                                 optional_start, *optional_size)));
   }
   headers.image_base = *base;
+  headers.entry_point = *entry_point;
   headers.size_of_image = *size_of_image;
   headers.dll_characteristics = *dll_characteristics;
   const std::uint32_t directories = std::min(*directory_count, kMaxDataDirectories);
@@ -188,6 +181,13 @@ Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image) {
     DataDirectory& directory =
         index == kExportDirectoryIndex ? headers.export_directory : headers.resource_directory;
     directory = DataDirectory{.rva = *rva, .size = *size};
+  }
+  // The one directory that holds a file offset. None in a header that ends before it.
+  if (kCertificateDirectoryIndex < directories) {
+    const std::size_t at = layout.directories + (kCertificateDirectoryIndex * kDataDirectorySize);
+    headers.certificate_table = {
+        .offset = ReadAt<std::uint32_t>(*optional, at).value_or(0),
+        .size = ReadAt<std::uint32_t>(*optional, at + sizeof(std::uint32_t)).value_or(0)};
   }
 
   if (*section_count > kMaxSections) {
@@ -210,6 +210,7 @@ Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image) {
     section.virtual_address = ReadAt<std::uint32_t>(*entry, kVirtualAddress).value_or(0);
     section.raw_size = ReadAt<std::uint32_t>(*entry, kSizeOfRawData).value_or(0);
     section.raw_offset = ReadAt<std::uint32_t>(*entry, kPointerToRawData).value_or(0);
+    section.characteristics = ReadAt<std::uint32_t>(*entry, kSectionCharacteristics).value_or(0);
     headers.sections.push_back(section);
   }
   return headers;
@@ -307,90 +308,6 @@ Result<std::vector<std::string>> ExportNamesInBlock(std::span<const std::byte> b
               .raw_size = static_cast<std::uint32_t>(
                   std::min<std::size_t>(block.size(), headers.export_directory.size))});
   return ExportNames(block, block_headers);
-}
-
-namespace {
-
-// The first entry of the resource directory at `offset` in `resources` whose ID equals `id`, or
-// the first entry of any kind when `id` is nullopt. Returns the entry's OffsetToData word.
-[[nodiscard]] Result<std::optional<std::uint32_t>> FindEntry(std::span<const std::byte> resources,
-                                                             std::size_t offset,
-                                                             std::optional<std::uint32_t> id) {
-  const auto named = ReadAt<std::uint16_t>(resources, offset + kNamedEntries);
-  const auto ids = ReadAt<std::uint16_t>(resources, offset + kIdEntries);
-  if (!named || !ids) {
-    return std::unexpected(
-        BadImage(std::format(L"resource directory at +0x{:X}: truncated", offset)));
-  }
-  const std::size_t count = std::size_t{*named} + *ids;
-  const std::size_t first = offset + kResourceDirectorySize;
-  if (!Slice(resources, first, count * kResourceEntrySize)) {
-    return std::unexpected(BadImage(
-        std::format(L"resource directory at +0x{:X}: {} entries past the section", offset, count)));
-  }
-  for (std::size_t i = 0; i < count; ++i) {
-    const std::size_t at = first + (i * kResourceEntrySize);
-    const std::uint32_t name = ReadAt<std::uint32_t>(resources, at).value_or(0);
-    const std::uint32_t data =
-        ReadAt<std::uint32_t>(resources, at + sizeof(std::uint32_t)).value_or(0);
-    if (!id || ((name & kHighBit) == 0 && name == *id)) {
-      return std::optional<std::uint32_t>(data);
-    }
-  }
-  return std::optional<std::uint32_t>();
-}
-
-}  // namespace
-
-Result<std::span<const std::byte>> FindVersionResource(std::span<const std::byte> image,
-                                                       const ImageHeaders& headers) {
-  if (headers.resource_directory.rva == 0) {
-    return std::unexpected(
-        Error::Win32(kErrorResourceTypeNotFound, L"version resource: no resource directory"));
-  }
-  const std::optional<std::span<const std::byte>> resources =
-      SectionRest(image, headers, headers.resource_directory.rva);
-  if (!resources) {
-    return std::unexpected(
-        BadImage(std::format(L"resource directory at RVA 0x{:X}: outside the file data",
-                             headers.resource_directory.rva)));
-  }
-  // Type, then name, then language: each level's entry points at the next directory.
-  std::size_t offset = 0;
-  std::optional<std::uint32_t> wanted = kRtVersion;
-  constexpr int kLevels = 3;
-  for (int level = 0; level < kLevels; ++level) {
-    const Result<std::optional<std::uint32_t>> entry = FindEntry(*resources, offset, wanted);
-    if (!entry) {
-      return std::unexpected(entry.error());
-    }
-    if (!entry->has_value()) {
-      return std::unexpected(
-          Error::Win32(kErrorResourceTypeNotFound, L"version resource: none in the image"));
-    }
-    const std::uint32_t data = **entry;
-    const bool subdirectory = (data & kHighBit) != 0;
-    if (subdirectory != (level < kLevels - 1)) {
-      return std::unexpected(BadImage(std::format(
-          L"resource directory level {}: entry 0x{:X} has the wrong kind", level, data)));
-    }
-    offset = data & ~kHighBit;
-    wanted = std::nullopt;
-  }
-  const auto data_rva = ReadAt<std::uint32_t>(*resources, offset);
-  const auto data_size = ReadAt<std::uint32_t>(*resources, offset + sizeof(std::uint32_t));
-  if (!data_rva || !data_size || !Slice(*resources, offset, kResourceDataEntrySize)) {
-    return std::unexpected(
-        BadImage(std::format(L"resource data entry at +0x{:X}: truncated", offset)));
-  }
-  const std::optional<std::span<const std::byte>> data =
-      AtRva(image, headers, {.rva = *data_rva, .size = *data_size});
-  if (!data) {
-    return std::unexpected(
-        BadImage(std::format(L"version resource at RVA 0x{:X}, {} bytes: outside the file data",
-                             *data_rva, *data_size)));
-  }
-  return *data;
 }
 
 }  // namespace qi::pe

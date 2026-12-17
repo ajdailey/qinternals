@@ -15,6 +15,7 @@
 
 #include "cli_texts.h"
 #include "qi/common/error.h"
+#include "qi/native/values.h"
 #include "qi/query/regex_error.h"
 #include "qi/services/busy.h"
 #include "qi/services/module_service.h"
@@ -174,6 +175,47 @@ TEST(ModulesCommandTest, ARefusedPatternExitsTwoWithoutASearch) {
   EXPECT_EQ(printed->err,
             std::vector<std::wstring>{L"qi: invalid regular expression at character 1: unbalanced "
                                       L"parenthesis"});
+}
+
+// -u asks for the facts and the filter, -c for no network request; the facts follow the row.
+TEST(ModulesCommandTest, TheSignatureOptionsReachTheQueryAndTheOutput) {
+  test_support::ManualDispatcher dispatcher;
+  FakeService service(dispatcher, MockResult());
+  const auto printed = std::make_shared<Printed>();
+  ModulesCommand command = MakeCommand({.pattern = {},
+                                        .process = {},
+                                        .csv = true,
+                                        .signatures = true,
+                                        .unverified = true,
+                                        .cache_only = true},
+                                       printed);
+  command.Start(service, [] {});
+  EXPECT_EQ(service.query().check,
+            (services::ModuleCheck{.revocation = native::RevocationMode::kCacheOnly,
+                                   .unverified_only = true}));
+  dispatcher.Drain();
+  command.Finish();
+  const ModuleTexts texts = test::MockModuleTexts();
+  ASSERT_EQ(printed->out.size(), 2U);
+  EXPECT_EQ(printed->out.front(), texts.csv_header + L"," + texts.facts_csv_header);
+  EXPECT_TRUE(printed->out.back().ends_with(L"ntoskrnl.exe,(no file),,,,")) << printed->out.back();
+}
+
+TEST(ModulesCommandTest, ASignatureCheckGoesOnlineUnlessTold) {
+  test_support::ManualDispatcher dispatcher;
+  FakeService service(dispatcher, MockResult());
+  const auto printed = std::make_shared<Printed>();
+  ModulesCommand command = MakeCommand({.pattern = {}, .process = {}, .signatures = true}, printed);
+  command.Start(service, [] {});
+  EXPECT_EQ(service.query().check,
+            (services::ModuleCheck{.revocation = native::RevocationMode::kOnline,
+                                   .unverified_only = false}));
+  command.Finish();
+  // -c alone asks for nothing.
+  ModulesCommand plain = MakeCommand({.pattern = {}, .process = {}, .cache_only = true}, printed);
+  plain.Start(service, [] {});
+  EXPECT_EQ(service.query().check, std::nullopt);
+  plain.Finish();
 }
 
 }  // namespace

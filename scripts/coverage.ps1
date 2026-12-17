@@ -2,7 +2,7 @@
 .SYNOPSIS
 Runs the default x64 Debug tests under OpenCppCoverage and writes a Cobertura report.
 .DESCRIPTION
-Runs ctest --preset x64-debug without the admin, gui and native-access lanes under
+Runs ctest --preset x64-debug without the admin, gui, native-access and online lanes under
 OpenCppCoverage, covering the test executables ctest starts. Line coverage counts the sources
 under src and apps, except the test and testing directories. Needs a built build\x64-debug
 (ci-build.ps1).
@@ -30,8 +30,8 @@ $arguments = @('--quiet', '--cover_children', '--working_dir', $repo, '--modules
     '--sources', (Join-Path $repo 'src'), '--sources', (Join-Path $repo 'apps'),
     '--excluded_sources', '\test\', '--excluded_sources', '\testing\',
     '--export_type', "cobertura:$report", '--',
-    # --label-exclude replaces the preset's exclusion, so it names all three lanes.
-    $ctest, '--preset', 'x64-debug', '--label-exclude', '^(admin|gui|native-access)$')
+    # --label-exclude replaces the preset's exclusion, so it names all four lanes.
+    $ctest, '--preset', 'x64-debug', '--label-exclude', '^(admin|gui|native-access|online)$')
 Push-Location $repo
 try {
     Invoke-QiNative $OpenCppCoverage $arguments | Out-Host

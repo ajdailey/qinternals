@@ -13,9 +13,9 @@ Runs these steps in order, each timed; the gate stops at the first failure, prin
   clang-tidy  configure x64 Debug and ARM64 Debug; clang-tidy 22.1.8 over each compile database,
               for its target triple
   build       x64 Debug, x64 Release and ARM64 Release; ARM64 machine check
-  test        x64 Debug and Release tests and qi.exe output, except the admin and gui lanes; on
-              an ARM64 host, the ARM64 Release tests and qi.exe output instead. Prints the probe
-              table of the Release build (ctest prints no output of a passing test)
+  test        x64 Debug and Release tests and qi.exe output, except the admin, gui and online
+              lanes; on an ARM64 host, the ARM64 Release tests and qi.exe output instead. Prints
+              the probe table of the Release build (ctest prints no output of a passing test)
   admin       the admin lane (ctest label admin), x64 Debug and Release; needs an elevated shell
   gui         the GUI lane (ctest label gui), x64 Debug and Release: windows on this session's
               interactive desktop, ModalStackingCheck, theme switches with a modal open, GDI and

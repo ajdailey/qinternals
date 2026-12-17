@@ -132,8 +132,9 @@ endfunction()
 # The GoogleTest executable qi_<component>_test for library qi::<component>. With LANE, the
 # executable is qi_<component>_<lane>_test (hyphens as underscores) and its tests carry the ctest
 # label <lane>: admin (needs an elevated token; the default test presets leave it out),
-# native-access (per-build tests of undocumented interfaces and layout tables) or gui (windows on
-# an interactive desktop; the default test presets leave it out). A core library's tests are core
+# native-access (per-build tests of undocumented interfaces and layout tables), gui (windows on
+# an interactive desktop; the default test presets leave it out) or online (needs the Internet; the
+# default test presets leave it out). A core library's tests are core
 # too; a ui native-access library's tests may link it. main() comes from QI_TEST_MAIN when it is set (the product build sets
 # qi::test_main, GoogleTest with the hang watchdog), otherwise from GoogleTest. Tests are listed
 # when ctest runs, so a cross build never runs one. The fuzz build defines the target but neither
@@ -142,9 +143,9 @@ function(qi_add_test component)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "LANE" "")
   set(target qi_${component}_test)
   if(DEFINED arg_LANE)
-    if(NOT arg_LANE MATCHES "^(admin|native-access|gui)$")
-      message(FATAL_ERROR "qi_add_test(${component}): LANE is admin, native-access or gui, not "
-                          "'${arg_LANE}'.")
+    if(NOT arg_LANE MATCHES "^(admin|native-access|gui|online)$")
+      message(FATAL_ERROR "qi_add_test(${component}): LANE is admin, native-access, gui or online, "
+                          "not '${arg_LANE}'.")
     endif()
     string(REPLACE "-" "_" lane_id "${arg_LANE}")
     set(target qi_${component}_${lane_id}_test)

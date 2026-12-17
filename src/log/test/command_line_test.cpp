@@ -154,6 +154,20 @@ TEST(CommandLineTest, ParsesTheModulesCommand) {
   EXPECT_EQ(dashed->modules.value_or(ModulesArguments{}).pattern, L"-mock");
 }
 
+TEST(CommandLineTest, TheUnverifiedOptionReadsTheSignatures) {
+  const auto modules = [](const Arguments& arguments) {
+    return ParseCommandLine(arguments, Program::kQi)
+        .value_or(CommandLine{})
+        .modules.value_or(ModulesArguments{});
+  };
+  EXPECT_EQ(modules({L"modules", L"-s"}), (ModulesArguments{.signatures = true}));
+  EXPECT_EQ(modules({L"modules", L"-u"}),
+            (ModulesArguments{.signatures = true, .unverified = true}));
+  EXPECT_EQ(modules({L"modules", L"-s", L"-c"}),
+            (ModulesArguments{.signatures = true, .cache_only = true}));
+  EXPECT_EQ(modules({L"modules", L"-c"}), ModulesArguments{.cache_only = true});
+}
+
 TEST(CommandLineTest, RefusesWhatTheModulesCommandDoesNotTake) {
   const auto refused = [](Arguments arguments, Program program) {
     const auto parsed = ParseCommandLine(arguments, program);
@@ -185,6 +199,7 @@ TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
       {L"missing_level.bin", UsageProblem::kMissingLevel},
       {L"modules.bin", std::nullopt},
       {L"modules_missing_value.bin", UsageProblem::kMissingValue},
+      {L"modules_signatures.bin", std::nullopt},
       {L"unknown.bin", UsageProblem::kUnknownArgument},
       {L"unknown_level.bin", UsageProblem::kUnknownLevel},
       {L"version.bin", std::nullopt},

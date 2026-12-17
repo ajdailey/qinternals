@@ -10,9 +10,7 @@
 
 namespace qi::snapshot::detail {
 
-// Whether the file of an image row is on a share or a mapped drive: an NT path under the network
-// redirectors (\Device\Mup, \Device\LanmanRedirector), or a Win32 path native::OnLocalDrive
-// refuses.
+// Whether the file of an image row is on a share or a mapped drive (paths::OnShare).
 [[nodiscard]] bool OnShare(const ModuleRow& row);
 
 // The headers of each image file a snapshot reads, once per file, keyed by path without case.

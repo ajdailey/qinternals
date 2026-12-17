@@ -86,6 +86,13 @@ namespace {
     modules.nt_paths = true;
   } else if (argument == L"-v") {
     modules.csv = true;
+  } else if (argument == L"-s") {
+    modules.signatures = true;
+  } else if (argument == L"-u") {
+    modules.signatures = true;
+    modules.unverified = true;
+  } else if (argument == L"-c") {
+    modules.cache_only = true;
   } else if (argument == L"-p" || (argument == L"--" && modules.pattern.empty())) {
     if (std::next(it) == end) {
       return std::unexpected(

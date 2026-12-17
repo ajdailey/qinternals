@@ -30,7 +30,14 @@ completes, then each process whose regions could not be read on stderr. The exit
 `qi handles`. The path is `FoundModule::path` ([services
 README](../services/README.md#moduleservice)), and a text row has no load count. Its words are in
 the same string table (`LoadModuleTexts`): the row layout, the CSV header, the kinds, architectures,
-relocations, loader lists, loader reasons and load reasons.
+relocations, loader lists, loader reasons, load reasons and verdicts.
+
+`-s` and `-u` give the query a `services::ModuleCheck`, `-c` its cache-only mode. Each row then ends
+with the facts of its file (`WithModuleFacts`, `WithModuleFactsCsv`): verdict, signer, company,
+description and file version. A row without a file says so, and a version that could not be read
+prints as none. The problem of an untrusted signature shows Windows' code, or `chain` and the
+chain's error bits where they are the reason (`Signature::chain_errors`). Without `-s` or `-u` the output has no
+trace of the facts.
 
 Both commands write CSV fields through `CsvField` (`csv.h`), which puts a `'` before a field that
 starts with `=`, `+`, `-`, `@`, a tab or a carriage return, then quotes a field holding a comma,
@@ -42,10 +49,11 @@ quote or line break.
 |---|---|
 | `CsvTest` | Quoting and the formula escape |
 | `HandlesOutputTest` | Text and CSV rows, an escaped formula name, reasons in the name column, the refusal and failure lines |
-| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the failure lines |
-| `ModulesCommandTest` | The arguments reaching the query, rows then process failures, the exit codes |
+| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, the failure lines |
+| `ModulesCommandTest` | The arguments reaching the query, the signature options among them, rows then process failures, the exit codes |
 | `HandlesCommandTest` | The arguments reaching the query, the exit codes, a failed write canceling the search, and, in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 
 `cmake/QiCheckHandles.cmake` (ctest `qi_handles`) runs `qi.exe` itself: its own handles as CSV, a
 refused pattern and an option without its value. `cmake/QiCheckModules.cmake` (ctest `qi_modules`):
-its own modules as CSV, `ntdll.dll` among them from the loader list, and a refused pattern.
+its own modules as CSV, `ntdll.dll` among them from the loader list, the same with `-s -c`, where
+`ntdll.dll` is verified and `qi.exe` unsigned, and a refused pattern.

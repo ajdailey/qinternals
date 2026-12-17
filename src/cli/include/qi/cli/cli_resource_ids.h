@@ -69,6 +69,30 @@
 #define IDS_LOAD_ENCLAVE_DEPENDENCY 378
 #define IDS_LOAD_PATCH_IMAGE 379
 #define IDS_LOAD_UNKNOWN 380
+// qi modules -s: {0} the row, {1} the verdict, {2} signer, {3} company, {4} description, {5} file
+// version.
+#define IDS_FACTS_LINE 385
+#define IDS_FACTS_CSV_HEADER 386  // The columns after those of IDS_MODULES_CSV_HEADER.
+#define IDS_FACTS_NO_FILE 387
+#define IDS_FACTS_NOT_ONLINE 388  // kRevocationUnknown of a cache-only check.
+// In enrich::Verdict order; {} in IDS_VERDICT_NOT_TRUSTED: the problem, in IDS_VERDICT_UNREADABLE:
+// the error.
+#define IDS_VERDICT_VERIFIED 390
+#define IDS_VERDICT_REVOCATION_UNKNOWN 391
+#define IDS_VERDICT_UNSIGNED 392
+#define IDS_VERDICT_DAMAGED 393
+#define IDS_VERDICT_NOT_TRUSTED 394
+#define IDS_VERDICT_REVOKED 395
+#define IDS_VERDICT_UNREADABLE 396
+#define IDS_VERDICT_CHANGED 397
+#define IDS_VERDICT_NOT_CHECKED 398
+// In enrich::TrustProblem order; {}: Windows' code.
+#define IDS_PROBLEM_CONTENT_CHANGED 400
+#define IDS_PROBLEM_UNTRUSTED_ROOT 401
+#define IDS_PROBLEM_INCOMPLETE_CHAIN 402
+#define IDS_PROBLEM_EXPIRED 403
+#define IDS_PROBLEM_DISTRUSTED 404
+#define IDS_PROBLEM_OTHER 405
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

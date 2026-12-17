@@ -16,6 +16,7 @@
 #include <tlhelp32.h>
 #include <wintrust.h>
 #include <mscat.h>
+#include <softpub.h>
 #include <winver.h>
 #include <psapi.h>
 #include <dbghelp.h>
@@ -103,6 +104,9 @@
 #pragma deprecated(CryptCATAdminAcquireContext, CryptCATAdminAcquireContext2)
 #pragma deprecated(CryptCATAdminCalcHashFromFileHandle, CryptCATAdminCalcHashFromFileHandle2)
 #pragma deprecated(CryptCATAdminEnumCatalogFromHash, CryptCATCatalogInfoFromContext)
+#pragma deprecated(CryptCATAdminReleaseContext, CryptCATAdminReleaseCatalogContext)
+#pragma deprecated(WTHelperProvDataFromStateData, WTHelperGetProvSignerFromChain)
+#pragma deprecated(CertGetNameStringW, CertGetNameStringA)
 
 // Symbols and stacks.
 #pragma deprecated(SymInitialize, SymInitializeW, SymLoadModuleEx, SymLoadModuleExW)

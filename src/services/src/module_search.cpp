@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "module_checks.h"
 #include "module_filter.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
@@ -53,10 +54,12 @@ void AddFailures(std::vector<FoundModule>& rows, const std::vector<ModuleFailure
 }  // namespace
 
 ModuleSearchSources::ModuleSearchSources(snapshot::ModuleSources system,
-                                         std::unique_ptr<paths::DeviceSource> devices)
+                                         std::unique_ptr<paths::DeviceSource> devices,
+                                         std::unique_ptr<enrich::Enricher> files)
     : snapshotter(std::move(system)),
       paths(std::move(devices)),
-      fold(std::make_shared<const query::CaseTable>(native::UpperCaseTable())) {}
+      fold(std::make_shared<const query::CaseTable>(native::UpperCaseTable())),
+      enricher(std::move(files)) {}
 
 Result<ModuleSearchResult> RunModuleSearch(ModuleSearchSources& sources, const ModuleQuery& query,
                                            const std::optional<ModuleOrder>& order,
@@ -89,6 +92,12 @@ Result<ModuleSearchResult> RunModuleSearch(ModuleSearchSources& sources, const M
     }
     if (filter->Shows(found, stop)) {
       rows->push_back(std::move(found));
+    }
+  }
+  if (query.check) {
+    if (Result<void> checked = CheckModules(*sources.enricher, *query.check, *rows, stop);
+        !checked) {
+      return std::unexpected(checked.error());
     }
   }
   ModuleSearchResult result{.rows = nullptr,

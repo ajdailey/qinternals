@@ -30,13 +30,17 @@ struct HandlesArguments {
   friend bool operator==(const HandlesArguments&, const HandlesArguments&) = default;
 };
 
-// qi modules [-p <pid or name>] [-r] [-n] [-v] [[--] <pattern>], with the letters of qi handles.
+// qi modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [[--] <pattern>], the first four with
+// the letters of qi handles.
 struct ModulesArguments {
-  std::wstring pattern{};  // Substring of the path, or a regular expression with -r.
-  bool regex = false;      // -r
-  std::wstring process{};  // -p: a PID, or a prefix of the process name.
-  bool nt_paths = false;   // -n: NT paths instead of drive letters.
-  bool csv = false;        // -v: CSV with a header line.
+  std::wstring pattern{};   // Substring of the path, or a regular expression with -r.
+  bool regex = false;       // -r
+  std::wstring process{};   // -p: a PID, or a prefix of the process name.
+  bool nt_paths = false;    // -n: NT paths instead of drive letters.
+  bool csv = false;         // -v: CSV with a header line.
+  bool signatures = false;  // -s, or -u: the signature and version of each row's file.
+  bool unverified = false;  // -u: only rows without a verified signature.
+  bool cache_only = false;  // -c: with -s, revocation data from the cache, no network request.
 
   friend bool operator==(const ModulesArguments&, const ModulesArguments&) = default;
 };
