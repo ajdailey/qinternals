@@ -1,8 +1,9 @@
 # Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `main`, every pull request, every pushed `v*` tag
-and on manual dispatch. Every job is skipped while the repository is private. A newer run of the
-same event on the same ref cancels the running one. Actions are pinned by commit SHA, and every
+and on manual dispatch. A dispatch with `quick` set skips both `gate` jobs (`gh workflow run ci.yml
+--ref <branch> -f quick=true`). Every job is skipped while the repository is private. A newer run of
+the same event on the same ref cancels the running one. Actions are pinned by commit SHA, and every
 checkout sets `persist-credentials: false`.
 
 ```text

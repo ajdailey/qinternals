@@ -10,6 +10,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      quick:
+        description: Skip the gate jobs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ concurrency:
 jobs:
   gate:
     name: Gate (${{ matrix.os }})
-    if: github.event.repository.private == false
+    if: github.event.repository.private == false && !inputs.quick
     strategy:
       fail-fast: false
       matrix:
