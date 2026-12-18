@@ -13,7 +13,8 @@ qi_add_controller_library(
   src/processes_choices.cpp
   src/processes_controller.cpp
   src/selection_query.cpp
-  src/shell_controller.cpp)
+  src/shell_controller.cpp
+  src/symbols_controller.cpp)
 target_link_libraries(qi_controllers PUBLIC qi::common qi::services qi::history_model
                                              qi::names_model qi::query_model)
 
@@ -29,7 +30,8 @@ qi_add_test(
   test/processes_choices_test.cpp
   test/processes_controller_test.cpp
   test/shell_controllers_test.cpp
-  test/shell_restart_test.cpp)
+  test/shell_restart_test.cpp
+  test/symbols_controller_test.cpp)
 target_link_libraries(qi_controllers_test PRIVATE qi::test_support)
 # BusyCoverageTest reads the product sources under src and apps.
 target_compile_definitions(qi_controllers_test PRIVATE "QI_SOURCE_DIR=L\"${PROJECT_SOURCE_DIR}\"")

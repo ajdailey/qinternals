@@ -39,7 +39,7 @@ The build artifacts leave out object files, libraries and the symbol DLLs and ar
 | Job | Runners | Does |
 |---|---|---|
 | `gate` | `ubuntu-24.04` | Passes only when every part passed, or was skipped by a quick dispatch; runs when a part fails or is canceled, so it reports the failure |
-| `native-access` | `windows-2022`, `windows-2025` | Runs the `native-access` and `admin` lanes (hosted runners are elevated) and, from the `x64-release` artifact, `SymbolEngineTest` and `SymbolFeedbackTest`, which load the shipped symbol DLLs, and `SignaturesTest`, `OpenFileTest` and `SystemFilesTest`, the cache-only signature checks and the file identity, with their full output; uploads the ctest logs as `native-access-<runner>`. Nothing builds on `windows-2022`: its MSVC 19.44 ignores `/std:c++23` |
+| `native-access` | `windows-2022`, `windows-2025` | Runs the `native-access` and `admin` lanes (hosted runners are elevated) and, from the `x64-release` artifact, `SymbolEngineTest` and `SymbolFeedbackTest`, which load the shipped symbol DLLs, `SymbolDownloaderTest` and `SymbolServiceTest`, which include what the symbol cache's hold refuses, and `SignaturesTest`, `OpenFileTest` and `SystemFilesTest`, the cache-only signature checks and the file identity, with their full output; uploads the ctest logs as `native-access-<runner>`. Nothing builds on `windows-2022`: its MSVC 19.44 ignores `/std:c++23` |
 | `emulated-stacks` | `windows-11-arm` | Runs the `x64-release` artifact's `qi.exe --version`, failing unless it prints `Process: x64 on ARM64`, then the stack-capture tests of `qi_native_test` and `qi_workers_test` (`StackCaptureTest`, `StackCaptureLockTest`, `HangWatchdogTest`, `DispatchWatchdogTest`, `ShutdownTest.JoinExpiry*`) emulated, which assert the unavailable text in place of frames ([Stack capture](../src/native/README.md#stack-capture)). Emulated tests run several times slower than native ones |
 | `coverage` | `windows-2025` | Builds x64 Debug with `ci-build.ps1`, installs OpenCppCoverage 0.9.9.0 from its GitHub release after checking a pinned SHA-256, runs `scripts\coverage.ps1` ([Coverage](#coverage)) and uploads the Cobertura report as `coverage` |
 | `coverage-badge` | `ubuntu-24.04` | Pushes to `main` only, after `coverage` passes: `.github/scripts/publish-badge.sh` runs `scripts/coverage-badge.py` on the report and commits `coverage.svg` as the only file on the `badges` branch, creating it as an orphan when missing. It skips a commit older than the one the branch measured unless that commit is the `main` head |
@@ -54,8 +54,8 @@ hash of `third_party/symbol_dlls/pins.txt`, so a run downloads them only after a
 cache expires. `fetch-symbol-dlls.ps1` checks a restored cache against the pins ([Symbol
 DLLs](building.md#symbol-dlls)).
 
-No artifact holds `dbghelp.dll`, `symsrv.dll` or `msdia140.dll`: anyone can download an artifact of
-a public repository, and Microsoft's terms decide how these files ship. A job that takes a build
+No artifact holds `dbghelp.dll` or `msdia140.dll`: anyone can download an artifact of a
+public repository, and Microsoft's terms decide how these files ship. A job that takes a build
 artifact and needs them runs `fetch-symbol-dlls.ps1` and copies them beside the programs, as
 `native-access` and `arm64-test` do. `emulated-stacks` runs without them: `qi.exe` there reports
 symbols unavailable. An upload step added to a workflow must leave them out too.

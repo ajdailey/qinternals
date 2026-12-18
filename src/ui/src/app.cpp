@@ -64,6 +64,7 @@ App::App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool, services::S
              {.dark_available = dark_available_, .elevated = facts.elevated}),
       log_(*shell_services_.log, window_, shell_),
       about_(*shell_services_.about, window_, shell_),
+      symbols_(*shell_services_.symbols, window_.symbols(), shell_),
       processes_(*services_.processes, *services_.dot_net, *shell_services_.settings, shell_,
                  window_.processes_page(),
                  {.idle = Text(IDS_PSEUDO_IDLE), .interrupts = Text(IDS_PSEUDO_INTERRUPTS)},
@@ -88,9 +89,11 @@ bool App::Open(int show_command) {
   }
   window_.Attach(shell_, log_, about_, processes_, handles_, process_handles_, modules_,
                  process_modules_);
+  window_.AttachSymbols(symbols_);
   shell_.Start();
   log_.Start();
   about_.Start();
+  symbols_.Start();
   processes_.Start();
   handles_.Start();
   process_handles_.Start();
@@ -109,6 +112,7 @@ void App::Stop() {
   shell_.Stop();
   log_.Stop();
   about_.Stop();
+  symbols_.Stop();
   processes_.Stop();
   handles_.Stop();
   process_handles_.Stop();

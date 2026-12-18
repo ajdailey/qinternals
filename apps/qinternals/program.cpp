@@ -16,6 +16,7 @@
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/enrich/symbol_downloader.h"
 #include "qi/enrich/symbol_engine.h"
 #include "qi/history/ambient_refresh.h"
 #include "qi/log/command_line.h"
@@ -32,6 +33,7 @@
 #include "qi/services/module_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
+#include "qi/services/symbol_service.h"
 #include "qi/snapshot/dotnet_detector.h"
 #include "qi/snapshot/process_snapshotter.h"
 #include "qi/snapshot/sources.h"
@@ -58,6 +60,8 @@ struct StartedGui {
   // SeDebugPrivilege, enabled for the process life; first, so it outlives `ambient`.
   std::optional<qi::native::ScopedPrivilege> debug_privilege;
   qi::startup::Started started;
+  // Before `symbols`, which uses it.
+  std::unique_ptr<qi::enrich::SymbolDownloader> downloader;
   std::unique_ptr<qi::enrich::SymbolEngine> symbols;
   std::wstring probe_report;
   qi::ui::UiProbe ui;
@@ -172,6 +176,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
                                              .location = gui->started.location.get(),
                                              .store = gui->started.store.get(),
                                              .symbols = &gui->symbols->info(),
+                                             .downloader = gui->downloader.get(),
+                                             .engine = gui->symbols.get(),
                                              .program = L"qinternals",
                                              .probe_report = gui->probe_report,
                                              .arguments = RestartArguments(arguments)};
@@ -223,7 +229,19 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     }
     started->started =
         qi::startup::Start(*command_line, log, L"qinternals", qi::startup::LogFileSetting::kFollow);
-    started->symbols = qi::enrich::MakeProgramSymbolEngine(std::move(session), workers, log);
+    // Options > Symbols' choice; with no server, no symbol request leaves the computer.
+    const qi::services::SymbolChoice symbols =
+        qi::services::SymbolChoiceOf(started->started.settings, started->started.location.get());
+    const qi::enrich::SymbolServerConfig symbol_config{
+        .server = symbols.server,
+        .cache = symbols.cache,
+        .chosen =
+            symbols.cache != qi::services::DefaultSymbolCache(started->started.location.get())};
+    started->downloader = std::make_unique<qi::enrich::SymbolDownloader>(
+        workers, log, qi::enrich::MakeHttpsTransport(), symbol_config);
+    started->downloader->RemoveLeftovers(symbol_config);
+    started->symbols = qi::enrich::MakeProgramSymbolEngine(std::move(session), workers, log,
+                                                           started->downloader.get());
     qi::native::ProbeReport report = qi::native::RunProbes();
     started->ui = qi::ui::ProbeUi(report.build);
     report.results.push_back(started->ui.result);

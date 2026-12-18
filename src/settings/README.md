@@ -64,10 +64,13 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 | `processes.lower_view` | `handles`, `modules` (View > Lower Pane) | `handles` |
 | `processes.order` | `tree`, or `<column>.asc` or `<column>.desc` (the Processes tab's order) | `tree` |
 | `processes.pseudo_rows` | `true`, `false` (View > Show Pseudo Rows) | `true` |
+| `symbols.cache` | A full drive path without `;` (Options > Symbols); a value the dialog would refuse reads as the default | `Symbols` in the settings folder |
+| `symbols.server` | An `https://` URL without user information, query or fragment (Options > Symbols); a value the dialog would refuse reads as none. Save Diagnostics writes `<set>` in its place (`kWithheldFromDiagnostics`) | None: no symbol request leaves the computer |
 | `view.theme` | `light`, `dark`, `system` (View > Theme) | `system` |
 
-Outside the two column keys, a value the table does not list reads as the default. A highlight
-switch or color at its default has no key, so a changed default reaches a user who did not choose.
+Outside the two column keys and the `symbols.` keys, a value the table does not list reads as the
+default. A highlight switch or color at its default has no key, so a changed default reaches a user
+who did not choose.
 The column names are in `services/src/processes_view_setting.cpp`, which reads every `processes.`
 value.
 

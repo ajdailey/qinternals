@@ -53,7 +53,7 @@ Configure fails when:
 
 | DLL | From |
 |---|---|
-| `dbghelp.dll`, `symsrv.dll` | NuGet `Microsoft.Debugging.Platform.DbgEng` and `.SymSrv` |
+| `dbghelp.dll` | NuGet `Microsoft.Debugging.Platform.DbgEng` |
 | `msdia140.dll` | The DIA SDK package of Visual Studio 2026, from Visual Studio's download host; not the copy in the DbgEng package |
 
 `third_party/symbol_dlls/pins.txt` pins the packages and the DLLs by SHA-256, and each DLL must carry a
@@ -61,8 +61,9 @@ valid signature of Microsoft Corporation. With every pinned file in the cache th
 nothing. The gate and `ci-build.ps1` run it themselves.
 
 Every preset but `fuzz` copies the architecture's DLLs and `symbol-dlls-license.rtf`, the terms the
-NuGet packages link, beside the executables in `build\<preset>\bin`. The hashes are compiled into the
-programs, which load no other file.
+NuGet package links, beside the executables in `build\<preset>\bin`. The hashes are compiled into the
+programs, which load no other file. `symsrv.dll` is not shipped: the programs download PDBs
+themselves ([enrich README](../src/enrich/README.md#symbol-server)).
 
 To move to another version, change the package and file lines in `pins.txt` together and compare the
 packages' license terms with the file. The DIA SDK's line comes from the `Microsoft.VisualCpp.DIA.SDK`

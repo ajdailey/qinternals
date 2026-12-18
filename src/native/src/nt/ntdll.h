@@ -143,6 +143,32 @@ using NtQueryInformationFileFn = NTSTATUS(NTAPI*)(HANDLE file, IO_STATUS_BLOCK* 
                                                   void* information, ULONG length,
                                                   ULONG information_class);
 using RtlGetVersionFn = NTSTATUS(NTAPI*)(RTL_OSVERSIONINFOW* version);
+// NtCreateFile (Documented, winternl.h): opens relative to OBJECT_ATTRIBUTES.RootDirectory.
+using NtCreateFileFn = NTSTATUS(NTAPI*)(HANDLE* file, ACCESS_MASK access,
+                                        OBJECT_ATTRIBUTES* attributes, IO_STATUS_BLOCK* io_status,
+                                        LARGE_INTEGER* allocation_size, ULONG file_attributes,
+                                        ULONG share_access, ULONG create_disposition,
+                                        ULONG create_options, void* ea_buffer, ULONG ea_length);
+
+// NtSetInformationFile (Documented, WDK): FileRenameInformation keeps the target relative to the
+// FILE_RENAME_INFORMATION's RootDirectory, where SetFileInformationByHandle makes a relative name a
+// full path first.
+using NtSetInformationFileFn = NTSTATUS(NTAPI*)(HANDLE file, IO_STATUS_BLOCK* io_status,
+                                                void* information, ULONG length,
+                                                ULONG information_class);
+inline constexpr ULONG kFileRenameInformation = 10;  // FILE_INFORMATION_CLASS
+
+// NtCreateFile's dispositions and options (wdm.h), and the NTSTATUS values its callers map.
+inline constexpr ULONG kFileOpen = 1;
+inline constexpr ULONG kFileCreate = 2;
+inline constexpr ULONG kFileOpenIf = 3;
+inline constexpr ULONG kFileDirectoryFile = 0x00000001;
+inline constexpr ULONG kFileSynchronousIoNonalert = 0x00000020;
+inline constexpr ULONG kFileNonDirectoryFile = 0x00000040;
+inline constexpr ULONG kFileOpenReparsePoint = 0x00200000;
+inline constexpr NTSTATUS kStatusObjectNameNotFound = std::bit_cast<NTSTATUS>(0xC0000034U);
+inline constexpr NTSTATUS kStatusObjectNameCollision = std::bit_cast<NTSTATUS>(0xC0000035U);
+inline constexpr NTSTATUS kStatusObjectPathNotFound = std::bit_cast<NTSTATUS>(0xC000003AU);
 
 // The ntdll exports QInternals calls; an export this Windows build lacks is null.
 struct NtdllExports {
@@ -154,6 +180,8 @@ struct NtdllExports {
   NtQueryVirtualMemoryFn query_virtual_memory = nullptr;
   NtQueryInformationFileFn query_information_file = nullptr;
   RtlGetVersionFn get_version = nullptr;
+  NtCreateFileFn create_file = nullptr;
+  NtSetInformationFileFn set_information_file = nullptr;
 };
 
 // The exports, resolved with GetProcAddress on the first call and kept for the process life.

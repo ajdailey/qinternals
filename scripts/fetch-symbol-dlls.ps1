@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Stages dbghelp.dll, symsrv.dll and msdia140.dll, per architecture, for the build.
+Stages dbghelp.dll and msdia140.dll, per architecture, for the build.
 .DESCRIPTION
 Reads third_party\symbol_dlls\pins.txt. When every file it pins is in the cache with its SHA-256,
 nothing is downloaded. Otherwise downloads the pinned packages (NuGet, and the DIA SDK

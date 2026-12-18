@@ -32,7 +32,9 @@ zeros.
 | `processes.h` | Process list, system counters and `ProcessHandle`. `AccountNameOfSid` can block on a domain controller |
 | `modules.h` | A process's loader lists, image and mapped-view regions and image flags, and the kernel drivers ([below](#reading-another-process)). Each blocks: call it from a worker. A load reason is a `LoadReason` (`values.h`), mapped from the system's value; a value outside 0 to 9 is `kUnknown` |
 | `handles.h` | The system handle table, the object types, `DuplicatedHandle` (another process's handle, opened with `ProcessAccess::kDuplicateHandles`), `ObjectNameQuery` and `DeviceNameQuery` (no allocation or lock in `Run`, for the terminable worker; block on pending synchronous I/O), key names, and the targets of process, thread and token handles |
-| `symbols.h` | The symbol DLLs of a folder, and the name of an address ([below](#symbol-session)) |
+| `symbols.h` | The symbol DLLs of a folder, the name of an address, and the address of an export of this process ([below](#symbol-session)) |
+| `https_get.h` | `HttpsGet`, the symbol downloads' GET ([below](#https-get)) |
+| `private_folder.h` | `PrivateFolder` and `PrivateFile`, the symbol cache's folder and files ([below](#private-folders)) |
 | `kits_feedback.h` | The Windows Kits feedback setting ([below](#windows-kits-feedback-setting)) |
 | `loader_rules.h` | Where the process loads DLLs from ([below](#loader-rules)); called first in each entry point |
 | `services.h` | The active Win32 services this process may query, with their processes |
@@ -41,7 +43,7 @@ zeros.
 | `devices.h` | Drive devices, the Windows directory, the user SID and file identity; used by [`src/paths`](../paths/README.md) |
 | `open_file.h` | `OpenFile`: one open of a file that others can still write, replace and delete, for its bytes, its identity and its signature |
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
-| `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)) |
+| `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
 
 ## Stack capture
 
@@ -62,11 +64,15 @@ the short walk assumed: the x64 unwind cannot walk the ARM64X ntdll; the hang no
 
 ## Symbol session
 
-`SymbolSession::Open(folder)` loads `symsrv.dll`, `msdia140.dll` and `dbghelp.dll` from `folder`,
-the program's own, and opens a DbgHelp session. `msdia140.dll` reads the PDBs: without it
-`dbghelp.dll` names nothing from a PDB (measured on 26300). Nothing links `dbghelp.lib`: the
-functions are resolved from the loaded module. [`enrich`](../enrich/README.md) owns the one session
-and runs its calls one at a time.
+`SymbolSession::Open(folder)` loads `msdia140.dll` and `dbghelp.dll` from `folder`, the program's
+own, and opens a DbgHelp session. `msdia140.dll` reads the PDBs: without it `dbghelp.dll` names
+nothing from a PDB (measured on 26300). Nothing links `dbghelp.lib`: the functions are resolved from
+the loaded module. [`enrich`](../enrich/README.md) owns the one session and runs its calls one at a
+time.
+
+`symsrv.dll` is neither shipped nor loaded: no search path names a symbol server, and
+`SYMOPT_DISABLE_SYMSRV_AUTODETECT` keeps a folder in store layout a plain folder. A session and a
+lookup run without it (`ASessionAndALookupNeedNoSymSrv`).
 
 Each DLL is the pinned one or does not load. `PinnedFile` opens the file with read sharing only,
 hashes it through that handle, compares the SHA-256 compiled in from
@@ -76,10 +82,11 @@ added to it. A DLL that is a link is refused, told by the handle's final path; a
 deduplicated file is read in place (not verified). This covers a portable copy in a folder the user
 can write to, whose programs could otherwise plant a DLL for the next elevated start.
 
-`Find` searches the image's folder for the PDB. It ignores the PDB path the image records
-(`SYMOPT_IGNORE_CVREC`), which can name a share, `_NT_SYMBOL_PATH`, and symbol stores found by
-folder layout, and shows no dialog. It refuses an image on a network drive or share and one in a
-folder whose name holds `;`, which separates search paths. Only the drive is checked: a folder link
+`Find` searches the image's folder for the PDB, then the PDB folder it is given: the symbol cache's
+folder of that PDB ([enrich](../enrich/README.md#symbol-server)). It ignores the PDB path the image
+records (`SYMOPT_IGNORE_CVREC`), which can name a share, `_NT_SYMBOL_PATH`, and symbol stores found by
+folder layout, and shows no dialog. It refuses an image on a network drive or share, and an image
+folder or PDB folder whose name holds `;`, which separates search paths. Only the drive is checked: a folder link
 on a local drive that leads to a share passes. A lookup cannot be interrupted. After the first one
 `msdia140.dll` stays loaded until the process ends, also when the session is closed: `dbghelp.dll`
 keeps a reference to it (measured).
@@ -102,8 +109,7 @@ only.
 
 The redirect is process-wide: meanwhile an `HKLM` open on any thread fails. So with the setting on,
 the caller opens the session before it starts a thread
-([enrich](../enrich/README.md#symbol-engine)). The DLL loads are left out: `symsrv.dll` reads the
-Winsock settings from `HKLM` while it loads.
+([enrich](../enrich/README.md#symbol-engine)). The DLL loads are left out.
 
 Measured on 26300 with these DLL versions: the setting is read in the first `SymInitializeW` after
 `dbghelp.dll` is loaded and at no other step tried, that call opens no other `HKLM` key, and with
@@ -126,13 +132,67 @@ The pinned DLLs hold the names `DBGHELP_ASSERT_BREAK`, `DBGHELP_DBGOUT`, `DBGHEL
 `DBGHELP_SERVICE`, `DBGHELP_TOKEN`, `DBGHELP_WINHTTP` and `DBGHELP_WININET`. The rule removes by
 prefix, so a name a later version adds goes too. The DLLs also hold names of `SYMSRV_*` and `_NT_*`
 variables, which stay set, in an elevated run too. They concern symbol search paths and the symbol
-server. `Find` sets its own search path, and the server is not used.
+server. `Find` sets its own search path, no `symsrv.dll` is loaded, and the downloader reads none of
+them.
 
 `EntryPointTest` ([startup](../startup/README.md#testing)) fails when a program's entry point does
 not start with the call, or its image lacks the link flag below.
 
 `/DEPENDENTLOADFLAG:0x800` (`qi_add_executable`) gives the programs' static imports the same limit:
 System32 only. Sanitizer builds leave it out, since their runtime DLL is found on `PATH`.
+
+## HTTPS GET
+
+`HttpsGet` makes one WinHTTP GET in asynchronous mode and waits for it on the calling thread, for
+the symbol downloader:
+
+| Rule | Behavior |
+|---|---|
+| Scheme | `https://` only; anything else is `ERROR_INVALID_PARAMETER` before a connection |
+| Proxy | The system's (`WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`); no environment variable is read |
+| Credentials | None: autologon policy high, WinHTTP's authentication and cookies off. A 401 or 407 is `ERROR_ACCESS_DENIED` naming the status |
+| Redirects | Followed to `https://` only (`WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP`), at most 5; a refused one is `ERROR_BAD_NET_RESP` with its status, one past the limit `ERROR_WINHTTP_REDIRECT_FAILED` |
+| Limits | `HttpsLimits`: name resolution and each connection 15 s, each wait for the server 30 s, the body 2 GiB (the stated length and the bytes read) |
+| Headers | The user agent the caller gives; WinHTTP adds `Host` and `Connection` |
+| Errors | Name the call and the HTTP status, never the host: the log goes into the diagnostics bundle |
+| Cancel | The send, the wait for the reply and each read wait on a condition variable with the stop token. A stop wakes the worker, which returns `ERROR_CANCELLED` and closes the request handle |
+
+Only the worker closes a handle, so no handle value is used after its close, and the stop callback,
+which runs on the thread that requests the stop (the UI thread for Stop), calls no WinHTTP function.
+WinHTTP's status callback writes the request's state under a lock; after the close the worker waits
+for `WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING` before it frees that state, at most 4 s, past which it
+leaves the state allocated rather than free it under a callback still to come; 4 s keeps a close at
+shutdown step 2 inside step 3's 5 s join bound.
+
+## Private folders
+
+`PrivateFolder` (`private_folder.h`) holds a folder whose owner is a trusted account (this process's
+user, SYSTEM, the Administrators group, TrustedInstaller) and whose DACL lets no other account
+write, create, delete or change its security (`CheckNoOtherWriter`: allow entries only, entries for
+children only passed over). A missing folder is created owner-only. With `Ancestors::kChecked`, each
+folder above it up to the drive root must have a trusted owner and let no other account delete it,
+delete what it holds or change its security (`CheckNoOtherRenamer`), since such an account could
+rename the folder away and put another in its place; `DELETE` on the drive root itself is not
+counted, as a root cannot be renamed. The check runs before anything is made, and a missing parent
+is then made owner-only, so a refusal leaves no folder behind. Below it nothing is resolved by path:
+
+| Call | Does |
+|---|---|
+| `Child` | Opens or creates a subfolder with `NtCreateFile` relative to the folder's handle (`FILE_OPEN_REPARSE_POINT`); a junction or link is refused, and the subfolder is checked as the folder was |
+| `NewFile` | A new owner-only file (`FILE_CREATE`): a name taken fails, never appends |
+| `ExistingFile` | A file for reading, shared for read only, so nobody writes, renames, replaces or deletes it while it is open; a link, a second hard link or a file another account can write is refused |
+| `RemoveFile` | Deletes by handle (`FileDispositionInfo`); a link goes itself |
+| `PrivateFile::MoveInto` | Renames by handle into another `PrivateFolder`: `NtSetInformationFile` with `FileRenameInformation` and the folder as its root directory. `SetFileInformationByHandle` cannot do it: it makes a relative name a full path first, and a full path beside a root directory is `ERROR_INVALID_PARAMETER`. A target held open fails the rename and stays as it was |
+
+The symbol cache uses it: an elevated QInternals must not create, replace or read a file in a
+folder another account controls, as a cache folder such as `C:\Symbols` inherits Authenticated Users
+Modify from the root of the drive. A cache chosen in Options > Symbols is opened with
+`Ancestors::kChecked`. Two caches are not checked above: the default one, under the user's profile,
+and the portable one beside the executable, whose folder an account must not control anyway, since
+it could replace `dbghelp.dll`. A swap of a folder above while a lookup reads the PDB is then left
+to the held handles. One level of that is measured: `FoldersTest.AHeldFolderAndItsParentCannotBeRenamed`
+asserts that the parent of a held folder cannot be renamed; the grandparent and above are not
+measured.
 
 ## Files and folders
 
@@ -456,6 +516,7 @@ The executable is `qi_native_test` where the area names no other.
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
 | Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp` |
+| `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |
 | Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache, which keeps no canceled check |

@@ -180,8 +180,9 @@ a read of its headers and exports. Its time is not measured.
 
 ## Shell services
 
-`MakeShellServices` builds the five shell services over a `ShellContext` (Workers, Dispatcher, Log,
-Launcher, the settings location and store, the program name, the probe report, the run's arguments).
+`MakeShellServices` builds the six shell services over a `ShellContext` (Workers, Dispatcher, Log,
+Launcher, the settings location and store, the symbol downloader and engine, the program name, the
+probe report, the run's arguments).
 They share one settings value: each change saves on the I/O pool, one save at a time, also when the
 program closes before the save ran, and a change during a save is saved by the running task. Without
 a settings folder, saving is skipped, and attaching the debug log file, Open Log Folder and Save
@@ -205,6 +206,9 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `SettingsService::SaveProcessesView` | I/O | Continuous | Nothing: saves the `processes.` keys ([settings README](../settings/README.md)) |
 | `SettingsService::Flush` | I/O | Busy | Whether the choices are in the file ([Settings flush](#settings-flush)) |
 | `RestartService::Restart` | I/O | Busy | Success once the elevated instance's window shows ([Elevated restart](#elevated-restart)) |
+| `SymbolService::Test` | I/O | Busy | The name of `NtClose` in this system's `ntdll.dll`, from its PDB found in the cache or downloaded ([Symbols](#symbols)) |
+| `SymbolService::ClearCache` | I/O | Busy | The files deleted (`enrich::ClearSymbolCache`) |
+| `SymbolService::OpenCache` | I/O | Busy | The cache folder, created owner-only when missing, opened through the `Launcher` |
 
 ### Settings flush
 
@@ -227,6 +231,27 @@ restart](#elevated-restart).
 At most one such thread is alive: a call while one is, also after its operation was canceled, fails
 with `ERROR_BUSY`. `ShellController` sends none, since the command stays disabled until the answer.
 A failure is logged at WARN, unless the operation was canceled.
+
+### Symbols
+
+`SymbolService` holds Options > Symbols' choice: the server and the cache folder. `CheckSymbolChoice`
+refuses what the dialog refuses ([enrich README](../enrich/README.md#symbol-server)); `SymbolChoiceOf`
+reads `symbols.server` and `symbols.cache`, and a value edited into the file that the dialog would
+refuse reads as its default: no server, and `Symbols` in the settings folder. `Apply` configures the
+downloader the engine uses and saves the keys; a default cache is saved as no key.
+
+`Test` reads the PDB key of `ntdll.dll` as this process loaded it, asks the downloader with the
+dialog's choice, not the one in force, and looks up `NtClose` in the PDB folder it returns. Its
+worker waits for each answer; a cancel or the shutdown cancels the download and ends the wait at once,
+while a lookup already in DbgHelp runs to its end. A failure is logged at WARN without the server,
+then given the server's host for the dialog. Without a downloader and engine (the GUI tests' App)
+it fails with `ERROR_NOT_SUPPORTED`. A cache folder another account owns or can write fails Test,
+Clear Cache and Open with the reason ([native](../native/README.md#private-folders)); a cache other
+than the default one also when another account can rename a folder above it.
+
+Save Diagnostics adds `Symbol server: set` or `none` and the cache folder to `windows.txt`, and its
+copy of `qinternals.conf` reads `symbols.server=<set>` ([log README](../log/README.md)): the bundle
+never holds the server's URL.
 
 ### Elevated restart
 
@@ -301,6 +326,10 @@ states none: a component's own timer or thread holds no busy guard.
 | `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |
 | `sid` | Continuous | `AmbientRefresh`'s `qi-sid` thread |
 | `symbol lookup` | Continuous | `enrich::SymbolEngine::Find`: one request, then the next |
+| `symbol download` | Continuous | `enrich::SymbolDownloader::Fetch`: one transfer, then the next |
+| `symbol test` | Busy | `SymbolService::Test` |
+| `clear symbol cache` | Busy | `SymbolService::ClearCache` |
+| `open symbol cache` | Busy | `SymbolService::OpenCache` |
 | `verify-{}` | Continuous | `enrich::Enricher`'s `qi-verify-<n>` threads: one file's signature and version at a time |
 | `file facts` | Continuous | `enrich::Enricher`: the answers of one check |
 | `qi log` | Continuous | `qi.exe`'s log writer thread |
@@ -333,7 +362,8 @@ states none: a component's own timer or thread holds no busy guard.
 |---|---|
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
-| `ShellServicesTest` | The five shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
+| `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
+| `SymbolServiceTest` | Each refused choice, a hand-edited value read as its default, the keys `Apply` saves, the bundle's bytes without the URL (after the save is in the file) and without an empty withheld line, Test without an engine, a stopped Test keeping the PDB held until its lookup ends, Open creating the cache owner-only and Clear Cache emptying the layout |
 | `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location is blocked, stays within the join bound; a second file location refused meanwhile |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
 | `AbandonableCallTest` | The answer, also after the waiting task gave up (its process is closed); no call after a stop; what the call holds released before the answer |

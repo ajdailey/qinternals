@@ -7,8 +7,10 @@ qi_add_core_library(
   src/elevation.cpp
   src/etw_owners.cpp
   src/files.cpp
+  src/folder_security.cpp
   src/folders.cpp
   src/handles.cpp
+  src/https_get.cpp
   src/kits_feedback.cpp
   src/layouts/layout_check.cpp
   src/layouts/layout_readers.cpp
@@ -22,6 +24,7 @@ qi_add_core_library(
   src/nt/query_buffer.cpp
   src/open_file.cpp
   src/pinned_file.cpp
+  src/private_folder.cpp
   src/probes/layout_probes.cpp
   src/probes/nt_probes.cpp
   src/probes/probes.cpp
@@ -51,7 +54,8 @@ target_include_directories(qi_native PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/ge
 # cannot be canceled, and nothing else ends it. Rule no-warning-overrides allows this exact line and
 # no other.
 set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
-target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 wintrust)
+target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 winhttp
+                                         wintrust)
 
 # Module fixtures for the module tests (testing/include): loads, the unlink routine, a cycle in a
 # child's loader list. Its sources are here because they resolve ntdll exports and load modules.
@@ -75,6 +79,7 @@ qi_add_test(
   test/loader_walk_test.cpp
   test/owners_test.cpp
   test/pinned_file_test.cpp
+  test/private_folder_test.cpp
   test/probes_test.cpp
   test/processes_test.cpp
   test/query_buffer_test.cpp

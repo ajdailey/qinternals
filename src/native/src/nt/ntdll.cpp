@@ -28,6 +28,8 @@ template <typename Function>
       .query_virtual_memory = Resolve<NtQueryVirtualMemoryFn>(ntdll, "NtQueryVirtualMemory"),
       .query_information_file = Resolve<NtQueryInformationFileFn>(ntdll, "NtQueryInformationFile"),
       .get_version = Resolve<RtlGetVersionFn>(ntdll, "RtlGetVersion"),
+      .create_file = Resolve<NtCreateFileFn>(ntdll, "NtCreateFile"),
+      .set_information_file = Resolve<NtSetInformationFileFn>(ntdll, "NtSetInformationFile"),
   };
 }
 

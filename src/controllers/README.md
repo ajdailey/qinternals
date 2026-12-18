@@ -31,7 +31,7 @@ controller is destroyed.
 ## Notices
 
 A status-bar message is a `Notice` (`notice.h`): a kind the view words from its string table, a
-detail, a warning flag and a serial. `ShellController` implements `Notices`; the log, About and
+detail, a warning flag and a serial. `ShellController` implements `Notices`; the log, About, symbols and
 processes controllers send their results and failures there. A later notice replaces the shown one.
 The view dismisses a notice after 8 s by its serial, so a dismissal never clears a later notice.
 An operation its controller canceled gives none. The one ERROR_CANCELLED that gives a notice is a
@@ -88,6 +88,26 @@ first drops them. A failed read or link is a warning notice.
 | About | Not stopped, no About open |
 | Copy Details | Not stopped, About open with its facts |
 | Project link | Not stopped, no link opening in flight |
+
+## SymbolsController
+
+Behind `SymbolsView`: Options > Symbols. Test, Clear Cache, Open and OK take the dialog's fields as
+typed, trim the spaces around them and read an empty cache field as the default folder. Each checks
+the choice first (`services::CheckSymbolChoice`; Clear Cache and Open the cache folder only), and a
+refused choice is an outcome the dialog shows, with nothing run. A field change clears the outcome
+shown, but for "Testing". OK applies an accepted choice and returns a refused one's
+problem, so the dialog stays open. The first server set, over none, gives a notice that symbol
+requests go to it. Test is busy and shows "Testing..." until its result; Stop cancels it, and a
+canceled Test leaves no outcome. Closing the dialog cancels a Test and drops every result in flight.
+
+| Command | Enabled when |
+|---|---|
+| Symbols (the menu) | Not stopped, no dialog open |
+| Test | Not stopped, dialog open, no Test (a closed dialog's included) or Clear Cache in flight: Clear Cache can delete the PDB a Test found |
+| Stop | Not stopped, a Test of this dialog in flight |
+| Clear Cache | Not stopped, dialog open, no Test or Clear Cache in flight: a Test can be writing into the cache |
+| Open | Not stopped, dialog open, no Open in flight |
+| OK | Not stopped, dialog open |
 
 ## ProcessesController
 
@@ -288,5 +308,6 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | `ProcessHandlesControllerTest` | The `ProcessHandlesController` and `SelectionQuery` contracts above: a query per selection while visible, the handle-count condition and the rest as long as the query, a hidden pane querying the newest selection when shown, a process change canceling with the stale batch and result dropped by generation alone, a PID reuse left out, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |
 | `ShellControllerTest` | The elevated restart: nothing starts before the settings are written, and the window closes only once the new instance shows |
+| `SymbolsControllerTest` | The `SymbolsController` contract above: the enablement table, the fields trimmed and the default cache, a refused choice, Open and Clear Cache ignoring the server field, Test and Clear Cache waiting for each other, a field change, Test busy and Stop, a stale result after closing and Stop after reopening, the first-server notice, `Stop` |
 | `ThreadCheckTest` | The off-thread detection of the fakes |
 | `BusyCoverageTest` | Every `Workers` submission site is in the [busy coverage](../services/README.md#busy-coverage) table with the kind it states; it reads the sources under `src` and `apps` |

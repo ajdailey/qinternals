@@ -16,13 +16,11 @@ namespace qi::native {
 
 // The symbol DLLs shipped beside the programs.
 inline constexpr std::wstring_view kDbgHelpFile = L"dbghelp.dll";
-inline constexpr std::wstring_view kSymSrvFile = L"symsrv.dll";
 inline constexpr std::wstring_view kMsDiaFile = L"msdia140.dll";  // Reads PDBs for dbghelp.dll.
 
 // The first RT_VERSION resource of each loaded symbol DLL, empty where it has none.
 struct SymbolDllVersions {
   std::vector<std::byte> dbghelp{};
-  std::vector<std::byte> symsrv{};
   std::vector<std::byte> msdia{};
 };
 
@@ -42,14 +40,24 @@ struct FoundSymbol {
 
 // The symbol engine's state (enrich::SymbolEngine), for About, qi --version and Save Diagnostics.
 struct SymbolEngineInfo {
-  std::wstring folder{};           // Holds the three DLLs, as the loader reports them.
+  std::wstring folder{};           // Holds the two DLLs, as the loader reports them.
   std::wstring dbghelp_version{};  // File versions, "a.b.c.d"; empty when one cannot be read.
-  std::wstring symsrv_version{};
   std::wstring msdia_version{};
   std::optional<Error> unavailable{};  // Why there are no symbols; the fields above are then empty.
 };
 
-// The three symbol DLLs of one folder with a DbgHelp session, the only DbgHelp access in
+// An address in an image file: its full path and the address relative to the image's base.
+struct ImageAddress {
+  std::wstring image;
+  std::uint32_t rva = 0;
+};
+
+// Where the export `name` of the module `module` loaded in this process lies, for a lookup that
+// needs a known address (the symbol server's test names ntdll.dll's NtClose). Fails with the
+// error of GetModuleHandleW or GetProcAddress.
+[[nodiscard]] Result<ImageAddress> ExportAddress(std::wstring_view module, const char* name);
+
+// The two symbol DLLs of one folder with a DbgHelp session, the only DbgHelp access in
 // QInternals. DbgHelp is single-threaded: the owner makes one call at a time, across every session
 // in the process. Open, Find and the destructor block on file reads: never on the UI thread while
 // it serves windows.
@@ -58,9 +66,9 @@ class SymbolSession {
   // Loads the DLLs from `folder`, resolves the functions and initializes a session. Each file is
   // hashed, compared with the hash pinned at build time and kept unchangeable until it is loaded;
   // then it loads by full path, and the path read back must be the one asked for. Fails when a DLL
-  // is missing, differs, does not load or lacks a function. symsrv.dll and msdia140.dll load first,
-  // so that dbghelp.dll's later loads of those names return these copies. Changes nothing
-  // process-wide: ApplyLoaderRules does.
+  // is missing, differs, does not load or lacks a function. msdia140.dll loads first, so that
+  // dbghelp.dll's later load of that name returns this copy. symsrv.dll is never loaded: no search
+  // path names a symbol server. Changes nothing process-wide: ApplyLoaderRules does.
   //
   // With `feedback` kOn (QueryKitsFeedback), dbghelp.dll is kept from reading the setting: while
   // the session is initialized, about a millisecond, HKEY_LOCAL_MACHINE is redirected in the whole
@@ -84,11 +92,13 @@ class SymbolSession {
   [[nodiscard]] bool feedback_hidden() const noexcept;
 
   // The symbol at `rva` in the image file at `image` (a full path). Searches the image's folder for
-  // the PDB; never the path the image records for it, a symbol server or _NT_SYMBOL_PATH. The image
-  // is loaded into the session for this call only. Refuses an image on a network drive or share,
-  // and one in a folder whose name holds ';', which separates search paths. The error of an address
+  // the PDB, then `pdb_folder` when given (a symbol cache's folder for this PDB); never the path
+  // the image records for it, a symbol server or _NT_SYMBOL_PATH. The image is loaded into the
+  // session for this call only. Refuses an image on a network drive or share, and an image folder
+  // or `pdb_folder` whose name holds ';', which separates search paths. The error of an address
   // without a name says which symbols DbgHelp loaded.
-  [[nodiscard]] Result<FoundSymbol> Find(const std::wstring& image, std::uint32_t rva);
+  [[nodiscard]] Result<FoundSymbol> Find(const std::wstring& image, std::uint32_t rva,
+                                         std::wstring_view pdb_folder = {});
 
  private:
   struct State;

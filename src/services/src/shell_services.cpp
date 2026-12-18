@@ -36,6 +36,7 @@
 #include "qi/workers/workers.h"
 #include "restart.h"
 #include "shared_settings.h"
+#include "symbols.h"
 
 namespace qi::services {
 namespace {
@@ -296,6 +297,8 @@ class ShellLogService final : public LogService, ServiceBase {
       return std::unexpected(held.error());
     }
     log::DiagnosticsInput input{.settings_file_name = std::wstring(settings::kSettingsFileName),
+                                .withheld_keys = {settings::kWithheldFromDiagnostics.begin(),
+                                                  settings::kWithheldFromDiagnostics.end()},
                                 .probe_report = context().probe_report};
     if (const std::optional<std::wstring> file = context().log->FilePath()) {
       static_cast<void>(context().log->WaitWritten(kWrittenBound));
@@ -311,6 +314,10 @@ class ShellLogService final : public LogService, ServiceBase {
     } else {
       input.windows = about.error().ToString();
     }
+    // Whether a server is set, never its URL.
+    const SymbolChoice symbols = SymbolChoiceOf(shared_->current(), context().location);
+    input.windows += std::format(L"Symbol server: {}; cache: {}\r\n",
+                                 symbols.server.empty() ? L"none" : L"set", symbols.cache);
     const log::NoCaptureStatistics statistics;
     Result<std::wstring> path = log::WriteDiagnostics(*held, input, statistics);
     if (path) {
@@ -422,7 +429,8 @@ ShellServices MakeShellServices(const ShellContext& context, const settings::Set
           .log = std::make_unique<ShellLogService>(context, shared),
           .about = std::make_unique<ShellAboutService>(context),
           .restart = detail::MakeRestartService(context),
-          .files = std::make_unique<ShellFileService>(context)};
+          .files = std::make_unique<ShellFileService>(context),
+          .symbols = detail::MakeSymbolService(context, shared)};
 }
 
 }  // namespace qi::services

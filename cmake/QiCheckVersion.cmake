@@ -16,7 +16,7 @@ endif()
 
 get_filename_component(folder "${QI}" DIRECTORY)
 file(TO_NATIVE_PATH "${folder}" folder)
-string(REGEX REPLACE "^.*\nSymbols: dbghelp\\.dll [0-9.]+, symsrv\\.dll [0-9.]+, msdia140\\.dll [0-9.]+ in (.+[^\r])\r?\n$" "\\1" loaded "${out}")
+string(REGEX REPLACE "^.*\nSymbols: dbghelp\\.dll [0-9.]+, msdia140\\.dll [0-9.]+ in (.+[^\r])\r?\n$" "\\1" loaded "${out}")
 string(TOLOWER "${loaded}" loaded)
 string(TOLOWER "${folder}" expected)
 if(NOT loaded STREQUAL expected)

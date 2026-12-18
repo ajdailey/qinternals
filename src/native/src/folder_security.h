@@ -1,0 +1,111 @@
+#pragma once
+
+// The security checks of the folders QInternals creates or trusts: the process's user, the
+// owner-only DACL, the owner check, and the check that no other account can write.
+
+#include <wil/resource.h>
+#include <windows.h>
+
+#include <cstddef>
+#include <expected>
+#include <string>
+#include <vector>
+
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
+
+namespace qi::native::detail {
+
+// The inheritance an owner-only entry carries: files and folders created below.
+inline constexpr DWORD kOwnerOnlyInheritance = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+
+// The last error with `operation`.
+[[nodiscard]] inline Error SecurityError(const std::wstring& operation) {
+  const DWORD error = GetLastError();
+  return Error::Win32(error, operation);
+}
+
+// The process token's user SID, in a buffer that holds the TOKEN_USER it came from.
+class ProcessUser {
+ public:
+  [[nodiscard]] static Result<ProcessUser> Query() {
+    wil::unique_handle token;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, token.put()) == 0) {
+      return std::unexpected(SecurityError(L"OpenProcessToken(TOKEN_QUERY)"));
+    }
+    DWORD size = 0;
+    static_cast<void>(GetTokenInformation(token.get(), ::TokenUser, nullptr, 0, &size));
+    if (size < sizeof(TOKEN_USER)) {
+      return std::unexpected(SecurityError(L"GetTokenInformation(TokenUser) size"));
+    }
+    ProcessUser user;
+    // TOKEN_USER holds a pointer: the buffer is pointer-aligned.
+    user.buffer_.resize((size + sizeof(void*) - 1) / sizeof(void*));
+    if (GetTokenInformation(token.get(), ::TokenUser, static_cast<void*>(user.buffer_.data()), size,
+                            &size) == 0) {
+      return std::unexpected(SecurityError(L"GetTokenInformation(TokenUser)"));
+    }
+    return user;
+  }
+
+  [[nodiscard]] PSID sid() const noexcept {
+    return reinterpret_cast<const TOKEN_USER*>(buffer_.data())->User.Sid;
+  }
+
+ private:
+  std::vector<void*> buffer_;
+};
+
+// An ACL with one allow entry for `sid`: full access, inherited by child files and folders.
+[[nodiscard]] Result<std::vector<std::byte>> OwnerOnlyAcl(PSID sid);
+
+// Whether the DACL on `folder` is protected and holds one allow entry: the user, FILE_ALL_ACCESS,
+// inherited by files and folders.
+[[nodiscard]] Result<bool> AclIsOwnerOnly(HANDLE folder, const std::wstring& name, PSID user);
+
+// The accounts the checks below trust: `user`, SYSTEM, the Administrators group and
+// TrustedInstaller, which owns the system's folders.
+
+// Fails with ERROR_INVALID_OWNER when `object` belongs to an account the checks do not trust: an
+// owner can open the object again whatever its DACL says.
+[[nodiscard]] Result<void> CheckOwner(HANDLE object, const std::wstring& name, PSID user);
+
+// Fails with ERROR_ACCESS_DENIED, naming the account, when the DACL of `object` lets an account the
+// checks do not trust write, create or delete in it, or change its security; also for a null DACL
+// and for an allow entry of a type this check does not read. Entries that apply to children only
+// are passed over.
+[[nodiscard]] Result<void> CheckNoOtherWriter(HANDLE object, const std::wstring& name, PSID user);
+
+// Fails with ERROR_ACCESS_DENIED, naming the account, when the DACL of `object` lets an untrusted
+// account delete it or what it holds (DELETE, FILE_DELETE_CHILD) or change its security: the
+// check of a folder above a PrivateFolder, which such an account could rename away and replace.
+// For a volume `root`, DELETE is not counted: a root cannot be renamed or deleted.
+[[nodiscard]] Result<void> CheckNoOtherRenamer(HANDLE object, const std::wstring& name, PSID user,
+                                               bool root);
+
+// Opens the folder `path` as HeldDirectory::Open does under FinalPath::kMustMatch, with `extra`
+// access; sets `final_path`. Defined in folders.cpp.
+[[nodiscard]] Result<wil::unique_hfile> OpenHeldFolder(const std::wstring& path, DWORD extra,
+                                                       std::wstring& final_path);
+
+// An owner-only security descriptor for a new file or folder: owned by `user`, its DACL protected
+// with one entry for `user`. Holds the ACL it points at; `user` must outlive it.
+class OwnerOnlyDescriptor {
+ public:
+  [[nodiscard]] static Result<OwnerOnlyDescriptor> For(PSID user);
+  // The DACL pointer stays valid: a move keeps the vector's buffer.
+  OwnerOnlyDescriptor(OwnerOnlyDescriptor&&) noexcept = default;
+  OwnerOnlyDescriptor& operator=(OwnerOnlyDescriptor&&) noexcept = default;
+  OwnerOnlyDescriptor(const OwnerOnlyDescriptor&) = delete;
+  OwnerOnlyDescriptor& operator=(const OwnerOnlyDescriptor&) = delete;
+  ~OwnerOnlyDescriptor() = default;
+
+  [[nodiscard]] SECURITY_DESCRIPTOR* get() noexcept { return &descriptor_; }
+
+ private:
+  OwnerOnlyDescriptor() = default;
+  std::vector<std::byte> acl_;
+  SECURITY_DESCRIPTOR descriptor_{};
+};
+
+}  // namespace qi::native::detail

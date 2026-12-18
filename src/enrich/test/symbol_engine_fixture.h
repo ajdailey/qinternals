@@ -49,8 +49,9 @@ using test_support::ValueOf;
 inline constexpr std::chrono::milliseconds kBound{60000};
 inline constexpr std::uint32_t kIntoFunction = 2;
 inline constexpr std::wstring_view kTargetName = L"qi::enrich::symbol_target::NamedFunction";
-inline constexpr std::array<std::wstring_view, 3> kSymbolDlls{
-    native::kDbgHelpFile, native::kSymSrvFile, native::kMsDiaFile};
+// The DLLs a session loads. symsrv.dll is never one, wherever it lies.
+inline constexpr std::array<std::wstring_view, 2> kSymbolDlls{native::kDbgHelpFile,
+                                                              native::kMsDiaFile};
 
 [[nodiscard]] inline fs::path ProgramFolder() {
   return ValueOf(native::ExecutableFolder()).value_or(std::wstring());

@@ -112,7 +112,8 @@ TEST(SymbolFeedbackTest, TheRedirectCoversNeitherTheLoadsNorAFailedOpen) {
     ASSERT_TRUE(session) << session.error().ToString();
   }
   EXPECT_EQ(redirected, std::vector<std::wstring>{}) << "loaded while HKLM was redirected";
-  EXPECT_TRUE(std::ranges::contains(seen, native::kSymSrvFile));
+  EXPECT_TRUE(std::ranges::contains(seen, native::kMsDiaFile));
+  EXPECT_FALSE(std::ranges::contains(seen, std::wstring_view(L"symsrv.dll")));
   EXPECT_TRUE(LocalMachineIsReal());
 
   const test_support::ScopedTempDir empty;

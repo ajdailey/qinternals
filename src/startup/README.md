@@ -34,7 +34,8 @@ README](../cli/README.md)); `qi.exe modules` does the same with `services::MakeM
 does not hold it (every run that is not elevated) is logged at DEBUG, another failure at WARN.
 
 `qinternals.exe` runs these in one I/O-pool task: the enabling of `SeDebugPrivilege`, `Start`,
-`enrich::MakeProgramSymbolEngine` ([enrich README](../enrich/README.md)), `native::RunProbes`, the
+the symbol downloader over Options > Symbols' choice, with the leftover partial downloads of its
+cache folder deleted, `enrich::MakeProgramSymbolEngine` over it ([enrich README](../enrich/README.md)), `native::RunProbes`, the
 GUI's probe and loads (`ui::ProbeUi`: the UI and window icons, the fonts and `oleacc.dll`), the
 reads of its user and elevation, `services::MakeHandleService` over a copy of the probe report, and
 the construction of its `AmbientRefresh`. It then opens its window on the UI thread through its
@@ -66,7 +67,7 @@ Version: 0.1.0
 Windows: 11 Pro 26H2, build 26300.10075, x64
 Process: x64, elevated, SeDebugPrivilege enabled
 Settings: C:\Users\user\AppData\Local\QInternals (portable off)
-Symbols: dbghelp.dll 10.0.1.2, symsrv.dll 10.0.1.2, msdia140.dll 14.1.2.3 in C:\QInternals
+Symbols: dbghelp.dll 10.0.1.2, msdia140.dll 14.1.2.3 in C:\QInternals
 ```
 
 The Common Controls version is the GUI's own line.

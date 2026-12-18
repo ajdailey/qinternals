@@ -118,14 +118,35 @@ The signer's name of a file that is not verified proves nothing.
 A CSV field that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a
 leading `'`, so a spreadsheet does not run it as a formula.
 
+## Symbol server
+
+Options > Symbols sets the symbol server QInternals downloads PDB files from, and the cache folder
+they are kept in. No server is set by default, and then no symbol request leaves the computer.
+Microsoft's Server fills in `https://msdl.microsoft.com/download/symbols`. In this version only the
+dialog's Test sends a request: it fetches the PDB of this system's `ntdll.dll` and names one
+address in it.
+
+- The URL must be `https://`, without a user name, password, query or fragment.
+- Requests go through the proxy Windows is set to use. No credentials are sent; a server that asks
+  for them fails the request. A redirect is followed to an `https://` address only, at most 5 times.
+- A request names the PDB file and its key (GUID and age) in the URL, with the user agent
+  `QInternals/<version>`; nothing in it names the user or the computer.
+- A download is kept only when it is the PDB asked for, and Cancel ends it at once.
+- The cache folder, `Symbols` in the settings folder by default, is created readable by the user
+  alone. An existing folder is used only when no other account owns it or can write in it, and a
+  chosen one only when no other account can rename a folder above it; the dialog says why it
+  refuses one. Clear Cache deletes the PDB files in it.
+- Save Diagnostics records whether a server is set, never its address, and no log line names it.
+- `_NT_SYMBOL_PATH`, `_NT_SYMBOL_PROXY` and the `SYMSRV_*` variables are not read.
+
 ## Targets
 
 QInternals targets Windows 10 22H2 and LTSC 2021, Windows 11 and Windows Server 2022, on x64 and
 ARM64. CI runs the ARM64 tests on an ARM64 runner; the GUI and administrator lanes run on x64 only.
 The x64 build run emulated on ARM64 reports stack capture unavailable in its log; use the ARM64
 build there. Each program is one executable with the C++ runtime linked statically. Beside them ship
-Microsoft's `dbghelp.dll`, `symsrv.dll` and `msdia140.dll`, which read symbols. QInternals loads
-these three from its own folder only, and only the files it was built with; without them it runs
+Microsoft's `dbghelp.dll` and `msdia140.dll`, which read symbols. QInternals loads
+these two from its own folder only, and only the files it was built with; without them it runs
 with symbols unavailable. The first release is planned as a portable archive and an installer for
 each architecture:
 

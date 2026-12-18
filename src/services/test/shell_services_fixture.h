@@ -47,7 +47,7 @@ inline constexpr std::uint64_t kGeneration = 7;
 inline constexpr std::uint32_t kErrorPathNotFound = 3;
 // The symbols line of About for the Harness's mock engine facts.
 inline constexpr std::wstring_view kSymbolsLine =
-    L"Symbols: dbghelp.dll 1.2.3.4, symsrv.dll 5.6.7.8, msdia140.dll 9.1.2.3 in C:\\mock";
+    L"Symbols: dbghelp.dll 1.2.3.4, msdia140.dll 9.1.2.3 in C:\\mock";
 
 // Records every target it is asked to open, and every file it is asked to show.
 class FakeLauncher final : public Launcher {
@@ -135,10 +135,12 @@ template <typename T>
 }
 
 // Log, Workers with the log writer, the services over a portable location in a temporary folder
-// (or none), shut down before the services are destroyed.
+// (or none) and the symbol downloader and engine given (or none), shut down before the services
+// are destroyed.
 class Harness {
  public:
-  explicit Harness(bool with_folder = true)
+  explicit Harness(bool with_folder = true, enrich::SymbolDownloader* downloader = nullptr,
+                   enrich::SymbolEngine* engine = nullptr)
       : log_({}),
         workers_({}, log_),
         location_(with_folder
@@ -156,6 +158,8 @@ class Harness {
                                    .location = location_.get(),
                                    .store = store_.get(),
                                    .symbols = &symbols_,
+                                   .downloader = downloader,
+                                   .engine = engine,
                                    .program = L"qinternals",
                                    .probe_report = L"mock probe report\r\n",
                                    .arguments = {L"-d", L"mock level"},
@@ -230,10 +234,8 @@ class Harness {
   std::unique_ptr<settings::SettingsLocation> location_;
   std::unique_ptr<settings::SettingsStore> store_;
   std::shared_ptr<ActivityCounts> counts_ = std::make_shared<ActivityCounts>(1);
-  native::SymbolEngineInfo symbols_{.folder = L"C:\\mock",
-                                    .dbghelp_version = L"1.2.3.4",
-                                    .symsrv_version = L"5.6.7.8",
-                                    .msdia_version = L"9.1.2.3"};
+  native::SymbolEngineInfo symbols_{
+      .folder = L"C:\\mock", .dbghelp_version = L"1.2.3.4", .msdia_version = L"9.1.2.3"};
   ShellServices services_;
 };
 

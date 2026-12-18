@@ -35,28 +35,27 @@ TEST(AboutTest, EditionNameDropsWindowsAndNamesWindows11) {
 TEST(AboutTest, FormatsTheTitleAndEachFact) {
   const Result<AboutStrings> strings = LoadAboutStrings();
   ASSERT_TRUE(strings) << strings.error().ToString();
-  const AboutInfo info{.version = L"0.1.0",
-                       .edition = L"11 Pro",
-                       .display_version = L"26H2",
-                       .build = native::WindowsBuild{.major = 10, .build = kWindows11Build},
-                       .ubr = kRevision,
-                       .os_machine = native::Machine::kArm64,
-                       .process_machine = native::Machine::kX64,
-                       .elevated = true,
-                       .debug_privilege = native::PrivilegeState::kEnabled,
-                       .settings_folder = L"C:\\Users\\user\\AppData\\Local\\QInternals",
-                       .portable = false,
-                       .symbols = native::SymbolEngineInfo{.folder = L"C:\\q",
-                                                           .dbghelp_version = L"10.0.1.2",
-                                                           .symsrv_version = L"10.0.1.3",
-                                                           .msdia_version = L"14.5.1.4"}};
+  const AboutInfo info{
+      .version = L"0.1.0",
+      .edition = L"11 Pro",
+      .display_version = L"26H2",
+      .build = native::WindowsBuild{.major = 10, .build = kWindows11Build},
+      .ubr = kRevision,
+      .os_machine = native::Machine::kArm64,
+      .process_machine = native::Machine::kX64,
+      .elevated = true,
+      .debug_privilege = native::PrivilegeState::kEnabled,
+      .settings_folder = L"C:\\Users\\user\\AppData\\Local\\QInternals",
+      .portable = false,
+      .symbols = native::SymbolEngineInfo{
+          .folder = L"C:\\q", .dbghelp_version = L"10.0.1.2", .msdia_version = L"14.5.1.4"}};
   const std::vector<std::wstring> expected = {
       L"QInternals 0.1.0",
       L"Version: 0.1.0",
       L"Windows: 11 Pro 26H2, build 26300.10075, ARM64",
       L"Process: x64 on ARM64, elevated, SeDebugPrivilege enabled",
       L"Settings: C:\\Users\\user\\AppData\\Local\\QInternals (portable off)",
-      L"Symbols: dbghelp.dll 10.0.1.2, symsrv.dll 10.0.1.3, msdia140.dll 14.5.1.4 in C:\\q"};
+      L"Symbols: dbghelp.dll 10.0.1.2, msdia140.dll 14.5.1.4 in C:\\q"};
   EXPECT_EQ(FormatAbout(info, *strings), expected);
 }
 
@@ -79,10 +78,10 @@ TEST(AboutTest, UnavailableSymbolsShowTheReason) {
   const AboutInfo info{
       .version = L"0.1.0",
       .symbols = native::SymbolEngineInfo{
-          .unavailable = Error::Win32(kModuleNotFound, L"LoadLibraryExW(C:\\q\\symsrv.dll)")}};
+          .unavailable = Error::Win32(kModuleNotFound, L"LoadLibraryExW(C:\\q\\msdia140.dll)")}};
   EXPECT_EQ(
       FormatAbout(info, *strings).back(),
-      L"Symbols: unavailable: LoadLibraryExW(C:\\q\\symsrv.dll): Win32 error 126 (0x0000007E)");
+      L"Symbols: unavailable: LoadLibraryExW(C:\\q\\msdia140.dll): Win32 error 126 (0x0000007E)");
 }
 
 TEST(AboutTest, QueryReadsThisSystem) {

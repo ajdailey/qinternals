@@ -17,6 +17,7 @@ qi_add_ui_library(
   src/column_dialogs.cpp
   src/dialog.cpp
   src/elevation_banner.cpp
+  src/folder_picker.cpp
   src/handle_cells.cpp
   src/handles_page.cpp
   src/handles_pane.cpp
@@ -31,6 +32,7 @@ qi_add_ui_library(
   src/main_window_menus.cpp
   src/main_window_modules.cpp
   src/main_window_processes.cpp
+  src/main_window_symbols.cpp
   src/main_window_view.cpp
   src/metrics.cpp
   src/modal_shells.cpp
@@ -47,6 +49,7 @@ qi_add_ui_library(
   src/search_page.cpp
   src/search_page_rows.cpp
   src/strings.cpp
+  src/symbols_dialog.cpp
   src/text_window.cpp
   src/theme.cpp
   src/win32_dispatcher.cpp
@@ -91,6 +94,7 @@ qi_add_test(
   ../../apps/qinternals/program.cpp
   test/search_tab_open_test.cpp
   test/stall_file.cpp
+  test/symbols_dialog_test.cpp
   test/theme_test.cpp
   test/toolbar_test.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/rc/ui_test.rc"

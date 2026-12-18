@@ -89,6 +89,7 @@ bool MainWindow::CreateMenus() {
   attach(bar.get(), file, IDS_MENU_FILE);
   attach(bar.get(), view, IDS_MENU_VIEW);
   AddHandlesMenus(bar.get());
+  AddSymbolsMenu(bar.get());
   attach(bar.get(), help, IDS_MENU_HELP);
   if (SetMenu(hwnd(), bar.get()) == 0) {
     return false;

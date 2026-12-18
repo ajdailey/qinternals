@@ -38,6 +38,9 @@ struct DiagnosticsInput {
   std::vector<std::wstring> recent_lines{};  // Used when no file is attached.
   // A file name in the settings folder (qinternals.conf); a missing file is left out.
   std::optional<std::wstring> settings_file_name{};
+  // Keys of that file whose value the bundle withholds: a line with a value reads <key>=<set>, an
+  // empty one is left out.
+  std::vector<std::wstring> withheld_keys{};
   std::wstring windows{};       // The About runtime facts.
   std::wstring probe_report{};  // native::FormatProbeReport.
 };
@@ -49,8 +52,9 @@ inline constexpr std::uint64_t kBundleLogBytes = 16ULL * 1024 * 1024;
 // (settings::SettingsLocation::Hold), through a temporary file and a replace, and returns its
 // path. The logs folder is held for the log read; reads refuse a link (native::ReadFileCapped).
 // Entries: log.txt (the debug log file's last kBundleLogBytes, or the recent lines),
-// qinternals.conf, windows.txt, probes.txt and capture-statistics.txt, stored without compression.
-// A part that cannot be read becomes an entry holding the error. Blocks: call it from a worker.
+// qinternals.conf with the withheld keys' values replaced, windows.txt, probes.txt and
+// capture-statistics.txt, stored without compression. A part that cannot be read becomes an entry
+// holding the error. Blocks: call it from a worker.
 [[nodiscard]] Result<std::wstring> WriteDiagnostics(const native::HeldDirectory& settings_folder,
                                                     const DiagnosticsInput& input,
                                                     const CaptureStatistics& statistics);

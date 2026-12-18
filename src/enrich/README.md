@@ -1,10 +1,11 @@
 # enrich
 
 Facts looked up about files and addresses: `Enricher` reads the signature and the version of a file,
-and `SymbolEngine` names addresses through the `dbghelp.dll`, `symsrv.dll` and `msdia140.dll` shipped
-beside the programs. A core library over `native`, `workers`, `paths` and `pe`. The trust, catalog
-and DbgHelp calls are in `native` ([Signatures](../native/README.md#signatures), [Symbol
-session](../native/README.md#symbol-session)).
+`SymbolEngine` names addresses through the `dbghelp.dll` and `msdia140.dll` shipped beside the
+programs, and `SymbolDownloader` fetches PDBs from a symbol server into a cache. A core library over
+`native`, `workers`, `paths` and `pe`. The trust, catalog, DbgHelp and WinHTTP calls are in `native`
+([Signatures](../native/README.md#signatures), [Symbol session](../native/README.md#symbol-session),
+[HTTPS GET](../native/README.md#https-get)).
 
 `file_facts.h`, the values a controller may use (`FileFacts`, `Signature`, `Verdict`,
 `VersionFacts`), is the model library `enrich_model`.
@@ -93,7 +94,7 @@ of:
 
 | Implementation | Chosen when | `Find` |
 |---|---|---|
-| `BundledDbgHelp` | The three pinned DLLs loaded from the program's folder and a session opened | The symbol or the failure, on an I/O-pool thread |
+| `BundledDbgHelp` | The two pinned DLLs loaded from the program's folder and a session opened | The symbol or the failure, on an I/O-pool thread |
 | `UnavailableSymbolEngine` | Anything else; logged at WARN | The reason, before `Find` returns |
 
 A caller uses the answer and never asks which it holds. There is no fallback to another
@@ -107,25 +108,68 @@ opens the session: when it has been turned on meanwhile, symbols are unavailable
 since other threads run and it cannot be hidden. A setting turned on while the DLLs load is not
 seen.
 
-`info()` holds the folder and the three file versions, or the reason. About,
+`info()` holds the folder and the two file versions, or the reason. About,
 `qi --version` and the diagnostics bundle show it ([startup README](../startup/README.md#about-facts)).
 
 DbgHelp is single-threaded. `BundledDbgHelp` queues the requests and keeps at most one `symbol
 lookup` task on the I/O pool: it answers one request, then submits the next. No lock is held across
 a DbgHelp call, and a long queue never holds more than one pool thread. When no task can be
 submitted, the caller whose request failed gets the exception and the engine submits again for the
-others; when that fails too, they get the failure. Requests still queued at the
-shutdown are destroyed with the engine, uncalled. Destroy the engine after the workers' shutdown,
-since a task can still run after `done`.
+others; when that fails too, the requests waiting then get the failure, and one their `done` makes
+meanwhile waits for the next `Find`. Requests still queued at the shutdown are destroyed with the
+engine, uncalled. Destroy the engine after the workers' shutdown, since a task can still run after
+`done`.
+
+A lookup searches the image's folder, then the cache folder of the PDB the image names. Given a
+`SymbolDownloader` (`qinternals.exe` passes one, `qi.exe` none) whose config names a server, a
+request whose PDB is in neither leaves the queue while the downloader fetches it, once per request,
+and comes back to the queue, in its place by id, when the fetch ends; a failed fetch leaves the
+lookup to the image's exports. An image on a share is never read for its PDB name.
 
 `FoundSymbol::source` says where a name came from. `kExports` is the nearest export, which can belong
 to another function: show it as such.
 
+## Symbol server
+
+`SymbolDownloader` fetches the PDB of a `PdbKey` (the file name the image's CodeView record gives,
+checked by `IsPlainFileName`, which also refuses reserved device names, and the key `<GUID><age>`) into the cache folder, laid out as a local
+symbol store: `<cache>\<name>\<key>\<name>`. `dbghelp.dll` reads that folder as a plain search path
+folder; `symsrv.dll` is never asked to download. Nothing leaves the computer unless the request's
+`SymbolServerConfig` names a server. No view asks for symbols by itself yet: the one request is
+Options > Symbols' Test.
+
+| Rule | Behavior |
+|---|---|
+| Server | `https://` only, without user information, query or fragment (`CheckServerUrl`) |
+| Request | `GET <server>/<name>/<key>/<name>`, user agent `QInternals/<version>`; no `index2.txt`, compressed `.pd_` or `file.ptr`, so a 404 is "not on the server" |
+| Transport | `HttpsGet` ([native](../native/README.md#https-get)): the system's proxy, no credentials, `https://` redirects only, the limits there |
+| Check | The download goes to `qi-download-<pid>-<n>.partial` in the cache folder, created new, and is renamed by handle into the layout only once `pe::IsPdbFor` holds; otherwise it is deleted and the failure is `ERROR_INVALID_DATA`, logged at WARN. A PDB found in the cache is checked the same way before it is used; another PDB under its key is deleted and downloaded again |
+| One at a time | One transfer per downloader; a request for a PDB a running or queued request is fetching, with the same config, joins it |
+| Cancel | `Cancel(id)` answers that request at once; a transfer no other request waits for stops, and its partial file is deleted |
+| Cache folder | A full drive path without `;` (`CheckCacheFolder`), opened as a `native::PrivateFolder` ([native](../native/README.md#private-folders)): a missing one is created owner-only; an existing one keeps its security but is refused, with the reason, when another account owns it or can write in it. A chosen one (`SymbolServerConfig::chosen`) is refused too when another account can rename a folder above it. Every folder and file below it is created and opened by handle, a junction or link refused at each level |
+| Held for the lookup | `FetchedPdb::hold` keeps the cache folder, the two folders below it and the checked PDB open, the PDB shared for read only, until the lookup that opens it by path returns: the engine holds it across its `Find`, and Test passes it into its lookup's callback, so a stopped Test still holds it until the lookup ends |
+| PDB in use | A PDB held open by a reader (DbgHelp, here or in another QInternals) is not replaced: the rename into place fails with `STATUS_ACCESS_DENIED` or `STATUS_SHARING_VIOLATION`, the downloader reads the cache again and uses the PDB there when it is the one asked for, otherwise fails with `ERROR_SHARING_VIOLATION` ("in use"). Any other rename failure is returned as it is. The partial file is deleted, the PDB in place left whole |
+| Leftovers | `RemoveLeftovers` deletes `qi-download-<digits>-<digits>.partial` files not written for 2 minutes: a transfer writes at least once per receive limit, so a younger one can be another program's download. Other files are never leftovers |
+| Clear | `ClearSymbolCache` deletes `<name>\<key>\<name>` files, the folders they leave empty and leftovers; other files stay, and a junction or link is not followed |
+
+No log line names the server or its host: Save Diagnostics bundles the log. `HttpsGet`'s errors name
+the call and the status only; `SymbolService` adds the host for the dialog after it has logged.
+
+### Download thread and shutdown
+
+The transfer runs in the I/O-pool task `symbol download`. Shutdown step 2 stops its token, which
+stops the transfer: the worker wakes, closes the request handle and returns once WinHTTP reports
+the close, at most 4 s later ([native](../native/README.md#https-get)), so step 3 joins the thread
+within its bound (`TheShutdownEndsTheWaitForASilentServer`). The request waiting
+then gets `ERROR_CANCELLED`; requests still queued are destroyed with the downloader, uncalled.
+Destroy the downloader after the workers' shutdown and after the engine that uses it.
+
 ## Testing
 
-`SymbolEngineTest` and `SymbolFeedbackTest` run on the shipped DLLs, copied beside the test
-executable. No test here uses the network; the online check is
-[`SignaturesOnlineTest`](../native/README.md#tests).
+`SymbolEngineTest`, `SymbolFeedbackTest` and `SymbolDownloaderTest` run on the shipped DLLs, copied
+beside the test executable. No test here uses the network: the downloads go through a fake
+transport, or to a loopback listener that never answers. The online checks are
+[`SignaturesOnlineTest`](../native/README.md#tests) and `SymbolServerOnlineTest`.
 
 | Test | Guards |
 |---|---|
@@ -136,6 +180,7 @@ executable. No test here uses the network; the online check is
 | `EnricherShutdownTest` | A check held at the shutdown is left behind with no WARN, and its late return touches nothing; an answer refused as the shutdown begins is destroyed with no lock held; idle threads end |
 | `SystemFilesTest` | Cache only: a system program signed in a catalog, the shipped `dbghelp.dll`, copies of it whose certificate table does not decode or is cut short, a copy of the program with a table that does not decode, an unsigned image |
 | `TheDllsLoadFromTheProgramFolder` | The folder, the versions and, after a lookup, one loaded copy of each DLL |
+| `ASessionAndALookupNeedNoSymSrv` | The program's folder holds no `symsrv.dll`, a lookup reads the PDB, and no `symsrv.dll` is loaded |
 | `AMissingDllMakesItUnavailable`, `AChangedDllMakesItUnavailable` | Each DLL in turn: the reason names it, and no copy from elsewhere loads |
 | `PlantedDllsAreNotLoaded` | In a child process under the loader rules, a copy of the test in a temporary folder: DLLs planted in the program's folder, the current folder and on `PATH` do not load by name, a lookup uses the shipped copies, and the `DBGHELP_*` variables are gone. A control loads the planted DLLs before the rules apply |
 | `RefusesAnImageOnAShareOrInAFolderWithASemicolon`, `AFailedLookupNamesTheSymbolsLoaded` | What `Find` refuses, and what its error says |
@@ -145,4 +190,7 @@ executable. No test here uses the network; the online check is
 | `TheRedirectCoversNeitherTheLoadsNorAFailedOpen` | `HKLM` is the real one at every DLL load, the symbol DLLs' and others', and after an `Open` that fails |
 | `ALateSessionOpensOnlyWithTheSettingOff` | The second read of the setting: on, nothing is opened |
 | `AnswersEveryRequestOfSeveralCallers` | Concurrent callers, with a failing request between the others |
+| `SymbolServerTest` | Each URL and cache folder problem, the key text, the file names refused, reserved device names, the host, the request URL |
+| `SymbolDownloaderTest` | Over a fake transport: the checked PDB kept owner-only and read from the cache after; no request without a server; another PDB, no PDB, a 404 and a failure leave nothing; Cancel and the shutdown during a transfer that never ends; a joined request and one transfer at a time; another PDB in the cache replaced; while the hold of a download, a cache hit or `Cached()` lives, the PDB refuses a rename and a delete and its folders a rename, and once it is released each renames; leftovers, a foreign `.partial` file kept, and Clear Cache. Through WinHTTP, to a listener that never answers: Cancel and the shutdown end the wait; an `http://` URL is refused. The engine fetches the PDB of a copy of the test program and reads the cache on the next lookup; a request made while failures are answered waits (`ARequestMadeWhileFailuresAreAnsweredWaits`) |
+| `SymbolServerOnlineTest` (`online`) | `ntdll.pdb` of this system's `ntdll.dll` from Microsoft's server, checked, kept, and named in a lookup |
 | `HandlesAndModulesReturnToTheirStart` | After the engine is destroyed: no symbol DLL loaded without a lookup, `msdia140.dll` alone after one; handle and module counts unchanged by a second engine |

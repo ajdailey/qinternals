@@ -70,6 +70,11 @@ class HeldDirectory {
 // must exist.
 [[nodiscard]] Result<void> CreateDirectoryIfMissing(const std::wstring& folder);
 
+// Removes the empty folder `folder` (RemoveDirectoryW): a junction or symbolic link there is
+// removed itself, never what it names. Fails with ERROR_DIR_NOT_EMPTY for a folder that holds
+// anything.
+[[nodiscard]] Result<void> RemoveEmptyDirectory(const std::wstring& folder);
+
 // Whether `path` is `folder` or below it, comparing whole components with case ignored; nullopt
 // when one is a \\?\Volume{guid} name and the other a DOS name, which cannot be compared. A
 // caller that guards on the answer refuses on nullopt.

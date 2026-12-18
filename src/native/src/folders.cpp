@@ -14,11 +14,17 @@
 #include <utility>
 #include <vector>
 
+#include "folder_security.h"
+
 namespace qi::native {
 namespace {
 
+using detail::AclIsOwnerOnly;
+using detail::CheckOwner;
+using detail::OwnerOnlyAcl;
+using detail::ProcessUser;
+
 constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
-constexpr DWORD kOwnerOnlyInheritance = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
 // Read and write sharing, no delete: while the handle is open nobody renames or deletes the
 // folder. FILE_LIST_DIRECTORY is a read access, so the share mode is recorded and enforced.
 constexpr DWORD kHeldShare = FILE_SHARE_READ | FILE_SHARE_WRITE;
@@ -32,116 +38,6 @@ constexpr std::size_t kDriveRootLength = 3;  // A drive root such as C: and its 
 [[nodiscard]] Error LastError(const std::wstring& operation) {
   const DWORD error = GetLastError();
   return Error::Win32(error, operation);
-}
-
-// The process token's user SID, in a buffer that holds the TOKEN_USER it came from.
-class ProcessUser {
- public:
-  [[nodiscard]] static Result<ProcessUser> Query() {
-    wil::unique_handle token;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, token.put()) == 0) {
-      return std::unexpected(LastError(L"OpenProcessToken(TOKEN_QUERY)"));
-    }
-    DWORD size = 0;
-    static_cast<void>(GetTokenInformation(token.get(), ::TokenUser, nullptr, 0, &size));
-    if (size < sizeof(TOKEN_USER)) {
-      return std::unexpected(LastError(L"GetTokenInformation(TokenUser) size"));
-    }
-    ProcessUser user;
-    // TOKEN_USER holds a pointer: the buffer is pointer-aligned.
-    user.buffer_.resize((size + sizeof(void*) - 1) / sizeof(void*));
-    if (GetTokenInformation(token.get(), ::TokenUser, static_cast<void*>(user.buffer_.data()), size,
-                            &size) == 0) {
-      return std::unexpected(LastError(L"GetTokenInformation(TokenUser)"));
-    }
-    return user;
-  }
-
-  [[nodiscard]] PSID sid() const noexcept {
-    return reinterpret_cast<const TOKEN_USER*>(buffer_.data())->User.Sid;
-  }
-
- private:
-  std::vector<void*> buffer_;
-};
-
-// An ACL with one allow entry for `sid`: full access, inherited by child files and folders.
-[[nodiscard]] Result<std::vector<std::byte>> OwnerOnlyAcl(PSID sid) {
-  const DWORD sid_size = GetLengthSid(sid);
-  // Under 100 bytes: a SID is at most 68 (SECURITY_MAX_SID_SIZE).
-  const auto size =
-      static_cast<DWORD>(sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + sid_size);
-  // ACL entries are DWORD-aligned; the vector's allocation is aligned for any scalar.
-  std::vector<std::byte> acl(size);
-  auto* header = reinterpret_cast<PACL>(acl.data());
-  if (InitializeAcl(header, size, ACL_REVISION) == 0) {
-    return std::unexpected(LastError(L"InitializeAcl"));
-  }
-  if (AddAccessAllowedAceEx(header, ACL_REVISION, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
-                            FILE_ALL_ACCESS, sid) == 0) {
-    return std::unexpected(LastError(L"AddAccessAllowedAceEx"));
-  }
-  return acl;
-}
-
-// Whether the DACL on `folder` is protected and holds one allow entry: the user, FILE_ALL_ACCESS,
-// inherited by files and folders.
-[[nodiscard]] Result<bool> AclIsOwnerOnly(HANDLE folder, const std::wstring& name, PSID user) {
-  PACL dacl = nullptr;
-  wil::unique_hlocal descriptor;
-  const DWORD status = GetSecurityInfo(folder, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr,
-                                       nullptr, &dacl, nullptr, descriptor.put());
-  if (status != ERROR_SUCCESS) {
-    return std::unexpected(Error::Win32(status, std::format(L"GetSecurityInfo({})", name)));
-  }
-  if (!descriptor) {
-    return std::unexpected(
-        Error::Win32(ERROR_INVALID_SECURITY_DESCR, std::format(L"GetSecurityInfo({})", name)));
-  }
-  SECURITY_DESCRIPTOR_CONTROL control = 0;
-  DWORD revision = 0;
-  if (GetSecurityDescriptorControl(descriptor.get(), &control, &revision) == 0) {
-    return std::unexpected(LastError(L"GetSecurityDescriptorControl"));
-  }
-  // A null DACL grants everyone full access.
-  if (dacl == nullptr || (control & SE_DACL_PROTECTED) == 0 || dacl->AceCount != 1) {
-    return false;
-  }
-  void* entry = nullptr;
-  if (GetAce(dacl, 0, &entry) == 0 || entry == nullptr) {
-    return std::unexpected(LastError(L"GetAce"));
-  }
-  auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(entry);
-  if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE ||
-      (ace->Header.AceFlags & kOwnerOnlyInheritance) != kOwnerOnlyInheritance ||
-      (ace->Mask & FILE_ALL_ACCESS) != FILE_ALL_ACCESS) {
-    return false;
-  }
-  return EqualSid(&ace->SidStart, user) != 0;
-}
-
-// Fails with ERROR_INVALID_OWNER when `folder` belongs to another account than `user`, SYSTEM or
-// the Administrators group: an owner can open the folder again whatever its DACL says.
-[[nodiscard]] Result<void> CheckOwner(HANDLE folder, const std::wstring& name, PSID user) {
-  PSID owner = nullptr;
-  wil::unique_hlocal descriptor;
-  const DWORD status = GetSecurityInfo(folder, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner,
-                                       nullptr, nullptr, nullptr, descriptor.put());
-  if (status != ERROR_SUCCESS) {
-    return std::unexpected(Error::Win32(status, std::format(L"GetSecurityInfo({}, owner)", name)));
-  }
-  if (owner == nullptr) {
-    return std::unexpected(Error::Win32(ERROR_INVALID_OWNER, std::format(L"{}: no owner", name)));
-  }
-  if (EqualSid(owner, user) != 0 || IsWellKnownSid(owner, WinLocalSystemSid) != 0 ||
-      IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0) {
-    return {};
-  }
-  wil::unique_hlocal_string text;
-  const bool converted = ConvertSidToStringSidW(owner, text.put()) != 0;
-  return std::unexpected(Error::Win32(
-      ERROR_INVALID_OWNER, std::format(L"{}: owned by another account ({})", name,
-                                       converted && text ? text.get() : L"unknown SID")));
 }
 
 // The one form both sides of a final-path comparison take: \\?\UNC\ becomes \\, a \\?\ prefix
@@ -283,6 +179,11 @@ namespace {
 
 }  // namespace
 
+Result<wil::unique_hfile> detail::OpenHeldFolder(const std::wstring& path, DWORD extra,
+                                                 std::wstring& final_path) {
+  return OpenHeld(path, extra, FinalPath::kMustMatch, final_path);
+}
+
 Result<HeldDirectory> HeldDirectory::Open(const std::wstring& path, FinalPath check) {
   auto state = std::make_unique<State>();
   Result<wil::unique_hfile> handle = OpenHeld(path, 0, check, state->path);
@@ -398,6 +299,14 @@ Result<void> CreateDirectoryIfMissing(const std::wstring& folder) {
     if (error != ERROR_ALREADY_EXISTS) {
       return std::unexpected(Error::Win32(error, std::format(L"CreateDirectoryW({})", folder)));
     }
+  }
+  return {};
+}
+
+Result<void> RemoveEmptyDirectory(const std::wstring& folder) {
+  if (RemoveDirectoryW(folder.c_str()) == 0) {
+    const DWORD error = GetLastError();
+    return std::unexpected(Error::Win32(error, std::format(L"RemoveDirectoryW({})", folder)));
   }
   return {};
 }

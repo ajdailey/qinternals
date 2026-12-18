@@ -271,7 +271,7 @@ function Test-QiOutput([string] $Preset, [string] $Version, [string] $Arch) {
         ("^Process: $machine( on ARM64)?, (elevated|not elevated), " +
             'SeDebugPrivilege (enabled|not enabled|not held)$'),
         '^Settings: .+ \(portable (on|off)\)$',
-        '^Symbols: dbghelp\.dll [0-9.]+, symsrv\.dll [0-9.]+, msdia140\.dll [0-9.]+ in .+$')
+        '^Symbols: dbghelp\.dll [0-9.]+, msdia140\.dll [0-9.]+ in .+$')
     if ($out.Count -ne $patterns.Count) {
         throw "qi --version printed $($out.Count) lines, expected $($patterns.Count): $($out -join ' | ')"
     }

@@ -5,7 +5,7 @@ pane, the Handles and Modules tabs, the dialogs, the theme, the UI icons, the Wi
 `ModalShells` and the busy cursor. The views render controller state and forward input to the
 controllers (`ShellController`, `ProcessesController`, `HandlesController`,
 `ProcessHandlesController`, `ModulesController`, `ProcessModulesController`, `LogController`,
-`AboutController`); they hold no domain state, and the controllers decide every enabled state, a
+`AboutController`, `SymbolsController`); they hold no domain state, and the controllers decide every enabled state, a
 context menu item's per row included (`controllers::CommandsOf`). A ui
 library: the UI-thread bans (`qi/ui_thread_bans.h`) and Semgrep `ui-thread-no-blocking` apply to
 every source. It is the one target allowed to link [`ui_native`](../ui_native/README.md).
@@ -29,6 +29,7 @@ every source. It is the one target allowed to link [`ui_native`](../ui_native/RE
 | `image_icons.h` | `ImageIconCache`: the programs' own icons |
 | `accessible_names.h` | `AccessibleNames`: names and row descriptions for screen readers |
 | `text_window.h`, `about_dialog.h` | Show Log and Licenses; About |
+| `symbols_dialog.h` | `SymbolsDialog`, Options > Symbols; `SymbolsWindow`, its view, which the main window holds ([Options > Symbols](#options--symbols)) |
 | `theme.h`, `chrome_paint.h` | `Palette`, `Theme`; what the dark theme paints itself |
 | `icons.h`, `metrics.h` | `IconCache` and the window icons; fonts and spacing per DPI |
 | `modal_shells.h`, `busy_cursor.h` | `ModalShells`, `BusyCursor` |
@@ -127,6 +128,7 @@ implemented.
 | File | Restart as Administrator, Exit |
 | View | Show Lower Pane, Lower Pane (Handles, Modules; Threads disabled, the reason in its text), Process Tree, Show Pseudo Rows, Columns, Column Sets, Highlight Colors, Heatmap Shading, Show NT Paths, Refresh Now, Pause Updates, Update Interval, Theme |
 | Find | Find Handle or DLL: the Handles tab with the focus in Find |
+| Options | Symbols ([Options > Symbols](#options--symbols)) |
 | Help | Show Log, Debug Log File, Open Log Folder, Save Diagnostics, About |
 
 Show NT Paths sets the form of every handle and module view: `MainWindow` passes it to their four
@@ -459,6 +461,19 @@ gets the keys. The process list has the focus from the
 first activation. A tab change moves the focus off a page it hides and returns it when that tab is
 selected again, except by a click on the tab strip, which keeps the focus.
 
+## Options > Symbols
+
+`SymbolsDialog`, modal, holds the server's URL with Microsoft's Server, which fills in
+`https://msdl.microsoft.com/download/symbols`, and the cache folder with Browse (the shell's folder
+chooser, owned by the dialog, opened at the cache field's folder) and Open; then Test, Stop, Clear
+Cache, OK and Cancel. A refused choice, and each result, shows in the line under the note, a live
+region a screen reader reads when it changes; a field change clears it, and OK with a refused
+choice keeps the dialog open. The fields and the result line have accessible names. Test, Clear
+Cache and Open run on workers; the dialog stays usable, and the busy cursor shows while they run.
+Browse runs the shell's chooser on the UI thread, from a message of its own outside the timed
+`WM_COMMAND` task, as a context menu runs: its message loop is the user's time. Closing the dialog
+cancels a Test. The window's end stops the controller and destroys the dialog.
+
 ## Busy cursor
 
 `BusyCursor` shows `IDC_APPSTARTING` over the main window and every dialog while the controllers'
@@ -544,4 +559,5 @@ is assumed, not measured.
 | `ThemeTest` | The main window, About and Show Log follow a switch, also the owner a modal disabled; the app-mode read; GDI and USER counts and the icon cache over 50 switches |
 | `UiaNamesTest` | The names and row descriptions a UI Automation client reads, also past the sixteenth row, the Handles and Modules tabs' controls and the reasons of rows that lack data; a .NET row; a planted unnamed button reads empty |
 | `UiStringsTest` | Every `IDS_` id loads and is not empty |
+| `SymbolsDialogTest` | The menu opens the dialog with the choice in force; Microsoft's Server; OK refusing an `http://` URL and staying open, and saving a choice with the first server's notice; Test failing at once without a symbol engine and reporting in the dialog, the busy count back to 0; a field change clearing the result; Open with a server field the dialog would refuse; a refused cache folder running nothing; a theme switch with the dialog open. No test asks a server |
 | `IconSwapsTest` | Disabled, run by name: prints the GDI and USER counts after each of ten icon swaps |

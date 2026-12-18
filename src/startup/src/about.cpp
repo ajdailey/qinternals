@@ -45,12 +45,9 @@ constexpr std::wstring_view kTen = L"10 ";
   }
   const std::wstring& dbghelp =
       symbols->dbghelp_version.empty() ? strings.unknown : symbols->dbghelp_version;
-  const std::wstring& symsrv =
-      symbols->symsrv_version.empty() ? strings.unknown : symbols->symsrv_version;
   const std::wstring& msdia =
       symbols->msdia_version.empty() ? strings.unknown : symbols->msdia_version;
-  return std::vformat(strings.symbols,
-                      std::make_wformat_args(dbghelp, symsrv, msdia, symbols->folder));
+  return std::vformat(strings.symbols, std::make_wformat_args(dbghelp, msdia, symbols->folder));
 }
 
 }  // namespace

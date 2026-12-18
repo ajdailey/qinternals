@@ -59,6 +59,7 @@ struct ImageHeaders {
   std::uint16_t dll_characteristics = 0;
   DataDirectory export_directory;
   DataDirectory resource_directory;
+  DataDirectory debug_directory;  // Empty when the header ends before it.
   // The embedded signatures, as the header states it: it can lie past the end of the file. Empty
   // for an image without one.
   FileRange certificate_table;

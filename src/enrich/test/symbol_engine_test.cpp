@@ -46,6 +46,10 @@ namespace {
 using native::testing::LoadAs;
 using native::testing::LoadedModule;
 
+// The names LoadedSymbolDlls looks for: a session's DLLs and symsrv.dll, which none may load.
+constexpr std::array<std::wstring_view, 3> kWatchedDlls{native::kDbgHelpFile, native::kMsDiaFile,
+                                                        L"symsrv.dll"};
+
 // The paths of the modules loaded in this process under a symbol DLL's name, sorted. A test
 // compares with the list at its start: the AddressSanitizer runtime loads dbghelp.dll, and
 // msdia140.dll stays loaded after an earlier test's lookup.
@@ -62,7 +66,7 @@ using native::testing::LoadedModule;
     std::wstring path(MAX_PATH * 2, L'\0');
     path.resize(GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())));
     const std::wstring name = fs::path(path).filename().wstring();
-    if (std::ranges::any_of(kSymbolDlls, [&name](std::wstring_view dll) {
+    if (std::ranges::any_of(kWatchedDlls, [&name](std::wstring_view dll) {
           return native::EqualsIgnoringCase(name, dll);
         })) {
       paths.push_back(path);
@@ -89,14 +93,29 @@ TEST(SymbolEngineTest, TheDllsLoadFromTheProgramFolder) {
   ASSERT_FALSE(info.unavailable) << ReasonOf(info).ToString();
   EXPECT_TRUE(native::EqualsIgnoringCase(info.folder, ProgramFolder().wstring())) << info.folder;
   EXPECT_TRUE(info.dbghelp_version.starts_with(L"10.0.")) << info.dbghelp_version;
-  EXPECT_TRUE(info.symsrv_version.starts_with(L"10.0.")) << info.symsrv_version;
   EXPECT_TRUE(info.msdia_version.starts_with(L"14.")) << info.msdia_version;
   EXPECT_EQ(harness.log().Count(L"INFO dbghelp.dll " + info.dbghelp_version), 1U);
   EXPECT_TRUE(ValueOf(harness.Find(TargetQuery())));
   EXPECT_EQ(LoadedSymbolDlls(), ShippedSymbolDlls()) << "one copy of each after a lookup";
 }
 
-// Each DLL in turn is the one missing: the folder holds the two others.
+// The program's folder holds no symsrv.dll: the session opens, the lookup reads the PDB, and
+// symsrv.dll is not loaded from anywhere.
+TEST(SymbolEngineTest, ASessionAndALookupNeedNoSymSrv) {
+  ASSERT_FALSE(fs::exists(ProgramFolder() / L"symsrv.dll"))
+      << "left by an earlier build: delete it";
+  Harness harness(ProgramFolder().wstring());
+  ASSERT_FALSE(harness.engine().info().unavailable) << ReasonOf(harness.engine().info()).ToString();
+  const auto found = harness.Find(TargetQuery());
+  ASSERT_TRUE(found) << found.error().ToString();
+  EXPECT_EQ(found->source, native::SymbolSource::kPdb);
+  EXPECT_EQ(found->name, kTargetName);
+  EXPECT_FALSE(std::ranges::any_of(LoadedSymbolDlls(), [](const std::wstring& path) {
+    return native::EqualsIgnoringCase(fs::path(path).filename().wstring(), L"symsrv.dll");
+  }));
+}
+
+// Each DLL in turn is the one missing: the folder holds the other.
 TEST(SymbolEngineTest, AMissingDllMakesItUnavailable) {
   const std::vector<std::wstring> at_start = LoadedSymbolDlls();
   for (const std::wstring_view missing : kSymbolDlls) {
@@ -202,7 +221,7 @@ TEST(SymbolEngineTest, PlantedDllsAreNotLoaded) {
   const std::array<fs::path, 7> plants{
       folder.path() / L"srcsrv.dll",       folder.path() / L"symaudit.dll",
       current / L"qi_planted_current.dll", on_path / L"qi_planted_path.dll",
-      current / native::kDbgHelpFile,      current / native::kSymSrvFile,
+      current / native::kDbgHelpFile,      current / L"symsrv.dll",
       current / native::kMsDiaFile};
   for (const fs::path& plant : plants) {
     fs::copy_file(ProgramFolder() / L"qi_fixture_plain.dll", plant);

@@ -118,7 +118,6 @@ jobs:
             !build/x64-release/**/*.exp
             !build/x64-release/**/*.ilk
             !build/x64-release/**/dbghelp.dll
-            !build/x64-release/**/symsrv.dll
             !build/x64-release/**/msdia140.dll
           if-no-files-found: error
           retention-days: 3
@@ -172,7 +171,6 @@ jobs:
             !build/arm64-release/**/*.exp
             !build/arm64-release/**/*.ilk
             !build/arm64-release/**/dbghelp.dll
-            !build/arm64-release/**/symsrv.dll
             !build/arm64-release/**/msdia140.dll
           if-no-files-found: error
           retention-days: 3
@@ -285,9 +283,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --preset x64-release-admin --output-log build\admin.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The shipped symbol DLLs, the cache-only signature checks and the file identity on this
-          # Windows build. Verbose: some tests print what the file system or Windows does here.
-          ctest --preset x64-release -V -R '^(Symbol(Engine|Feedback)|Signatures|OpenFile|SystemFiles)Test' --output-log build\symbols.log
+          # The shipped symbol DLLs, the symbol cache's hold, the cache-only signature checks and the
+          # file identity on this Windows build. Verbose: some tests print what the file system or
+          # Windows does here.
+          ctest --preset x64-release -V -R '^(Symbol(Engine|Feedback|Downloader|Service)|Signatures|OpenFile|SystemFiles)Test' --output-log build\symbols.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Keep the test output
         if: ${{ !cancelled() }}

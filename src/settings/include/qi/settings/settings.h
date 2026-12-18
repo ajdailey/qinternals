@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -16,6 +17,12 @@ namespace qi::settings {
 // Keys this version reads.
 inline constexpr std::wstring_view kLogFileKey = L"log.file";
 inline constexpr std::wstring_view kThemeKey = L"view.theme";
+// Options > Symbols: the server's URL and the cache folder; no key is no server and the default
+// folder (services reads and writes their values, symbol_service.h).
+inline constexpr std::wstring_view kSymbolServerKey = L"symbols.server";
+inline constexpr std::wstring_view kSymbolCacheKey = L"symbols.cache";
+// The keys Save Diagnostics withholds: their values name the user's servers.
+inline constexpr std::array<std::wstring_view, 1> kWithheldFromDiagnostics{kSymbolServerKey};
 // The Processes tab's; services reads and writes their values (processes_view_setting.h).
 inline constexpr std::wstring_view kProcessesOrderKey = L"processes.order";
 inline constexpr std::wstring_view kProcessesPseudoRowsKey = L"processes.pseudo_rows";

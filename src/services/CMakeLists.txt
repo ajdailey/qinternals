@@ -17,6 +17,7 @@ qi_add_core_library(
   src/restart.cpp
   src/shared_settings.cpp
   src/shell_services.cpp
+  src/symbols.cpp
   src/token_accounts.cpp)
 target_link_libraries(
   qi_services
@@ -51,9 +52,11 @@ qi_add_test(
   test/shared_settings_test.cpp
   test/shell_launch_test.cpp
   test/shell_services_test.cpp
+  test/symbol_service_test.cpp
   test/token_accounts_test.cpp)
-# enricher_fakes.h comes from the enrich tests.
-target_include_directories(qi_services_test PRIVATE src "${PROJECT_SOURCE_DIR}/src/enrich/test")
+# enricher_fakes.h and rename_probe.h come from the enrich tests, debug_builder.h from the pe tests.
+target_include_directories(qi_services_test PRIVATE src "${PROJECT_SOURCE_DIR}/src/enrich/test"
+                                                    "${PROJECT_SOURCE_DIR}/src/pe/test")
 target_link_libraries(qi_services_test PRIVATE qi::test_support qi::history qi::snapshot qi::log
                                                qi::settings qi::startup qi::query qi::names qi::enrich
                                                qi::wil)

@@ -20,6 +20,10 @@ target_link_libraries(qi_fuzz_pe_headers PRIVATE qi::pe)
 qi_add_fuzz_target(pe_version pe_version/pe_version_fuzz.cpp)
 target_link_libraries(qi_fuzz_pe_version PRIVATE qi::pe)
 
+# The PDB identity reader, the check of a downloaded PDB (PeCorpusTest replays the corpus).
+qi_add_fuzz_target(pdb_info pdb_info/pdb_info_fuzz.cpp)
+target_link_libraries(qi_fuzz_pdb_info PRIVATE qi::pe)
+
 # The regular expression compiler and matcher (RegexTest replays the corpus).
 qi_add_fuzz_target(regex regex/regex_fuzz.cpp)
 target_link_libraries(qi_fuzz_regex PRIVATE qi::query)

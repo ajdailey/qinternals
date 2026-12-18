@@ -1,4 +1,4 @@
-# The symbol DLLs (dbghelp.dll, symsrv.dll, msdia140.dll) and license terms, copied beside the
+# The symbol DLLs (dbghelp.dll, msdia140.dll) and license terms, copied beside the
 # executables. The DLLs come from the cache scripts/fetch-symbol-dlls.ps1 fills;
 # third_party/symbol_dlls/pins.txt pins them all.
 
@@ -78,7 +78,7 @@ endfunction()
 function(qi_write_symbol_dll_pins template header)
   set(pins "${QI_SYMBOL_DLL_SOURCE}/pins.txt")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pins}")
-  foreach(name dbghelp symsrv msdia140)
+  foreach(name dbghelp msdia140)
     file(STRINGS "${pins}" line REGEX "^file ${QI_ARCH} ${name}\\.dll ")
     if(NOT line MATCHES " ([0-9a-f]+)$")
       message(FATAL_ERROR "${pins} pins no ${QI_ARCH} ${name}.dll.")

@@ -11,6 +11,7 @@
 #include "qi/services/log_service.h"
 #include "qi/services/restart_service.h"
 #include "qi/services/settings_service.h"
+#include "qi/services/symbol_service.h"
 
 namespace qi::workers {
 class Dispatcher;
@@ -20,6 +21,11 @@ class Workers;
 namespace qi::log {
 class Log;
 }  // namespace qi::log
+
+namespace qi::enrich {
+class SymbolDownloader;
+class SymbolEngine;
+}  // namespace qi::enrich
 
 namespace qi::native {
 struct SymbolEngineInfo;
@@ -48,6 +54,9 @@ struct ShellContext {
   settings::SettingsStore* store = nullptr;
   // For About and Save Diagnostics; null: no symbol engine was made.
   const native::SymbolEngineInfo* symbols = nullptr;
+  // For Options > Symbols; null: Test fails, and a choice is only saved.
+  enrich::SymbolDownloader* downloader = nullptr;
+  enrich::SymbolEngine* engine = nullptr;
   std::wstring program;       // The debug log file is <program>.log.
   std::wstring probe_report;  // The diagnostics bundle's probes.txt.
   // What an elevated restart passes on: this run's arguments, without --restart-event.
@@ -61,6 +70,7 @@ struct ShellServices {
   std::unique_ptr<AboutService> about;
   std::unique_ptr<RestartService> restart;
   std::unique_ptr<FileService> files;
+  std::unique_ptr<SymbolService> symbols;
 };
 
 // The shell services over `context`, from `initial`, the settings loaded at start. The log

@@ -67,6 +67,8 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
       return IDS_NOTICE_RESTART_DECLINED;
     case NoticeKind::kRestartFailed:
       return IDS_NOTICE_RESTART_FAILED;
+    case NoticeKind::kSymbolServerSet:
+      return IDS_NOTICE_SYMBOL_SERVER;
   }
   return IDS_NOTICE_ABOUT_FAILED;
 }
@@ -217,6 +219,7 @@ void MainWindow::SwitchTheme(bool dark) {
       about_->ApplyTheme();
     }
     dialogs_.ApplyTheme();
+    symbols_.ApplyTheme();
   });
   // Last: after a throw the next state the controller publishes switches again.
   dark_ = dark;
@@ -246,7 +249,8 @@ void MainWindow::ShowNotice(const std::optional<controllers::Notice>& notice) {
 void MainWindow::UpdateCounts() {
   context_.dialogs.busy->SetCount(shell_state_.busy_count + log_state_.busy_count +
                                   about_state_.busy_count + processes_state_.busy_count +
-                                  handles_state_.busy_count + modules_state_.busy_count);
+                                  handles_state_.busy_count + modules_state_.busy_count +
+                                  symbols_.busy_count());
   const std::size_t background = shell_state_.background_count + log_state_.background_count +
                                  handles_state_.background_count + modules_state_.background_count +
                                  handles_background_ + modules_background_;

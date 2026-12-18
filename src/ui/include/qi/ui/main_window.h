@@ -24,6 +24,7 @@
 #include "qi/controllers/process_modules_controller.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/controllers/shell_controller.h"
+#include "qi/controllers/symbols_controller.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/ui/about_dialog.h"
 #include "qi/ui/busy_cursor.h"
@@ -41,6 +42,7 @@
 #include "qi/ui/modules_pane.h"
 #include "qi/ui/processes_dialogs.h"
 #include "qi/ui/processes_page.h"
+#include "qi/ui/symbols_dialog.h"
 #include "qi/ui/text_window.h"
 #include "qi/ui/theme.h"
 #include "qi/ui/win32_dispatcher.h"
@@ -99,6 +101,7 @@ enum class CommandId : WORD {
   kLowerModules,        // View > Lower Pane > Modules (Ctrl+D).
   kLowerThreads,        // Disabled until the thread list exists.
   kShowNtPaths,         // View > Show NT Paths.
+  kSymbols,             // Options > Symbols.
   kColumnSet1 = 41000,  // View > Column Sets: the saved sets, at most snapshot::kMostColumnSets.
 };
 inline constexpr std::size_t kToolCount = 12;
@@ -177,6 +180,10 @@ class MainWindow final : public Window,
   void ShowAboutState(const controllers::AboutState& state) override;
   void OpenAbout() override;
   void ShowAboutFacts(const services::AboutLines& lines) override;
+
+  // Options > Symbols, the view of SymbolsController (main_window_symbols.cpp).
+  [[nodiscard]] SymbolsWindow& symbols() noexcept { return symbols_; }
+  void AttachSymbols(controllers::SymbolsController& symbols);
 
   // The Processes tab, the view of ProcessesController.
   [[nodiscard]] ProcessesPage& processes_page() noexcept { return processes_page_; }
@@ -294,6 +301,12 @@ class MainWindow final : public Window,
   // the message is dropped.
   [[nodiscard]] static bool RepeatsShortcut(const MSG& message);
 
+  // Options > Symbols (main_window_symbols.cpp): the Options menu into the menu bar `bar`, the
+  // command, and the state's menu item and busy count.
+  void AddSymbolsMenu(HMENU bar);
+  bool OnSymbolsCommand(CommandId id);
+  void ShowSymbolsState(const controllers::SymbolsState& state);
+
   // The menu bar and the toolbar (main_window_menus.cpp).
   // False when a menu cannot be created.
   [[nodiscard]] bool CreateMenus();
@@ -339,6 +352,8 @@ class MainWindow final : public Window,
   std::unique_ptr<TextWindow> log_window_;
   std::unique_ptr<AboutDialog> about_;
   ProcessesDialogs dialogs_;
+  SymbolsWindow symbols_;
+  controllers::SymbolsController* symbols_controller_ = nullptr;
   controllers::ShellController* shell_ = nullptr;
   controllers::LogController* log_ = nullptr;
   controllers::AboutController* about_controller_ = nullptr;

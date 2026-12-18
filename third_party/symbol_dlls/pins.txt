@@ -3,17 +3,14 @@
 # nor the DLLs are in the repository.
 # package <id> <version> <sha256> <url>
 package microsoft.debugging.platform.dbgeng 20260319.1511.0 875678516f9ceed4a1c8b9b106d165106fcaa38723ad7c584c47b95b231600de https://api.nuget.org/v3-flatcontainer/microsoft.debugging.platform.dbgeng/20260319.1511.0/microsoft.debugging.platform.dbgeng.20260319.1511.0.nupkg
-package microsoft.debugging.platform.symsrv 20260319.1511.0 8d24440267581038de0101b36c0d75daf7f063d86f3d6adca61038c236df7ce7 https://api.nuget.org/v3-flatcontainer/microsoft.debugging.platform.symsrv/20260319.1511.0/microsoft.debugging.platform.symsrv.20260319.1511.0.nupkg
 # The DIA SDK of Visual Studio 2026 18.13.1, package Microsoft.VisualCpp.DIA.SDK in its release
 # manifest (https://aka.ms/vs/18/stable/channel, VisualStudio.vsman 18.13.12511.8).
 package microsoft.visualcpp.dia.sdk 14.52.37032 f1b1d54207627d0122392f2a1de985f3d023f8b46364a27081e65b7deb4cf985 https://download.visualstudio.microsoft.com/download/pr/46b417e6-7d6b-4378-ac91-3797f9bff50f/f1b1d54207627d0122392f2a1de985f3d023f8b46364a27081e65b7deb4cf985/Microsoft.VisualCpp.DIA.SDK.vsix
 # file <architecture> <name> <package id> <entry in the package> <sha256>
 file x64 dbghelp.dll microsoft.debugging.platform.dbgeng content/amd64/dbghelp.dll ed7323e007e863dd71e7b405e587969f37e5a146bb0fbcbf885031176bce401d
-file x64 symsrv.dll microsoft.debugging.platform.symsrv content/amd64/symsrv.dll 26cc026688a94533b780f0508db23a299198577c94ee4601ad157000278ebc2e
 file x64 msdia140.dll microsoft.visualcpp.dia.sdk Contents/DIA%20SDK/bin/amd64/msdia140.dll e232fe7c30ae3329bd983046e313545647b3aaeecf0a5e52541290d8215ff59b
 file arm64 dbghelp.dll microsoft.debugging.platform.dbgeng content/arm64/dbghelp.dll 5cf247680644c697e34d0900845020601d0bedbff432197c979541861fddcd67
-file arm64 symsrv.dll microsoft.debugging.platform.symsrv content/arm64/symsrv.dll d10b7639a8da1a68ff1df9afa482eb2e636d7df9ec2525c9bb9b62b23afc9c3d
 file arm64 msdia140.dll microsoft.visualcpp.dia.sdk Contents/DIA%20SDK/bin/arm64/msdia140.dll 8016b058600006a3d51e7ecc36552fbe0bdb87abe883530f6690cdc78aa59089
-# license <name> <sha256> <source url>: the terms the licenseUrl of both NuGet packages
+# license <name> <sha256> <source url>: the terms the licenseUrl of the NuGet package
 # (https://aka.ms/WinSDKLicenseURL) led to on 2026-12-15, unchanged
 license symbol-dlls-license.rtf dd07eb178e00c6bba4148457fc00ff77cd4887eb521d504186fe59c9ec8bbe62 https://download.microsoft.com/download/0/F/F/0FF2B061-47DD-4F55-89B6-FD1D8C44F14D/sdk_license.rtf

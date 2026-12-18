@@ -36,6 +36,7 @@ constexpr std::uint32_t kMaxDataDirectories = 16;
 constexpr std::size_t kExportDirectoryIndex = 0;
 constexpr std::size_t kResourceDirectoryIndex = 2;
 constexpr std::size_t kCertificateDirectoryIndex = 4;
+constexpr std::size_t kDebugDirectoryIndex = 6;
 
 // File header fields, from its start.
 constexpr std::size_t kMachine = 0;
@@ -187,6 +188,13 @@ Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image) {
     const std::size_t at = layout.directories + (kCertificateDirectoryIndex * kDataDirectorySize);
     headers.certificate_table = {
         .offset = ReadAt<std::uint32_t>(*optional, at).value_or(0),
+        .size = ReadAt<std::uint32_t>(*optional, at + sizeof(std::uint32_t)).value_or(0)};
+  }
+  // Read as the certificate entry: a header that ends before it has none.
+  if (kDebugDirectoryIndex < directories) {
+    const std::size_t at = layout.directories + (kDebugDirectoryIndex * kDataDirectorySize);
+    headers.debug_directory = {
+        .rva = ReadAt<std::uint32_t>(*optional, at).value_or(0),
         .size = ReadAt<std::uint32_t>(*optional, at + sizeof(std::uint32_t)).value_or(0)};
   }
 

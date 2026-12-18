@@ -20,6 +20,6 @@ BEGIN
     IDS_ABOUT_ON "on"
     IDS_ABOUT_OFF "off"
     IDS_ABOUT_UNKNOWN "unknown"
-    IDS_ABOUT_SYMBOLS "Symbols: dbghelp.dll {}, symsrv.dll {}, msdia140.dll {} in {}"
+    IDS_ABOUT_SYMBOLS "Symbols: dbghelp.dll {}, msdia140.dll {} in {}"
     IDS_ABOUT_NO_SYMBOLS "Symbols: unavailable: {}"
 END

@@ -103,7 +103,10 @@ MainWindow::MainWindow(MainWindowContext context)
                                          shell_->HideBanner();
                                        }
                                      }}),
-      dialogs_(context_.dialogs, *context_.colors) {}
+      dialogs_(context_.dialogs, *context_.colors),
+      symbols_(
+          context_.dialogs, [this] { return hwnd(); },
+          [this](const controllers::SymbolsState& state) { ShowSymbolsState(state); }) {}
 
 MainWindow::~MainWindow() {
   log_window_.reset();
@@ -243,7 +246,8 @@ bool MainWindow::PreTranslate(MSG& message) {
   }
   const bool ours = root == hwnd() || (log_window_ && root == log_window_->hwnd()) ||
                     (about_ && OwnerChain(root).Contains(about_->hwnd())) ||
-                    (dialogs_.open() != nullptr && root == dialogs_.open()->hwnd());
+                    (dialogs_.open() != nullptr && root == dialogs_.open()->hwnd()) ||
+                    (symbols_.dialog() != nullptr && root == symbols_.dialog()->hwnd());
   return ours && root != nullptr && IsDialogMessageW(root, &message) != FALSE;
 }
 
@@ -272,18 +276,22 @@ void MainWindow::Quit(workers::Trigger trigger) {
     modules_->Stop();
     process_modules_->Stop();
   }
+  if (symbols_controller_ != nullptr) {
+    symbols_controller_->Stop();
+  }
   processes_page_.Close();
   handles_page_.Close();
   modules_page_.Close();
   handles_pane_.Close();
   modules_pane_.Close();
   dialogs_.Close();
+  symbols_.Close();
   about_.reset();
   log_window_.reset();
 }
 
 void MainWindow::OnCommand(CommandId id) {
-  if (shell_ == nullptr || OnProcessesCommand(id) || OnHandlesCommand(id)) {
+  if (shell_ == nullptr || OnProcessesCommand(id) || OnHandlesCommand(id) || OnSymbolsCommand(id)) {
     return;
   }
   switch (id) {

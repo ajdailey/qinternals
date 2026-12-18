@@ -37,23 +37,6 @@ constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
 // Fails unless `file` is a file with one name and no name-surrogate tag: a planted symbolic link,
 // mount point or hard link would carry a read or write to another file. Another reparse tag (a
 // OneDrive file) is read and written in place, as HeldDirectory treats folders.
-[[nodiscard]] Result<void> CheckSingleFile(HANDLE file, const std::wstring& path) {
-  FILE_ATTRIBUTE_TAG_INFO tag{};
-  BY_HANDLE_FILE_INFORMATION information{};
-  if (GetFileInformationByHandleEx(file, FileAttributeTagInfo, &tag, sizeof(tag)) == 0 ||
-      GetFileInformationByHandle(file, &information) == 0) {
-    return std::unexpected(LastError(std::format(L"file information ({})", path)));
-  }
-  const bool surrogate = IsLinkReparseTag(tag.FileAttributes, tag.ReparseTag);
-  if (surrogate || (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
-      information.nNumberOfLinks != 1) {
-    return std::unexpected(
-        Error::Win32(kReparsePoint,
-                     std::format(L"{}: a link, a folder or a file with another hard link", path)));
-  }
-  return {};
-}
-
 [[nodiscard]] Result<wil::unique_hfile> OpenForRead(const std::wstring& path) {
   wil::unique_hfile file(CreateFileW(path.c_str(), GENERIC_READ, kShareAll, nullptr, OPEN_EXISTING,
                                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
@@ -333,6 +316,23 @@ Result<std::vector<DirectoryEntry>> ListDirectory(const std::wstring& folder) {
     return std::unexpected(Error::Win32(error, std::format(L"FindNextFileW({})", pattern)));
   }
   return entries;
+}
+
+Result<void> CheckSingleFile(HANDLE file, const std::wstring& path) {
+  FILE_ATTRIBUTE_TAG_INFO tag{};
+  BY_HANDLE_FILE_INFORMATION information{};
+  if (GetFileInformationByHandleEx(file, FileAttributeTagInfo, &tag, sizeof(tag)) == 0 ||
+      GetFileInformationByHandle(file, &information) == 0) {
+    return std::unexpected(LastError(std::format(L"file information ({})", path)));
+  }
+  const bool surrogate = IsLinkReparseTag(tag.FileAttributes, tag.ReparseTag);
+  if (surrogate || (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+      information.nNumberOfLinks != 1) {
+    return std::unexpected(
+        Error::Win32(kReparsePoint,
+                     std::format(L"{}: a link, a folder or a file with another hard link", path)));
+  }
+  return {};
 }
 
 }  // namespace qi::native

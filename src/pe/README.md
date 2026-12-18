@@ -1,8 +1,8 @@
 # pe
 
-Parsers over the bytes of a PE file as stored on disk: headers, export names and the version
-resource, and the signs of a packed image. A core library over `common` with no I/O: the caller reads or maps the file
-(`snapshot`, `enrich`). Every offset, count and length is checked against the span; a malformed
+Parsers over the bytes of a PE file as stored on disk: headers, export names, the version resource,
+the signs of a packed image and the PDB the image names; and over a PDB file, its identity. A core
+library over `common` with no I/O: the caller reads or maps the file (`snapshot`, `enrich`). Every offset, count and length is checked against the span; a malformed
 image fails with an `Error` naming the structure and its offset, never a read outside the span.
 
 ## Public interface
@@ -11,7 +11,7 @@ image fails with an `Error` naming the structure and its offset, never a read ou
 
 | Call | Returns | Fails with |
 |---|---|---|
-| `ParseHeaders` | Machine, PE32 or PE32+, `ImageBase`, `SizeOfImage`, `TimeDateStamp`, characteristics (`dynamic_base()` for `DYNAMIC_BASE`), the entry point, the export and resource directories, the certificate table as the header states it (a file offset, which can lie past the end), the section table | `kErrorBadExeFormat` (193): no `MZ` or `PE` signature, a header past the end, an unknown optional-header magic, a data directory outside the optional header, more than 96 sections |
+| `ParseHeaders` | Machine, PE32 or PE32+, `ImageBase`, `SizeOfImage`, `TimeDateStamp`, characteristics (`dynamic_base()` for `DYNAMIC_BASE`), the entry point, the export, resource and debug directories, the certificate table as the header states it (a file offset, which can lie past the end), the section table | `kErrorBadExeFormat` (193): no `MZ` or `PE` signature, a header past the end, an unknown optional-header magic, a data directory outside the optional header, more than 96 sections |
 | `ExportNames` | The export table's names in table order; empty without an export directory | `kErrorBadExeFormat`: the directory, the name table or a name outside a section's file data, a name with no NUL within 4,096 bytes, more than 65,536 names (ordinals are 16 bits), or names copied past the file's size |
 | `ExportFileRange` | Where the file holds the export directory's bytes, names included, so a caller reads them alone | `nullopt`: no export directory, or one outside its section's file data |
 | `ExportNamesInBlock` | `ExportNames` over those bytes | As `ExportNames`, and for a table or a name outside the block |
@@ -32,6 +32,20 @@ A `String` value's `wValueLength` is taken in characters whatever its `wType`, c
 end and at the first NUL: resource compilers write it in bytes or characters, with or without the
 NUL. A `StringTable` whose key is not eight hex digits is skipped, as are blocks other than
 `StringFileInfo`.
+
+### Debug information
+
+`qi/pe/debug_info.h` reads what the symbol cache keys a PDB by and checks a downloaded PDB against it.
+Both read through a `ReadRange`, never the whole file, and ask only for ranges inside the file:
+
+| Call | Returns | Fails with |
+|---|---|---|
+| `ReadPdbReference` | The first RSDS CodeView record of the debug directory: GUID, age and the file name of the recorded path. Reads the directory (at most 64 entries) and the record (at most 64 KiB) | `kErrorNotFound` (1168): no debug directory or no RSDS record; `kErrorBadExeFormat`: the directory outside a section's file data, the record outside the file or too large, no NUL, an empty file name |
+| `ReadPdbIdentity` | An MSF 7.00 file's info stream GUID and age, and the DBI stream's age when it has one. Reads the superblock, the block map, the start of the stream directory and the first bytes of streams 1 and 3 | `kErrorInvalidData`: another signature, a block size outside the powers of two from 512 to 65536, a block past the block count or the file, a directory over 64 MiB, more than one block map or over 2^20 streams, an info stream shorter than its header |
+| `IsPdbFor` | Whether a PDB is the one a reference names: the same GUID, and the info or the DBI age equal to the reference's | - |
+
+`IsPdbFor` accepts either age: an image records one, and a PDB holds an age in each of the two
+streams. Which of them the PDBs on Microsoft's server carry is not verified.
 
 ### Packed images
 
@@ -59,9 +73,12 @@ A rule passes over such a section only; another section of the image can still m
 |---|---|---|
 | `pe_headers` | A whole file: headers, exports, the export block alone, the version resource found in it, the packed signs | `ParseHeaders` accepts more than 96 sections, `ExportNames`, `ExportNamesInBlock`, `FindVersionResource` or `ParseVersionResource` fails with a code other than its documented one, the version resource lies outside the input, or a packed sign names no section |
 | `pe_version` | A version resource | `ParseVersionResource` fails with a code other than `kErrorInvalidData` |
+| `pdb_info` | A PDB file | `ReadPdbIdentity` fails with a code other than `kErrorInvalidData`, or asks for a range outside the input |
 
-The seeds in `fuzz/pe_headers/corpus` and `fuzz/pe_version/corpus` are valid and malformed images
-and resources that `test/pe_builder.h` builds. No system binary is committed.
+`pe_headers` also runs `ReadPdbReference` on each image and fails the run on a range outside the
+input or a code other than its two. The seeds in `fuzz/pe_headers/corpus`, `fuzz/pe_version/corpus`
+and `fuzz/pdb_info/corpus` are valid and malformed images, resources and PDBs that
+`test/pe_builder.h` and `test/debug_builder.h` build. No system binary is committed.
 
 ## Testing
 
@@ -69,4 +86,5 @@ and resources that `test/pe_builder.h` builds. No system binary is committed.
 |---|---|
 | `PackedImageTest` | Each rule, their order, ordinary images, the discardable and `.textbss` sections passed over, a section without a virtual size, and the fields read from both image formats |
 | `PeImageTest` | Both image formats, export names (also from their block alone, cut at every byte) and version tables; truncations, huge counts, overlapping or outside tables and malformed version blocks; a version resource read without the whole file and at most 64 KiB of it; the language chosen among several; the certificate table |
-| `PeCorpusTest` | Each seed equals the builder's bytes, replays through its harness (both compiled in with `QI_FUZZ_REPLAY`) and parses to its expected outcome |
+| `DebugInfoTest`, `PdbInfoTest` | The CodeView record among other entries and formats, each malformed directory and record; PDBs of every block size, read in under 256 bytes, every truncation and each malformation; the GUID and either age |
+| `PeCorpusTest` | Each seed equals the builder's bytes, replays through its harness (the three compiled in with `QI_FUZZ_REPLAY`) and parses to its expected outcome |

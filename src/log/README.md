@@ -109,7 +109,7 @@ entries only, stored without compression:
 | Entry | Content |
 |---|---|
 | `log.txt` | The debug log file's last 16 MiB, or the recent lines when no file is attached |
-| `qinternals.conf` | The settings file; left out when missing |
+| `qinternals.conf` | The settings file, the values of `DiagnosticsInput::withheld_keys` replaced by `<set>` and an empty one left out (`symbols.server`, from `settings::kWithheldFromDiagnostics`); left out when missing |
 | `windows.txt` | The [About facts](../startup/README.md#about-facts) |
 | `probes.txt` | `native::FormatProbeReport` |
 | `capture-statistics.txt` | `CaptureStatistics::Text`: counts, never captured event data; `no capture` in this version |

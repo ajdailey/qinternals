@@ -96,7 +96,7 @@ struct MenuItem {
   bool check;
 };
 
-inline constexpr std::array<MenuItem, 30> kMenuItems{{
+inline constexpr std::array<MenuItem, 31> kMenuItems{{
     {.id = CommandId::kRestartAsAdministrator,
      .text = IDS_MENU_RESTART_ADMIN,
      .icon = UiIcon::kShield,
@@ -205,6 +205,10 @@ inline constexpr std::array<MenuItem, 30> kMenuItems{{
      .icon = UiIcon::kSave,
      .check = false},
     {.id = CommandId::kAbout, .text = IDS_MENU_ABOUT, .icon = UiIcon::kAbout, .check = false},
+    {.id = CommandId::kSymbols,
+     .text = IDS_MENU_SYMBOLS,
+     .icon = UiIcon::kProperties,
+     .check = false},
 }};
 
 inline constexpr std::array<int, kTabCount> kTabNames{

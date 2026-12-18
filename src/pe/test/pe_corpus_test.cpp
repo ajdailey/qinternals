@@ -1,6 +1,6 @@
-// The pe_headers and pe_version seed corpora: each committed seed equals the image or resource
-// pe_builder.h builds for it, replays through its fuzz harness, and parses to its expected
-// outcome.
+// The pe_headers, pe_version and pdb_info seed corpora: each committed seed equals the image,
+// resource or PDB pe_builder.h or debug_builder.h builds for it, replays through its fuzz harness,
+// and parses to its expected outcome.
 
 #include <gtest/gtest.h>
 
@@ -15,12 +15,15 @@
 #include <string>
 #include <vector>
 
+#include "debug_builder.h"
 #include "pe_builder.h"
+#include "qi/pe/debug_info.h"
 #include "qi/pe/pe_image.h"
 
 namespace qi::pe::fuzz {
 int HeadersOneInput(const std::uint8_t* data, std::size_t size);
 int VersionOneInput(const std::uint8_t* data, std::size_t size);
+int PdbOneInput(const std::uint8_t* data, std::size_t size);
 }  // namespace qi::pe::fuzz
 
 namespace qi::pe {
@@ -63,6 +66,18 @@ using Outcome = std::optional<std::uint32_t>;
 [[nodiscard]] Outcome VersionOutcome(std::span<const std::byte> resource) {
   if (const auto version = ParseVersionResource(resource); !version) {
     return version.error().code();
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] Outcome PdbOutcome(std::span<const std::byte> file) {
+  const ReadRange read = [file](FileRange range) -> Result<std::vector<std::byte>> {
+    const std::span<const std::byte> part =
+        file.subspan(static_cast<std::size_t>(range.offset), static_cast<std::size_t>(range.size));
+    return std::vector<std::byte>(part.begin(), part.end());
+  };
+  if (const auto identity = ReadPdbIdentity(file.size(), read); !identity) {
+    return identity.error().code();
   }
   return std::nullopt;
 }
@@ -119,6 +134,20 @@ TEST(PeCorpusTest, ReplaysTheVersionCorpus) {
   };
   Replay(QI_PE_VERSION_CORPUS, testing::VersionSeeds(), expected, &fuzz::VersionOneInput,
          &VersionOutcome);
+}
+
+TEST(PeCorpusTest, ReplaysThePdbCorpus) {
+  const std::map<std::string, Outcome> expected = {
+      {"valid.bin", std::nullopt},
+      {"no_dbi.bin", std::nullopt},
+      {"wrong_magic.bin", kErrorInvalidData},
+      {"bad_block_size.bin", kErrorInvalidData},
+      {"block_past_end.bin", kErrorInvalidData},
+      {"huge_stream_count.bin", kErrorInvalidData},
+      {"truncated.bin", kErrorInvalidData},
+      {"short_info.bin", kErrorInvalidData},
+  };
+  Replay(QI_PDB_INFO_CORPUS, testing::PdbSeeds(), expected, &fuzz::PdbOneInput, &PdbOutcome);
 }
 
 }  // namespace

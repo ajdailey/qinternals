@@ -18,6 +18,10 @@ namespace qi::native {
 [[nodiscard]] Result<std::vector<std::byte>> ReadBytes(HANDLE file, std::uint64_t count,
                                                        const std::wstring& path);
 
+// Fails with ERROR_REPARSE_POINT_ENCOUNTERED for a link (a name-surrogate reparse tag), a folder or
+// a file with a second hard link.
+[[nodiscard]] Result<void> CheckSingleFile(HANDLE file, const std::wstring& path);
+
 // The fields of QueryFileIdentity.
 [[nodiscard]] Result<FileIdentityFields> IdentityOfHandle(HANDLE file);
 

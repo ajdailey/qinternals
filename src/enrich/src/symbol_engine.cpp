@@ -17,7 +17,9 @@
 #include <utility>
 #include <variant>
 
+#include "qi/enrich/symbol_downloader.h"
 #include "qi/enrich/version_facts.h"
+#include "qi/native/files.h"
 #include "qi/native/kits_feedback.h"
 #include "qi/native/system_info.h"
 #include "qi/pe/pe_image.h"
@@ -34,15 +36,18 @@ constexpr std::wstring_view kComponent = L"symbols";
 }
 
 // The session, with its requests run one at a time: one I/O-pool task at most is queued or running,
-// takes one request and submits the next. No lock is held across a DbgHelp call.
+// takes one request and submits the next. No lock is held across a DbgHelp call. With a
+// downloader, a request whose PDB is not in the cache waits outside the queue while the PDB is
+// fetched, then comes back to it.
 class BundledDbgHelp final : public SymbolEngine {
  public:
-  BundledDbgHelp(native::SymbolSession session, workers::Workers& workers)
+  BundledDbgHelp(native::SymbolSession session, workers::Workers& workers,
+                 SymbolDownloader* downloader)
       : session_(std::move(session)),
         workers_(&workers),
+        downloader_(downloader),
         info_{.folder = session_.folder(),
               .dbghelp_version = FileVersion(session_.versions().dbghelp),
-              .symsrv_version = FileVersion(session_.versions().symsrv),
               .msdia_version = FileVersion(session_.versions().msdia)} {}
 
   [[nodiscard]] const native::SymbolEngineInfo& info() const noexcept override { return info_; }
@@ -70,7 +75,28 @@ class BundledDbgHelp final : public SymbolEngine {
     std::uint64_t id = 0;
     SymbolQuery query;
     SymbolDone done;
+    bool fetched = false;  // Its PDB was asked of the downloader once.
   };
+
+  // A request back from the downloader, into the queue by its id. Throws only when the queue cannot
+  // grow: the request is then destroyed uncalled.
+  void Requeue(Request request) {
+    {
+      const std::scoped_lock lock(mutex_);
+      // In id order, so AnswerAll, which stops at the first newer request, still answers it.
+      const auto later = std::ranges::find_if(
+          requests_, [id = request.id](const Request& queued) { return queued.id > id; });
+      requests_.insert(later, std::move(request));
+      if (std::exchange(active_, true)) {
+        return;
+      }
+    }
+    try {
+      SubmitNext();
+    } catch (...) {
+      Recover(std::nullopt);
+    }
+  }
 
   // Submits the task for the first request. Called with active_ set by this caller, which calls
   // Recover when it throws.
@@ -104,14 +130,21 @@ class BundledDbgHelp final : public SymbolEngine {
     }
   }
 
-  // Answers every waiting request with a failure, one at a time: taking them all would allocate.
+  // Answers the requests waiting when it starts with a failure, one at a time: taking them all
+  // would allocate. A request a `done` makes meanwhile stays queued for the next Find, so a `done`
+  // that asks again on each failure cannot keep this loop going.
   void AnswerAll() noexcept {
+    std::uint64_t end = 0;
+    {
+      const std::scoped_lock lock(mutex_);
+      end = next_id_;
+    }
     for (;;) {
       Request request;
       {
         const std::scoped_lock lock(mutex_);
-        active_ = !requests_.empty();
-        if (!active_) {
+        if (requests_.empty() || requests_.front().id >= end) {
+          active_ = false;
           return;
         }
         request = std::move(requests_.front());
@@ -147,13 +180,58 @@ class BundledDbgHelp final : public SymbolEngine {
         Recover(std::nullopt);
       }
     });
-    request.done(Look(request.query));
+    std::wstring pdb_folder = request.query.pdb_folder;
+    // The cache's checked handles, held until the lookup has read the PDB.
+    std::shared_ptr<const void> hold;
+    if (pdb_folder.empty() && downloader_ != nullptr &&
+        Prepare(request, pdb_folder, hold) == Step::kFetching) {
+      return;
+    }
+    request.done(Look(request.query, pdb_folder));
+  }
+
+  enum class Step : std::uint8_t { kLookUp, kFetching };
+
+  // Sets `pdb_folder` to the cache folder of the image's PDB when it is there, and `hold` to its
+  // checked handles. When it is not, and
+  // a server is set and the request has not asked yet, hands the request to the downloader, which
+  // brings it back to the queue when the fetch ends, found or not: kFetching.
+  [[nodiscard]] Step Prepare(Request& request, std::wstring& pdb_folder,
+                             std::shared_ptr<const void>& hold) {
+    // The image's own file only: Find refuses one on a share before any read.
+    if (!native::OnLocalDrive(request.query.image)) {
+      return Step::kLookUp;
+    }
+    Result<PdbKey> pdb = ReadPdbKey(request.query.image);
+    if (!pdb) {
+      return Step::kLookUp;
+    }
+    if (std::optional<FetchedPdb> cached = downloader_->Cached(*pdb)) {
+      pdb_folder = std::move(cached->folder);
+      hold = std::move(cached->hold);
+      return Step::kLookUp;
+    }
+    SymbolServerConfig config = downloader_->config();
+    if (request.fetched || config.server.empty()) {
+      return Step::kLookUp;
+    }
+    request.fetched = true;
+    auto held = std::make_shared<Request>(std::move(request));
+    try {
+      static_cast<void>(downloader_->Fetch(
+          *std::move(pdb), std::move(config),
+          [this, held](const Result<FetchedPdb>& /*fetched*/) { Requeue(std::move(*held)); }));
+    } catch (...) {
+      held->done(std::unexpected(Error::Win32(ERROR_NOT_ENOUGH_MEMORY, L"symbol download")));
+    }
+    return Step::kFetching;
   }
 
   // The session's answer; a throw (out of memory) is an answer too, so `done` always gets one.
-  [[nodiscard]] Result<native::FoundSymbol> Look(const SymbolQuery& query) {
+  [[nodiscard]] Result<native::FoundSymbol> Look(const SymbolQuery& query,
+                                                 std::wstring_view pdb_folder) {
     try {
-      return session_.Find(query.image, query.rva);
+      return session_.Find(query.image, query.rva, pdb_folder);
     } catch (...) {
       return std::unexpected(Error::Win32(ERROR_NOT_ENOUGH_MEMORY, L"lookup"));
     }
@@ -161,6 +239,7 @@ class BundledDbgHelp final : public SymbolEngine {
 
   native::SymbolSession session_;  // Used by the one running task only.
   workers::Workers* workers_;
+  SymbolDownloader* downloader_;  // Null: the image's folder alone is searched.
   native::SymbolEngineInfo info_;
   std::mutex mutex_;  // Guards the members below.
   std::deque<Request> requests_;
@@ -197,7 +276,8 @@ class UnavailableSymbolEngine final : public SymbolEngine {
 }  // namespace
 
 std::unique_ptr<SymbolEngine> MakeSymbolEngine(Result<native::SymbolSession> session,
-                                               workers::Workers& workers, LogSink& log) {
+                                               workers::Workers& workers, LogSink& log,
+                                               SymbolDownloader* downloader) {
   if (!session) {
     return Unavailable(std::move(session.error()), log);
   }
@@ -205,12 +285,11 @@ std::unique_ptr<SymbolEngine> MakeSymbolEngine(Result<native::SymbolSession> ses
     log.Write(LogLevel::kInfo, kComponent,
               L"the Windows Kits feedback setting is on: hidden from dbghelp.dll");
   }
-  auto engine = std::make_unique<BundledDbgHelp>(*std::move(session), workers);
+  auto engine = std::make_unique<BundledDbgHelp>(*std::move(session), workers, downloader);
   const native::SymbolEngineInfo& info = engine->info();
-  log.Write(
-      LogLevel::kInfo, kComponent,
-      std::format(L"dbghelp.dll {}, symsrv.dll {}, msdia140.dll {} in {}", info.dbghelp_version,
-                  info.symsrv_version, info.msdia_version, info.folder));
+  log.Write(LogLevel::kInfo, kComponent,
+            std::format(L"dbghelp.dll {}, msdia140.dll {} in {}", info.dbghelp_version,
+                        info.msdia_version, info.folder));
   return engine;
 }
 
@@ -230,11 +309,11 @@ Result<native::SymbolSession> OpenLateSession(native::KitsFeedback now) {
 }
 
 std::unique_ptr<SymbolEngine> MakeProgramSymbolEngine(EarlySession early, workers::Workers& workers,
-                                                      LogSink& log) {
+                                                      LogSink& log, SymbolDownloader* downloader) {
   if (auto* session = std::get_if<Result<native::SymbolSession>>(&early)) {
-    return MakeSymbolEngine(std::move(*session), workers, log);
+    return MakeSymbolEngine(std::move(*session), workers, log, downloader);
   }
-  return MakeSymbolEngine(OpenLateSession(native::QueryKitsFeedback()), workers, log);
+  return MakeSymbolEngine(OpenLateSession(native::QueryKitsFeedback()), workers, log, downloader);
 }
 
 }  // namespace qi::enrich

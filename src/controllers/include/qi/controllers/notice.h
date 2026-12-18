@@ -19,6 +19,7 @@ enum class NoticeKind : std::uint8_t {
   kRestartUnsaved,      // Not restarted: the settings were not saved. detail: the error.
   kRestartDeclined,     // The administrator prompt was declined.
   kRestartFailed,       // detail: the error.
+  kSymbolServerSet,     // The first symbol server set: requests now go to it. detail: its URL.
 };
 
 // Unsolicited information: shown in the status bar's notice area, never in a modal. A later

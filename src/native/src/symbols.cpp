@@ -200,8 +200,7 @@ struct SymbolSession::State {
   [[nodiscard]] HANDLE Session() noexcept { return static_cast<HANDLE>(this); }
 
   // dbghelp.dll reads the feedback setting in its first SymInitializeW after it is loaded, and only
-  // there, so the redirect covers this call alone. Around the loads it would hide the Winsock
-  // settings symsrv.dll reads.
+  // there, so the redirect covers this call alone.
   [[nodiscard]] Result<void> Initialize(KitsFeedback feedback) {
     Result<void> done =
         CallHidingFeedback(feedback, &LocalMachineRedirect::Set, [this]() -> Result<void> {
@@ -220,8 +219,7 @@ struct SymbolSession::State {
 
   std::wstring folder;
   SymbolDllVersions versions;
-  // Unloaded after dbghelp.dll, which can hold their functions.
-  LoadedDll symsrv;
+  // Unloaded after dbghelp.dll, which can hold its functions.
   LoadedDll msdia;
   LoadedDll dbghelp;
   Functions functions;
@@ -255,17 +253,13 @@ Result<SymbolSession> SymbolSession::Open(const std::wstring& folder, KitsFeedba
     return {};
   };
   const Result<void> loaded =
-      load({.name = kSymSrvFile, .sha256 = kSymSrvSha256}, state->symsrv)
-          .and_then(
-              [&] { return load({.name = kMsDiaFile, .sha256 = kMsDiaSha256}, state->msdia); })
-          .and_then([&] {
-            return load({.name = kDbgHelpFile, .sha256 = kDbgHelpSha256}, state->dbghelp);
-          });
+      load({.name = kMsDiaFile, .sha256 = kMsDiaSha256}, state->msdia).and_then([&] {
+        return load({.name = kDbgHelpFile, .sha256 = kDbgHelpSha256}, state->dbghelp);
+      });
   if (!loaded) {
     return std::unexpected(loaded.error());
   }
   state->versions = {.dbghelp = std::move(state->dbghelp.version),
-                     .symsrv = std::move(state->symsrv.version),
                      .msdia = std::move(state->msdia.version)};
   const Result<Functions> functions = ResolveFunctions(state->dbghelp.module.get());
   if (!functions) {
@@ -288,19 +282,47 @@ const std::wstring& SymbolSession::folder() const noexcept { return state_->fold
 const SymbolDllVersions& SymbolSession::versions() const noexcept { return state_->versions; }
 bool SymbolSession::feedback_hidden() const noexcept { return state_->hidden; }
 
-Result<FoundSymbol> SymbolSession::Find(const std::wstring& image, std::uint32_t rva) {
+Result<ImageAddress> ExportAddress(std::wstring_view module, const char* name) {
+  const std::wstring module_name(module);
+  // Not owned: a module loaded in this process for its life.
+  const HMODULE loaded = GetModuleHandleW(module_name.c_str());
+  if (loaded == nullptr) {
+    const DWORD error = LastCode();
+    return std::unexpected(Error::Win32(error, std::format(L"GetModuleHandleW({})", module)));
+  }
+  const FARPROC address = GetProcAddress(loaded, name);
+  if (address == nullptr) {
+    const DWORD error = LastCode();
+    return std::unexpected(Error::Win32(error, std::format(L"GetProcAddress({})", module)));
+  }
+  Result<std::wstring> path = ModuleFileName(loaded);
+  if (!path) {
+    return std::unexpected(path.error());
+  }
+  const auto offset =
+      std::bit_cast<std::uintptr_t>(address) - std::bit_cast<std::uintptr_t>(loaded);
+  return ImageAddress{.image = *std::move(path), .rva = static_cast<std::uint32_t>(offset)};
+}
+
+Result<FoundSymbol> SymbolSession::Find(const std::wstring& image, std::uint32_t rva,
+                                        std::wstring_view pdb_folder) {
   if (!OnLocalDrive(image)) {
     return std::unexpected(
         Error::Win32(ERROR_NOT_SUPPORTED, std::format(L"{}: not on a local drive", image)));
   }
-  const std::wstring folder = FolderOf(image);
-  if (folder.contains(L';')) {
-    return std::unexpected(Error::Win32(
-        ERROR_BAD_PATHNAME, std::format(L"{}: ';' separates symbol search paths", folder)));
+  std::wstring search = FolderOf(image);
+  for (const std::wstring_view folder : {std::wstring_view(search), pdb_folder}) {
+    if (folder.contains(L';')) {
+      return std::unexpected(Error::Win32(
+          ERROR_BAD_PATHNAME, std::format(L"{}: ';' separates symbol search paths", folder)));
+    }
+  }
+  if (!pdb_folder.empty()) {
+    search.append(L";").append(pdb_folder);
   }
   const Functions& f = state_->functions;
   const HANDLE session = state_->Session();
-  if (f.set_search_path(session, folder.c_str()) == 0) {
+  if (f.set_search_path(session, search.c_str()) == 0) {
     const DWORD error = LastCode();
     return std::unexpected(Error::Win32(error, L"SymSetSearchPathW"));
   }

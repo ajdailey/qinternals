@@ -1,6 +1,6 @@
 // PE file parser: any input parses or is refused, with the parser's documented error code,
-// without a read outside it; a version resource found in an image lies inside the input, and a
-// packed sign names a section of the image.
+// without a read outside it; a version resource found in an image lies inside the input, a packed
+// sign names a section of the image, and the CodeView reader asks for ranges inside the input.
 
 #include <algorithm>
 #include <bit>
@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "qi/pe/debug_info.h"
 #include "qi/pe/packed_image.h"
 #include "qi/pe/pe_image.h"
 
@@ -45,6 +46,18 @@ int HeadersOneInput(const std::uint8_t* data, std::size_t size) {
         !names && names.error().code() != kErrorBadExeFormat) {
       std::abort();
     }
+  }
+  const ReadRange read = [image](FileRange range) -> Result<std::vector<std::byte>> {
+    if (range.offset > image.size() || image.size() - range.offset < range.size) {
+      std::abort();
+    }
+    const std::span<const std::byte> part =
+        image.subspan(static_cast<std::size_t>(range.offset), static_cast<std::size_t>(range.size));
+    return std::vector<std::byte>(part.begin(), part.end());
+  };
+  if (const Result<PdbReference> pdb = ReadPdbReference(*headers, image.size(), read);
+      !pdb && pdb.error().code() != kErrorBadExeFormat && pdb.error().code() != kErrorNotFound) {
+    std::abort();
   }
   const Result<std::span<const std::byte>> version = FindVersionResource(image, *headers);
   if (!version) {
