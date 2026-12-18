@@ -127,7 +127,13 @@ DLLs into `build\symbol-dlls`, each checked against a pinned hash.
 |---|---|
 | `-ClangFormat`, `-ClangTidy`, `-Python` | Select the tools |
 | `-Skip <step>` | Leaves steps out for local iteration; the gate then ends with `INCOMPLETE` instead of `PASS` |
-| `-Ci` | The form the CI workflow runs ([Continuous integration](ci.md)): every step but the GUI lane. Refuses `-Skip` |
+| `-Ci` | Every step but the GUI lane. Refuses `-Skip` |
+| `-Ci -Part <part>` | One CI part: the steps, and the builds within each step, that the part lists in `gate.ps1` (`$parts`), for a CI job of its own ([Continuous integration](ci.md)). Fails when one of them did not run on this host |
+
+Every run first checks the part table: each step, or each build of a step, belongs to exactly one
+part, except `symbol-dlls`, which every part runs, and the GUI lane's two steps, which no part
+runs. A step missing from the table fails the gate. Without `-Part` the gate runs every step in one
+process.
 
 When every step but `gui` is skipped and `build\x64-debug` and `build\x64-release` both hold
 `qi_ui_gui_test.exe`, `build` brings those two builds up to date without configuring them and prints

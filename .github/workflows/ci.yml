@@ -1,9 +1,10 @@
 name: CI
 
-# scripts/gate.ps1 -Ci on hosted Windows runners, x64 and ARM64 (every step but the GUI lane, which
-# runs locally); the native-access and admin lanes on Server 2022 and 2025 from one x64 Release
-# build, and its stack-capture tests emulated on ARM64; line coverage of the default tests. Jobs are
-# described in docs/ci.md. Every job is skipped in a private repository.
+# scripts/gate.ps1 -Ci split into parallel parts (-Part), every step but the GUI lane, which runs
+# locally, and the gate job that passes only when every part passed; the native-access and admin
+# lanes on Server 2022 and 2025 from the x64-release part's build, and its stack-capture tests
+# emulated on ARM64; line coverage of the default tests. Jobs are described in docs/ci.md. Every
+# job is skipped in a private repository.
 on:
   push:
     branches: [main]
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       quick:
-        description: Skip the gate jobs
+        description: Skip the asan, fuzz and ARM64 gate parts
         type: boolean
         default: false
 
@@ -25,21 +26,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  gate:
-    name: Gate (${{ matrix.os }})
-    if: github.event.repository.private == false && !inputs.quick
+  # The gate parts with no job depending on them. A quick dispatch runs static, x64-debug and
+  # semgrep.
+  part:
+    name: Gate part ${{ matrix.part }}
+    if: github.event.repository.private == false
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 210
+        part: ${{ fromJSON(inputs.quick && '["static", "x64-debug", "semgrep"]' || '["static", "x64-debug", "semgrep", "asan", "fuzz"]') }}
+    runs-on: windows-2025
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Semgrep and clang-tidy publish Windows wheels for x64 only; the ARM64 runner runs this Python
-      # and both tools emulated.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -59,30 +60,24 @@ jobs:
           path: build/symbol-dlls
           key: symbol-dlls-${{ hashFiles('third_party/symbol_dlls/pins.txt') }}
       # Windows PowerShell 5.1, the shell the gate is written for.
-      - name: Gate
+      - name: Gate part ${{ matrix.part }}
         shell: powershell
-        run: scripts\gate.ps1 -Ci -ClangFormat $env:QI_CI_CLANG_FORMAT -ClangTidy $env:QI_CI_CLANG_TIDY
+        run: scripts\gate.ps1 -Ci -Part ${{ matrix.part }} -ClangFormat $env:QI_CI_CLANG_FORMAT -ClangTidy $env:QI_CI_CLANG_TIDY
       - name: Keep the fuzz crash inputs
-        if: failure()
+        if: failure() && matrix.part == 'fuzz'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-artifacts-${{ matrix.os }}
+          name: fuzz-artifacts
           path: build/x64-fuzz/artifacts
           if-no-files-found: ignore
-      - name: Keep the BinSkim log
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binskim-${{ matrix.os }}
-          path: build/binskim/binskim.sarif
-          if-no-files-found: ignore
 
-  # The x64 Release build the native-access jobs test. MSVC on windows-2022 does not build C++23.
-  build:
-    name: Build (x64 Release)
+  # Also the x64 Release build the native-access jobs test. MSVC on windows-2022 does not build
+  # C++23.
+  x64-release:
+    name: Gate part x64-release
     if: github.event.repository.private == false
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,21 +86,28 @@ jobs:
         with:
           python-version: "3.12"
           architecture: x64
+      # The runner's LLVM precedes the Python Scripts folder on PATH, so the gate gets full paths.
+      - name: clang-format and clang-tidy 22.1.8
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check clang-format==22.1.8 clang-tidy==22.1.8
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+          "QI_CI_CLANG_FORMAT=$scripts\clang-format.exe", "QI_CI_CLANG_TIDY=$scripts\clang-tidy.exe" |
+            Out-File -Append -Encoding ascii -FilePath $env:GITHUB_ENV
       - name: Cache the symbol DLLs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/symbol-dlls
           key: symbol-dlls-${{ hashFiles('third_party/symbol_dlls/pins.txt') }}
-      - name: Build
+      # Windows PowerShell 5.1, the shell the gate is written for.
+      - name: Gate part x64-release
         shell: powershell
-        run: |
-          python -m pip install --disable-pip-version-check clang-format==22.1.8
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
-          scripts\ci-build.ps1 -Preset x64-release -ClangFormat "$scripts\clang-format.exe" -ListTests
-      # What ctest reads: the test files, test lists and executables. Checkout paths match across
-      # hosted Windows runners, so the absolute paths in them hold. Microsoft's DLLs stay out: anyone
-      # can download an artifact of a public repository, and the license terms decide how they ship.
+        run: scripts\gate.ps1 -Ci -Part x64-release -ClangFormat $env:QI_CI_CLANG_FORMAT -ClangTidy $env:QI_CI_CLANG_TIDY
+      # What ctest reads: the test files, the test lists the gate's test step wrote, and the
+      # executables. Checkout paths match across hosted Windows runners, so the absolute paths in
+      # them hold. Microsoft's DLLs stay out: anyone can download an artifact of a public
+      # repository, and the license terms decide how they ship.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: x64-release
@@ -120,13 +122,130 @@ jobs:
             !build/x64-release/**/msdia140.dll
           if-no-files-found: error
           retention-days: 3
+      - name: Keep the BinSkim log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binskim-x64-release
+          path: build/binskim/binskim.sarif
+          if-no-files-found: ignore
+
+  # ARM64 Release cross-built on x64, for arm64-test.
+  arm64-release:
+    name: Gate part arm64-release
+    if: github.event.repository.private == false && !inputs.quick
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: x64
+      # The runner's LLVM precedes the Python Scripts folder on PATH, so the gate gets full paths.
+      - name: clang-format and clang-tidy 22.1.8
+        shell: powershell
+        run: |
+          python -m pip install --disable-pip-version-check clang-format==22.1.8 clang-tidy==22.1.8
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $scripts = python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+          "QI_CI_CLANG_FORMAT=$scripts\clang-format.exe", "QI_CI_CLANG_TIDY=$scripts\clang-tidy.exe" |
+            Out-File -Append -Encoding ascii -FilePath $env:GITHUB_ENV
+      - name: Cache the symbol DLLs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/symbol-dlls
+          key: symbol-dlls-${{ hashFiles('third_party/symbol_dlls/pins.txt') }}
+      # Windows PowerShell 5.1, the shell the gate is written for.
+      - name: Gate part arm64-release
+        shell: powershell
+        run: scripts\gate.ps1 -Ci -Part arm64-release -ClangFormat $env:QI_CI_CLANG_FORMAT -ClangTidy $env:QI_CI_CLANG_TIDY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arm64-release
+          path: |
+            build/arm64-release
+            !build/arm64-release/**/*.obj
+            !build/arm64-release/**/*.lib
+            !build/arm64-release/**/*.exp
+            !build/arm64-release/**/*.ilk
+            !build/arm64-release/**/dbghelp.dll
+            !build/arm64-release/**/symsrv.dll
+            !build/arm64-release/**/msdia140.dll
+          if-no-files-found: error
+          retention-days: 3
+      - name: Keep the BinSkim log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binskim-arm64-release
+          path: build/binskim/binskim.sarif
+          if-no-files-found: ignore
+
+  # The ARM64 Release tests, natively, on arm64-release's build. ctest discovers each test list
+  # here: an x64 host cannot run the ARM64 executables to write them.
+  arm64-test:
+    name: Gate part arm64-test
+    if: github.event.repository.private == false && !inputs.quick
+    needs: arm64-release
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arm64-release
+          path: build/arm64-release
+      - name: Cache the symbol DLLs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/symbol-dlls
+          key: symbol-dlls-${{ hashFiles('third_party/symbol_dlls/pins.txt') }}
+      - name: Put the symbol DLLs beside the programs
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          scripts\fetch-symbol-dlls.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item -Path build\symbol-dlls\arm64\*.dll -Destination build\arm64-release\bin
+      - name: Gate part arm64-test
+        shell: powershell
+        run: scripts\gate.ps1 -Ci -Part arm64-test
+
+  # Passes only when every gate part passed; a quick dispatch skips arm64-release and arm64-test.
+  gate:
+    name: ${{ inputs.quick && 'Gate (quick)' || 'Gate' }}
+    if: always() && github.event.repository.private == false
+    needs: [part, x64-release, arm64-release, arm64-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          QUICK: ${{ inputs.quick }}
+        run: |
+          failed=0
+          for job in part x64-release arm64-release arm64-test; do
+            result=$(jq -r --arg job "$job" '.[$job].result' <<<"$NEEDS")
+            echo "$job: $result"
+            case "$QUICK/$job/$result" in
+              */success | true/arm64-release/skipped | true/arm64-test/skipped) ;;
+              *) failed=1 ;;
+            esac
+          done
+          exit $failed
 
   # The native-access and admin lanes on hosted 20348 and 26100 runners, which are elevated.
   # scripts\native-lane.ps1 runs the same lanes in transient Hyper-V VMs.
   native-access:
     name: Native access (${{ matrix.os }})
     if: github.event.repository.private == false
-    needs: build
+    needs: x64-release
     strategy:
       fail-fast: false
       matrix:
@@ -183,7 +302,7 @@ jobs:
   emulated-stacks:
     name: Emulated x64 stack capture (windows-11-arm)
     if: github.event.repository.private == false
-    needs: build
+    needs: x64-release
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:

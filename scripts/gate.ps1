@@ -45,6 +45,11 @@ Studio developer environment captured from vcvarsall.bat: with the Spectre-mitig
 for the product builds and planted, without them for asan and fuzz, whose sanitizer runtimes
 the Spectre library directory lacks.
 
+A unit is a step, or a step and one build (build:x64-release, test:arm64-release). $units lists
+them all and $parts groups them into the CI parts -Part selects. Every run first checks the
+table: each unit in exactly one part, except symbol-dlls, which every part runs, and the GUI
+lane's two, which no part runs. A step with no unit in the table fails.
+
 On an ARM64 host, clang-tidy, admin, gui, gui-stalls, asan and fuzz print "x64 host only" and do
 not run: they run x64 test executables, which an ARM64 host runs emulated, and clang-tidy names its
 target triple, so an x64 host gives the same result. The gate there tests the ARM64 build natively.
@@ -62,6 +67,10 @@ test executable's write time and SHA-256, and the GUI lane runs on them.
 .PARAMETER Ci
 CI run: every step but the GUI lane, whose stall and count checks need a machine of their own and
 its interactive desktop. Refuses -Skip.
+.PARAMETER Part
+With -Ci: run only the units of one part of $parts, for a CI job of its own. arm64-test runs on
+an ARM64 host on the arm64-release part's build, with its symbol DLLs beside the programs, and
+configures nothing. The part fails when one of its units did not run on this host.
 #>
 [CmdletBinding()]
 param(
@@ -69,7 +78,8 @@ param(
     [string] $ClangTidy = 'clang-tidy',
     [string] $Python = 'python',
     [string[]] $Skip = @(),
-    [switch] $Ci)
+    [switch] $Ci,
+    [string] $Part = '')
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -90,6 +100,53 @@ $script:OnX64Host = @()
 $armHost = $false
 $x64HostSteps = @('clang-tidy', 'admin', 'gui', 'gui-stalls', 'asan', 'fuzz')
 $script:SemgrepExe = $null
+$script:ClangFormatPath = $null
+
+$units = 'format', 'symbol-dlls', 'clang-tidy:x64-debug', 'clang-tidy:arm64-debug',
+    'build:x64-debug', 'build:x64-release', 'build:arm64-release', 'test:x64-debug',
+    'test:x64-release', 'test:arm64-release', 'admin:x64-debug', 'admin:x64-release', 'gui',
+    'gui-stalls', 'mvc:x64-debug', 'mvc:x64-release', 'mvc:arm64-release', 'semgrep', 'planted',
+    'asan', 'fuzz', 'binskim:x64-release', 'binskim:arm64-release'
+$sharedUnits = @('symbol-dlls')
+$localUnits = @('gui', 'gui-stalls')
+$parts = [ordered]@{
+    'static'        = @('format', 'clang-tidy:x64-debug', 'clang-tidy:arm64-debug')
+    'x64-debug'     = @('build:x64-debug', 'test:x64-debug', 'admin:x64-debug', 'mvc:x64-debug')
+    'x64-release'   = @('build:x64-release', 'test:x64-release', 'admin:x64-release',
+        'mvc:x64-release', 'binskim:x64-release')
+    'arm64-release' = @('build:arm64-release', 'mvc:arm64-release', 'binskim:arm64-release')
+    'arm64-test'    = @('test:arm64-release')
+    'semgrep'       = @('semgrep', 'planted')
+    'asan'          = @('asan')
+    'fuzz'          = @('fuzz')
+}
+$script:UnitsRun = @()
+
+# Each unit but the shared and local ones in exactly one part; each part's units in $units.
+$tableErrors = @()
+foreach ($unit in $units) {
+    $in = @($parts.Keys | Where-Object { $parts[$_] -contains $unit })
+    $expected = if ($sharedUnits -contains $unit -or $localUnits -contains $unit) { 0 } else { 1 }
+    if ($in.Count -ne $expected) {
+        $tableErrors += "$unit is in $($in.Count) parts ($($in -join ', ')), expected $expected"
+    }
+}
+foreach ($name in $parts.Keys) {
+    foreach ($unit in $parts[$name]) {
+        if ($units -notcontains $unit) { $tableErrors += "part $name lists $unit, not in `$units" }
+    }
+}
+if ($tableErrors.Count -gt 0) {
+    $tableErrors | ForEach-Object { Write-Host "FAIL setup: $_" }
+    exit 1
+}
+if ($Part) {
+    if (-not $Ci) { Write-Host 'FAIL setup: -Part is for CI and needs -Ci'; exit 1 }
+    if (-not $parts.Contains($Part)) {
+        Write-Host "FAIL setup: -Part $Part; parts: $($parts.Keys -join ', ')"
+        exit 1
+    }
+}
 
 # powershell -File passes 'asan,fuzz' as one string: split comma lists.
 $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -104,11 +161,28 @@ if ($Skip.Count -gt 0) {
 }
 if ($Ci) { $Skip = @('gui') }
 
+# True when the unit runs in this gate (every unit, or the selected part's), recording it as run.
+function Enter-Unit([string] $Unit) {
+    if ($units -notcontains $Unit) { throw "unit $Unit is not in the gate's unit table" }
+    if ($Part -and $parts[$Part] -notcontains $Unit -and $sharedUnits -notcontains $Unit) {
+        return $false
+    }
+    $script:UnitsRun += $Unit
+    $true
+}
+
 # Runs one named step and records its time; a skipped step is listed instead.
 function Invoke-Step([string] $Name, [scriptblock] $Body) {
+    $stepUnits = @($units | Where-Object { $_ -eq $Name -or $_ -like "${Name}:*" })
+    if ($stepUnits.Count -eq 0) { throw "step $Name has no unit in the gate's unit table" }
     if ($Skip -contains $Name) {
         Write-Host "== $Name (skipped)"
         $script:Skipped += $Name
+        return
+    }
+    if ($Part -and -not @($stepUnits | Where-Object {
+                $parts[$Part] -contains $_ -or $sharedUnits -contains $_ })) {
+        Write-Host "== $Name (not in part $Part)"
         return
     }
     if ($armHost -and $x64HostSteps -contains $Name) {
@@ -120,6 +194,7 @@ function Invoke-Step([string] $Name, [scriptblock] $Body) {
     $script:Detail = ''
     Write-Host "== $Name"
     $script:StepWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    if ($stepUnits -contains $Name) { Enter-Unit $Name | Out-Null }
     & $Body
     $script:Timings += [pscustomobject]@{
         Step = $Name; Seconds = [Math]::Round($script:StepWatch.Elapsed.TotalSeconds, 1)
@@ -132,12 +207,21 @@ function Set-Detail([string] $Text) {
     Write-Host "-- $Text"
 }
 
+# The checked clang-format path, resolved on first use: the arm64-test part runs no step that
+# needs it.
+function Get-ClangFormatPath {
+    if (-not $script:ClangFormatPath) {
+        $script:ClangFormatPath = Resolve-QiClangFormat $ClangFormat
+    }
+    $script:ClangFormatPath
+}
+
 # Configures a preset from an empty binary directory.
 function Invoke-Configure([string] $Preset) {
     Set-Detail "configure $Preset"
     $binary = Join-Path $repo "build\$Preset"
     if (Test-Path $binary) { Remove-Item -LiteralPath $binary -Recurse -Force }
-    Invoke-QiNative cmake @('--preset', $Preset, "-DQI_CLANG_FORMAT=$script:ClangFormatPath") |
+    Invoke-QiNative cmake @('--preset', $Preset, "-DQI_CLANG_FORMAT=$(Get-ClangFormatPath)") |
         Out-Host
     Assert-QiExitCode "cmake --preset $Preset"
 }
@@ -336,13 +420,12 @@ try {
     Set-ProcessEnvironment $original
     $envX64Standard = Get-DevEnvironment $vs 'x64' -Standard
     Set-ProcessEnvironment $envX64
-    $script:ClangFormatPath = Resolve-QiClangFormat $ClangFormat
 
     Invoke-Step 'format' {
         Invoke-Check 'check-tool-config.ps1' @('-Root', $repo) | Out-Null
         Invoke-Check 'check-source-extensions.ps1' @('-Root', $repo) | Out-Null
         $files = @(Get-QiCppSources $repo)
-        if ($files.Count -gt 0 -and -not (Invoke-QiClangFormat $script:ClangFormatPath `
+        if ($files.Count -gt 0 -and -not (Invoke-QiClangFormat (Get-ClangFormatPath) `
                     @('--dry-run', '--Werror', '--style=file') $files)) {
             throw 'unformatted sources; run scripts\format.ps1'
         }
@@ -354,17 +437,21 @@ try {
     # clang-tidy reads the x64 and ARM64 Debug compile databases, so it configures those presets.
     $script:DebugConfigured = $false
     Invoke-Step 'clang-tidy' {
-        Invoke-Configure 'x64-debug'
-        $script:DebugConfigured = $true
-        Set-Detail 'clang-tidy x64-debug'
-        Invoke-Check 'clang-tidy.ps1' @('-BuildDir', (Join-Path $repo 'build\x64-debug'),
-            '-Arch', 'x64', '-ClangTidy', $ClangTidy) | Out-Null
-        Set-ProcessEnvironment $envArm64
-        Invoke-Configure 'arm64-debug'
-        Set-Detail 'clang-tidy arm64-debug'
-        Invoke-Check 'clang-tidy.ps1' @('-BuildDir', (Join-Path $repo 'build\arm64-debug'),
-            '-Arch', 'arm64', '-ClangTidy', $ClangTidy) | Out-Null
-        Set-ProcessEnvironment $envX64
+        if (Enter-Unit 'clang-tidy:x64-debug') {
+            Invoke-Configure 'x64-debug'
+            $script:DebugConfigured = $true
+            Set-Detail 'clang-tidy x64-debug'
+            Invoke-Check 'clang-tidy.ps1' @('-BuildDir', (Join-Path $repo 'build\x64-debug'),
+                '-Arch', 'x64', '-ClangTidy', $ClangTidy) | Out-Null
+        }
+        if (Enter-Unit 'clang-tidy:arm64-debug') {
+            Set-ProcessEnvironment $envArm64
+            Invoke-Configure 'arm64-debug'
+            Set-Detail 'clang-tidy arm64-debug'
+            Invoke-Check 'clang-tidy.ps1' @('-BuildDir', (Join-Path $repo 'build\arm64-debug'),
+                '-Arch', 'arm64', '-ClangTidy', $ClangTidy) | Out-Null
+            Set-ProcessEnvironment $envX64
+        }
     }
 
     # Every skippable step but gui skipped, and both GUI test executables present: build brings
@@ -389,29 +476,33 @@ try {
         $script:Skipped += 'build arm64-release'
     } else {
         Invoke-Step 'build' {
-            if (-not $script:DebugConfigured) { Invoke-Configure 'x64-debug' }
-            Invoke-PresetBuild 'x64-debug'
-            Invoke-Configure 'x64-release'
-            Invoke-PresetBuild 'x64-release'
-            Set-ProcessEnvironment $envArm64
-            Invoke-Configure 'arm64-release'
-            Invoke-PresetBuild 'arm64-release'
-            Test-Arm64Machine 'arm64-release'
-            Set-ProcessEnvironment $envX64
+            if (Enter-Unit 'build:x64-debug') {
+                if (-not $script:DebugConfigured) { Invoke-Configure 'x64-debug' }
+                Invoke-PresetBuild 'x64-debug'
+            }
+            if (Enter-Unit 'build:x64-release') {
+                Invoke-Configure 'x64-release'
+                Invoke-PresetBuild 'x64-release'
+            }
+            if (Enter-Unit 'build:arm64-release') {
+                Set-ProcessEnvironment $envArm64
+                Invoke-Configure 'arm64-release'
+                Invoke-PresetBuild 'arm64-release'
+                Test-Arm64Machine 'arm64-release'
+                Set-ProcessEnvironment $envX64
+            }
         }
     }
 
     Invoke-Step 'test' {
-        if ($armHost) {
-            Invoke-Tests 'arm64-release'
-            Test-QiOutput 'arm64-release' $version 'arm64'
-            Show-ProbeTable 'arm64-release'
-        } else {
-            foreach ($preset in 'x64-debug', 'x64-release') {
+        $arch = if ($armHost) { 'arm64' } else { 'x64' }
+        $presets = if ($armHost) { @('arm64-release') } else { @('x64-debug', 'x64-release') }
+        foreach ($preset in $presets) {
+            if (Enter-Unit "test:$preset") {
                 Invoke-Tests $preset
-                Test-QiOutput $preset $version 'x64'
+                Test-QiOutput $preset $version $arch
+                if ($preset -like '*-release') { Show-ProbeTable $preset }
             }
-            Show-ProbeTable 'x64-release'
         }
     }
 
@@ -421,7 +512,9 @@ try {
         if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
             throw 'the admin lane needs an elevated shell'
         }
-        foreach ($preset in 'x64-debug', 'x64-release') { Invoke-Tests "$preset-admin" }
+        foreach ($preset in 'x64-debug', 'x64-release') {
+            if (Enter-Unit "admin:$preset") { Invoke-Tests "$preset-admin" }
+        }
     }
 
     $script:GuiTrace = $null
@@ -498,6 +591,7 @@ try {
 
     Invoke-Step 'mvc' {
         foreach ($preset in 'x64-debug', 'x64-release', 'arm64-release') {
+            if (-not (Enter-Unit "mvc:$preset")) { continue }
             Set-Detail "imports $preset"
             Invoke-Check 'check-mvc.ps1' @('-BuildDir', (Join-Path $repo "build\$preset")) |
                 Out-Null
@@ -532,12 +626,22 @@ try {
     }
 
     Invoke-Step 'binskim' {
-        $targets = foreach ($preset in 'x64-release', 'arm64-release') {
+        $presets = @('x64-release', 'arm64-release' | Where-Object { Enter-Unit "binskim:$_" })
+        $targets = foreach ($preset in $presets) {
             foreach ($exe in 'qi.exe', 'qinternals.exe') { Join-Path $repo "build\$preset\bin\$exe" }
         }
         Set-Detail 'analyze'
         Invoke-Check 'binskim.ps1' (@('-ToolsDir', $tools, '-OutDir',
                 (Join-Path $repo 'build\binskim')) + @($targets)) | Out-Null
+    }
+    if ($Part) {
+        $script:Step = 'part'
+        $script:Detail = $Part
+        $script:StepWatch = [System.Diagnostics.Stopwatch]::StartNew()
+        $notRun = @($parts[$Part] | Where-Object { $script:UnitsRun -notcontains $_ })
+        if ($notRun.Count -gt 0) {
+            throw "$($notRun -join ', ') did not run on this host"
+        }
     }
     Set-ProcessEnvironment $original
 } catch {
@@ -551,6 +655,10 @@ try {
 $script:Timings | ForEach-Object { Write-Host ('{0,-12} {1,7} s' -f $_.Step, $_.Seconds) }
 if ($script:OnX64Host.Count -gt 0) {
     Write-Host "ARM64 host: $($script:OnX64Host -join ', ') run on an x64 host"
+}
+if ($Part) {
+    Write-Host "PASS gate part $Part ($($parts[$Part] -join ', '))"
+    exit 0
 }
 if ($Ci) {
     Write-Host 'PASS gate, without the GUI lane'
