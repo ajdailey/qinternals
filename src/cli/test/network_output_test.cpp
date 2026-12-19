@@ -126,7 +126,7 @@ TEST(NetworkOutputTest, FailureLines) {
   EXPECT_EQ(NetworkTableFailure({.family = snapshot::EndpointFamily::kTcp6,
                                  .error = Error::Win32(kErrorAccessDenied, L"mock table")},
                                 texts),
-            L"qi: the TCP6 table could not be read: mock table: Win32 error 5 (0x00000005)");
+            L"qi: TCP6 endpoints could not be read: mock table: Win32 error 5 (0x00000005)");
 }
 
 }  // namespace

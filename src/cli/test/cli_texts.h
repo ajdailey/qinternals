@@ -69,8 +69,7 @@ namespace qi::cli::test {
       L"reason,Path";
   texts.failed = L"qi: module search failed: {}";
   texts.process_failed = L"qi: {0} ({1}): {2}";
-  texts.drivers_withheld =
-      L"qi: {0} ({1}): the driver list needs administrator rights (addresses withheld)";
+  texts.drivers_withheld = L"qi: {0} ({1}): drivers not listed; run as administrator to list them";
   texts.invalid_pattern = MockTexts().invalid_pattern;
   texts.problems = MockTexts().problems;
   texts.kinds = {L"image", L"mapped", L"resource"};
@@ -82,7 +81,7 @@ namespace qi::cli::test {
                           L"(unavailable: protected process)",
                           L"(unavailable: access denied)",
                           L"(unavailable on this Windows build)",
-                          L"(unavailable: loader list read stopped early)",
+                          L"(unavailable: the loader list could not be read in full)",
                           L"(unavailable: {})"};
   texts.load_reasons = {L"static dependency",
                         L"static forwarder dependency",

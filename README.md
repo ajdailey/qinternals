@@ -10,52 +10,114 @@
 [![CodeQL](https://github.com/ajdailey/qinternals/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ajdailey/qinternals/security/code-scanning)
 [![License](https://img.shields.io/github/license/ajdailey/qinternals)](LICENSE)
 
-QInternals is a native Windows application for system inspection: live process
-activity capture (file, registry, process, thread, image and network events),
-open handles and loaded modules, through a desktop program, `qinternals.exe`,
-and a command-line program, `qi.exe`. Both present the same core. QInternals
-needs no kernel driver, has no telemetry and needs no account.
+QInternals is a Windows application for inspecting processes, open handles, loaded modules and
+network endpoints. It has a desktop program, `qinternals.exe`, and a command-line program,
+`qi.exe`. QInternals needs no kernel driver, sends no telemetry and needs no account.
 
-QInternals is written in C++23. No release exists yet. The Processes tab
-works: the process tree with a filter, highlights, columns and live counters,
-and a lower pane with the selected process's handles or modules. The Handles
-tab searches the open handles of every process by name and type, and the
-Modules tab the loaded modules and mapped files of every process by path;
-`qi.exe` (`qi handles`, `qi modules`) searches both also by process, and
-`qi network` lists every TCP and UDP endpoint. The Network tab lists them too,
-refreshed while it shows, with new, changed and closed rows marked and, run as
-administrator, each connection's bytes and rates. With Options > Resolve Addresses,
-on at first, the tab sends a DNS reverse lookup for each remote address on screen
-that the resolver has not cached. Both programs show the version and check the
-signature of a file ([Signature checks](#signature-checks)).
-Capture and file unlocking are not built yet.
+No release exists yet. The current build provides:
+
+- The Processes tab: the process tree with a filter, highlights, columns and live counters, and a
+  lower pane with the selected process's handles or modules.
+- The Handles tab, and `qi handles`: a search of the open handles of every process by name and type.
+- The Modules tab, and `qi modules`: a search of the loaded modules and mapped files of every
+  process by path.
+- The Network tab, and `qi network`: every TCP and UDP endpoint. The tab updates while it is open,
+  marks new, changed and closed rows and, when QInternals runs as administrator, shows each
+  connection's bytes and rates.
+- File versions and signature checks in both programs ([Signature checks](#signature-checks)).
+
+Process activity capture and file unlocking are not available yet.
+
+These features use the network:
+
+| Feature | Network use | How to turn it off |
+|---|---|---|
+| Address names on the Network tab and in `qi network` | A DNS reverse lookup for each remote address that Windows has not cached; the tab looks up only the rows on screen | Clear **Options > Resolve Addresses** (on by default); add `-n` to `qi network` |
+| Signature checks | Revocation data, and any issuer certificate a signature lacks, from the servers named in the certificates | Clear **Options > Check Revocation Online** (on by default); add `-c` to `qi modules` |
+| Symbol server | Downloads of symbol files from the server set in **Options > Symbols** | No server is set by default ([Symbol server](#symbol-server)) |
 
 ## Signature checks
 
-QInternals checks no signature until asked:
+QInternals checks a file's signature only when you request it:
 
-| Where | What is checked |
+| To check | Do this |
 |---|---|
-| Options > Verify Signatures (off at first) | The files of the rows on screen, in the background: the Verified Signer column of the Processes tab, which turning the option on shows, and the Verified column the lower pane then has |
-| Verify on the Modules tab, then Search | Every file the search finds. Not verified only leaves out the files whose verdict is `verified`, also with `(image not compared: ...)`; untrusted and unknown ones stay |
-| Verify Signature in the menu of a process or a module | That file |
-| `qi modules -s` or `-u` | Every file the search finds ([below](#command-line)) |
+| The files of the processes and modules on screen | Select **Options > Verify Signatures** (off by default). The Processes tab then shows the **Verified Signer** column, and the lower pane's module list the **Verified** column. The checks run in the background |
+| Every file a Modules tab search finds | Select **Verify**, then **Search**. **Not verified only** hides the files whose verdict is `verified`, also with `(image not compared: ...)`; untrusted files and files with an unknown revocation status stay |
+| One process or module | Right-click it and select **Verify Signature**. The result shows in the status bar |
+| Every file a `qi modules` search finds | Run `qi modules -s` or `qi modules -u` ([Command line](#command-line)) |
 
-By default Windows then contacts the servers named in the certificates, for revocation data and for an
-issuer certificate that a signature lacks. Options > Check Revocation Online, on at first, turns that
-off for every check in the window, and `-c` for `qi modules`; a file whose status is not in Windows'
-cache then shows "verified, revocation not checked online". An Auto-refresh of the Modules tab asks no
-server.
+By default, Windows contacts the servers named in a file's certificates for revocation data and
+downloads any issuer certificate the signature lacks. To check offline, clear **Options > Check
+Revocation Online** for the window, or add `-c` to `qi modules`. A file whose revocation status is
+not in the Windows cache then reads `verified, revocation not checked online`. An Auto-refresh of
+the Modules tab contacts no server.
 
-The Description, Company and Version columns and the "May be packed" highlight read the file alone. A
-file on a network share is read only for a search with Verify, Verify Signature and `qi modules`. An
-Auto-refresh of a search with Verify reads none: such a row then shows `(not checked: on a share)`,
-unless Verify Signature gave it a verdict, which stays while the same file is mapped there.
+The **Description**, **Company** and **Version** columns and the **May be packed** highlight read
+the file only and contact no server.
+
+A file on a network share is read only by a Modules tab search with **Verify**, by **Verify
+Signature** and by `qi modules`. An Auto-refresh of a search with **Verify** reads no file on a
+share: such a row shows `(not checked: on a share)`, unless **Verify Signature** gave it a verdict,
+which stays while the same file is mapped there.
+
+### Signature verdicts
+
+| Verdict | Meaning |
+|---|---|
+| `verified` | A trusted signature in the file or in a Windows catalog, with no certificate revoked |
+| `verified, revocation not checked online` | As `verified`, checked offline, with no revocation data in the Windows cache |
+| `verified, revocation unknown: ...` | As `verified`, checked online, with no answer from the servers |
+| `unsigned` | No signature in the file or in a catalog |
+| `damaged signature` | The file, or a catalog that lists it, has a signature that cannot be read in full |
+| `not trusted: ...` | The reason, such as a file changed after it was signed, with the Windows error code, or `chain` and the certificate chain's error bits where the chain is the reason |
+| `revoked` | A certificate of the signature was revoked |
+| `(could not be read: ...)` | The error |
+| `(changed during the check)` | The file's content, name, links or attributes changed during the check |
+| `image in memory differs from its file (...)` | A process's main image runs code its file does not contain |
+| `(not checked: on a share)` | An automatic check (Auto-refresh, or **Options > Verify Signatures**) skipped a file on a network share, or the process reports a path that is not on a local drive |
+| `(no file)` | The row has no path |
+
+The signer name of a file that is not `verified` proves nothing.
+
+### What a verdict covers
+
+- A verdict is for the file on disk when the check runs. A process can have loaded a different file
+  from that path, or changed its file after it started.
+- When the path a process reports names a different file from the one mapped at the module's
+  address, the verdict is for the mapped file, and the row shows `(mapped file: ...)`. This happens
+  when the file was renamed after it was loaded, or the process changed its own module list.
+- When Windows does not name the mapped file, the verdict is for the path the process reports, and
+  only on a local drive: a process can report a path that leads to a server or a pipe.
+- QInternals opens the file at the path Windows gives for the process or module and locks that path
+  against rename for a moment. A program that renames or replaces its file during the check gets
+  its own file's verdict or `(changed during the check)`. Files on a network share and mapped data
+  files are not locked; for them, QInternals compares only the name.
+
+The window, and `qi modules -s` for a process's main image, also compare the image in memory with
+its file: the headers and the read-only code, in every mapping of the file. This detects a process
+whose file was changed after it started, as Process Herpaderping and Process Doppelganging do.
+
+- A difference, or part of a mapping that cannot be read once the process is open, reads `image in
+  memory differs from its file (...)`.
+- A running process that maps no image of its file reads `image in memory differs from its file (no
+  mapping of the file)`.
+- The verdict keeps `(image not compared: ...)` with the reason for a process QInternals cannot open
+  for reading, a secure (IUM) process, whose memory no other process can read, and a process that
+  exits during the check.
+- In `qi modules -s`, a process that renames its file, or whose file name cannot be read before or
+  after the listing, reads `(image not compared: main image not identified)`.
+- Not compared: read-only data, writable code, the `fothk` section that Windows writes as it loads a
+  program, code outside the file's mappings, loaded modules, and changes made after the check.
+- An AnyCPU .NET Framework program can read `image in memory differs from its file (...)`, because
+  Windows rewrites its headers as it loads it. So can a program under a debugger, which writes its
+  breakpoints into the code.
 
 ## Building
 
-Building needs Windows on x64, Visual Studio Build Tools 2026, clang-format and clang-tidy 22.1.8,
-CMake 3.28 or later, Ninja and Git. From a developer prompt with the Spectre-mitigated libraries:
+QInternals is written in C++23. Building needs Windows on x64, Visual Studio Build Tools 2026,
+clang-format and clang-tidy 22.1.8, CMake 3.28 or later, Ninja and Git. From a developer prompt with
+the Spectre-mitigated libraries:
 
 ```powershell
 scripts\fetch-symbol-dlls.ps1
@@ -77,154 +139,167 @@ qi [-d ...] [-l] modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [[--] 
 qi [-d ...] [-l] network [-p <pid or name>] [-n] [-v]
 ```
 
-`qi handles` lists the handles whose name contains `<pattern>`, compared without case, or every
-named handle without one. File names show drive letters and registry keys `HKLM`, `HKCU`, `HKCR` or
-`HKU`; the pattern matches either that form or the NT form.
+Run `qi.exe` from Command Prompt or PowerShell, as administrator to read other users' processes.
+`qi` without a command, with an unknown
+option or with an option missing its value prints the problem and the usage line to stderr and
+exits with code 2.
 
 | Option | Effect |
 |---|---|
-| `-p <pid or name>` | One process: a PID, or a prefix of the process name, as `handle.exe -p` |
+| `--version` | Prints the version, the Windows build, the process architecture and elevation, the settings folder and the symbol DLLs |
+| `-d <level>` | Writes log messages at `<level>` and above to stderr: `error`, `warn` (the default), `info`, `debug` or `trace` |
+| `-l` | Also writes the debug log file, in the `logs` folder of the settings folder: `%LOCALAPPDATA%\QInternals`, or the folder of `qi.exe` when that folder holds `portable.txt` or `qinternals.conf` |
+
+### qi handles
+
+`qi handles` lists the handles whose name contains `<pattern>`, ignoring case, or every named
+handle when no pattern is given. File names show drive letters, and registry keys `HKLM`, `HKCU`,
+`HKCR` or `HKU`; the pattern matches either that form or the NT form.
+
+| Option | Effect |
+|---|---|
+| `-p <pid or name>` | One process: a PID, or the start of the process name, as `handle.exe -p` |
 | `-t <type>` | One object type, such as `File`, `Key` or `Section` |
-| `-r` | `<pattern>` is a regular expression (linear time, at most 1,024 characters; no back-references or look-around) |
+| `-r` | `<pattern>` is a regular expression of at most 1,024 characters, without back-references or look-around |
 | `--` | The next argument is the pattern, also when it starts with `-` |
-| `-a` | Also the handles without a name, with the reason where the name could not be read, as `handle.exe -a` lists every type |
+| `-a` | Also lists the handles without a name, with the reason where a name could not be read, as `handle.exe -a` lists every type |
 | `-n` | NT paths (`\Device\HarddiskVolume3\...`) instead of drive letters |
 | `-v` | CSV with a header line, as `handle.exe -v` |
 
-Each row is the process, PID, type, handle value and name. A handle whose name cannot be read shows
-the reason: pending synchronous I/O, a protected process, access denied, a process that exited or a
-handle closed since the snapshot. Run elevated to read other users' processes. The exit code is 0
-when the search ends, 1 when it fails or Ctrl+C stops it, and 2 for a refused command line or
-pattern.
+Each row shows the process, PID, type, handle value and name. A handle whose name cannot be read
+shows the reason: pending synchronous I/O, a protected process, access denied, a process that
+exited, or a handle closed since the handle list was read.
 
-`qi modules` lists each process's images and mapped data views whose path contains `<pattern>`, with
-`-p`, `-r`, `--`, `-n` and `-v` as for `qi handles`. A text row is the process, PID, base, size,
-kind and path, with "(mapped file: ...)" after a path that names another file than the mapped one; a
-32-bit image of a 32-bit process shows the file that is mapped, such as `SysWOW64\ntdll.dll`, where
-the loader names `System32`. The kinds are `image`, `mapped` (a data view) and `resource` (an image
-mapped with `LOAD_LIBRARY_AS_IMAGE_RESOURCE`). The CSV adds the architecture, the relocation
-(`none`, `ASLR`, or `forced` for an image moved although it is not dynamic-base), the preferred
-base, the loader lists that hold the image (`native`, `WOW64` or both), the load count (4294967295
-for a module the loader never unloads) and the load reason. A protected process lists its images and
-views with "(unavailable: protected process)" for the load count and reason. The System process
-lists the kernel drivers when run elevated; without administrator rights the system withholds every
-driver address (measured on 26300) and System is reported on stderr instead. A process whose memory
-cannot be read is reported on stderr and the search goes on.
+| Exit code | Meaning |
+|---|---|
+| 0 | The search completed |
+| 1 | The search failed, writing the output failed, or Ctrl+C stopped the search |
+| 2 | The command line or the pattern was rejected; the reason is on stderr |
 
-Three options add the signature and the version of each row's file:
+### qi modules
+
+`qi modules` lists the images and mapped data views of each process whose path contains
+`<pattern>`. `-p`, `-r`, `--`, `-n` and `-v` work as for `qi handles`, and the exit codes are the
+same.
+
+A text row shows the process, PID, base address, size, kind and path. The kind is `image`,
+`mapped` (a data view) or `resource` (an image loaded with `LOAD_LIBRARY_AS_IMAGE_RESOURCE`). The
+CSV adds these columns:
+
+| Column | Content |
+|---|---|
+| Architecture | `x86`, `x64`, `ARM64` or `other` |
+| Relocation | `none`, `ASLR`, or `forced` for an image loaded at another address although it does not support ASLR |
+| Preferred base | The address the image is built to load at |
+| Lists | The loader lists that hold the image: `native`, `WOW64`, or `native and WOW64` |
+| Load count | The load count Windows keeps for the module; 4294967295 for a module it never unloads |
+| Load reason | Why the module was loaded, such as `static dependency`, `delay-load dependency` or `dynamic load` |
+
+- A path that names a different file from the mapped one is followed by `(mapped file: ...)`.
+- For a 32-bit process, a 32-bit image shows the file that is mapped, such as
+  `SysWOW64\ntdll.dll`, where Windows reports `System32`.
+- A protected process lists its images and views, with `(unavailable: protected process)` as the
+  load count and reason.
+- The System process lists the kernel drivers when `qi` runs as administrator. Without
+  administrator rights, Windows withholds the driver addresses, and stderr reports that the drivers
+  were not listed.
+- A process whose memory cannot be read is reported on stderr, and the search continues.
+
+These options add the signature and version of each row's file:
 
 | Option | Effect |
 |---|---|
-| `-s` | After each row, its file's verdict, signer, company, description and file version, separated by `\|`; with `-v`, six more CSV columns, the last being the mapped file where the row's path names another one. A version that could not be read prints as empty columns, like a file without one. The rows print once every file is checked |
-| `-u` | As `-s`, with only the rows that are not plain `verified`: a file whose revocation status is unknown and a row without a file stay in, a `verified` one with `(image not compared: ...)` does not |
-| `-c` | With `-s` or `-u`: revocation data from Windows' cache only; no certificate server is asked. Alone it has no effect |
+| `-s` | After each row: the file's verdict, signer, company, description and file version, separated by `\|`. With `-v`, six more CSV columns; the last is the mapped file where the row's path names a different file. A version that cannot be read prints as empty columns, as for a file without one. The rows print once every file is checked |
+| `-u` | As `-s`, but lists only the rows that are not plain `verified`. Rows with an unknown revocation status and rows without a file stay; a `verified` row with `(image not compared: ...)` does not |
+| `-c` | With `-s` or `-u`: uses only the revocation data in the Windows cache and contacts no certificate server. Without `-s` or `-u`, it has no effect |
+
+For example, to list the modules of the processes whose name starts with `explorer` that are not
+plain `verified`, without contacting certificate servers:
 
 ```
 qi modules -u -c -p explorer
 ```
 
-A signature check is online by default. Windows then asks the servers named in the certificates for
-revocation data, and downloads an issuer certificate that a signature lacks; `-c` stops both. A
-server that does not answer can hold one check for 40 s or more; four run at once, and Ctrl+C ends
-the run meanwhile. Files on a network share are checked too.
+Without `-c`, Windows contacts the servers named in the certificates for revocation data and
+downloads any issuer certificate a signature lacks. A server that does not answer can hold one
+check for 40 s or more. Four checks run at once, and Ctrl+C ends the run at any time. Files on a
+network share are checked too. The verdicts are listed in [Signature checks](#signature-checks).
 
-| Verdict | Meaning |
-|---|---|
-| `verified` | A trusted signature in the file or in a Windows catalog, with no certificate revoked |
-| `verified, revocation not checked online` | The same under `-c`, with no revocation data in the cache |
-| `verified, revocation unknown: ...` | The same online: the servers gave no answer |
-| `unsigned` | No signature in the file or in a catalog |
-| `damaged signature` | The file, or a catalog that lists it, has a signature that cannot be read whole |
-| `not trusted: ...` | The reason, such as a file changed after it was signed, with Windows' code, or with `chain` and the error bits of the certificate chain where those are the reason |
-| `revoked` | A certificate of the signature was revoked |
-| `(could not be read: ...)` | The error |
-| `(changed during the check)` | The file's content, name, links or attributes changed meanwhile |
-| `image in memory differs from its file (...)` | A process's main image runs code its file does not hold |
-| `(not checked: on a share)` | A check nobody asked for left a file on a network share alone, or the process gives a path that is not on a local drive |
-| `(no file)` | The row has no path |
-
-The verdict is for the file on disk now, which can differ from what a process loaded from that path.
-It is for the mapped file, which a row names when the path the process reports is another file's: the
-file was renamed since, or the process changed its own list. For a row whose mapped file Windows does
-not name, it is for the file the process reports, read only on a local drive: a process can write a
-path that leads to a server or a pipe. Two paths are told apart by opening both files for their
-identity; a file on a network share is not opened for that, and two such paths must name the same
-server, share and path.
-
-In the window and in `qi modules -s`, a process's verdict is for the file it runs and a module's for
-the file mapped at its base when the check runs. The check opens the file at the path Windows gives
-for the process's image or for the base, locks that path against rename for a moment, and then
-requires the locked file to be the opened one and Windows to give the same path. A program that
-renames or swaps its file gets its own file's verdict or `(changed during the check)`; so does a
-module whose base maps another file than its row's. Not covered: files on a network share, and
-mapped data files, whose name alone is compared.
-
-The verdict is of the file's content when the check runs, which a process can have changed after it
-started (Process Herpaderping, Doppelganging). The window, and `qi modules -s` for a process's main
-image, compare the image in memory with its file: its headers and its read-only code, in every
-mapping of the file. A difference reads `image in memory differs from its file (...)`, and so does a
-part of a mapping, still mapped, that cannot be read once the process is open. A process QInternals cannot open
-for reading keeps its verdict with `(image not compared: ...)`, and so does a secure (IUM) process,
-whose memory no other process can read, and one that exits during the check. A live process that
-maps no image of its file reads `differs (no mapping of the file)`. A process that renames its file during `qi modules -s`, or
-whose file name cannot be read before or after the listing, reads `(image not compared: main
-image not identified)`. Not compared: read-only data, writable
-code, the `fothk` section Windows writes into as it maps a program, code outside the file's mappings,
-loaded modules, and changes made after the check
-([enrich README](src/enrich/README.md#image-in-memory)). An AnyCPU .NET Framework program can read
-`differs`: the loader rewrites its headers. So can a program run under a debugger, which writes its
-breakpoints into the code.
-The signer's name of a file that is not verified proves nothing.
+### qi network
 
 `qi network` lists every TCP and UDP endpoint, IPv4 and IPv6, with its process.
 
 | Option | Effect |
 |---|---|
 | `-p <pid or name>` | One process, as for `qi handles` |
-| `-n` | Numeric addresses and ports: no name lookup |
+| `-n` | Numeric addresses and ports; no name lookup |
 | `-v` | CSV with a header line |
 
-A text row is the process, PID, protocol (`TCP`, `TCP6`, `UDP`, `UDP6`), local and remote end,
-state and service; an IPv6 address shows in brackets, and every port prints. The CSV gives each
-port a column of its own, in decimal, and adds the socket's creation time in UTC. The process column
-reads `(no process)` for PID 0, which a connection in `TIME_WAIT` has, and `(exited)` for a socket
-whose process has ended. The service is the owner module Windows names for the socket: for a
-service in a shared `svchost.exe`, the service name; for another process, its file name. Run elevated to read other users' processes.
+A text row shows the process, PID, protocol (`TCP`, `TCP6`, `UDP`, `UDP6`), local and remote end,
+state and service. An IPv6 address shows in brackets. The CSV puts each port in its own column, in
+decimal, and adds the socket's creation time in UTC.
 
-Without `-n`, each remote address resolves to a host name, which sends a DNS reverse lookup for an
-address the resolver has not cached; unspecified and loopback addresses are never looked up. Ports
-take their names from the local services file, which sends nothing. The rows print once every
-lookup has answered, or 5 s after the lookups start, however many addresses there are; an address
-without an answer by then prints as numbers, including one still queued behind the 4 lookups that
-run at once. The local address always prints as numbers. `qi network` reads the endpoint tables once
-and counts no bytes.
+- The process column reads `(no process)` for PID 0, which a connection in `TIME_WAIT` has, and
+  `(exited)` for a socket whose process has ended.
+- The service column shows the owner Windows reports for the socket: the service name for a
+  service in a shared `svchost.exe`, and the file name for any other process.
+- `qi network` reads the endpoint tables once and does not count bytes.
 
-The exit code is 0 when every table is read, 1 when a table cannot be read (reported on stderr after
-the rows), the list fails or Ctrl+C stops it, and 2 for a refused command line.
+Without `-n`, `qi network` resolves each remote address to a host name. This sends a DNS reverse
+lookup for each address the Windows resolver has not cached; unspecified and loopback addresses are
+never looked up. Local addresses always print as numbers. A port shows its name from the local
+services file where one is listed, which sends nothing, and otherwise its number. The rows print
+once every lookup has answered, or 5 s after the lookups start; an address without an answer by
+then prints as numbers. Four lookups run at once.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Every endpoint table was read |
+| 1 | An endpoint table could not be read (stderr names it after the rows), the list failed, writing the output failed, or Ctrl+C stopped the run |
+| 2 | The command line was rejected |
+
+### CSV output
 
 A CSV field that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a
 leading `'`, so a spreadsheet does not run it as a formula.
 
 ## Symbol server
 
-Options > Symbols sets the symbol server QInternals downloads PDB files from, and the cache folder
-they are kept in. No server is set by default, and then no symbol request leaves the computer.
-Microsoft's Server fills in `https://msdl.microsoft.com/download/symbols`. In this version only the
-dialog's Test sends a request: it fetches the PDB of this system's `ntdll.dll` and names one
-address in it.
+QInternals downloads symbol (PDB) files from a symbol server that you set. No server is set by
+default, and then no symbol request leaves the computer. In this version, only **Test** in the
+Symbols dialog sends a request.
 
-- The URL must be `https://`, without a user name, password, query or fragment.
-- Requests go through the proxy Windows is set to use. No credentials are sent; a server that asks
-  for them fails the request. A redirect is followed to an `https://` address only, at most 5 times.
-- A request names the PDB file and its key (GUID and age) in the URL, with the user agent
-  `QInternals/<version>`; nothing in it names the user or the computer.
-- A download is kept only when it is the PDB asked for, and Cancel ends it at once.
-- The cache folder, `Symbols` in the settings folder by default, is created readable by the user
-  alone. An existing folder is used only when no other account owns it or can write in it, and a
-  chosen one only when no other account can rename a folder above it; the dialog says why it
-  refuses one. Clear Cache deletes the PDB files in it.
-- Save Diagnostics records whether a server is set, never its address, and no log line names it.
-- `_NT_SYMBOL_PATH`, `_NT_SYMBOL_PROXY` and the `SYMSRV_*` variables are not read.
+To set a server:
+
+1. Select **Options > Symbols**.
+2. In **Server URL**, enter the server's `https://` address, or select **Microsoft's Server** to
+   enter `https://msdl.microsoft.com/download/symbols`.
+3. Optional: in **Cache folder**, enter or browse to the folder for downloaded files. The default
+   is the `Symbols` folder in the settings folder (`%LOCALAPPDATA%\QInternals\Symbols`, or beside
+   `qinternals.exe` for a portable copy).
+4. Select **Test**. QInternals downloads the PDB file of this computer's `ntdll.dll` and resolves
+   one address in it. The result line names the address, the PDB file and its size, and states
+   `downloaded` or `found in the cache`. **Stop** or **Cancel** ends the download at once.
+5. Select **OK**.
+
+If the dialog rejects the URL or the cache folder, it states the reason. The requirements:
+
+- The URL must start with `https://` and must not contain a user name, password, query, fragment,
+  space, backslash or control character.
+- The cache folder must be a full path on a drive, without `;` or a control character. QInternals creates a missing folder readable by
+  your account only. It uses an existing folder only when no other account owns it or can write to
+  it, and a folder you choose only when no other account can rename a folder above it.
+
+Requests go through the proxy Windows is set to use. A request carries the PDB file name and its
+key (GUID and age) in the URL and the user agent `QInternals/<version>`; nothing in it identifies
+the user or the computer. QInternals sends no credentials, so a server that requires them fails the
+request. A redirect is followed only to an `https://` address, at most 5 times. A download is kept
+only when it is the PDB file requested.
+
+- **Clear Cache** deletes the PDB files in the cache folder; a file in use is kept.
+- **Help > Save Diagnostics** records whether a server is set, never its address, and the log never
+  names it.
+- QInternals does not read `_NT_SYMBOL_PATH`, `_NT_SYMBOL_PROXY` or the `SYMSRV_*` variables.
 
 ## Targets
 

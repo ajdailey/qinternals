@@ -125,7 +125,7 @@ TEST(ModulesOutputTest, FailuresAsLines) {
                                                          .error = L"mock error",
                                                          .drivers_withheld = true},
                                  texts),
-            L"qi: System (4): the driver list needs administrator rights (addresses withheld)");
+            L"qi: System (4): drivers not listed; run as administrator to list them");
 }
 
 [[nodiscard]] services::FoundModule WithSignature(enrich::Signature signature) {

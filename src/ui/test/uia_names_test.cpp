@@ -343,7 +343,7 @@ TEST_F(UiaNamesTest, EachRowDescribesItsDepthAndCategory) {
   })) << "once the background check found it";
   ASSERT_TRUE(Pump([&description] {
     return description(L"mockpacked.exe") ==
-           L"Tree level 1, may be packed: section UPX0 has the name of a packer's";
+           L"Tree level 1, may be packed: section UPX0 has a name that packers use";
   }));
   // An empty Verified Signer cell says why.
   app().processes().SetColumns(

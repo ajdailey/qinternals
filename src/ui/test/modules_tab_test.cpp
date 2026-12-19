@@ -289,8 +289,8 @@ TEST_F(ModulesTabTest, ARowDescriptionNamesTheMappedFile) {
   module.path = LR"(C:\mock\a.dll)";
   module.mapped_file = LR"(C:\mock\b.dll)";
   EXPECT_EQ(ModuleDescription(module, words, words.signature_unchecked),
-            L"the process gives another path than the mapped file, C:\\mock\\b.dll, signature not "
-            L"checked: the search did not verify");
+            L"the path the process reports is not the mapped file, C:\\mock\\b.dll, signature not "
+            L"checked: the search ran without Verify");
   module.mapped_file.clear();
   EXPECT_EQ(ModuleDescription(module, words, {}), L"");
 }
@@ -331,7 +331,7 @@ TEST_F(ModulesTabTest, AFailedProcessSaysWhy) {
   EXPECT_EQ(modules().CellText(0, ModuleColumn::kPath), L"(modules unavailable: mock open)");
   EXPECT_EQ(modules().CellText(0, ModuleColumn::kBase), L"");
   EXPECT_EQ(modules().CellText(1, ModuleColumn::kPath),
-            L"(modules unavailable: the driver list needs administrator rights)");
+            L"(modules unavailable: run as administrator to list the drivers)");
   EXPECT_EQ(modules().DescribeRow(1), modules().CellText(1, ModuleColumn::kPath));
   constexpr std::size_t kTextLength = 128;
   std::wstring text(kTextLength, L'\0');

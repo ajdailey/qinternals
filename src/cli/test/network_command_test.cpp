@@ -281,7 +281,7 @@ TEST(NetworkCommandTest, ATableThatCouldNotBeReadExitsOneAfterTheRows) {
   EXPECT_EQ(printed->out.size(), 2U);
   EXPECT_EQ(printed->err,
             std::vector<std::wstring>{
-                L"qi: the UDP6 table could not be read: mock table: Win32 error 5 (0x00000005)"});
+                L"qi: UDP6 endpoints could not be read: mock table: Win32 error 5 (0x00000005)"});
 }
 
 // An arrangement that fails ends the run: no rows, the failure on stderr, exit one.

@@ -206,8 +206,7 @@ TEST_F(SignaturesTest, VerifySignaturesFillsTheSignerColumnAndSaysSo) {
   EXPECT_TRUE(checked(CommandId::kVerifySignatures));
   EXPECT_TRUE(app().processes().state().columns.Shows(ProcessColumn::kSigner));
   const std::wstring notice = TextOf(app().window().notice());
-  EXPECT_TRUE(notice.starts_with(L"Verified Signer and the lower pane's Verified column"))
-      << notice;
+  EXPECT_TRUE(notice.starts_with(L"The Verified Signer and Verified columns")) << notice;
   EXPECT_EQ(NoticeTip(app().window()), notice);
   EXPECT_TRUE(WaitForCell(L"mocka.exe", ProcessColumn::kSigner, kSigned));
   EXPECT_TRUE(WaitForCell(L"mockb.exe", ProcessColumn::kSigner, kSigned));
