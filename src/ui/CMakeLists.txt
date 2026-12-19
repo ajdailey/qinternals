@@ -96,6 +96,7 @@ qi_add_test(
   test/processes_choices_test.cpp
   test/processes_paint_test.cpp
   test/processes_tab_test.cpp
+  test/processes_traffic_gui_test.cpp
   test/signatures_test.cpp
   test/program_test.cpp
   ../../apps/qinternals/program.cpp
@@ -115,9 +116,11 @@ target_link_libraries(qi_ui_gui_test PRIVATE qi::test_support qi::test_support_u
                                              qi::wil comctl32 dwmapi gdi32 ole32 oleaut32 propsys
                                              user32)
 qi_use_symbol_dlls(qi_ui_gui_test)
-# ProgramTest runs the program's RunProgram; enricher_fakes.h comes from the enrich tests.
+# ProgramTest runs the program's RunProgram; enricher_fakes.h comes from the enrich tests,
+# network_counting.h (the counters' source seam) from services.
 target_include_directories(qi_ui_gui_test PRIVATE "${PROJECT_SOURCE_DIR}/apps/qinternals"
-                                                  "${PROJECT_SOURCE_DIR}/src/enrich/test")
+                                                  "${PROJECT_SOURCE_DIR}/src/enrich/test"
+                                                  "${PROJECT_SOURCE_DIR}/src/services/src")
 target_link_options(qi_ui_gui_test PRIVATE /MANIFEST:NO)
 # UiStringsTest reads the ids of ui_resource_ids.h.
 target_compile_definitions(qi_ui_gui_test PRIVATE "QI_SOURCE_DIR=L\"${PROJECT_SOURCE_DIR}\"")

@@ -1,9 +1,13 @@
 #include "network_counting.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -18,6 +22,7 @@
 #include "qi/common/log_sink.h"
 #include "qi/etw/kernel_network.h"
 #include "qi/services/network_counters.h"
+#include "qi/services/network_counters_service.h"
 #include "qi/workers/dispatcher.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
@@ -131,6 +136,15 @@ struct NetworkCounting::State {
     return attempt->Update();
   }
 
+  // The current attempt's state as last published, for a subscriber joining it.
+  std::optional<CounterUpdate> Current() {
+    const std::scoped_lock lock(mutex);
+    if (!attempt || attempt->token != wanted.load()) {
+      return std::nullopt;
+    }
+    return attempt->Update();
+  }
+
   // Stops a session no Count wants any more.
   void StopUnwanted() {
     const std::scoped_lock lock(mutex);
@@ -173,18 +187,58 @@ struct NetworkCounting::State {
 
   LogSink* log;
   std::unique_ptr<CounterSource> source;
-  std::atomic<std::uint64_t> wanted{0};  // The token of the Count in force; 0 after Stop.
+  std::atomic<std::uint64_t> wanted{0};  // The token of the session in force; 0 once stopped.
   // Guards `attempt`. The start, the update and the stop hold it across their session calls, so
   // one session call runs at a time; the controller never takes it; StopAll waits kStopLockBound.
   std::timed_mutex mutex;
   std::optional<Attempt> attempt;
 };
 
+struct NetworkCounting::Session {
+  Session(workers::Workers& pool, std::shared_ptr<State> worker_side)
+      : workers(&pool), state(std::move(worker_side)) {}
+
+  // The stop of the session: no attempt is wanted, and the I/O pool stops the one running.
+  void End() {
+    running = false;
+    stop_posted = 0;
+    state->wanted.store(0);
+    static_cast<void>(workers->Submit(
+        workers::Pool::kIo, L"network counters stop",
+        [worker_side = state](const std::stop_token& /*stop*/) { worker_side->StopUnwanted(); }));
+  }
+
+  workers::Workers* workers;
+  std::shared_ptr<State> state;
+  bool running = false;           // From the start to the stop.
+  std::uint64_t attempts = 0;     // Attempts started; the current one's token.
+  std::uint64_t stops = 0;        // Stops posted.
+  std::uint64_t stop_posted = 0;  // The posted stop in force; 0 when none is, or a Count came.
+};
+
+namespace {
+
+// Offers `update` to each watch, unless a Stop of its subscriber came after `epochs` were read.
+template <typename Watches, typename Epochs>
+void OfferToEach(const Watches& watches, const Epochs& epochs, const CounterUpdate& update) {
+  for (std::size_t i = 0; i < watches.size(); ++i) {
+    watches.at(i).OfferFrom(epochs.at(i), update);
+  }
+}
+
+[[nodiscard]] constexpr std::size_t IndexOf(CounterSubscriber subscriber) noexcept {
+  return static_cast<std::size_t>(subscriber);
+}
+
+}  // namespace
+
 NetworkCounting::NetworkCounting(workers::Workers& workers, workers::Dispatcher& dispatcher,
                                  LogSink& log, std::unique_ptr<CounterSource> source)
-    : workers_(&workers),
+    : dispatcher_(&dispatcher),
       state_(std::make_shared<State>(log, std::move(source))),
-      watch_(dispatcher, L"network counters") {
+      session_(std::make_shared<Session>(workers, state_)),
+      watches_{Watch(dispatcher, L"network list counters"),
+               Watch(dispatcher, L"process list counters")} {
   workers.AddShutdownStep(workers::Phase::kStopSessions, L"network counters",
                           [state = state_] { state->StopAll(); });
 }
@@ -192,7 +246,9 @@ NetworkCounting::NetworkCounting(workers::Workers& workers, workers::Dispatcher&
 NetworkCounting::~NetworkCounting() {
   try {
     timer_.Cancel();
-    watch_.Stop();
+    for (const Watch& watch : watches_) {
+      watch.Stop();
+    }
     state_->wanted.store(0);
     state_->StopAll();
   } catch (...) {
@@ -200,45 +256,80 @@ NetworkCounting::~NetworkCounting() {
   }
 }
 
-void NetworkCounting::Count(std::chrono::milliseconds interval, std::uint64_t generation,
-                            Updates<CounterUpdate> updates) {
-  timer_.Cancel();
-  watch_.Watch(generation, std::move(updates));
-  // A task offers nothing once a Stop comes after this Count, so a later show never receives it.
-  const std::uint64_t epoch = watch_.Epoch();
-  if (!counting_) {
-    counting_ = true;
-    const std::uint64_t token = ++attempts_;
-    state_->wanted.store(token);
-    static_cast<void>(workers_->Submit(
-        workers::Pool::kIo, L"network counters start",
-        [state = state_, watch = watch_, token, epoch](const std::stop_token& /*stop*/) {
-          if (std::optional<CounterUpdate> update = state->Start(token)) {
-            watch.OfferFrom(epoch, *std::move(update));
-          }
-        }));
+std::array<std::uint64_t, kCounterSubscriberCount> NetworkCounting::Epochs() const {
+  std::array<std::uint64_t, kCounterSubscriberCount> epochs{};
+  for (std::size_t i = 0; i < watches_.size(); ++i) {
+    epochs.at(i) = watches_.at(i).Epoch();
   }
-  timer_ =
-      workers_->Every(interval, workers::Pool::kIo, L"network counters",
-                      [state = state_, watch = watch_, epoch](const std::stop_token& /*stop*/) {
-                        if (std::optional<CounterUpdate> update = state->Tick()) {
-                          watch.OfferFrom(epoch, *std::move(update));
-                        }
-                      });
+  return epochs;
 }
 
-void NetworkCounting::Stop() {
+void NetworkCounting::Count(CounterSubscriber subscriber, std::chrono::milliseconds interval,
+                            std::uint64_t generation, Updates<CounterUpdate> updates) {
+  const std::size_t index = IndexOf(subscriber);
+  const bool joins = !counting_.at(index);
   timer_.Cancel();
-  timer_ = workers::TimerHandle();
-  watch_.Stop();
-  if (!counting_) {
+  watches_.at(index).Watch(generation, std::move(updates));
+  counting_.at(index) = true;
+  session_->stop_posted = 0;  // A posted stop finds the session wanted again.
+  // A task offers nothing to a subscriber once a Stop of it comes after this Count, so its later
+  // show never receives what an earlier one asked for.
+  const std::array<std::uint64_t, kCounterSubscriberCount> epochs = Epochs();
+  workers::Workers& workers = *session_->workers;
+  if (!session_->running) {
+    session_->running = true;
+    const std::uint64_t token = ++session_->attempts;
+    state_->wanted.store(token);
+    static_cast<void>(workers.Submit(
+        workers::Pool::kIo, L"network counters start",
+        [state = state_, watches = watches_, token, epochs](const std::stop_token& /*stop*/) {
+          if (std::optional<CounterUpdate> update = state->Start(token)) {
+            OfferToEach(watches, epochs, *update);
+          }
+        }));
+  } else if (joins) {
+    static_cast<void>(workers.Submit(workers::Pool::kIo, L"network counters join",
+                                     [state = state_, watch = watches_.at(index),
+                                      epoch = epochs.at(index)](const std::stop_token& /*stop*/) {
+                                       if (std::optional<CounterUpdate> update = state->Current()) {
+                                         watch.OfferFrom(epoch, *std::move(update));
+                                       }
+                                     }));
+  }
+  timer_ =
+      workers.Every(interval, workers::Pool::kIo, L"network counters",
+                    [state = state_, watches = watches_, epochs](const std::stop_token& /*stop*/) {
+                      if (std::optional<CounterUpdate> update = state->Tick()) {
+                        OfferToEach(watches, epochs, *update);
+                      }
+                    });
+}
+
+void NetworkCounting::Stop(CounterSubscriber subscriber) {
+  const std::size_t index = IndexOf(subscriber);
+  watches_.at(index).Stop();
+  if (!counting_.at(index)) {
     return;
   }
-  counting_ = false;
-  state_->wanted.store(0);
-  static_cast<void>(workers_->Submit(
-      workers::Pool::kIo, L"network counters stop",
-      [state = state_](const std::stop_token& /*stop*/) { state->StopUnwanted(); }));
+  counting_.at(index) = false;
+  if (std::ranges::any_of(counting_, std::identity{})) {
+    return;
+  }
+  timer_.Cancel();
+  timer_ = workers::TimerHandle();
+  const std::uint64_t stop = ++session_->stops;
+  session_->stop_posted = stop;
+  try {
+    dispatcher_->Post(L"network counters last stop",
+                      [session = std::weak_ptr<Session>(session_), stop] {
+                        const std::shared_ptr<Session> current = session.lock();
+                        if (current && current->stop_posted == stop) {
+                          current->End();
+                        }
+                      });
+  } catch (...) {
+    session_->End();  // Out of memory posting: the session stops now.
+  }
 }
 
 }  // namespace qi::services::detail

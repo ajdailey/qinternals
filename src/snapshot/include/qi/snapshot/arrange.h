@@ -13,7 +13,8 @@ namespace qi::snapshot {
 // filter, the matches and their ancestors, the ancestors that do not match dimmed.
 // Flat: the matches by the column's value, a row without one last in both directions. By kSigner,
 // the files without a trusted signature come before the others in ascending order, by verdict, and
-// the others by signer.
+// the others by signer. By kMemoryPercent, the private working set; by kNetwork, the send plus
+// receive rate in `traffic`, a process it does not count without a value.
 // With `previous`, a process that left it since keeps its row and its place, exiting, and a child
 // it leaves behind stays under it; pseudo rows are never new or exiting. Exiting rows are left out
 // while their category is off.

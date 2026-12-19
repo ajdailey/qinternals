@@ -576,6 +576,11 @@
 #define IDS_ENDPOINT_STATE_TIME_WAIT 2792
 #define IDS_ENDPOINT_STATE_DELETE_TCB 2793
 
+// The Processes tab's Memory % and Network columns; {} is a std::format field.
+#define IDS_COLUMN_MEMORY_PERCENT 2800
+#define IDS_COLUMN_NETWORK 2801
+#define IDS_CELL_MBPS 2802
+
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

@@ -78,7 +78,7 @@ class NetworkControllerTest : public ::testing::Test {
   // A started controller.
   [[nodiscard]] std::unique_ptr<NetworkController> Make(const Options& options) {
     auto controller = std::make_unique<NetworkController>(
-        service_, view_, notices_, choices_, kInterval,
+        service_, counters_, view_, notices_, choices_, kInterval,
         services::NetworkViewChoice{.resolve = options.resolve}, options.scope);
     controller->Start();
     controller->SetVisible(options.visible);
@@ -95,6 +95,7 @@ class NetworkControllerTest : public ::testing::Test {
   ThreadCheck check_;
   test_support::ManualDispatcher dispatcher_;
   FakeNetworkService service_{check_, dispatcher_};
+  FakeCountersService counters_{check_, dispatcher_};
   FakeNetworkView view_{check_};
   FakeNotices notices_{check_};
   FakeNetworkChoices choices_{check_};

@@ -117,5 +117,14 @@ TEST(NetworkTextTest, EachCounterStatusHasItsCellAndAListenerIsBlank) {
   EXPECT_EQ(CounterCellOf(udp, CounterStatus::kCounting), CounterCell::kCounts);
 }
 
+// The Processes tab's Network column: every status, no row left out.
+TEST(NetworkTextTest, AProcessCounterCellFollowsTheStatus) {
+  EXPECT_EQ(CounterCellOf(CounterStatus::kOff), CounterCell::kBlank);
+  EXPECT_EQ(CounterCellOf(CounterStatus::kStarting), CounterCell::kBlank);
+  EXPECT_EQ(CounterCellOf(CounterStatus::kAdministrator), CounterCell::kAdministrator);
+  EXPECT_EQ(CounterCellOf(CounterStatus::kUnavailable), CounterCell::kUnavailable);
+  EXPECT_EQ(CounterCellOf(CounterStatus::kCounting), CounterCell::kCounts);
+}
+
 }  // namespace
 }  // namespace qi::services

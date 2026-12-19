@@ -60,7 +60,8 @@ static_assert(RulesFollowTheCommands(), "one rule per NetworkCommand, in order")
 
 }  // namespace
 
-NetworkController::NetworkController(services::NetworkService& service, NetworkView& view,
+NetworkController::NetworkController(services::NetworkService& service,
+                                     services::NetworkCountersService& counters, NetworkView& view,
                                      Notices& notices, services::NetworkChoices& choices,
                                      std::chrono::milliseconds interval,
                                      const services::NetworkViewChoice& choice, LookupScope scope)
@@ -74,7 +75,8 @@ NetworkController::NetworkController(services::NetworkService& service, NetworkV
       columns_(choice.columns),
       order_(choice.order),
       scope_(scope),
-      counters_(service, notices, [this] { OnCounters(); }) {}
+      counters_(counters, services::CounterSubscriber::kNetworkList, notices,
+                [this] { OnCounters(); }) {}
 
 NetworkController::~NetworkController() {
   if (!stopped()) {

@@ -263,9 +263,10 @@ void ProcessesPage::ShowState(const controllers::ProcessesState& state) {
   const bool order_changed = state.order != state_.order;
   const bool selection_changed = state.selection != state_.selection;
   const bool columns_changed = state.columns != state_.columns;
-  const bool files_changed = state.files != state_.files;
+  const bool cells_changed =
+      state.files != state_.files || state.traffic.status != state_.traffic.status;
   state_ = state;
-  if (files_changed) {  // The cells look them up.
+  if (cells_changed) {  // The cells look them up.
     static_cast<void>(InvalidateRect(list_, nullptr, FALSE));
   }
   if (columns_changed) {

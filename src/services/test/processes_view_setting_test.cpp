@@ -72,6 +72,29 @@ TEST(ProcessesViewSettingTest, TheDefaultLayoutHasNoKey) {
   EXPECT_FALSE(WithProcessesView(chosen, {}).Value(settings::kProcessesColumnsKey));
 }
 
+// Memory % and Network are saved by name, and a file without the key reads the default layout,
+// both of them in it.
+TEST(ProcessesViewSettingTest, MemoryPercentAndNetworkReadBackByName) {
+  const ColumnLayout read = ProcessesViewOf(Settings()).columns;
+  EXPECT_EQ(read, ColumnLayout());
+  EXPECT_EQ(read.columns().size(), snapshot::kDefaultColumnCount);
+  EXPECT_TRUE(read.Shows(ProcessColumn::kMemoryPercent) && read.Shows(ProcessColumn::kNetwork));
+  ProcessesViewChoice choice;
+  choice.columns =
+      ColumnLayout().WithShown(std::vector{ProcessColumn::kNetwork, ProcessColumn::kMemoryPercent});
+  choice.order = {.layout = ProcessLayout::kFlat,
+                  .column = ProcessColumn::kNetwork,
+                  .direction = SortDirection::kDescending};
+  const Settings saved = WithProcessesView(Settings(), choice);
+  EXPECT_EQ(saved.Value(settings::kProcessesColumnsKey).value_or(L"").find(L"name:"), 0U);
+  EXPECT_NE(saved.Value(settings::kProcessesColumnsKey).value_or(L"").find(L"memory_percent:"),
+            std::wstring::npos);
+  EXPECT_NE(saved.Value(settings::kProcessesColumnsKey).value_or(L"").find(L"network:"),
+            std::wstring::npos);
+  EXPECT_EQ(saved.Value(settings::kProcessesOrderKey).value_or(L""), L"network.desc");
+  EXPECT_EQ(ReadBack(choice), choice);
+}
+
 TEST(ProcessesViewSettingTest, TheColumnsAndHighlightsReadBack) {
   constexpr int kWidth = 123;
   constexpr snapshot::Rgb kLight = 0x00AB01;

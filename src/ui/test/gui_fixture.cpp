@@ -378,8 +378,6 @@ void GuiTest::Start(settings::ThemeSetting theme) {
   UiProbe probe = std::move(*probe_);
   start_icon_side_ = probe.icons ? probe.icons->side() : 0;
   ambient_ = MockAmbient(*workers_, *log_, mock_system_);
-  auto network = std::make_unique<CountingNetwork>(std::move(network_service_), *dispatcher_);
-  network_ = network.get();
   app_ = std::make_unique<App>(
       *dispatcher_, *workers_, services::MakeShellServices(context, initial),
       AppServices{
@@ -388,7 +386,9 @@ void GuiTest::Start(settings::ThemeSetting theme) {
           .modules = std::move(modules_),
           .dot_net = services::MakeDotNetService(MockDotNet(mock_system_), *workers_, *dispatcher_),
           .files = services::MakeFileFactsService(*enricher_, *workers_, *dispatcher_),
-          .network = std::move(network)},
+          .network = Kept(network_, std::make_unique<CountingNetwork>(std::move(network_service_))),
+          .counters = Kept(counters_, std::make_unique<CountingCounters>(*workers_, *dispatcher_,
+                                                                         *log_, elevated_))},
       colors_, std::move(probe),
       AppFacts{.own_sid = std::wstring(kMockOwnSid), .elevated = elevated_},
       [this](workers::Trigger trigger) {

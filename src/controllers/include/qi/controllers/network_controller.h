@@ -16,6 +16,7 @@
 #include "qi/services/busy.h"
 #include "qi/services/network_choices.h"
 #include "qi/services/network_counters.h"
+#include "qi/services/network_counters_service.h"
 #include "qi/services/network_service.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/endpoint_snapshot.h"
@@ -107,16 +108,16 @@ class NetworkView {
 // are looked up (NetworkService::Resolve), one request at a time; a changed set of addresses
 // cancels the request in flight, which drops its queued lookups.
 //
-// The bytes and packets of each row come from the counters session (NetworkCounterTracker), which
-// runs only while the list is visible and counts from each show.
+// The bytes and packets of each row come from the counters session (NetworkCounterTracker, as
+// CounterSubscriber::kNetworkList), which the list counts with while it is visible.
 //
-// Confined to the controller thread; the service, `view` and `notices` outlive it.
+// Confined to the controller thread; the services, `view` and `notices` outlive it.
 class NetworkController final : public ControllerBase {
  public:
   // `choice` is the list's start: Resolve Addresses, the columns and the sort.
-  NetworkController(services::NetworkService& service, NetworkView& view, Notices& notices,
-                    services::NetworkChoices& choices, std::chrono::milliseconds interval,
-                    const services::NetworkViewChoice& choice,
+  NetworkController(services::NetworkService& service, services::NetworkCountersService& counters,
+                    NetworkView& view, Notices& notices, services::NetworkChoices& choices,
+                    std::chrono::milliseconds interval, const services::NetworkViewChoice& choice,
                     LookupScope scope = LookupScope::kOnScreen);
   NetworkController(const NetworkController&) = delete;
   NetworkController& operator=(const NetworkController&) = delete;

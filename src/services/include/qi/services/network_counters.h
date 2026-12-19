@@ -9,13 +9,14 @@
 
 #include "qi/common/error.h"
 #include "qi/snapshot/endpoint_snapshot.h"
+#include "qi/snapshot/process_traffic.h"
 
 namespace qi::services {
 
-// The state of the Network tab's counters session.
+// The counters session's state, as one list (CounterSubscriber) sees it.
 enum class CounterStatus : std::uint8_t {
-  kOff,            // No session: the list is hidden, or qi network, which never shows it.
-  kStarting,       // Shown; the session's start is in flight.
+  kOff,            // The list does not count: hidden, or qi network, which never shows it.
+  kStarting,       // Shown; no update of the session has arrived yet.
   kAdministrator,  // Not elevated: no session is attempted.
   kCounting,       // The session runs.
   kUnavailable,    // The session did not start, or its consumer ended: CounterUpdate::error.
@@ -54,12 +55,15 @@ struct CounterKey {
 // The counts of one update. Immutable once published.
 struct NetworkCounterTable {
   std::map<CounterKey, EndpointCounts> counts{};
+  // The same events summed by PID: the Processes tab's Network column. Never null.
+  std::shared_ptr<const snapshot::ProcessTraffic> traffic =
+      std::make_shared<const snapshot::ProcessTraffic>();
 
   // The counts of `row`; nullopt when nothing was counted under its key.
   [[nodiscard]] std::optional<EndpointCounts> Find(const snapshot::EndpointRow& row) const;
 };
 
-// One delivery of NetworkService::Count.
+// One delivery of NetworkCountersService::Count.
 struct CounterUpdate {
   CounterStatus status = CounterStatus::kOff;
   std::chrono::system_clock::time_point since{};  // The session's start, which counts run from.

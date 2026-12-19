@@ -1,8 +1,8 @@
 // NetworkCounters over Kernel-Network payloads built and decoded as the session's consumer
 // decodes them: per-key sums over more events than the session's buffers hold, packets that
 // leave out zero-size events, one TCP connection's counts under its ESTABLISHED and TIME_WAIT rows,
-// a UDP socket bound to any address, an IPv4-mapped row, rates over the last interval, and the
-// key limit.
+// a UDP socket bound to any address, an IPv4-mapped row, rates over the last interval, the key
+// limit, and the per-PID sums of the Processes tab's Network column, loopback included.
 
 #include "network_counters.h"
 
@@ -21,6 +21,7 @@
 #include "qi/etw/kernel_network.h"
 #include "qi/services/network_counters.h"
 #include "qi/snapshot/endpoint_snapshot.h"
+#include "qi/snapshot/process_traffic.h"
 
 namespace qi::services {
 namespace {
@@ -240,6 +241,64 @@ TEST(NetworkCountersTest, PastTheKeyLimitTheLeastRecentKeysGo) {
   EXPECT_FALSE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = 0})).has_value());
   EXPECT_FALSE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = kExtra - 1})).has_value());
   EXPECT_TRUE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = kExtra})).has_value());
+  EXPECT_EQ(table->traffic->by_pid.size(), detail::kMaxCounterKeys) << "the PIDs likewise";
+  EXPECT_FALSE(table->traffic->RateOf(kExtra - 1).has_value());
+  EXPECT_TRUE(table->traffic->RateOf(kExtra).has_value());
+}
+
+// Each PID sums its TCP connections, which count under PID 0 by key, and its UDP sockets, both
+// families; the loopback events of this test count.
+TEST(NetworkCountersTest, EachPidSumsItsTcpAndUdpTrafficWithRates) {
+  const auto start = std::chrono::steady_clock::now();
+  NetworkCounters counters(start);
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
+  counters.Add(ClientTcp(payloads::kTcpSend6, kChunk));
+  counters.Add(ClientTcp(payloads::kTcpReceive4, 2 * kChunk));
+  counters.Add(ClientTcp(payloads::kTcpReceive6, 0));
+  counters.Add(Decoded(payloads::kUdpSend6, {.pid = kClientPid,
+                                             .size = kChunk,
+                                             .daddr = Loopback(true),
+                                             .saddr = Loopback(true),
+                                             .dport = kServerPort,
+                                             .sport = kClientPort}));
+  counters.Add(Decoded(payloads::kUdpReceive6, {.pid = kServerPid,
+                                                .size = kChunk,
+                                                .daddr = Loopback(true),
+                                                .saddr = Loopback(true),
+                                                .dport = kServerPort,
+                                                .sport = kClientPort}));
+  const auto first = counters.Publish(start + std::chrono::milliseconds{500});
+  const snapshot::ProcessTraffic& traffic = *first->traffic;
+  EXPECT_EQ(traffic.by_pid.size(), 2U) << "no PID 0";
+  const snapshot::TrafficCounts client = traffic.by_pid.at(kClientPid);
+  EXPECT_EQ(client.bytes_sent, 3 * kChunk);
+  EXPECT_EQ(client.bytes_received, 2 * kChunk);
+  EXPECT_EQ(client.send_rate, 6 * kChunk);
+  EXPECT_EQ(client.receive_rate, 4 * kChunk);
+  EXPECT_EQ(traffic.RateOf(kClientPid), 10 * kChunk);
+  EXPECT_EQ(traffic.by_pid.at(kServerPid).bytes_received, kChunk);
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
+  const auto second = counters.Publish(start + std::chrono::milliseconds{1500});
+  EXPECT_EQ(second->traffic->by_pid.at(kClientPid).send_rate, kChunk) << "the last interval";
+  EXPECT_EQ(second->traffic->RateOf(kServerPid), 0U) << "counted, no traffic since";
+  EXPECT_FALSE(second->traffic->RateOf(kServerPid + 1).has_value());
+  EXPECT_EQ(first->traffic->by_pid.at(kClientPid).bytes_sent, 3 * kChunk) << "immutable";
+}
+
+// A transfer to another host counts as a loopback one does.
+TEST(NetworkCountersTest, LoopbackAndOtherTrafficBothCount) {
+  constexpr std::array<std::uint8_t, etw::kNetworkAddressBytes> kTestNet{192, 0, 2, 1};
+  NetworkCounters counters(std::chrono::steady_clock::now());
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
+  counters.Add(Decoded(payloads::kTcpSend4, {.pid = kClientPid,
+                                             .size = kChunk,
+                                             .daddr = kTestNet,
+                                             .saddr = kTestNet,
+                                             .dport = kServerPort,
+                                             .sport = kClientPort}));
+  const auto table = counters.Publish(std::chrono::steady_clock::now());
+  EXPECT_EQ(table->traffic->by_pid.at(kClientPid).bytes_sent, 2 * kChunk);
+  EXPECT_TRUE(detail::CountsAsProcessTraffic(ClientTcp(payloads::kTcpReceive6, kChunk)));
 }
 
 }  // namespace

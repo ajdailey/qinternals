@@ -9,7 +9,7 @@ in `history`, the handle and module searches and `NetworkService` in `services`)
 
 The `snapshot_model` library (`model/include`) holds the snapshot values (`process_snapshot.h`,
 `system_snapshot.h`, `module_snapshot.h`, `endpoint_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `network_columns.h`, `column_choice.h`, `highlight.h`,
-`dotnet.h`, `file_facts_map.h` and `heatmap.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
+`dotnet.h`, `file_facts_map.h`, `heatmap.h` and `process_traffic.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
 through `services`; of `native` it includes only the value-only `qi/native/values.h`. The
 snapshotters and sources are in `include`, which `services`, lower layers and the `qinternals`
 program link.
@@ -305,9 +305,12 @@ first check of a 32-bit process starts the 32-bit child of the layout check
 Values a controller holds and `Arrange` reads, with no query of their own.
 
 `ColumnLayout` is the shown columns, left to right, with widths at 96 DPI. The Process column is
-always shown. `Requested` gives the snapshot columns the shown ones read, so a hidden column's query
-stops at the next snapshot. `ColumnSets` are named layouts, at most 20, whose names hold at most 60
-characters and compare without case; `SaveRefusal` and `RenameRefusal` name why a set is not saved
+always shown. `ColumnLayout()` is the default list of twelve: Process, PID, CPU, Memory %, Private,
+Working, I/O, Network, User, GDI Objects, USER Objects, Description. New columns append to
+`ProcessColumn`, whose order is the Columns dialog's, so the default is a list of its own.
+`Requested` gives the snapshot columns the shown ones read, so a hidden column's query stops at the
+next snapshot. `ColumnSets` are named layouts, at most 20, whose names hold at most 60 characters
+and compare without case; `SaveRefusal` and `RenameRefusal` name why a set is not saved
 or renamed. `NetworkLayout` is the Network tab's layout of `NetworkColumn`s, the Process column
 always shown; both layouts keep their columns through `column_choice.h` (`HeldColumns`,
 `ChosenColumns`), so the rules for repeats, widths and a column chosen in the dialog are one.
@@ -321,7 +324,10 @@ packed, packaged, job, service, .NET and own that holds and is switched on in th
 not read, or whose query failed, does not put the row in its category, and `ClassifyError` names the
 first failure. Whether a process runs .NET and whether its file has the sign of a packer
 (`enrich::PackedSign`) are not snapshot columns: the results come with the `ArrangeRequest`
-(`DotNetResults`, `FileFactsMap`).
+(`DotNetResults`, `FileFactsMap`). Nor are Memory % and Network: Memory % is the private working
+set over `ArrangeRequest::physical_bytes`, physical memory available to Windows, and Network the
+send plus receive rate of the counters session's `ProcessTraffic` (by PID), which the request
+carries; `ArrangedRows` carries both on to the cells.
 
 The palette has a switch per category and a color per category and theme, whose defaults are one
 table (`kDefaults`, `highlight.cpp`). Each default color gives its theme's text a contrast of at
@@ -331,8 +337,9 @@ far as its fill needs for that contrast.
 | Heatmap cell | Top of its scale |
 |---|---|
 | CPU | Every processor busy; Idle's row is not shaded, since idle time is not load |
-| Private bytes, working set | Physical memory |
+| Private bytes, working set, Memory % | Physical memory |
 | I/O | The largest rate among the rows shown |
+| Network | The largest send plus receive rate among the rows shown; an uncounted row is not shaded |
 
 ## Arranged rows
 
@@ -351,7 +358,9 @@ is left out while its category is off. Pseudo rows are neither new nor exiting.
 
 A sort by a column of the files reads `ArrangeRequest::sort_files`, which the caller can keep older than
 the facts it shows, so that no answer alone moves a row. By Verified Signer, files without a trusted
-signature come before the signers, by verdict.
+signature come before the signers, by verdict. Memory % sorts as the private working set; Network by
+send plus receive rate, a process without counts, or every process without `traffic`, without a
+value. The sort values are in `sort_values.cpp`.
 
 The filter is a case-insensitive substring of the shown name, the decimal PID, the shown user (the
 SID while the account name is pending or when its lookup failed) and the image path.
@@ -402,12 +411,12 @@ every group.
 
 | Test | Guards |
 |---|---|
-| `ProcessArrangementTest` | The order, filter and marking rules of `Arrange`, with a 10,000-deep chain and a parent cycle |
-| `HeatmapTest` | Each scale, and unknown or too large values |
+| `ProcessArrangementTest` | The order, filter and marking rules of `Arrange`, with a 10,000-deep chain and a parent cycle; Network and Memory % both ways, uncounted last |
+| `HeatmapTest` | Each scale, Memory % and Network's included, and unknown or too large values |
 | `ProcessHighlightTest` | Category precedence, and which columns the switched-on categories read |
 | `DotNetDetectorTest`, `FileImageExportsTest` | Through fakes: each module and export that is evidence, the 32-bit list, a refused, incomplete or reused process, one read per image until the file changes, an image path not read, with its error; on this system, a system library's exports and this process |
 | `HighlightPaletteTest` | The text contrast of the default colors, and of dimmed text on any fill, in both themes |
-| `ColumnLayoutTest`, `NetworkLayoutTest` | The requested columns, what the file columns need, and the rules for layouts, sets and set names; the Network tab's defaults, a chosen column at the end and the Process column kept, repeats and widths |
+| `ColumnLayoutTest`, `NetworkLayoutTest` | The default twelve columns, the requested columns, what the file columns need, and the rules for layouts, sets and set names; the Network tab's defaults, a chosen column at the end and the Process column kept, repeats and widths |
 | `HandleCacheTest` | A reused PID never read through the old key; one open per failure; a handle in use outlives `Clear` |
 | `AccountNamesTest` | A lookup that throws does not end the lookups |
 | `SnapshotterTest` | Through fakes: how often each column is read, the deltas, the parent links and the diff |

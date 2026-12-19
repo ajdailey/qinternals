@@ -13,7 +13,6 @@
 #include "delivery.h"
 #include "endpoint_table_report.h"
 #include "network_arrange.h"
-#include "network_counting.h"
 #include "network_service_detail.h"
 #include "qi/common/log_sink.h"
 #include "qi/enrich/address_names.h"
@@ -40,9 +39,7 @@ class SystemNetworkService final : public NetworkService {
         names_(std::make_shared<enrich::AddressNames>(
             *context.workers, std::make_shared<enrich::SystemNameLookup>())),
         report_(std::make_shared<detail::TableReport>(*context.log)),
-        watch_(*context.dispatcher, L"network watch"),
-        counting_(*context.workers, *context.dispatcher, *context.log,
-                  detail::MakeSystemCounterSource(*context.workers)) {}
+        watch_(*context.dispatcher, L"network watch") {}
   SystemNetworkService(const SystemNetworkService&) = delete;
   SystemNetworkService& operator=(const SystemNetworkService&) = delete;
   SystemNetworkService(SystemNetworkService&&) = delete;
@@ -111,13 +108,6 @@ class SystemNetworkService final : public NetworkService {
                        std::move(work))));
   }
 
-  void Count(std::chrono::milliseconds interval, std::uint64_t generation,
-             Updates<CounterUpdate> updates) override {
-    counting_.Count(interval, generation, std::move(updates));
-  }
-
-  void StopCounting() override { counting_.Stop(); }
-
   Ticket Resolve(std::vector<snapshot::IpAddress> addresses, std::uint64_t generation,
                  Completion<std::shared_ptr<const AddressNameMap>> done) override {
     return TicketOf(workers_->Submit(
@@ -165,7 +155,6 @@ class SystemNetworkService final : public NetworkService {
   std::shared_ptr<detail::TableReport> report_;
   detail::CoalescedWatch<Snapshot> watch_;
   workers::TimerHandle timer_;
-  detail::NetworkCounting counting_;
 };
 
 }  // namespace

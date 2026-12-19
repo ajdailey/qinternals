@@ -43,6 +43,10 @@ constexpr Rgb kChannel = 0xFF;
       return heat.working_set;
     case ProcessColumn::kIo:
       return heat.io;
+    case ProcessColumn::kMemoryPercent:
+      return heat.memory_percent;
+    case ProcessColumn::kNetwork:
+      return heat.network;
     default:
       return 0;
   }

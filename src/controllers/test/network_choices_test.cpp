@@ -54,8 +54,8 @@ class NetworkChoicesTest : public ::testing::Test {
 
   [[nodiscard]] std::unique_ptr<NetworkController> Make(
       const services::NetworkViewChoice& choice = {}) {
-    auto controller =
-        std::make_unique<NetworkController>(service_, view_, notices_, choices_, kInterval, choice);
+    auto controller = std::make_unique<NetworkController>(service_, counters_, view_, notices_,
+                                                          choices_, kInterval, choice);
     controller->Start();
     controller->SetVisible(true);
     return controller;
@@ -70,6 +70,7 @@ class NetworkChoicesTest : public ::testing::Test {
   ThreadCheck check_;
   test_support::ManualDispatcher dispatcher_;
   FakeNetworkService service_{check_, dispatcher_};
+  FakeCountersService counters_{check_, dispatcher_};
   FakeNetworkView view_{check_};
   FakeNotices notices_{check_};
   FakeNetworkChoices choices_{check_};
@@ -128,7 +129,7 @@ TEST_F(NetworkChoicesTest, AHeaderClickSortsBusyWithTheCountsShownAndASecondReve
   const auto controller = Make();
   Show(SnapshotOf(1));
   auto table = std::make_shared<services::NetworkCounterTable>();
-  service_.DeliverCounters({.status = services::CounterStatus::kCounting, .table = table});
+  counters_.DeliverCounters({.status = services::CounterStatus::kCounting, .table = table});
   static_cast<void>(dispatcher_.Drain());
   controller->SortBy(NetworkColumn::kSent);
   ASSERT_EQ(service_.requests().size(), 2U);

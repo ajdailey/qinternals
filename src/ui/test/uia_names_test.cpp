@@ -428,7 +428,8 @@ TEST_F(UiaNamesTest, TheDialogListsHaveTheirRowsAndChecks) {
   const HWND list = dynamic_cast<ColumnsDialog&>(*app().window().processes_dialog()).list();
   const std::vector<Element> rows = ReadElements(workers(), list, Checks::kRead);
   const int shown = ListView_GetCountPerPage(list);
-  ASSERT_GT(shown, static_cast<int>(snapshot::kDefaultColumnCount)) << "one not checked too";
+  ASSERT_GT(shown, static_cast<int>(snapshot::ProcessColumn::kCompany))
+      << "Company, not checked by default, among them";
   for (int i = 0; i < shown; ++i) {
     const ProcessListColumn& column = kProcessColumns.at(static_cast<std::size_t>(i));
     ASSERT_NO_FATAL_FAILURE(

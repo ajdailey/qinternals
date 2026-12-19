@@ -12,7 +12,10 @@
 #include "qi/cli/network_output.h"
 #include "qi/controllers/network_controller.h"
 #include "qi/services/network_choices.h"
+#include "qi/services/network_counters.h"
+#include "qi/services/network_counters_service.h"
 #include "qi/services/network_service.h"
+#include "qi/services/operation.h"
 #include "qi/snapshot/network_columns.h"
 
 namespace qi::cli {
@@ -24,11 +27,13 @@ constexpr std::chrono::seconds kUnusedInterval{1};
 }  // namespace
 
 // The console view: the rows once each name has its answer, then the unread tables to stderr, and
-// `finished`. The list never shows, so no counters session runs: no counts arrive. A notice of an
-// unread table repeats what stderr prints, and qi network keeps no choice: both go nowhere.
+// `finished`. The list never shows, so it never counts: the counters service it stands for starts
+// no session and no counts arrive. A notice of an unread table repeats what stderr prints, and qi
+// network keeps no choice: both go nowhere.
 class NetworkCommand::Output final : public controllers::NetworkView,
                                      public controllers::Notices,
-                                     public services::NetworkChoices {
+                                     public services::NetworkChoices,
+                                     public services::NetworkCountersService {
  public:
   Output(NetworkTexts texts, LineWriter out, LineWriter err, const log::NetworkArguments& arguments)
       : texts_(std::move(texts)),
@@ -50,6 +55,12 @@ class NetworkCommand::Output final : public controllers::NetworkView,
               bool /*warning*/) override {}
 
   void SaveResolve(bool /*resolve*/) override {}
+
+  void Count(services::CounterSubscriber /*subscriber*/, std::chrono::milliseconds /*interval*/,
+             std::uint64_t /*generation*/,
+             services::Updates<services::CounterUpdate> /*updates*/) override {}
+
+  void Stop(services::CounterSubscriber /*subscriber*/) override {}
 
   void SaveNetworkColumns(const snapshot::NetworkLayout& /*columns*/,
                           const std::optional<services::NetworkOrder>& /*order*/) override {}
@@ -131,7 +142,7 @@ NetworkCommand::~NetworkCommand() { Finish(); }
 
 void NetworkCommand::Start(services::NetworkService& service, std::function<void()> finished) {
   controller_ = std::make_unique<controllers::NetworkController>(
-      service, *output_, *output_, *output_, kUnusedInterval,
+      service, *output_, *output_, *output_, *output_, kUnusedInterval,
       services::NetworkViewChoice{.resolve = !arguments_.numeric},
       controllers::LookupScope::kAllRows);
   output_->SetFinished(std::move(finished));

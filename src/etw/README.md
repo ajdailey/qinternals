@@ -4,8 +4,9 @@ Real-time ETW sessions this process starts, one consumer thread per session, the
 the event payload reader, the `Microsoft-Windows-Kernel-Network` decoder, and the cleanup of
 sessions an ended instance left running. A core library over
 [`native`](../native/README.md#etw-calls), which makes every ETW call, and
-[`workers`](../workers/README.md), which owns the consumer threads. The Network tab's counters
-session ([services](../services/README.md#network-counters)) uses it.
+[`workers`](../workers/README.md), which owns the consumer threads. The counters session of the
+Network tab and the Processes tab's Network column ([services](../services/README.md#network-counters))
+uses it.
 
 ## Public interface
 

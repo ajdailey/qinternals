@@ -131,6 +131,10 @@ void ProcessesController::Choose(services::ProcessesViewChoice next) {
   sort_chosen_ = sort_chosen_ || choice_.order != before.order;
   FollowDotNet();
   FollowFiles();
+  FollowTraffic();
+  if (choice_.interval != before.interval) {
+    traffic_.SetInterval(choice_.interval);
+  }
   if (choice_.order != before.order) {
     NotifySortReads();
   }

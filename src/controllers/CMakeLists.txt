@@ -18,6 +18,7 @@ qi_add_controller_library(
   src/processes_choices.cpp
   src/processes_controller.cpp
   src/processes_files.cpp
+  src/processes_traffic.cpp
   src/selection_query.cpp
   src/shell_controller.cpp
   src/signatures_controller.cpp
@@ -43,6 +44,7 @@ qi_add_test(
   test/processes_choices_test.cpp
   test/processes_controller_test.cpp
   test/processes_files_test.cpp
+  test/processes_traffic_test.cpp
   test/shell_controllers_test.cpp
   test/shell_restart_test.cpp
   test/signatures_controller_test.cpp

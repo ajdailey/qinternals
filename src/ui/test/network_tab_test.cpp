@@ -1,4 +1,5 @@
-// The Network tab over the real endpoint tables, with the counters scripted (CountingNetwork): more
+// The Network tab over the real endpoint tables, with the counters over a scripted source
+// (CountingCounters): more
 // rows than one IPv4 TCP table call returns, the new and closed marks for one interval in Light and
 // Dark, nothing read or looked up while the tab is hidden or the window minimized, a theme switch
 // with rows shown, GDI and USER counts over tab switches, the stall check across population,
@@ -29,6 +30,7 @@
 #include "qi/controllers/network_controller.h"
 #include "qi/native/testing/loopback_sockets.h"
 #include "qi/services/network_counters.h"
+#include "qi/services/network_counters_service.h"
 #include "qi/services/network_service.h"
 #include "qi/settings/settings.h"
 #include "qi/snapshot/column_layout.h"
@@ -43,6 +45,7 @@ namespace {
 
 using native::testing::LoopbackSocket;
 using services::EndpointMark;
+constexpr services::CounterSubscriber kNetworkList = services::CounterSubscriber::kNetworkList;
 using snapshot::NetworkColumn;
 
 // More than 818 IPv4 TCP rows: the list holds every row of a large table.
@@ -104,22 +107,22 @@ TEST_F(NetworkMarksTest, NewAndClosedRowsAreMarkedForOneIntervalInDark) {
   ExpectMarksForOneInterval(true);
 }
 
-// Hidden, no table is read, no session runs, no rows apply and no address is looked up, a resize
-// included; shown again, the first rows arranged are marked against nothing (later rows, which a
-// slow pump can reach first, are marked against them). Minimized, the same.
+// Hidden, no table is read, the list does not count, no rows apply and no address is looked up, a
+// resize included; shown again, the first rows arranged are marked against nothing (later rows,
+// which a slow pump can reach first, are marked against them). Minimized, the same.
 TEST_F(NetworkTabTest, AHiddenTabReadsNothingAndShownAgainMarksNothing) {
   Start();
   PumpFor(2 * kNetworkInterval);
   EXPECT_EQ(network().watches(), 0);
   EXPECT_EQ(network().takes(), 0);
-  EXPECT_EQ(network().counts(), 0);
+  EXPECT_EQ(counters().counts(kNetworkList), 0);
   EXPECT_EQ(network_page().rows(), nullptr);
   ShowNetwork();
   EXPECT_EQ(network().watches(), 1);
-  EXPECT_EQ(network().counts(), 1);
+  EXPECT_EQ(counters().counts(kNetworkList), 1);
   SendCommand(static_cast<int>(CommandId::kTab1));
   EXPECT_FALSE(network().watching());
-  EXPECT_FALSE(network().counting());
+  EXPECT_FALSE(counters().counting(kNetworkList));
   const std::shared_ptr<const services::NetworkRows> hidden = network_page().rows();
   const int resolves = network().resolves();
   Result<LoopbackSocket> listener = LoopbackSocket::Listen(false);
@@ -132,7 +135,7 @@ TEST_F(NetworkTabTest, AHiddenTabReadsNothingAndShownAgainMarksNothing) {
   PumpFor(3 * kNetworkInterval);
   EXPECT_EQ(network().watches(), 1);
   EXPECT_EQ(network().takes(), 0);
-  EXPECT_EQ(network().counts(), 1);
+  EXPECT_EQ(counters().counts(kNetworkList), 1);
   EXPECT_EQ(network().resolves(), resolves) << "no lookup while hidden";
   EXPECT_EQ(network_page().rows(), hidden) << "no snapshot applied while hidden";
   const std::size_t shown_at = network().RecordArrangements();
@@ -257,9 +260,9 @@ TEST_F(NetworkTabTest, TheContextMenuCopiesTheRowAndTheAddress) {
 TEST_F(NetworkTabTest, EachRowsDescriptionCarriesItsMarkAndCounterReason) {
   Result<LoopbackSocket> server = LoopbackSocket::Listen(false);
   ASSERT_TRUE(server.has_value());
+  set_elevated(false);
   Start();
   ShowNetwork();
-  network().Script({.status = services::CounterStatus::kAdministrator});
   ASSERT_TRUE(Pump([this] {
     return network_state().counters.status == services::CounterStatus::kAdministrator;
   }));
@@ -296,10 +299,7 @@ TEST_F(NetworkTabTest, TheStatusPartWidensForALongerText) {
   ShowNetwork();
   const HWND part = app().window().network_status();
   ASSERT_NE(part, nullptr);
-  network().Script({.status = services::CounterStatus::kCounting,
-                    .since = std::chrono::system_clock::now(),
-                    .table = std::make_shared<const services::NetworkCounterTable>(),
-                    .events_lost = kManyLost});
+  counters().set_lost(kManyLost);
   ASSERT_TRUE(Pump([this] { return network_state().counters.events_lost == kManyLost; }));
   // As wide as the work area, so the notice keeps more than its least width: the layout gives the
   // part its whole text.

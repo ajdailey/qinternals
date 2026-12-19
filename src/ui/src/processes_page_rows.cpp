@@ -200,7 +200,11 @@ void ProcessesPage::OnDisplayInfo(LVITEMW& item) const {
   }
   const std::optional<ProcessColumn> column = columns_.At(item.iSubItem);
   if ((item.mask & LVIF_TEXT) != 0 && item.pszText != nullptr && item.cchTextMax > 0 && column) {
-    const std::wstring text = CellText(*process, *column, words_, FactsOf(*process));
+    const std::wstring text = CellText(*process, *column, words_,
+                                       {.file = FactsOf(*process),
+                                        .physical_bytes = rows_->physical_bytes,
+                                        .traffic_status = state_.traffic.status,
+                                        .traffic = rows_->traffic.get()});
     static_cast<void>(wcsncpy_s(item.pszText, static_cast<std::size_t>(item.cchTextMax),
                                 text.c_str(), _TRUNCATE));
   }

@@ -220,6 +220,8 @@ Typing in the list selects the next row whose name starts with the text (`LVN_OD
 | Cell | Text |
 |---|---|
 | CPU | Percent of all processors with one decimal, `<0.1` below 0.05; blank at 0 and until two snapshots give a rate |
+| Memory % | Private working set of the physical memory available to Windows, one decimal as CPU |
+| Network | Send plus receive rate in Mbps, one decimal as CPU, from the counters session while the column shows; "(administrator)" unelevated, "(unavailable)" when the session failed, blank before its first update and for Idle and Interrupts |
 | Memory sizes, byte counts, I/O | Whole K rounded up below 1 M, then M and G with one decimal; I/O is bytes per second, blank at 0 and until known |
 | User | `DOMAIN\user`; the SID while the name is looked up or has none |
 | Job, Suspended | "yes", or blank; Suspended is "unavailable" for a process whose state is unknown |
@@ -526,7 +528,8 @@ Strings are in `ui_strings.rc`, a fragment `qinternals.rc` includes with the Abo
 `NetworkPage` is the fifth tab's page, made when its tab is first selected, over
 `NetworkController`: the filter row (the edit, Clear, the TCP, UDP and Listening boxes, the row
 count) over an `LVS_OWNERDATA` list. It shows while the tab is selected and the window is not
-minimized (`ShowBoundViews`); hidden, nothing reads the tables and no counters session runs.
+minimized (`ShowBoundViews`); hidden, nothing reads the tables and the list does not count. The
+counters session runs while it or the Processes tab's Network column counts.
 Pause Updates and Update Interval are the Processes tab's, forwarded to the network list, so one
 "Paused" holds both. A new, changed or closed row is filled with the palette's mark (`added`,
 `changed`, `closed`) until the next rows show; its description names the mark, so color is never
@@ -540,12 +543,13 @@ interactive desktop; the default presets leave it out.
 
 `GuiTest` builds an `App` over the real shell services in a temporary portable folder with a fake
 launcher, the real process service over mock processes (`MockSystem`, whose ambient timer a test
-starts when it needs one), the real network service with its counters scripted
-(`CountingNetwork`, which also counts the calls a hidden tab must not make and, after
-`RecordArrangements`, keeps each arrangement's rows), and an `Enricher` over fake files
-(`FakeFiles`), so no test asks a certificate server. It runs `ProbeUi` on an I/O worker and opens the window from a dispatched
-task, both as `RunProgram` does, and pumps until the controls have their accessible names and the
-window holds icons of its DPI's side.
+starts when it needs one), the real network service (`CountingNetwork`, which counts the calls a
+hidden tab must not make and, after `RecordArrangements`, keeps each arrangement's rows), the real
+counters service over a scripted source that starts no session (`CountingCounters`: elevated as
+`set_elevated` says, the starts and each list's `Count` calls counted), and an `Enricher` over fake
+files (`FakeFiles`), so no test asks a certificate server. It runs `ProbeUi` on an I/O worker and
+opens the window from a dispatched task, both as `RunProgram` does, and pumps until the controls
+have their accessible names and the window holds icons of its DPI's side.
 
 Every `GuiTest` test runs under `ModalStackingCheck`: a `WH_CALLWNDPROCRET` hook on the UI thread
 records, inside the show, a top-level window shown while a modal is visible and not owned by an
@@ -589,10 +593,11 @@ is assumed, not measured.
 | `SearchTabOpenTest` | The first selection of the Handles or Modules tab lays the page out once, in the Processes page's place and the window's font, and moves no other part of the window; the focus in Find comes in a task of its own, and a tab switch, a disabled window or the end of the window drops it |
 | `WindowMovesTest` | Children placed in one step; a child that is gone is left out, without a USER object left behind |
 | `ModulesTabTest` | Over the real module service: a search finding this process's `ntdll.dll`, with its NT path; Cancel; the filters and a refused pattern; a theme switch with rows shown; GDI and USER counts over 50 tab switches with rows shown; two searches and an Auto-refresh over the whole system, sorted, with no UI task over 100 ms; the Handles tab's Modules button; Copy Path and Open File Location, and which is disabled without a file or for a process not read; a sorted list's top row and selection across a replacement; the page at the window's least size under the elevation banner; the reasons of processes not read; "pinned"; a row's description with its mapped file and why Verified is empty; the lower pane switched between Handles and Modules across selection changes, with only the view shown querying; Show Modules; a theme set before a view is made |
-| `NetworkTabTest` | Over the real endpoint tables: 1,000 loopback listeners all listed; a new and a closed row marked for one interval, by pixel, in Light and in Dark; no table read, session, lookup or rows applied while hidden (a resize included) or minimized, and the first rows arranged after a show unmarked; a theme switch with a mark held by the pause; GDI and USER counts over 50 tab switches; population, updates, filter typing and the menu held open with no UI task over 100 ms; Copy and Copy Address; a row's description with its mark and counter reason; the status part as wide as a longer text in a window as wide as the work area; Column Sets disabled on the tab; View > Columns adding and removing columns, saved for the next run, and a header click sorting |
+| `NetworkTabTest` | Over the real endpoint tables: 1,000 loopback listeners all listed; a new and a closed row marked for one interval, by pixel, in Light and in Dark; no table read, counting, lookup or rows applied while hidden (a resize included) or minimized, and the first rows arranged after a show unmarked; a theme switch with a mark held by the pause; GDI and USER counts over 50 tab switches; population, updates, filter typing and the menu held open with no UI task over 100 ms; Copy and Copy Address; a row's description with its mark and counter reason; the status part as wide as a longer text in a window as wide as the work area; Column Sets disabled on the tab; View > Columns adding and removing columns, saved for the next run, and a header click sorting |
 | `SignaturesTest` | Over fake files: the file columns shown, hidden and in both themes; the options, Verified Signer shown from the default layout, and the notice of the servers with its tooltip; an unknown revocation status; Verify Signature on a process and on a module; a sort by Description over more rows than a page; a search of the whole system with Verify, one file unsigned, and with Not verified only, with no UI task over 100 ms; Cancel of one whose checks do not answer; GDI and USER counts over 50 tab switches with verdicts shown; the lower pane's column and its kept widths; the notice in the room of a hidden task button; the task button, its menu and Stop |
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; an update sends `LVM_SETITEMCOUNT` only for a new row count; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |
+| `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory % and Network in the default layout and the Columns dialog; "(administrator)" from an unelevated source; one session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory % |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
 | `ListThemeTest` | No unfilled column edge under Light after Dark; the column lines under Dark |
 | `ListColumnsTest`, `RedrawPauseTest` | A layout change sends only the messages it needs and paints once |

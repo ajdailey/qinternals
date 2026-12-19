@@ -121,13 +121,11 @@ constexpr double kPercent = 100.0;
 
 }  // namespace
 
-ProcessesController::ProcessesController(services::ProcessService& service,
-                                         services::DotNetService& dot_net,
-                                         services::FileFactsService& files,
-                                         services::SettingsService& settings,
-                                         SignaturesController& signatures, Notices& notices,
-                                         ProcessesView& view, snapshot::PseudoRowNames names,
-                                         std::wstring own_sid)
+ProcessesController::ProcessesController(
+    services::ProcessService& service, services::DotNetService& dot_net,
+    services::FileFactsService& files, services::NetworkCountersService& counters,
+    services::SettingsService& settings, SignaturesController& signatures, Notices& notices,
+    ProcessesView& view, snapshot::PseudoRowNames names, std::wstring own_sid)
     : ControllerBase(kOperationCount),
       service_(service),
       settings_(settings),
@@ -138,7 +136,9 @@ ProcessesController::ProcessesController(services::ProcessService& service,
       choice_(Normalized(settings.processes_view())),
       dot_net_(dot_net, [this] { RequestArrangement(services::Busy::kContinuous); }),
       signatures_(signatures),
-      files_(files, [this](bool packed_changed) { OnFiles(packed_changed); }) {
+      files_(files, [this](bool packed_changed) { OnFiles(packed_changed); }),
+      traffic_(counters, services::CounterSubscriber::kProcessList, notices,
+               [this] { Publish(); }) {
   FollowDotNet();
   FollowFiles();
 }
@@ -163,6 +163,7 @@ void ProcessesController::Start() {
                  WhileAlive([this](std::uint64_t generation, const history::Latest& latest) {
                    OnAmbient(generation, latest);
                  }));
+  FollowTraffic();
   Publish();
 }
 
@@ -179,6 +180,7 @@ void ProcessesController::Stop() {
   queued_busy_.Release();
   dot_net_.Stop();
   files_.Stop();
+  traffic_.Stop();
   if (started_) {
     service_.StopWatching();
   }
@@ -203,6 +205,7 @@ void ProcessesController::TogglePause() {
     return;
   }
   updates_ = updates_ == UpdateMode::kLive ? UpdateMode::kPaused : UpdateMode::kLive;
+  traffic_.SetPaused(updates_ == UpdateMode::kPaused);
   Offer(newest_, false);
   Publish();
 }
@@ -279,6 +282,7 @@ void ProcessesController::SetVisible(bool visible) {
   visible_ = visible;
   FollowDotNet();
   FollowFiles();
+  FollowTraffic();
   if (visible_ && stale_) {
     // What joined or left while the tab was hidden did so more than one update ago.
     shown_.reset();
@@ -368,7 +372,8 @@ void ProcessesController::StartArrangement(services::BusyGuard busy) {
        .sort_files = SortFiles(),
        .heatmap = choice_.heatmap,
        .physical_bytes =
-           pair_.system && pair_.system->memory ? pair_.system->memory->physical_total : 0},
+           pair_.system && pair_.system->memory ? pair_.system->memory->physical_total : 0,
+       .traffic = TrafficShown()},
       started, std::move(busy),
       WhileAlive([this](std::uint64_t generation,
                         Result<std::shared_ptr<const snapshot::ArrangedRows>> result) {
@@ -441,6 +446,7 @@ void ProcessesController::Publish() {
     state.cpu = CpuOf(*pair_.system);
     state.commit = CommitOf(*pair_.system);
   }
+  state.traffic = traffic_.state();
   state.files = files_.facts();
   state.files_left = files_.left();
   state.files_stopped = files_.stopped();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -10,6 +11,7 @@
 #include "qi/common/expected.h"
 #include "qi/etw/kernel_network.h"
 #include "qi/services/network_counters.h"
+#include "qi/services/network_counters_service.h"
 #include "qi/services/operation.h"
 #include "qi/workers/workers.h"
 
@@ -65,11 +67,22 @@ class CounterSource {
 
 [[nodiscard]] std::unique_ptr<CounterSource> MakeSystemCounterSource(workers::Workers& workers);
 
-// NetworkService::Count and StopCounting over a CounterSource. Count and Stop run on the
-// controller thread and touch no lock a worker holds across a call: the start, the update and the
-// stop run on the I/O pool, one attempt at a time under the attempt's lock. Shutdown step 4 takes
-// that lock within 1 s to stop a session left running, or stops the session by its name. A task
-// delivers nothing once a Stop has come after the Count that submitted it.
+// MakeNetworkCountersService over `source`.
+[[nodiscard]] std::unique_ptr<NetworkCountersService> MakeNetworkCountersService(
+    const NetworkCountersContext& context, std::unique_ptr<CounterSource> source);
+
+// NetworkCountersService over a CounterSource. Count and Stop run on the controller thread and
+// touch no lock a worker holds across a call: the start, the update and the stop run on the I/O
+// pool, one attempt at a time under the attempt's lock. Shutdown step 4 takes that lock within 1 s
+// to stop a session left running, or stops the session by its name.
+//
+// The session runs while one subscriber counts. Each subscriber has its own CoalescedWatch, and
+// with it its generation; one timer at the latest Count's interval publishes the counts once and
+// offers them to every subscriber. The last Stop posts the session's stop through the Dispatcher:
+// a Count before that task runs keeps the session, so a switch between the two lists, which hides
+// one before it shows the other, keeps the counts. After shutdown step 1 the Dispatcher drops the
+// task and step 4 stops the session. A task delivers nothing to a subscriber once a Stop of that
+// subscriber has come after the Count that submitted it.
 class NetworkCounting {
  public:
   NetworkCounting(workers::Workers& workers, workers::Dispatcher& dispatcher, LogSink& log,
@@ -80,19 +93,25 @@ class NetworkCounting {
   NetworkCounting& operator=(NetworkCounting&&) = delete;
   ~NetworkCounting();
 
-  void Count(std::chrono::milliseconds interval, std::uint64_t generation,
-             Updates<CounterUpdate> updates);
-  void Stop();
+  void Count(CounterSubscriber subscriber, std::chrono::milliseconds interval,
+             std::uint64_t generation, Updates<CounterUpdate> updates);
+  void Stop(CounterSubscriber subscriber);
 
  private:
-  struct State;
+  struct State;    // The worker side, under the attempt's lock.
+  struct Session;  // The controller thread's side, which the posted stop reaches.
+  using Watch = CoalescedWatch<CounterUpdate>;
+  using Watches = std::array<Watch, kCounterSubscriberCount>;
 
-  workers::Workers* workers_;
+  // Each subscriber's watch epoch now, which a task offers against.
+  [[nodiscard]] std::array<std::uint64_t, kCounterSubscriberCount> Epochs() const;
+
+  workers::Dispatcher* dispatcher_;
   std::shared_ptr<State> state_;
-  CoalescedWatch<CounterUpdate> watch_;
+  std::shared_ptr<Session> session_;
+  Watches watches_;
+  std::array<bool, kCounterSubscriberCount> counting_{};  // Between a Count and a Stop.
   workers::TimerHandle timer_;
-  std::uint64_t attempts_ = 0;  // Attempts started; the current one's token.
-  bool counting_ = false;       // Between Count and Stop.
 };
 
 }  // namespace qi::services::detail

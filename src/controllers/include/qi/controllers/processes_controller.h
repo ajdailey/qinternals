@@ -13,6 +13,7 @@
 #include "qi/controllers/controller_base.h"
 #include "qi/controllers/dotnet_tracker.h"
 #include "qi/controllers/file_facts_tracker.h"
+#include "qi/controllers/network_counter_tracker.h"
 #include "qi/controllers/notice.h"
 #include "qi/controllers/signatures_controller.h"
 #include "qi/history/published.h"
@@ -20,6 +21,7 @@
 #include "qi/services/checked_file.h"
 #include "qi/services/dotnet_service.h"
 #include "qi/services/file_facts_service.h"
+#include "qi/services/network_counters_service.h"
 #include "qi/services/operation.h"
 #include "qi/services/process_service.h"
 #include "qi/services/settings_service.h"
@@ -28,6 +30,7 @@
 #include "qi/snapshot/file_facts_map.h"
 #include "qi/snapshot/highlight.h"
 #include "qi/snapshot/process_snapshot.h"
+#include "qi/snapshot/process_traffic.h"
 
 namespace qi::controllers {
 
@@ -71,8 +74,9 @@ struct ProcessesState : services::ProcessesViewChoice {
   std::optional<std::uint32_t> selected_handles;
   std::optional<std::uint64_t> selected_virtual_size;  // Likewise.
   UpdateMode updates = UpdateMode::kLive;
-  SystemFigure cpu;     // Busy time of every processor.
-  SystemFigure commit;  // Committed memory of the commit limit.
+  SystemFigure cpu;      // Busy time of every processor.
+  SystemFigure commit;   // Committed memory of the commit limit.
+  CounterState traffic;  // The counters session, for the Network column.
   // What was checked of the rows' files, for the file columns and the packed highlight: never null.
   std::shared_ptr<const snapshot::FileFactsMap> files =
       std::make_shared<const snapshot::FileFactsMap>();
@@ -132,6 +136,11 @@ struct ColumnSetRename {
 // the answers there when the user sorts, and placed again once every answer asked for is in: not at
 // each answer, and a row without one is last meanwhile.
 //
+// The Network column's traffic comes from the counters session (NetworkCounterTracker, as
+// CounterSubscriber::kProcessList), which the list counts with while the tab shows, the window is
+// not minimized and the column shows. An arrangement sorts and shades by the counts shown when it
+// starts, and its rows carry them (ArrangedRows::traffic).
+//
 // One arrangement runs at a time. A later request waits for it and takes the newest state when it
 // starts; a user change also cancels the one in flight, whose result is dropped.
 //
@@ -145,9 +154,10 @@ class ProcessesController final : public ControllerBase {
   // is this program's user, for the own highlight, empty when it could not be read. The choices
   // start as `settings` holds them, and each change is saved; the filter is not.
   ProcessesController(services::ProcessService& service, services::DotNetService& dot_net,
-                      services::FileFactsService& files, services::SettingsService& settings,
-                      SignaturesController& signatures, Notices& notices, ProcessesView& view,
-                      snapshot::PseudoRowNames names, std::wstring own_sid);
+                      services::FileFactsService& files, services::NetworkCountersService& counters,
+                      services::SettingsService& settings, SignaturesController& signatures,
+                      Notices& notices, ProcessesView& view, snapshot::PseudoRowNames names,
+                      std::wstring own_sid);
   ProcessesController(const ProcessesController&) = delete;
   ProcessesController& operator=(const ProcessesController&) = delete;
   ProcessesController(ProcessesController&&) = delete;
@@ -203,10 +213,10 @@ class ProcessesController final : public ControllerBase {
   void ShowOnScreen(std::vector<ProcessKey> processes);
   // View input: the selected row, or none.
   void Select(std::optional<ProcessKey> key);
-  // View input: whether the tab shows. Hidden, nothing is arranged; showing it arranges the newest
-  // pair when a request was held back.
+  // View input: whether the tab shows. Hidden, nothing is arranged and the list does not count;
+  // showing it arranges the newest pair when a request was held back.
   void SetVisible(bool visible);
-  // View input: whether the window is minimized, when no file is read.
+  // View input: whether the window is minimized, when no file is read and the list does not count.
   void SetMinimized(bool minimized);
 
   [[nodiscard]] const ProcessesState& state() const noexcept { return published_; }
@@ -244,6 +254,11 @@ class ProcessesController final : public ControllerBase {
   [[nodiscard]] const std::shared_ptr<const snapshot::FileFactsMap>& SortFiles();
   // Says that a sort the user chose reads every process's file, while some are left.
   void NotifySortReads();
+  // The list counts while the tab shows, the window is not minimized and the Network column shows
+  // (processes_traffic.cpp).
+  void FollowTraffic();
+  // The traffic shown; null unless counting.
+  [[nodiscard]] std::shared_ptr<const snapshot::ProcessTraffic> TrafficShown() const;
   // The columns the snapshots read for `choice`.
   [[nodiscard]] static snapshot::ColumnSet Requested(const services::ProcessesViewChoice& choice);
   // Arranges pair_ with the current choices: now, after the arrangement in flight, or when the tab
@@ -292,6 +307,7 @@ class ProcessesController final : public ControllerBase {
   bool queued_ = false;              // Another starts when it ends.
   services::BusyGuard queued_busy_;  // Held for a queued user change.
   ProcessesState published_;
+  NetworkCounterTracker traffic_;  // Last: its callback reaches the members above.
 };
 
 }  // namespace qi::controllers
