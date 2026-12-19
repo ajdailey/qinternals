@@ -1,7 +1,7 @@
 // NetworkController on a ManualDispatcher with a fake service and view: snapshots arranged against
-// the one shown while live, paused with the newest kept, hidden and shown again, a stale
-// generation, a failed arrangement, Refresh Now and its cancel, the filter keeping the marks, the
-// lookups and Stop.
+// the one shown while live, paused with the newest kept, hidden and shown again with an
+// arrangement in flight, a stale generation, a failed arrangement, Refresh Now and its cancel, the
+// filter keeping the marks, the lookups, none while hidden, and Stop.
 
 #include "qi/controllers/network_controller.h"
 
@@ -173,6 +173,50 @@ TEST_F(NetworkControllerTest, ShownAgainNothingIsArrangedBeforeTheFirstSnapshot)
   ASSERT_EQ(service_.requests().size(), 3U);
   EXPECT_EQ(service_.requests().at(2).previous, nullptr);
   EXPECT_EQ(service_.requests().at(2).filter.text, L"mock");
+}
+
+// Hidden, an arrangement in flight is not shown and the one queued behind it does not start.
+TEST_F(NetworkControllerTest, AnArrangementInFlightAtAHideIsNotShown) {
+  const auto controller = Make({});
+  Show(SnapshotOf(1));
+  service_.Deliver(SnapshotOf(2));
+  static_cast<void>(dispatcher_.Drain());
+  service_.Deliver(SnapshotOf(3));  // Queued behind the arrangement in flight.
+  static_cast<void>(dispatcher_.Drain());
+  ASSERT_EQ(service_.requests().size(), 2U);
+  controller->SetVisible(false);
+  service_.CompleteArrange(1);
+  static_cast<void>(dispatcher_.Drain());
+  EXPECT_EQ(view_.rows().size(), 1U);
+  EXPECT_EQ(controller->state().snapshot, 1U);
+  EXPECT_EQ(service_.requests().size(), 2U);
+}
+
+// Hidden, a filter change queued behind an arrangement in flight stops counting as busy.
+TEST_F(NetworkControllerTest, AQueuedFilterChangeIsNotBusyOnceHidden) {
+  const auto controller = Make({});
+  Show(SnapshotOf(1));
+  service_.Deliver(SnapshotOf(2));
+  static_cast<void>(dispatcher_.Drain());
+  controller->SetFilter({.text = L"queued"});
+  EXPECT_EQ(controller->state().busy_count, 1U);
+  controller->SetVisible(false);
+  EXPECT_EQ(controller->state().busy_count, 0U);
+}
+
+// Hidden, nothing is looked up: neither the rows the view passes nor a Resolve Addresses turned on.
+// Shown again, the rows on screen are.
+TEST_F(NetworkControllerTest, AHiddenListLooksUpNothingAndShownAgainLooksUpTheRowsOnScreen) {
+  const auto controller = Make({.resolve = true});
+  controller->SetVisible(false);
+  controller->ShowOnScreen({TestNet(1)});
+  controller->SetResolve(false);
+  controller->SetResolve(true);
+  EXPECT_TRUE(service_.asked().empty());
+  EXPECT_FALSE(controller->state().resolving);
+  controller->SetVisible(true);
+  ASSERT_EQ(service_.asked().size(), 1U);
+  EXPECT_EQ(service_.asked().at(0), std::vector<snapshot::IpAddress>{TestNet(1)});
 }
 
 TEST_F(NetworkControllerTest, ShownAgainWhilePausedAFilterArrangesTheNewestUnmarked) {

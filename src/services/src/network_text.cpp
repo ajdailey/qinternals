@@ -6,6 +6,7 @@
 #include <string>
 
 #include "qi/enrich/address_name.h"
+#include "qi/native/system_info.h"
 
 namespace qi::services {
 namespace {
@@ -22,6 +23,15 @@ constexpr std::uint64_t kTicksPerSecond = 10000000;
     }
   }
   return std::to_wstring(port);
+}
+
+// `time` as 2026-12-18 11:20:30; empty when the conversion failed (every field zero).
+[[nodiscard]] std::wstring LocalText(const native::LocalTime& time) {
+  if (time.year == 0) {
+    return {};
+  }
+  return std::format(L"{:04}-{:02}-{:02} {:02}:{:02}:{:02}", time.year, time.month, time.day,
+                     time.hour, time.minute, time.second);
 }
 
 }  // namespace
@@ -64,6 +74,16 @@ std::wstring CreatedText(std::uint64_t created) {
   const std::chrono::sys_seconds time{
       std::chrono::seconds(static_cast<std::int64_t>((created - kUnixEpoch) / kTicksPerSecond))};
   return std::format(L"{:%Y-%m-%dT%H:%M:%SZ}", time);
+}
+
+std::wstring CreatedLocalText(std::uint64_t created) {
+  return created < kUnixEpoch ? std::wstring() : LocalText(native::LocalTimeAt(created));
+}
+
+std::wstring CreatedLocalText(std::uint64_t created, std::int32_t bias_minutes) {
+  return created < kUnixEpoch
+             ? std::wstring()
+             : LocalText(native::LocalTimeAt(created, native::FixedZone{bias_minutes}));
 }
 
 CounterCell CounterCellOf(const snapshot::EndpointRow& row, CounterStatus status) {

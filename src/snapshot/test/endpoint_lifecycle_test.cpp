@@ -1,8 +1,8 @@
-// Endpoint snapshots of this process's own loopback sockets through their lifecycle: a connection
-// is new once connected, changed once half closed, and once both ends close, the client's row
-// changed to TIME_WAIT and the server's closed; a UDP socket is new, then closed. Ephemeral ports
-// only; no administrator rights. A state another thread or the TCP/IP driver produces is polled
-// for, within a bound.
+// Endpoint snapshots of this process's own loopback sockets through their lifecycle, with this
+// system's process list: a connection is new once connected, changed once half closed, and once
+// both ends close, the client's row changed to TIME_WAIT under this process and the server's
+// closed; a UDP socket is new, then closed. Ephemeral ports only; no administrator rights. A state
+// another thread or the TCP/IP driver produces is polled for, within a bound.
 
 #include <gtest/gtest.h>
 #include <windows.h>
@@ -22,7 +22,6 @@
 #include "qi/native/testing/loopback_sockets.h"
 #include "qi/snapshot/endpoint_snapshot.h"
 #include "qi/snapshot/endpoint_snapshotter.h"
-#include "qi/snapshot/process_handle_cache.h"
 #include "qi/snapshot/sources.h"
 
 namespace qi::snapshot {
@@ -34,16 +33,9 @@ using Snapshot = std::shared_ptr<const EndpointSnapshot>;
 constexpr std::chrono::seconds kBound{10};
 constexpr std::chrono::milliseconds kPollPause{20};
 
-// The owner join plays no part here.
-class NoProcesses final : public ProcessList {
- public:
-  [[nodiscard]] Result<RawProcesses> Take(ProcessHandleCache& /*handles*/) override {
-    return RawProcesses{};
-  }
-};
-
+// This system's process list: a TIME_WAIT row takes its owner only while that process is listed.
 [[nodiscard]] EndpointSnapshotter MakeSnapshotter() {
-  return {std::make_unique<SystemEndpointSource>(), std::make_unique<NoProcesses>(),
+  return {std::make_unique<SystemEndpointSource>(), std::make_unique<NtProcessList>(),
           std::make_unique<NativeProcessOpener>()};
 }
 

@@ -191,10 +191,6 @@ void MainWindow::ShowProcessesMenus(const controllers::ProcessesState& state,
   SetTool(CommandId::kPauseUpdates, on.enabled(ProcessCommand::kPauseUpdates));
   static_cast<void>(SendMessageW(toolbar_, TB_CHECKBUTTON, Id(CommandId::kPauseUpdates),
                                  MakeLParam(paused ? TRUE : FALSE, 0)));
-  ShowTabMenus();
-  SetMenuItem(CommandId::kSaveColumnSet, on.enabled(ProcessCommand::kColumnSets), std::nullopt);
-  SetMenuItem(CommandId::kOrganizeColumnSets, on.enabled(ProcessCommand::kColumnSets),
-              std::nullopt);
   SetMenuItem(CommandId::kHighlightColors, on.enabled(ProcessCommand::kHighlights), std::nullopt);
   SetMenuItem(CommandId::kHeatmap, on.enabled(ProcessCommand::kHeatmap), state.heatmap);
   SetMenuItem(CommandId::kShowLowerPane, on.enabled(ProcessCommand::kLowerPane), state.lower_pane);
@@ -222,6 +218,7 @@ void MainWindow::ShowProcessesMenus(const controllers::ProcessesState& state,
                                     MenuTextOf(state.column_sets.at(i).name).c_str()));
     }
   }
+  ShowTabMenus();  // Last: it sets the Column Sets items appended above.
 }
 
 void MainWindow::CreateCounters() {

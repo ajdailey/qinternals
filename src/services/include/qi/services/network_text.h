@@ -41,6 +41,10 @@ struct NetworkProcessWords {
 [[nodiscard]] NetworkNaming LocalNaming(const NetworkNaming& naming) noexcept;
 // The socket's creation time as UTC, 2026-12-18T10:20:30Z; empty when unknown.
 [[nodiscard]] std::wstring CreatedText(std::uint64_t created);
+// The socket's creation time in the current time zone, 2026-12-18 11:20:30; empty when unknown.
+[[nodiscard]] std::wstring CreatedLocalText(std::uint64_t created);
+// CreatedLocalText in a zone with no daylight time, `bias_minutes` west of UTC (-60 is UTC+1).
+[[nodiscard]] std::wstring CreatedLocalText(std::uint64_t created, std::int32_t bias_minutes);
 
 // What a counter cell of a row shows.
 enum class CounterCell : std::uint8_t {

@@ -167,9 +167,12 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
 
   void SaveNetworkColumns(const snapshot::NetworkLayout& columns,
                           const std::optional<NetworkOrder>& order) override {
+    struct Chosen {
+      snapshot::NetworkLayout columns;
+      std::optional<NetworkOrder> order;
+    };
     // Shared: the closure moves without a copy that could throw.
-    const auto chosen = std::make_shared<const NetworkViewChoice>(
-        NetworkViewChoice{.resolve = true, .columns = columns, .order = order});
+    const auto chosen = std::make_shared<const Chosen>(Chosen{.columns = columns, .order = order});
     shared_->Change([chosen](const settings::Settings& current) {
       return detail::WithNetworkColumns(current, chosen->columns, chosen->order);
     });

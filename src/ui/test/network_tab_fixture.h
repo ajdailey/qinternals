@@ -1,5 +1,5 @@
 // The Network tab tests' fixture: SearchTabTest with the Network page, its rows by local port, the
-// text and fill of a cell, and a bounded wait for rows the list shows.
+// text and fill of a cell, a bounded wait for rows the list shows, and a status part's text width.
 
 #pragma once
 
@@ -9,6 +9,7 @@
 // clang-format on
 
 #include <gtest/gtest.h>
+#include <wil/resource.h>
 
 #include <bit>
 #include <chrono>
@@ -99,6 +100,22 @@ class NetworkTabTest : public SearchTabTest {
                                    std::bit_cast<LPARAM>(&click)));
   }
 };
+
+// The width of `part`'s text in its font.
+[[nodiscard]] inline int PartTextWidth(HWND part) {
+  const int length = GetWindowTextLengthW(part);
+  std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+  text.resize(static_cast<std::size_t>(GetWindowTextW(part, text.data(), length + 1)));
+  SIZE size{};
+  const wil::unique_hdc_window dc = wil::GetDC(part);
+  if (dc) {
+    const auto selected =
+        wil::SelectObject(dc.get(), std::bit_cast<HFONT>(SendMessageW(part, WM_GETFONT, 0, 0)));
+    static_cast<void>(
+        GetTextExtentPoint32W(dc.get(), text.c_str(), static_cast<int>(text.size()), &size));
+  }
+  return size.cx;
+}
 
 // `count` IPv4 TCP loopback listeners of this process.
 [[nodiscard]] inline std::vector<native::testing::LoopbackSocket> Listeners(std::size_t count) {

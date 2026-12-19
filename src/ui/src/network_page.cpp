@@ -189,7 +189,7 @@ void NetworkPage::ShowRows(const std::shared_ptr<const services::NetworkRows>& r
   Win32Dispatcher& dispatcher = *context_.dispatcher;
   const UiSpan shown(dispatcher, L"NetworkPage::ShowRows");
   if (list_ == nullptr) {
-    rows_ = rows;  // Not made yet: Create shows them.
+    rows_ = rows;  // Not made yet: the first ShowRows after Create lists them.
     return;
   }
   const services::ShownEndpoint* selected = RowAt(ListView_GetNextItem(list_, -1, LVNI_SELECTED));

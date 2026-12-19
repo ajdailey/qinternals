@@ -45,6 +45,7 @@ constexpr std::array<Rule, kNetworkCommandCount> kRules{{
     {.command = NetworkCommand::kResolve, .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = NetworkCommand::kColumns, .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = NetworkCommand::kSort, .enabled = [](const Inputs& in) { return !in.stopped; }},
+    {.command = NetworkCommand::kColumnSets, .enabled = [](const Inputs& /*in*/) { return false; }},
 }};
 
 [[nodiscard]] consteval bool RulesFollowTheCommands() {
@@ -176,20 +177,21 @@ void NetworkController::SetVisible(bool visible) {
     Publish();
     return;
   }
+  // An arrangement in flight or queued is dropped either way: a hidden list applies no rows.
+  queued_ = false;
+  queued_busy_.Release();
+  static_cast<void>(NextGeneration(KindOf(Operation::kArrange)));
   if (visible_) {
     // What changed while the list was hidden did so more than one update ago: nothing is marked
-    // against what it showed then, nor against the result of an arrangement still running, and
-    // nothing is arranged before the next snapshot. A filter change while paused arranges the
-    // newest snapshot.
+    // against what it showed then, and nothing is arranged before the next snapshot. A filter
+    // change while paused arranges the newest snapshot.
     newest_.reset();
     pair_.reset();
     shown_.reset();
     marked_against_.reset();
-    queued_ = false;
-    queued_busy_.Release();
-    static_cast<void>(NextGeneration(KindOf(Operation::kArrange)));
     StartWatch();
     counters_.Show(interval_);
+    RequestNames();  // The rows on screen, as the view last passed them.
   } else {
     StopWatch();
     CancelNames();
@@ -327,7 +329,8 @@ void NetworkController::OnArranged(std::uint64_t generation,
 }
 
 void NetworkController::RequestNames() {
-  if (!resolve_ || stopped()) {
+  // A hidden list looks up nothing; `qi network` (all rows) has no list to hide.
+  if (!resolve_ || stopped() || (scope_ == LookupScope::kOnScreen && !visible_)) {
     return;
   }
   std::vector<snapshot::IpAddress> wanted;

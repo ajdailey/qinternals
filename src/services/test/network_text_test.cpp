@@ -88,6 +88,16 @@ TEST(NetworkTextTest, TheCreationTimeIsUtcAndEmptyWhenUnknown) {
   EXPECT_EQ(CreatedText(0), L"");
 }
 
+TEST(NetworkTextTest, TheLocalCreationTimeIsInTheZoneAndEmptyWhenUnknown) {
+  constexpr std::int32_t kUtcPlusOne = -60;
+  constexpr std::int32_t kUtcMinusFive = 300;
+  EXPECT_EQ(CreatedLocalText(kCreated, kUtcPlusOne), L"2026-12-18 11:20:30");
+  EXPECT_EQ(CreatedLocalText(kCreated, kUtcMinusFive), L"2026-12-18 05:20:30");
+  EXPECT_EQ(CreatedLocalText(0, kUtcPlusOne), L"");
+  EXPECT_EQ(CreatedLocalText(0), L"");
+  EXPECT_EQ(CreatedLocalText(kCreated).size(), std::wstring(L"2026-12-18 10:20:30").size());
+}
+
 TEST(NetworkTextTest, EachCounterStatusHasItsCellAndAListenerIsBlank) {
   EndpointRow connection;
   connection.state = TcpState::kEstablished;

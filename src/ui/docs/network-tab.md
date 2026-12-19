@@ -24,10 +24,10 @@ second click on the same column reverses it.
 | Sent, Received, rates | Whole K rounded up below 1 M, then M and G; a rate per second |
 | Packets | Send or receive events with a nonzero size, in decimal |
 | Counter cells | "(administrator)" unelevated, "(unavailable)" when the session did not start; blank for a TCP listener and before the session starts; 0 where it counted nothing |
-| Created | The socket's creation time in UTC (`2026-12-18T10:20:30Z`), blank when unknown; the column head says UTC |
+| Created | The socket's creation time in local time (`2026-12-18 11:20:30`), as the Processes tab's Start Time; blank when unknown |
 
-The endpoint, process and creation-time text is the one `qi network` prints
-(`services` `network_text.h`).
+The endpoint, process and creation-time text comes from `services` `network_text.h`, as the text
+of `qi network` does; Created is its local form, where `qi network` prints UTC.
 
 ## Marks and colors
 
@@ -43,9 +43,9 @@ Processes tab does. A row's UI Automation description names its mark ("new", "ch
 
 While the tab is selected the status row shows Endpoints, New, Changed and Closed, then "Counters
 since <time>" while counting (local time) or the counters' reason, then the lost events when there
-are any. Its tooltip names each table the shown snapshot could not read. A new set of unread
-tables sends one notice (`kNetworkTableFailed`); a session that does not start sends
-`kCountersUnavailable`.
+are any. The part is as wide as its text, laid out again whenever the text's width changes. Its
+tooltip names each table the shown snapshot could not read. A new set of unread tables sends one
+notice (`kNetworkTableFailed`); a session that does not start sends `kCountersUnavailable`.
 
 ## Commands
 
@@ -55,10 +55,12 @@ tables sends one notice (`kNetworkTableFailed`); a session that does not start s
 | Refresh Now (F5), while the tab is selected | One snapshot, busy |
 | Pause Updates (Space), Update Interval | The Processes tab's, forwarded (`NetworkController::SetUpdates`, `SetInterval`) |
 | Options > Resolve Addresses | On at first; saved (`network.resolve`); off shows numbers and cancels the lookups |
+| View > Column Sets | Disabled while the tab is selected: the sets hold Processes layouts (`NetworkCommand::kColumnSets`) |
 | Copy (context menu) | The row as its columns show it, tab-separated |
 | Copy Address (context menu) | The remote address and port as numbers; the local ones for a listener and UDP |
 
 Close Connection, Kill Process, Process Properties and Filter Activity to Process are not in the
 menu yet. The selected row stays selected across new rows by its `snapshot::EndpointId`. The page
-tells the controller the remote addresses of the rows on screen after new rows and a scroll, from
-a deferred task, once per loop turn.
+tells the controller the remote addresses of the rows on screen after new rows, a scroll and a
+resize, from a deferred task, once per loop turn; the controller looks them up only while the list
+shows.

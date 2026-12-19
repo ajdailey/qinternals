@@ -132,7 +132,7 @@ std::wstring NetworkCellText(const services::ShownEndpoint& shown, NetworkColumn
     case NetworkColumn::kState:
       return Word(words.states, row.state);
     case NetworkColumn::kCreated:
-      return services::CreatedText(row.created);
+      return services::CreatedLocalText(row.created);
     case NetworkColumn::kSent:
     case NetworkColumn::kReceived:
     case NetworkColumn::kSendRate:

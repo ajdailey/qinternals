@@ -1,8 +1,9 @@
 // The Network tab over the real endpoint tables, with the counters scripted (CountingNetwork): more
 // rows than one IPv4 TCP table call returns, the new and closed marks for one interval in Light and
-// Dark, nothing read while the tab is hidden, a theme switch with rows shown, GDI and USER counts
-// over tab switches, the stall check across population, updates, filter typing and the context
-// menu, each row's description, and the columns and sort.
+// Dark, nothing read or looked up while the tab is hidden or the window minimized, a theme switch
+// with rows shown, GDI and USER counts over tab switches, the stall check across population,
+// updates, filter typing and the context menu, each row's description, the status part's width,
+// Column Sets disabled on the tab, and the columns and sort.
 
 // clang-format off
 #include <windows.h>  // First: commctrl.h needs its types.
@@ -12,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -29,6 +31,7 @@
 #include "qi/services/network_counters.h"
 #include "qi/services/network_service.h"
 #include "qi/settings/settings.h"
+#include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/endpoint_snapshot.h"
 #include "qi/snapshot/network_columns.h"
 #include "qi/ui/column_dialogs.h"
@@ -42,8 +45,10 @@ using native::testing::LoopbackSocket;
 using services::EndpointMark;
 using snapshot::NetworkColumn;
 
-// Past the 818 IPv4 TCP rows after which the reference skips the table.
+// More than 818 IPv4 TCP rows: the list holds every row of a large table.
 constexpr std::size_t kManyListeners = 1000;
+constexpr int kResizeStep = 40;  // Pixels a hidden page is resized by.
+constexpr std::uint64_t kManyLost = 1234567;
 
 class NetworkMarksTest : public NetworkTabTest {
  protected:
@@ -99,8 +104,8 @@ TEST_F(NetworkMarksTest, NewAndClosedRowsAreMarkedForOneIntervalInDark) {
   ExpectMarksForOneInterval(true);
 }
 
-// Hidden, no table is read, no session runs and no rows apply; shown again, the first rows are
-// marked against nothing.
+// Hidden, no table is read, no session runs, no rows apply and no address is looked up, a resize
+// included; shown again, the first rows are marked against nothing. Minimized, the same.
 TEST_F(NetworkTabTest, AHiddenTabReadsNothingAndShownAgainMarksNothing) {
   Start();
   PumpFor(2 * kNetworkInterval);
@@ -115,12 +120,19 @@ TEST_F(NetworkTabTest, AHiddenTabReadsNothingAndShownAgainMarksNothing) {
   EXPECT_FALSE(network().watching());
   EXPECT_FALSE(network().counting());
   const std::shared_ptr<const services::NetworkRows> hidden = network_page().rows();
+  const int resolves = network().resolves();
   Result<LoopbackSocket> listener = LoopbackSocket::Listen(false);
   ASSERT_TRUE(listener.has_value());
+  RECT frame{};
+  ASSERT_NE(GetWindowRect(app().window().hwnd(), &frame), FALSE);
+  static_cast<void>(SetWindowPos(
+      app().window().hwnd(), nullptr, 0, 0, frame.right - frame.left + kResizeStep,
+      frame.bottom - frame.top + kResizeStep, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
   PumpFor(3 * kNetworkInterval);
   EXPECT_EQ(network().watches(), 1);
   EXPECT_EQ(network().takes(), 0);
   EXPECT_EQ(network().counts(), 1);
+  EXPECT_EQ(network().resolves(), resolves) << "no lookup while hidden";
   EXPECT_EQ(network_page().rows(), hidden) << "no snapshot applied while hidden";
   SendCommand(static_cast<int>(CommandId::kTab5));
   ASSERT_TRUE(RowsShow([&](const services::NetworkRows& rows) {
@@ -131,20 +143,34 @@ TEST_F(NetworkTabTest, AHiddenTabReadsNothingAndShownAgainMarksNothing) {
       network_page().rows()->rows,
       [](const services::ShownEndpoint& row) { return row.mark == EndpointMark::kNone; }))
       << "the listener opened while hidden is not new";
+
+  static_cast<void>(ShowWindow(app().window().hwnd(), SW_MINIMIZE));
+  ASSERT_TRUE(Pump([this] { return IsIconic(app().window().hwnd()) != FALSE; }));
+  const std::shared_ptr<const services::NetworkRows> minimized = network_page().rows();
+  const int minimized_resolves = network().resolves();
+  PumpFor(2 * kNetworkInterval);
+  EXPECT_FALSE(network().watching());
+  EXPECT_EQ(network().resolves(), minimized_resolves) << "no lookup while minimized";
+  EXPECT_EQ(network_page().rows(), minimized) << "no snapshot applied while minimized";
+  static_cast<void>(ShowWindow(app().window().hwnd(), SW_RESTORE));
+  ASSERT_TRUE(Pump([this] { return network().watching(); })) << "restored";
+  Settle();
 }
 
 // Paused with a new row shown, a switch to Dark keeps the rows and draws the mark in Dark's fill.
+// Paused first, then Refresh Now: no arrangement of the watch lands after the new row shows.
 TEST_F(NetworkTabTest, AThemeSwitchKeepsTheRowsAndRestylesTheMarks) {
   Start(settings::ThemeSetting::kLight);
   ShowNetwork();
+  SendCommand(static_cast<int>(CommandId::kPauseUpdates));
+  ASSERT_EQ(network_state().updates, controllers::UpdateMode::kPaused);
   Result<LoopbackSocket> listener = LoopbackSocket::Listen(false);
   ASSERT_TRUE(listener.has_value());
   const std::uint16_t port = listener->port();
+  SendCommand(static_cast<int>(CommandId::kRefreshNow));
   ASSERT_TRUE(RowsShow([&](const services::NetworkRows& /*rows*/) {
     return ListenerMark(port) == EndpointMark::kNew;
   }));
-  SendCommand(static_cast<int>(CommandId::kPauseUpdates));
-  ASSERT_EQ(network_state().updates, controllers::UpdateMode::kPaused);
   const std::shared_ptr<const services::NetworkRows> shown = network_page().rows();
   SwitchTheme(true);
   EXPECT_EQ(network_page().rows(), shown);
@@ -245,6 +271,48 @@ TEST_F(NetworkTabTest, EachRowsDescriptionCarriesItsMarkAndCounterReason) {
   EXPECT_EQ(network_page().CellAt(listener, NetworkColumn::kSent), L"")
       << "a listener counts nothing";
   EXPECT_TRUE(network_page().named());
+}
+
+// The Network part widens with its text: the counter state and the lost count arrive after it
+// first shows.
+TEST_F(NetworkTabTest, TheStatusPartWidensForALongerText) {
+  Start();
+  ShowNetwork();
+  const HWND part = app().window().network_status();
+  ASSERT_NE(part, nullptr);
+  network().Script({.status = services::CounterStatus::kCounting,
+                    .since = std::chrono::system_clock::now(),
+                    .table = std::make_shared<const services::NetworkCounterTable>(),
+                    .events_lost = kManyLost});
+  ASSERT_TRUE(Pump([this] { return network_state().counters.events_lost == kManyLost; }));
+  Settle();
+  RECT placed{};
+  ASSERT_NE(GetWindowRect(part, &placed), FALSE);
+  EXPECT_GE(placed.right - placed.left, PartTextWidth(part));
+}
+
+// View > Column Sets acts on the Processes list: disabled on the Network tab, a saved set's command
+// there changes nothing, and back on Processes both work.
+TEST_F(NetworkTabTest, ColumnSetsAreDisabledOnTheNetworkTab) {
+  Start();
+  ASSERT_EQ(app().processes().SaveColumnSet(L"mock set"), snapshot::ColumnSetRefusal::kNone);
+  app().processes().SetColumns(snapshot::ColumnLayout().WithShown({}));
+  ShowNetwork();
+  const HMENU menu = GetMenu(app().window().hwnd());
+  const auto grayed = [menu](CommandId id) {
+    return (GetMenuState(menu, static_cast<UINT>(id), MF_BYCOMMAND) & MF_GRAYED) != 0;
+  };
+  EXPECT_TRUE(grayed(CommandId::kSaveColumnSet));
+  EXPECT_TRUE(grayed(CommandId::kOrganizeColumnSets));
+  EXPECT_TRUE(grayed(CommandId::kColumnSet1));
+  SendCommand(static_cast<int>(CommandId::kColumnSet1));
+  EXPECT_EQ(app().processes().state().columns.columns().size(), 1U) << "the set is not loaded";
+  SendCommand(static_cast<int>(CommandId::kTab1));
+  EXPECT_FALSE(grayed(CommandId::kSaveColumnSet));
+  EXPECT_FALSE(grayed(CommandId::kOrganizeColumnSets));
+  EXPECT_FALSE(grayed(CommandId::kColumnSet1));
+  SendCommand(static_cast<int>(CommandId::kColumnSet1));
+  EXPECT_EQ(app().processes().state().columns.columns().size(), snapshot::kDefaultColumnCount);
 }
 
 // View > Columns adds and removes Created, the rates and the packets, the layout goes to the

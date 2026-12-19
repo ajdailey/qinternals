@@ -31,8 +31,9 @@ enum class NetworkCommand : std::uint8_t {
   kResolve,     // Resolve Addresses.
   kColumns,     // View > Columns on the list.
   kSort,        // A header click.
+  kColumnSets,  // View > Column Sets: never on, since the sets hold Processes layouts.
 };
-inline constexpr std::size_t kNetworkCommandCount = 6;
+inline constexpr std::size_t kNetworkCommandCount = 7;
 
 using NetworkEnablement = Enablement<NetworkCommand, kNetworkCommandCount>;
 
@@ -92,14 +93,14 @@ class NetworkView {
 // against the snapshot shown before it (NetworkService::Arrange), so new, changed and closed rows
 // are marked until the next snapshot shows. Paused (SetUpdates, which the view forwards from the
 // Processes tab's Pause Updates), it keeps the newest snapshot and shows none; a resume shows the
-// newest, marked against the rows shown before the pause. Hidden, nothing reads the tables; shown
-// again, the first snapshot marks nothing. The filter, the TCP, UDP and Listening switches and the
-// sort are its state, applied off the controller thread; a sort by a counter column reads the
-// counts shown when the arrangement starts. Refresh Now takes one snapshot, busy; the watch, the
-// arrangements of new snapshots and the lookups are not busy. Resolve Addresses, the columns and
-// the sort are saved through NetworkChoices before they take effect. When the tables a shown
-// snapshot could not read differ from the last snapshot's and some failed, one notice names the
-// error (kNetworkTableFailed).
+// newest, marked against the rows shown before the pause. Hidden, nothing reads the tables, no
+// arrangement in flight applies and nothing is looked up; shown again, the first snapshot marks
+// nothing. The filter, the TCP, UDP and Listening switches and the sort are its state, applied off
+// the controller thread; a sort by a counter column reads the counts shown when the arrangement
+// starts. Refresh Now takes one snapshot, busy; the watch, the arrangements of new snapshots and
+// the lookups are not busy. Resolve Addresses, the columns and the sort are saved through
+// NetworkChoices before they take effect. When the tables a shown snapshot could not read differ
+// from the last snapshot's and some failed, one notice names the error (kNetworkTableFailed).
 //
 // With Resolve Addresses on, the remote addresses of LookupScope's rows that have no final answer
 // are looked up (NetworkService::Resolve), one request at a time; a changed set of addresses
@@ -144,7 +145,8 @@ class NetworkController final : public ControllerBase {
   void SetInterval(std::chrono::milliseconds interval);
   // View input: whether the list shows. The list starts hidden.
   void SetVisible(bool visible);
-  // View input: the remote addresses of the rows on screen, looked up under kOnScreen.
+  // View input: the remote addresses of the rows on screen, looked up under kOnScreen while the
+  // list shows.
   void ShowOnScreen(std::vector<snapshot::IpAddress> addresses);
 
   [[nodiscard]] const NetworkState& state() const noexcept { return published_; }

@@ -50,6 +50,7 @@ class CountingNetwork final : public services::NetworkService {
   [[nodiscard]] services::Ticket Resolve(
       std::vector<snapshot::IpAddress> addresses, std::uint64_t generation,
       services::Completion<std::shared_ptr<const services::AddressNameMap>> done) override {
+    ++resolves_;
     return real_->Resolve(std::move(addresses), generation, std::move(done));
   }
   void Count(std::chrono::milliseconds /*interval*/, std::uint64_t generation,
@@ -76,6 +77,7 @@ class CountingNetwork final : public services::NetworkService {
   [[nodiscard]] int takes() const noexcept { return takes_; }
   [[nodiscard]] int watches() const noexcept { return watches_; }
   [[nodiscard]] int counts() const noexcept { return counts_; }
+  [[nodiscard]] int resolves() const noexcept { return resolves_; }
   [[nodiscard]] bool watching() const noexcept { return watching_; }
   [[nodiscard]] bool counting() const noexcept { return counting_; }
 
@@ -85,6 +87,7 @@ class CountingNetwork final : public services::NetworkService {
   int takes_ = 0;
   int watches_ = 0;
   int counts_ = 0;
+  int resolves_ = 0;
   bool watching_ = false;
   bool counting_ = false;
   std::uint64_t generation_ = 0;

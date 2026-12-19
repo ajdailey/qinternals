@@ -28,6 +28,7 @@ namespace qi::ui {
 namespace {
 
 using controllers::NetworkCommand;
+using detail::Id;
 using services::CounterStatus;
 
 // The counters' state as the status part words it; empty while there is none to show.
@@ -98,8 +99,13 @@ bool MainWindow::OnNetworkCommand(CommandId id) {
         });
       }
       return selected;
+    case CommandId::kSaveColumnSet:
+    case CommandId::kOrganizeColumnSets:
+      return selected && !network_state_.enablement.enabled(NetworkCommand::kColumnSets);
     default:
-      return false;
+      // A saved set: dropped on this tab, where its item is disabled.
+      return id >= CommandId::kColumnSet1 && selected &&
+             !network_state_.enablement.enabled(NetworkCommand::kColumnSets);
   }
 }
 
@@ -129,6 +135,16 @@ void MainWindow::ShowTabMenus() {
               network ? endpoints.enabled(NetworkCommand::kColumns)
                       : processes.enabled(ProcessCommand::kColumns),
               std::nullopt);
+  const bool sets = network ? endpoints.enabled(NetworkCommand::kColumnSets)
+                            : processes.enabled(ProcessCommand::kColumnSets);
+  SetMenuItem(CommandId::kSaveColumnSet, sets, std::nullopt);
+  SetMenuItem(CommandId::kOrganizeColumnSets, sets, std::nullopt);
+  for (std::size_t i = 0; i < processes_state_.column_sets.size(); ++i) {
+    // Not in kMenuItems: no icon, so the state alone.
+    static_cast<void>(
+        EnableMenuItem(menu_, static_cast<UINT>(Id(CommandId::kColumnSet1) + i),
+                       static_cast<UINT>(MF_BYCOMMAND | (sets ? MF_ENABLED : MF_GRAYED))));
+  }
 }
 
 void MainWindow::ShowNetworkStatus() {
@@ -146,6 +162,7 @@ void MainWindow::ShowNetworkStatus() {
       text.append(L"  ").append(part);
     }
   }
+  const int before = detail::TextWidth(network_status_);
   detail::SetText(network_status_, text);
   std::wstring unread;
   for (const snapshot::FamilyFailure& failure : network_state_.failures) {
@@ -161,6 +178,8 @@ void MainWindow::ShowNetworkStatus() {
   if (((GetWindowLongPtrW(network_status_, GWL_STYLE) & WS_VISIBLE) != 0) != shown) {
     static_cast<void>(ShowWindow(network_status_, shown ? SW_SHOWNA : SW_HIDE));
     LayoutStatusRow();
+  } else if (shown && detail::TextWidth(network_status_) != before) {
+    LayoutStatusRow();  // The part is as wide as its text.
   }
 }
 

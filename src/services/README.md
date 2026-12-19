@@ -267,8 +267,9 @@ failed in either snapshot is neither new nor closed.
 `network_text.h` forms what both presentations show of a row without words of their own, which
 each passes in: the process column (`NetworkProcessText`), an address with its name or numbers and
 an endpoint with its port name, IPv6 numbers in brackets (`NetworkEndpointText`), the local end in
-numbers (`LocalNaming`), the creation time in UTC (`CreatedText`), and what a counter cell shows for
-a counter status (`CounterCellOf`: blank for a TCP listener and before a session).
+numbers (`LocalNaming`), the creation time in UTC (`CreatedText`, `qi network`) and in local time
+(`CreatedLocalText`, the Network tab), and what a counter cell shows for a counter status
+(`CounterCellOf`: blank for a TCP listener and before a session).
 
 `SettingsService` is the GUI's `NetworkChoices` and reads them at start (`network_view()`) under
 the `network.` keys ([`settings`](../settings/README.md)); `qi network` saves nothing.

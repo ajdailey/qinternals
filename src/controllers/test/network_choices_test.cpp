@@ -106,6 +106,8 @@ TEST_F(NetworkChoicesTest, ThePauseTheViewForwardsHoldsTheSnapshots) {
 TEST_F(NetworkChoicesTest, ColumnsAreSavedThenShown) {
   const auto controller = Make();
   EXPECT_TRUE(controller->state().enablement.enabled(NetworkCommand::kColumns));
+  EXPECT_FALSE(controller->state().enablement.enabled(NetworkCommand::kColumnSets))
+      << "the sets hold Processes layouts";
   const NetworkLayout wide =
       NetworkLayout().WithShown(std::vector{NetworkColumn::kSendRate, NetworkColumn::kState});
   controller->SetColumns(wide);
