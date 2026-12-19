@@ -60,14 +60,15 @@ static_assert(RulesFollowTheCommands(), "one rule per NetworkCommand, in order")
 }  // namespace
 
 NetworkController::NetworkController(services::NetworkService& service, NetworkView& view,
-                                     std::chrono::milliseconds interval, bool resolve,
-                                     LookupScope scope)
+                                     Notices& notices, std::chrono::milliseconds interval,
+                                     bool resolve, LookupScope scope)
     : ControllerBase(kOperationCount),
       service_(service),
       view_(view),
       interval_(interval),
       resolve_(resolve),
-      scope_(scope) {}
+      scope_(scope),
+      counters_(service, notices, [this] { OnCounters(); }) {}
 
 NetworkController::~NetworkController() {
   if (!stopped()) {
@@ -87,6 +88,7 @@ void NetworkController::Start() {
   started_ = true;
   if (visible_) {
     StartWatch();
+    counters_.Show(interval_);
   }
   Publish();
 }
@@ -108,6 +110,7 @@ void NetworkController::Stop() {
   if (started_ && visible_) {
     service_.StopWatching();
   }
+  counters_.Stop();
   Publish();
 }
 
@@ -129,6 +132,7 @@ void NetworkController::TogglePause() {
     return;
   }
   updates_ = updates_ == UpdateMode::kLive ? UpdateMode::kPaused : UpdateMode::kLive;
+  counters_.SetPaused(updates_ == UpdateMode::kPaused);
   Offer(newest_, false);
   Publish();
 }
@@ -177,6 +181,7 @@ void NetworkController::SetInterval(std::chrono::milliseconds interval) {
   interval_ = interval;
   if (started_ && visible_) {
     StartWatch();
+    counters_.SetInterval(interval_);
   }
 }
 
@@ -202,9 +207,11 @@ void NetworkController::SetVisible(bool visible) {
     queued_busy_.Release();
     static_cast<void>(NextGeneration(KindOf(Operation::kArrange)));
     StartWatch();
+    counters_.Show(interval_);
   } else {
     StopWatch();
     CancelNames();
+    counters_.Hide();
   }
   Publish();
 }
@@ -408,6 +415,14 @@ void NetworkController::OnResolved(std::uint64_t generation,
   Publish();
 }
 
+void NetworkController::OnCounters() {
+  if (counters_.table() != counters_shown_) {
+    counters_shown_ = counters_.table();
+    view_.ShowCounters(counters_shown_);
+  }
+  Publish();
+}
+
 NetworkController::EnablementInputs NetworkController::CurrentInputs() const {
   return Inputs{.stopped = stopped(), .refreshing = in_flight(KindOf(Operation::kRefresh)) > 0};
 }
@@ -436,6 +451,7 @@ void NetworkController::Publish() {
   }
   state.failure = failure_;
   state.resolving = resolving_.has_value();
+  state.counters = counters_.state();
   state.busy_count = busy_count();
   for (const Rule& rule : kRules) {
     state.enablement.Set(rule.command, rule.enabled(inputs));

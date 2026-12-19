@@ -95,6 +95,10 @@ const Table& CoverageTable() {
       {"address names", Busy::kContinuous},              // NetworkService::Resolve: rows shown.
       {"dns-{}", Busy::kContinuous},                     // AddressNames' qi-dns-<n> threads.
       {"qi network startup", Busy::kContinuous},         // qi network: Start, probes, the service.
+      {"network counters start", Busy::kContinuous},     // NetworkService::Count: the session.
+      {"network counters", Busy::kContinuous},           // NetworkService::Count: the interval.
+      {"network counters stop", Busy::kContinuous},      // NetworkService::StopCounting.
+      {"etw-{}", Busy::kContinuous},                     // etw::Consumer's qi-etw-<kind> thread.
   };
   return kTable;
 }

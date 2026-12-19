@@ -517,6 +517,9 @@
 #define IDS_SYMBOLS_CACHE_CHARACTER 2731
 #define IDS_NOTICE_SYMBOL_SERVER 2732
 
+// The network list's counters.
+#define IDS_NOTICE_COUNTERS_UNAVAILABLE 2740
+
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

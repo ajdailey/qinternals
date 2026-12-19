@@ -20,6 +20,7 @@
 #include "qi/enrich/file_source.h"
 #include "qi/enrich/symbol_downloader.h"
 #include "qi/enrich/symbol_engine.h"
+#include "qi/etw/clean_stale.h"
 #include "qi/history/ambient_refresh.h"
 #include "qi/log/command_line.h"
 #include "qi/log/log.h"
@@ -236,6 +237,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     }
     started->started =
         qi::startup::Start(*command_line, log, L"qinternals", qi::startup::LogFileSetting::kFollow);
+    // Real-time sessions an instance that ended without its shutdown left running.
+    qi::etw::CleanStale(log);
     // Options > Symbols' choice; with no server, no symbol request leaves the computer.
     const qi::services::SymbolChoice symbols =
         qi::services::SymbolChoiceOf(started->started.settings, started->started.location.get());

@@ -79,6 +79,8 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
       return IDS_NOTICE_SORT_READS;
     case NoticeKind::kSortChecksSignatures:
       return IDS_NOTICE_SORT_CHECKS;
+    case NoticeKind::kCountersUnavailable:
+      return IDS_NOTICE_COUNTERS_UNAVAILABLE;
   }
   return IDS_NOTICE_ABOUT_FAILED;
 }

@@ -22,8 +22,8 @@ constexpr std::chrono::seconds kUnusedInterval{1};
 }  // namespace
 
 // The console view: the rows once each name has its answer, then the unread tables to stderr, and
-// `finished`.
-class NetworkCommand::Output final : public controllers::NetworkView {
+// `finished`. The list never shows, so no counters session runs: no counts and no notice arrive.
+class NetworkCommand::Output final : public controllers::NetworkView, public controllers::Notices {
  public:
   Output(NetworkTexts texts, LineWriter out, LineWriter err, const log::NetworkArguments& arguments)
       : texts_(std::move(texts)),
@@ -37,6 +37,12 @@ class NetworkCommand::Output final : public controllers::NetworkView {
   void ShowNames(const std::shared_ptr<const services::AddressNameMap>& names) override {
     names_ = names;
   }
+
+  void ShowCounters(
+      const std::shared_ptr<const services::NetworkCounterTable>& /*counters*/) override {}
+
+  void Notify(controllers::NoticeKind /*kind*/, std::wstring /*detail*/,
+              bool /*warning*/) override {}
 
   void ShowState(const controllers::NetworkState& state) override {
     if (done_) {
@@ -115,7 +121,8 @@ NetworkCommand::~NetworkCommand() { Finish(); }
 
 void NetworkCommand::Start(services::NetworkService& service, std::function<void()> finished) {
   controller_ = std::make_unique<controllers::NetworkController>(
-      service, *output_, kUnusedInterval, !arguments_.numeric, controllers::LookupScope::kAllRows);
+      service, *output_, *output_, kUnusedInterval, !arguments_.numeric,
+      controllers::LookupScope::kAllRows);
   output_->SetFinished(std::move(finished));
   controller_->Start();
   services::NetworkFilter filter;

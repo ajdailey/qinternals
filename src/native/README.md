@@ -22,6 +22,7 @@ zeros.
 | `elevation.h`, `windows_build.h`, `system_info.h` | Elevation, build, edition, architecture, app mode, local time, environment and executable path. `FolderOf` keeps a volume root's separator |
 | `scoped_privilege.h`, `scoped_impersonation.h` | Token state ([below](#scoped-token-state)) |
 | `etw_owners.h` | ETW session and trace owners ([below](#owner-types)) |
+| `etw_calls.h` | ETW controller and consumer calls, and an event's TDH schema ([below](#etw-calls)) |
 | `probes.h` | The probe report ([below](#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
 | `threads.h` | Thread names, listing, start modules, waits and termination, kernel events. Only `src/workers` starts threads |
@@ -299,6 +300,20 @@ lookups and `GetNameInfoW` are documented: static imports, no probe.
 - `LookUpHostName` (`NI_NAMEREQD`) can send a DNS request and cannot be canceled; `PortServiceName`
   passes no host buffer, so it reads the local services database only (assumed: not measured). Both
   need a started `Winsock`.
+
+## ETW calls
+
+`etw_calls.h` wraps the documented controller, consumer and TDH calls that
+[`etw`](../etw/README.md) builds on: static imports (`advapi32`, `tdh`), no probe.
+
+- `StartRealTimeSession` passes zero buffer sizes and counts, so the system chooses them, and asks
+  for query performance counter time stamps. Without administrator rights or Performance Log Users
+  membership it fails with `ERROR_ACCESS_DENIED`.
+- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its payload and its
+  system record are valid during the callback only, and `QueryEventLayout`
+  (`TdhGetEventInformation`) reads the record, so call it there.
+- `ProcessRealTimeTrace` blocks until its `EtwTrace` closes or the session stops.
+- `ListSessionNames` doubles its `QueryAllTracesW` array on `ERROR_MORE_DATA`, up to 1,024 sessions.
 
 ## Restart event
 

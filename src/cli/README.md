@@ -45,7 +45,7 @@ A row whose path names another file than the mapped one has the mapped file afte
 ## qi network
 
 `NetworkCommand` runs `qi network` over a `controllers::NetworkController` that never shows, so it
-never watches: it sets the filter from `-p` (as for `qi handles`), takes one snapshot (Refresh Now)
+never watches and starts no counters session: it sets the filter from `-p` (as for `qi handles`), takes one snapshot (Refresh Now)
 and, unless `-n`, looks up the remote address of every row (`LookupScope::kAllRows`). The rows print
 once the lookup has answered (`NetworkState::resolving` false), at most `enrich::kNameWaitBound`
 (5 s) after it starts; an address without a name prints as its numbers (`NetworkAddressText`). Then
@@ -77,7 +77,7 @@ quote or line break.
 | `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, a mapped file of another name, the failure lines |
 | `ModulesCommandTest` | The arguments reaching the query, the signature options among them, rows then process failures, the exit codes |
 | `NetworkOutputTest` | Text and CSV rows with names and port names and numeric under `-n`, the local address as numbers though it has a name, IPv6 in brackets, a UDP row, an escaped field, the creation time, the process column for PID 0 and an exited owner, the failure lines |
-| `NetworkCommandTest` | Over a fake service: the `-p` filter, rows printed once every name has its answer, `-n` with no lookup, an abandoned lookup printing the address, a failed snapshot, a failed arrangement, a table that could not be read, a stop before the snapshot; in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
+| `NetworkCommandTest` | Over a fake service: the `-p` filter, no watch and no counters session, rows printed once every name has its answer, `-n` with no lookup, an abandoned lookup printing the address, a failed snapshot, a failed arrangement, a table that could not be read, a stop before the snapshot; in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 | `HandlesCommandTest` | The arguments reaching the query, the exit codes, a failed write canceling the search, and, in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 
 Three ctest scripts run `qi.exe` itself:

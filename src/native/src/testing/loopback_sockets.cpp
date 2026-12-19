@@ -3,10 +3,15 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <algorithm>
+#include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <span>
 #include <utility>
+#include <vector>
 
 #include "qi/native/endpoints.h"
 
@@ -165,6 +170,58 @@ Result<void> LoopbackSocket::ShutdownSend() const {
     return std::unexpected(LastError(L"shutdown(SD_SEND)"));
   }
   return {};
+}
+
+Result<void> LoopbackSocket::SendAll(std::span<const std::byte> data) const {
+  while (!data.empty()) {
+    const int chunk = static_cast<int>(std::min<std::size_t>(data.size(), INT_MAX));
+    const int sent = send(socket_, reinterpret_cast<const char*>(data.data()), chunk, 0);
+    if (sent == SOCKET_ERROR) {
+      return std::unexpected(LastError(L"send"));
+    }
+    data = data.subspan(static_cast<std::size_t>(sent));
+  }
+  return {};
+}
+
+Result<void> LoopbackSocket::ReceiveAll(std::size_t size) const {
+  std::vector<char> buffer(std::min<std::size_t>(size, INT_MAX));
+  while (size > 0) {
+    const int chunk = static_cast<int>(std::min(size, buffer.size()));
+    const int received = recv(socket_, buffer.data(), chunk, 0);
+    if (received == SOCKET_ERROR) {
+      return std::unexpected(LastError(L"recv"));
+    }
+    if (received == 0) {
+      return std::unexpected(Error::Win32(ERROR_HANDLE_EOF, L"recv: the peer closed"));
+    }
+    size -= static_cast<std::size_t>(received);
+  }
+  return {};
+}
+
+Result<void> LoopbackSocket::SendTo(const LoopbackSocket& peer,
+                                    std::span<const std::byte> data) const {
+  const Result<Address> address = LoopbackAddress(ipv6_, peer.port_);
+  if (!address) {
+    return std::unexpected(address.error());
+  }
+  const int sent = sendto(socket_, reinterpret_cast<const char*>(data.data()),
+                          static_cast<int>(data.size()), 0, Generic(*address), address->length);
+  if (sent == SOCKET_ERROR) {
+    return std::unexpected(LastError(L"sendto"));
+  }
+  return {};
+}
+
+Result<std::size_t> LoopbackSocket::ReceiveFrom(std::size_t capacity) const {
+  std::vector<char> buffer(capacity);
+  const int received =
+      recvfrom(socket_, buffer.data(), static_cast<int>(buffer.size()), 0, nullptr, nullptr);
+  if (received == SOCKET_ERROR) {
+    return std::unexpected(LastError(L"recvfrom"));
+  }
+  return static_cast<std::size_t>(received);
 }
 
 void LoopbackSocket::Close() noexcept {

@@ -252,6 +252,7 @@ each architecture:
 | [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers, and the signs of a packed image |
 | [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
 | [`src/paths/`](src/paths/README.md) | NT path translation, file identity and the paths on a share |
+| [`src/etw/`](src/etw/README.md) | Real-time ETW sessions, their consumer threads, the event payload reader, the Kernel-Network decoder and the cleanup of stale sessions |
 | [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle, module and endpoint snapshots, with the process handle cache |
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, host names of addresses, and the symbol engine over the shipped `dbghelp.dll` |

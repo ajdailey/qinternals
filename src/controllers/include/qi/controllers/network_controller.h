@@ -10,8 +10,11 @@
 
 #include "qi/common/expected.h"
 #include "qi/controllers/controller_base.h"
+#include "qi/controllers/network_counter_tracker.h"
+#include "qi/controllers/notice.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/services/busy.h"
+#include "qi/services/network_counters.h"
 #include "qi/services/network_service.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/endpoint_snapshot.h"
@@ -51,6 +54,7 @@ struct NetworkState {
   std::wstring owners_failure{};  // Its process list failure: the rows have no owners.
   std::wstring failure{};         // The last Refresh Now or arrangement that failed.
   bool resolving = false;         // A lookup of the rows' addresses in flight.
+  CounterState counters{};        // The counters session.
   std::size_t busy_count = 0;
   NetworkEnablement enablement{};
 
@@ -71,6 +75,9 @@ class NetworkView {
   virtual void ShowRows(const std::shared_ptr<const services::NetworkRows>& rows) = 0;
   // Every name looked up so far in the run; an address absent or kAbandoned shows as numbers.
   virtual void ShowNames(const std::shared_ptr<const services::AddressNameMap>& names) = 0;
+  // The counts to show beside the rows; null unless NetworkState::counters is counting.
+  virtual void ShowCounters(
+      const std::shared_ptr<const services::NetworkCounterTable>& counters) = 0;
   // Called when any field of the state changes.
   virtual void ShowState(const NetworkState& state) = 0;
 };
@@ -88,10 +95,13 @@ class NetworkView {
 // are looked up (NetworkService::Resolve), one request at a time; a changed set of addresses
 // cancels the request in flight, which drops its queued lookups.
 //
-// Confined to the controller thread; the service and `view` outlive it.
+// The bytes and packets of each row come from the counters session (NetworkCounterTracker), which
+// runs only while the list is visible and counts from each show.
+//
+// Confined to the controller thread; the service, `view` and `notices` outlive it.
 class NetworkController final : public ControllerBase {
  public:
-  NetworkController(services::NetworkService& service, NetworkView& view,
+  NetworkController(services::NetworkService& service, NetworkView& view, Notices& notices,
                     std::chrono::milliseconds interval, bool resolve,
                     LookupScope scope = LookupScope::kOnScreen);
   NetworkController(const NetworkController&) = delete;
@@ -148,6 +158,8 @@ class NetworkController final : public ControllerBase {
   void CancelNames();
   void OnResolved(std::uint64_t generation,
                   Result<std::shared_ptr<const services::AddressNameMap>> result);
+  // The tracker's state or table changed.
+  void OnCounters();
   [[nodiscard]] bool Enabled(NetworkCommand command) const;
   [[nodiscard]] EnablementInputs CurrentInputs() const;
   void Publish();
@@ -179,6 +191,8 @@ class NetworkController final : public ControllerBase {
   services::Ticket resolve_ticket_;
   std::wstring failure_;
   NetworkState published_;
+  std::shared_ptr<const services::NetworkCounterTable> counters_shown_;
+  NetworkCounterTracker counters_;  // Last: its callback reaches the members above.
 };
 
 }  // namespace qi::controllers

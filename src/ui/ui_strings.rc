@@ -357,6 +357,7 @@ BEGIN
     IDS_SYMBOLS_CACHE_NOT_LOCAL "The cache folder must be a full path on a drive, such as C:\\Symbols."
     IDS_SYMBOLS_CACHE_CHARACTER "The cache folder must not hold a ; or a control character."
     IDS_NOTICE_SYMBOL_SERVER "Symbol requests now go to {}."
+    IDS_NOTICE_COUNTERS_UNAVAILABLE "Network counters unavailable: {}"
     IDS_MODULE_COLUMN_VERIFIED "Verified"
     IDS_MODULES_VERIFY "Verify"
     IDS_MODULES_UNVERIFIED_ONLY "Not verified only"

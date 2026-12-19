@@ -7,6 +7,7 @@ qi_add_core_library(
   src/elevation.cpp
   src/endpoint_decoders.cpp
   src/endpoints.cpp
+  src/etw_calls.cpp
   src/etw_owners.cpp
   src/files.cpp
   src/folder_security.cpp
@@ -58,8 +59,8 @@ target_include_directories(qi_native PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/ge
 # cannot be canceled, and nothing else ends it. Rule no-warning-overrides allows this exact line and
 # no other.
 set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
-target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 winhttp
-                                         wintrust)
+target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 tdh
+                                         winhttp wintrust)
 # The endpoint tables and owner lookups (iphlpapi), and the name lookups (ws2_32).
 target_link_libraries(qi_native PRIVATE iphlpapi ws2_32)
 

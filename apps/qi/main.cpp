@@ -25,6 +25,7 @@
 #include "qi/enrich/enricher.h"
 #include "qi/enrich/file_source.h"
 #include "qi/enrich/symbol_engine.h"
+#include "qi/etw/clean_stale.h"
 #include "qi/log/command_line.h"
 #include "qi/log/log.h"
 #include "qi/native/console_control.h"
@@ -99,6 +100,7 @@ using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
         });
         const qi::startup::Started started =
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore);
+        qi::etw::CleanStale(log);
         const std::unique_ptr<qi::enrich::SymbolEngine> symbols =
             qi::enrich::MakeProgramSymbolEngine(std::move(session), workers, log);
         dispatcher.Post(L"about", [&about, text = ReadAbout(started, symbols->info())]() mutable {
@@ -152,6 +154,7 @@ struct HandlesRun {
         });
         static_cast<void>(
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore));
+        qi::etw::CleanStale(log);
         qi::Result<qi::cli::HandleTexts> texts = qi::cli::LoadHandleTexts();
         if (!texts) {
           static_cast<void>(WriteLine(StandardStream::kError,
@@ -212,6 +215,7 @@ struct ModulesRun {
         });
         static_cast<void>(
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore));
+        qi::etw::CleanStale(log);
         qi::Result<qi::cli::ModuleTexts> texts = qi::cli::LoadModuleTexts();
         if (!texts) {
           static_cast<void>(WriteLine(StandardStream::kError,
@@ -277,6 +281,7 @@ struct NetworkRun {
         });
         static_cast<void>(
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore));
+        qi::etw::CleanStale(log);
         qi::Result<qi::cli::NetworkTexts> texts = qi::cli::LoadNetworkTexts();
         if (!texts) {
           static_cast<void>(WriteLine(StandardStream::kError,

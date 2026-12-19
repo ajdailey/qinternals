@@ -18,12 +18,15 @@ qi_add_core_library(
   src/module_search.cpp
   src/module_service.cpp
   src/network_arrange.cpp
+  src/network_counters.cpp
+  src/network_counting.cpp
   src/network_service.cpp
   src/processes_view_setting.cpp
   src/restart.cpp
   src/shared_settings.cpp
   src/shell_services.cpp
   src/symbols.cpp
+  src/system_counter_source.cpp
   src/token_accounts.cpp
   src/verdict_text.cpp)
 target_link_libraries(
@@ -31,6 +34,7 @@ target_link_libraries(
   PUBLIC qi::common qi::workers qi::snapshot_model qi::history_model qi::names_model qi::query_model
          qi::enrich_model
   PRIVATE qi::enrich
+          qi::etw
           qi::history
           qi::snapshot
           qi::names
@@ -58,6 +62,8 @@ qi_add_test(
   test/module_search_test.cpp
   test/module_service_test.cpp
   test/network_arrange_test.cpp
+  test/network_counters_test.cpp
+  test/network_counting_test.cpp
   test/network_service_test.cpp
   test/process_file_test.cpp
   test/process_service_test.cpp
@@ -69,10 +75,18 @@ qi_add_test(
   test/symbol_service_test.cpp
   test/token_accounts_test.cpp
   test/verdict_text_test.cpp)
-# enricher_fakes.h and rename_probe.h come from the enrich tests, debug_builder.h from the pe tests.
+# enricher_fakes.h and rename_probe.h come from the enrich tests, kernel_network_payloads.h from
+# the etw tests, debug_builder.h from the pe tests.
 target_include_directories(qi_services_test PRIVATE src "${PROJECT_SOURCE_DIR}/src/enrich/test"
+                                                    "${PROJECT_SOURCE_DIR}/src/etw/test"
                                                     "${PROJECT_SOURCE_DIR}/src/pe/test")
 target_link_libraries(qi_services_test PRIVATE qi::test_support qi::native_testing qi::history
                                                qi::snapshot qi::log
                                                qi::settings qi::startup qi::query qi::names qi::enrich
-                                               qi::wil)
+                                               qi::etw qi::wil)
+
+# Elevated: the counters session on this system.
+qi_add_test(services LANE admin test/network_counters_admin_test.cpp)
+target_include_directories(qi_services_admin_test PRIVATE src)
+target_link_libraries(qi_services_admin_test PRIVATE qi::test_support qi::native_testing qi::etw
+                                                     qi::native)

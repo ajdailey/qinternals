@@ -1,0 +1,172 @@
+// NetworkController's counters (NetworkCounterTracker) on a ManualDispatcher with the fake service
+// and view: the session runs only while the list is visible and each show starts a new one; an
+// update of an earlier show is dropped; unavailable sends one notice per show and is tried again
+// at the next; unelevated shows the reason; paused freezes the table while the session runs; the
+// lost count; an interval change keeps the session; a hidden list never counts; Stop.
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "fakes.h"
+#include "network_fakes.h"
+#include "qi/common/error.h"
+#include "qi/controllers/network_controller.h"
+#include "qi/controllers/notice.h"
+#include "qi/services/network_counters.h"
+#include "qi/test_support/manual_dispatcher.h"
+#include "shell_fakes.h"
+
+namespace qi::controllers {
+namespace {
+
+using services::CounterStatus;
+using services::CounterUpdate;
+
+constexpr std::chrono::milliseconds kInterval{2000};
+constexpr std::chrono::milliseconds kOtherInterval{1000};
+constexpr std::uint32_t kErrorAccessDenied = 5;
+constexpr std::uint64_t kLost = 4;
+constexpr std::chrono::system_clock::time_point kSince{std::chrono::seconds{1'700'000'000}};
+
+[[nodiscard]] Counters Table() { return std::make_shared<const services::NetworkCounterTable>(); }
+
+[[nodiscard]] CounterUpdate Counting(Counters table, std::uint64_t lost = 0) {
+  return {.status = CounterStatus::kCounting,
+          .since = kSince,
+          .table = std::move(table),
+          .events_lost = lost};
+}
+
+[[nodiscard]] CounterUpdate Unavailable() {
+  return {.status = CounterStatus::kUnavailable,
+          .error = Error::Win32(kErrorAccessDenied, L"StartTraceW")};
+}
+
+// Every member is public: the tests reach the fakes.
+class NetworkCountersControllerTest : public ::testing::Test {
+ public:
+  void TearDown() override { EXPECT_TRUE(check_.TakeViolations().empty()); }
+
+  // A started controller, visible unless `visible` is false.
+  [[nodiscard]] std::unique_ptr<NetworkController> Make(bool visible = true) {
+    auto controller =
+        std::make_unique<NetworkController>(service_, view_, notices_, kInterval, false);
+    controller->Start();
+    controller->SetVisible(visible);
+    return controller;
+  }
+  void Deliver(CounterUpdate update) {
+    service_.DeliverCounters(std::move(update));
+    static_cast<void>(dispatcher_.Drain());
+  }
+
+  ThreadCheck check_;
+  test_support::ManualDispatcher dispatcher_;
+  FakeNetworkService service_{check_, dispatcher_};
+  FakeNetworkView view_{check_};
+  FakeNotices notices_{check_};
+};
+
+TEST_F(NetworkCountersControllerTest, TheSessionRunsWhileVisibleAndAHideStopsIt) {
+  const auto controller = Make();
+  EXPECT_TRUE(service_.counting());
+  EXPECT_EQ(service_.count_intervals(), std::vector<std::chrono::milliseconds>{kInterval});
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kStarting);
+  const Counters table = Table();
+  Deliver(Counting(table));
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kCounting);
+  EXPECT_EQ(controller->state().counters.since, kSince);
+  ASSERT_FALSE(view_.counters().empty());
+  EXPECT_EQ(view_.counters().back(), table);
+
+  controller->SetVisible(false);
+  EXPECT_FALSE(service_.counting());
+  EXPECT_EQ(service_.count_stops(), 1);
+  EXPECT_EQ(controller->state().counters, CounterState{});
+  EXPECT_EQ(view_.counters().back(), nullptr);
+}
+
+TEST_F(NetworkCountersControllerTest, EachShowStartsANewSessionAndDropsTheLastOnesUpdates) {
+  const auto controller = Make();
+  service_.DeliverCounters(Counting(Table()));  // Queued, then the list hides.
+  controller->SetVisible(false);
+  static_cast<void>(dispatcher_.Drain());
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kOff);
+  controller->SetVisible(true);
+  EXPECT_EQ(service_.count_intervals().size(), 2U);
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kStarting);
+  Deliver(Counting(Table()));
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kCounting);
+}
+
+TEST_F(NetworkCountersControllerTest, UnavailableSendsOneNoticePerShowAndIsTriedAgain) {
+  const auto controller = Make();
+  Deliver(Unavailable());
+  Deliver(Unavailable());
+  ASSERT_EQ(notices_.notices().size(), 1U);
+  EXPECT_EQ(notices_.notices().at(0).kind, NoticeKind::kCountersUnavailable);
+  EXPECT_TRUE(notices_.notices().at(0).warning);
+  EXPECT_EQ(notices_.notices().at(0).detail,
+            Error::Win32(kErrorAccessDenied, L"StartTraceW").ToString());
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kUnavailable);
+  EXPECT_EQ(controller->state().counters.failure, notices_.notices().at(0).detail);
+
+  controller->SetVisible(false);
+  controller->SetVisible(true);
+  EXPECT_EQ(service_.count_intervals().size(), 2U);
+  Deliver(Unavailable());
+  EXPECT_EQ(notices_.notices().size(), 2U);
+}
+
+TEST_F(NetworkCountersControllerTest, UnelevatedTheReasonShowsWithoutANotice) {
+  const auto controller = Make();
+  Deliver({.status = CounterStatus::kAdministrator});
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kAdministrator);
+  EXPECT_TRUE(notices_.notices().empty());
+}
+
+TEST_F(NetworkCountersControllerTest, PausedFreezesTheTableWhileTheSessionRuns) {
+  const auto controller = Make();
+  const Counters before = Table();
+  Deliver(Counting(before));
+  controller->TogglePause();
+  const Counters during = Table();
+  Deliver(Counting(during, kLost));
+  EXPECT_TRUE(service_.counting());
+  EXPECT_EQ(view_.counters().back(), before);
+  EXPECT_EQ(controller->state().counters.events_lost, kLost);
+  controller->TogglePause();
+  EXPECT_EQ(view_.counters().back(), during);
+}
+
+TEST_F(NetworkCountersControllerTest, AnIntervalChangeKeepsTheSession) {
+  const auto controller = Make();
+  controller->SetInterval(kOtherInterval);
+  EXPECT_EQ(service_.count_intervals(),
+            (std::vector<std::chrono::milliseconds>{kInterval, kOtherInterval}));
+  EXPECT_EQ(service_.count_stops(), 0);
+}
+
+TEST_F(NetworkCountersControllerTest, AHiddenListNeverCounts) {
+  const auto controller = Make(false);
+  controller->RefreshNow();
+  EXPECT_TRUE(service_.count_intervals().empty());
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kOff);
+}
+
+TEST_F(NetworkCountersControllerTest, StopStopsTheSessionAndAppliesNothingMore) {
+  const auto controller = Make();
+  service_.DeliverCounters(Counting(Table()));
+  controller->Stop();
+  static_cast<void>(dispatcher_.Drain());
+  EXPECT_EQ(service_.count_stops(), 1);
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kStarting);
+}
+
+}  // namespace
+}  // namespace qi::controllers

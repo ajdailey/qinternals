@@ -5,13 +5,14 @@ call on the right `Workers` pool and delivers the result to the controller threa
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
 restart](#elevated-restart)), `qi-file-location` ([Open File Location](#open-file-location)),
 `qi-names` and `qi-token-sid` ([HandleService](#handleservice)). The program's `Enricher`, which the
-services are given, starts `qi-verify-<n>` for a check of a file, and the `AddressNames` of
-[NetworkService](#networkservice) starts `qi-dns-<n>`.
+services are given, starts `qi-verify-<n>` for a check of a file, and
+[NetworkService](#networkservice) starts `qi-dns-<n>` (its `AddressNames`) and `qi-etw-network`
+(its counters session's consumer).
 
 ## Dependencies
 
-`services` links the components (`snapshot`, `history`, `names`, `paths`, `query`, `enrich`, `log`,
-`settings`, `startup`) and `native` `PRIVATE`, and the model libraries (`snapshot_model`,
+`services` links the components (`etw`, `snapshot`, `history`, `names`, `paths`, `query`, `enrich`,
+`log`, `settings`, `startup`) and `native` `PRIVATE`, and the model libraries (`snapshot_model`,
 `history_model`, `names_model`, `query_model`, `enrich_model`) `PUBLIC`, with `common` and `workers`. A controller
 can therefore use the values a component produces but cannot name a component call: a component
 header does not compile in `controllers` (planted case `controller-component-include`). Public
@@ -30,6 +31,7 @@ headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futur
 | `dotnet_service.h` | `DotNetService`, `MakeDotNetService` |
 | `file_facts_service.h` | `FileFactsService`, `FileFactsFeed`, `FileWants`, `FileAnswer`, `MakeFileFactsService` |
 | `network_service.h` | `NetworkService`, `NetworkFilter`, `NetworkArrangeRequest`, `NetworkRows`, `ShownEndpoint`, `EndpointMark`, `AddressNameMap`, `MakeNetworkService` |
+| `network_counters.h` | `CounterStatus`, `CounterUpdate`, `NetworkCounterTable`, `EndpointCounts`, `CounterKey`, `CounterKeyOf` ([Network counters](#network-counters)) |
 | `log_service.h`, `about_service.h`, `settings_service.h`, `file_service.h` | `LogService`, `AboutService`, `SettingsService`, `FileService`: the shell's services |
 | `restart_service.h` | `RestartService`: File > Restart as Administrator |
 | `shell_services.h` | `ShellContext`, `ShellServices`, `MakeShellServices`; component types are only forward-declared |
@@ -73,6 +75,7 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `module check progress` | `ModuleService::Search` with a check: the files checked so far |
 | `handle auto-refresh tick`, `module auto-refresh tick` | `HandleService::RunEvery`, `ModuleService::RunEvery` |
 | `network watch` | `NetworkService::Watch` |
+| `network counters` | `NetworkService::Count` |
 
 ## ProcessService
 
@@ -236,7 +239,8 @@ for a file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`).
 ## NetworkService
 
 `MakeNetworkService` builds the service over `snapshot::EndpointSnapshotter` (the endpoint tables
-and the process list the probe report allows) and an `enrich::AddressNames` of its own.
+and the process list the probe report allows), an `enrich::AddressNames` of its own and the
+counters session ([Network counters](#network-counters)).
 
 | Method | Pool | Busy | Delivers |
 |---|---|---|---|
@@ -245,6 +249,8 @@ and the process list the probe report allows) and an `enrich::AddressNames` of i
 | `StopWatching` | The caller's thread | - | Nothing: cancels the timer; nothing reads the tables until the next `Watch` |
 | `Arrange` | CPU | Busy or continuous, as the guard passed | `NetworkRows`: the snapshot's rows that pass the filter, marked against the previous snapshot (`snapshot::Diff`), with the previous snapshot's closed rows that pass it, in key order |
 | `Resolve` | I/O, background mode | Continuous | One map of the addresses' names (`AddressNames::Resolve`), once each has its answer or 5 s after the task starts its lookups; `ERROR_CANCELLED` after Cancel |
+| `Count` | I/O, the start and then every interval | Continuous | Each `CounterUpdate`, coalesced; a later `Count` changes the interval and keeps the session |
+| `StopCounting` | I/O | - | Nothing more: the session stops |
 
 `NetworkFilter` matches its text without case against the process name, both address texts and the
 decimal ports, and has the PID, the process-name prefix and the TCP, UDP and Listening switches;
@@ -256,7 +262,41 @@ failed in either snapshot is neither new nor closed.
 A table the watch finds failing is logged at WARN, and one that reads again at INFO: one line per
 change, never one per snapshot. `Take` logs a failed table at DEBUG only: its caller reports it
 (`qi network` on stderr after the rows), and `qi.exe` writes WARN to stderr. Destroy the service
-after the workers' join and before the `Workers` object: its destructor cancels the timer.
+after the workers' join and before the `Workers` object: its destructor cancels the timers.
+
+### Network counters
+
+`NetworkCounting` runs `Count` and `StopCounting` over a `CounterSource`: on this system the
+`Microsoft-Windows-Kernel-Network` session of [`etw`](../etw/README.md#kernel-network), named
+`QInternals-network-<pid>-<create time>`, its consumer on `qi-etw-network`. Each `Count` after a
+`StopCounting` is a new attempt, counting from zero:
+
+| Condition | `CounterStatus` | Session |
+|---|---|---|
+| Not elevated | `kAdministrator` | None attempted |
+| The start fails | `kUnavailable`, the error, one WARN | None |
+| The consumer ends or an event fails to decode | `kUnavailable` at the next update, one WARN | Stopped by that update |
+| Running | `kCounting`, `since` the start, the lost count | Runs until `StopCounting` or shutdown step 4 |
+
+The start, each update and the stop run on the I/O pool under the attempt's lock, which is held
+across the session calls; `Count` and `StopCounting` touch only an atomic token, so the controller
+thread never waits on it. Shutdown step 4 (`Phase::kStopSessions`) stops a session still running.
+The lost count is `EventsLost` plus `RealTimeBuffersLost`, read at each update.
+
+`NetworkCounters` sums the decoded events per `CounterKey`:
+
+- A TCP connection's key is its addresses and ports with PID 0, as `snapshot::KeyOf` keys it, so
+  its counts stay through TIME_WAIT. An address has no zone, and an IPv4-mapped IPv6 address is its
+  IPv4 address.
+- A UDP socket's key is its family, local port and PID: a socket bound to any address takes the
+  traffic of every address, a broadcast included. Two sockets of one process on one port and family
+  share their counts. A dual-stack IPv6 socket's IPv4 traffic counts under the IPv4 family, so its
+  row does not show it (not verified).
+- A TCP listener has no key.
+- Packets count events with a nonzero size; the zero-size receive events inside a TCP transfer add
+  neither bytes nor packets.
+- Rates are the bytes since the previous update over its elapsed time.
+- At most 65,536 keys stay; past that, each update drops the keys counted least recently.
 
 ## DotNetService
 
@@ -455,6 +495,10 @@ states none: a component's own timer or thread holds no busy guard.
 | `address names` | Continuous | `NetworkService::Resolve`: the addresses of the rows shown |
 | `dns-{}` | Continuous | `enrich::AddressNames`' `qi-dns-<n>` threads: one lookup at a time |
 | `qi network startup` | Continuous | `qi network`: `startup::Start`, the probes and `MakeNetworkService` |
+| `network counters start` | Continuous | `NetworkService::Count`: the session's start |
+| `network counters` | Continuous | `NetworkService::Count`: the interval |
+| `network counters stop` | Continuous | `NetworkService::StopCounting` |
+| `etw-{}` | Continuous | `etw::Consumer`'s `qi-etw-<kind>` thread: `qi-etw-network` |
 
 ## Testing
 
@@ -484,4 +528,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `EndpointTableReportTest` | The watch logging a table's failure at WARN and its recovery at INFO, once each; a one-shot snapshot's failure at DEBUG only, leaving the watch's state alone |
 | `NetworkArrangeTest` | Over built snapshots: no marks without a previous snapshot; new, changed and closed rows; one of two sockets under one key closing, with distinct and with equal creation times; the filter on closed rows too; the protocol and Listening switches; a failed table showing no closed rows |
 | `NetworkServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's loopback listener with its owner, busy, with the busy count back to 0; the watch until stopped; `Arrange`; a loopback address answered without a lookup |
+| `NetworkCountersTest` | Over Kernel-Network payloads built and decoded as the consumer decodes them, 100,000 events: sums per key, packets without the zero-size events, one connection's counts under its ESTABLISHED and TIME_WAIT rows, a UDP socket on any address, an IPv4-mapped row, the rates, the key limit |
+| `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; `StopCounting` and step 4 stop it; a second `Count` keeps it |
+| `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way; no session of this process after `StopCounting`, the shutdown or a failed consumer, and no `qi-etw-network` thread |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default; the default layout writes no key |

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "fakes.h"
+#include "network_fakes.h"
 #include "qi/common/expected.h"
 #include "qi/enrich/address_name.h"
 #include "qi/services/busy.h"
@@ -28,10 +29,6 @@
 
 namespace qi::controllers {
 namespace {
-
-using Snapshot = std::shared_ptr<const snapshot::EndpointSnapshot>;
-using Rows = std::shared_ptr<const services::NetworkRows>;
-using Names = std::shared_ptr<const services::AddressNameMap>;
 
 constexpr std::chrono::milliseconds kInterval{2000};
 constexpr std::chrono::milliseconds kOtherInterval{1000};
@@ -66,142 +63,6 @@ constexpr std::uint8_t kOtherHost = 7;
   return SnapshotTo(sequence, TestNet(1));
 }
 
-class FakeNetworkService final : public services::NetworkService {
- public:
-  FakeNetworkService(ThreadCheck& check, test_support::ManualDispatcher& dispatcher)
-      : check_(&check), dispatcher_(&dispatcher) {}
-
-  services::Ticket Take(std::uint64_t generation, services::BusyGuard busy,
-                        services::Completion<Snapshot> done) override {
-    check_->Check("Take");
-    take_.Take(generation, std::move(busy), std::move(done));
-    return take_.Ticket();
-  }
-  void Watch(std::chrono::milliseconds interval, std::uint64_t generation,
-             services::Updates<Snapshot> updates) override {
-    check_->Check("Watch");
-    intervals_.push_back(interval);
-    watch_generation_ = generation;
-    updates_ = std::make_shared<services::Updates<Snapshot>>(std::move(updates));
-    watching_ = true;
-  }
-  void StopWatching() override {
-    check_->Check("StopWatching");
-    watching_ = false;
-    ++stops_;
-  }
-  services::Ticket Arrange(services::NetworkArrangeRequest request, std::uint64_t generation,
-                           services::BusyGuard busy, services::Completion<Rows> done) override {
-    check_->Check("Arrange");
-    requests_.push_back(request);
-    busy_.push_back(busy.raises_busy());
-    arrangements_.push_back(std::make_unique<Pending<Rows>>());
-    arrangements_.back()->Take(generation, std::move(busy), std::move(done));
-    return arrangements_.back()->Ticket();
-  }
-  services::Ticket Resolve(std::vector<snapshot::IpAddress> addresses, std::uint64_t generation,
-                           services::Completion<Names> done) override {
-    check_->Check("Resolve");
-    asked_.push_back(std::move(addresses));
-    lookups_.push_back(std::make_unique<Pending<Names>>());
-    lookups_.back()->Take(generation, services::BusyGuard(), std::move(done));
-    return lookups_.back()->Ticket();
-  }
-
-  // Posts a watch delivery with the generation of the last Watch, as the coalesced watch does.
-  void Deliver(Snapshot snapshot) {
-    dispatcher_->Post(L"mock watch",
-                      [updates = updates_, generation = watch_generation_,
-                       taken = std::move(snapshot)] { (*updates)(generation, taken); });
-  }
-  // Posts arrangement `index`'s rows: its snapshot's rows, unmarked; none without a snapshot.
-  void CompleteArrange(std::size_t index) {
-    const services::NetworkArrangeRequest& request = requests_.at(index);
-    auto rows = std::make_shared<services::NetworkRows>();
-    rows->snapshot = request.snapshot;
-    rows->previous = request.previous;
-    if (request.snapshot) {
-      for (const snapshot::EndpointRow& row : request.snapshot->rows) {
-        rows->rows.push_back({.row = row, .mark = services::EndpointMark::kNone});
-      }
-    }
-    rows->endpoints = rows->rows.size();
-    static_cast<void>(arrangements_.at(index)->Complete(*dispatcher_, Rows(std::move(rows))));
-  }
-  void FailArrange(std::size_t index, const Error& error) {
-    static_cast<void>(arrangements_.at(index)->Complete(*dispatcher_, std::unexpected(error)));
-  }
-  void CompleteTake(Result<Snapshot> result) {
-    static_cast<void>(take_.Complete(*dispatcher_, std::move(result)));
-  }
-  void CompleteResolve(std::size_t index, services::AddressNameMap names) {
-    static_cast<void>(lookups_.at(index)->Complete(
-        *dispatcher_, Names(std::make_shared<const services::AddressNameMap>(std::move(names)))));
-  }
-
-  [[nodiscard]] const std::vector<services::NetworkArrangeRequest>& requests() const noexcept {
-    return requests_;
-  }
-  [[nodiscard]] bool busy(std::size_t index) const { return busy_.at(index); }
-  [[nodiscard]] int arrange_cancels(std::size_t index) const {
-    return arrangements_.at(index)->cancels();
-  }
-  [[nodiscard]] const std::vector<std::vector<snapshot::IpAddress>>& asked() const noexcept {
-    return asked_;
-  }
-  [[nodiscard]] int lookup_cancels(std::size_t index) const {
-    return lookups_.at(index)->cancels();
-  }
-  [[nodiscard]] const Pending<Snapshot>& take() const noexcept { return take_; }
-  [[nodiscard]] bool watching() const noexcept { return watching_; }
-  [[nodiscard]] int stops() const noexcept { return stops_; }
-  [[nodiscard]] const std::vector<std::chrono::milliseconds>& intervals() const noexcept {
-    return intervals_;
-  }
-
- private:
-  ThreadCheck* check_;
-  test_support::ManualDispatcher* dispatcher_;
-  Pending<Snapshot> take_;
-  std::shared_ptr<services::Updates<Snapshot>> updates_;
-  std::uint64_t watch_generation_ = 0;
-  bool watching_ = false;
-  int stops_ = 0;
-  std::vector<std::chrono::milliseconds> intervals_;
-  std::vector<services::NetworkArrangeRequest> requests_;
-  std::vector<bool> busy_;
-  std::vector<std::unique_ptr<Pending<Rows>>> arrangements_;
-  std::vector<std::vector<snapshot::IpAddress>> asked_;
-  std::vector<std::unique_ptr<Pending<Names>>> lookups_;
-};
-
-class FakeNetworkView final : public NetworkView {
- public:
-  explicit FakeNetworkView(ThreadCheck& check) : check_(&check) {}
-
-  void ShowRows(const Rows& rows) override {
-    check_->Check("ShowRows");
-    rows_.push_back(rows);
-  }
-  void ShowNames(const Names& names) override {
-    check_->Check("ShowNames");
-    names_ = names;
-  }
-  void ShowState(const NetworkState& state) override {
-    check_->Check("ShowState");
-    states_.push_back(state);
-  }
-
-  [[nodiscard]] const std::vector<Rows>& rows() const noexcept { return rows_; }
-  [[nodiscard]] const Names& names() const noexcept { return names_; }
-
- private:
-  ThreadCheck* check_;
-  std::vector<Rows> rows_;
-  Names names_;
-  std::vector<NetworkState> states_;
-};
-
 // Every member is public: the tests reach the fakes.
 class NetworkControllerTest : public ::testing::Test {
  public:
@@ -215,7 +76,7 @@ class NetworkControllerTest : public ::testing::Test {
 
   // A started controller.
   [[nodiscard]] std::unique_ptr<NetworkController> Make(const Options& options) {
-    auto controller = std::make_unique<NetworkController>(service_, view_, kInterval,
+    auto controller = std::make_unique<NetworkController>(service_, view_, notices_, kInterval,
                                                           options.resolve, options.scope);
     controller->Start();
     controller->SetVisible(options.visible);
@@ -233,6 +94,7 @@ class NetworkControllerTest : public ::testing::Test {
   test_support::ManualDispatcher dispatcher_;
   FakeNetworkService service_{check_, dispatcher_};
   FakeNetworkView view_{check_};
+  FakeNotices notices_{check_};
 };
 
 TEST_F(NetworkControllerTest, EachLiveSnapshotIsMarkedAgainstTheOneShown) {

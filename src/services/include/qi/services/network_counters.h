@@ -1,0 +1,71 @@
+#pragma once
+
+#include <chrono>
+#include <compare>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+
+#include "qi/common/error.h"
+#include "qi/snapshot/endpoint_snapshot.h"
+
+namespace qi::services {
+
+// The state of the Network tab's counters session.
+enum class CounterStatus : std::uint8_t {
+  kOff,            // No session: the list is hidden, or qi network, which never shows it.
+  kStarting,       // Shown; the session's start is in flight.
+  kAdministrator,  // Not elevated: no session is attempted.
+  kCounting,       // The session runs.
+  kUnavailable,    // The session did not start, or its consumer ended: CounterUpdate::error.
+};
+
+// One endpoint's traffic since the session started.
+struct EndpointCounts {
+  std::uint64_t bytes_sent = 0;
+  std::uint64_t bytes_received = 0;
+  std::uint64_t packets_sent = 0;  // Send events with a nonzero size.
+  std::uint64_t packets_received = 0;
+  std::uint64_t send_rate = 0;  // Bytes per second over the last update interval.
+  std::uint64_t receive_rate = 0;
+
+  friend bool operator==(const EndpointCounts&, const EndpointCounts&) = default;
+};
+
+// What counts are kept under: a TCP connection by its addresses and ports with PID 0, as
+// snapshot::KeyOf keys it, so its counts stay through TIME_WAIT; a UDP socket by its family, local
+// port and PID, both addresses zero, so a socket bound to any address takes the traffic of every
+// address. Addresses carry no zone, and an IPv4-mapped IPv6 address is its IPv4 address.
+struct CounterKey {
+  snapshot::Protocol protocol = snapshot::Protocol::kTcp;
+  snapshot::IpAddress local_address{};
+  std::uint16_t local_port = 0;
+  snapshot::IpAddress remote_address{};
+  std::uint16_t remote_port = 0;
+  std::uint32_t pid = 0;
+
+  friend auto operator<=>(const CounterKey&, const CounterKey&) = default;
+};
+
+// The key of `row`; nullopt for a TCP listener, which neither sends nor receives.
+[[nodiscard]] std::optional<CounterKey> CounterKeyOf(const snapshot::EndpointRow& row);
+
+// The counts of one update. Immutable once published.
+struct NetworkCounterTable {
+  std::map<CounterKey, EndpointCounts> counts{};
+
+  // The counts of `row`; nullopt when nothing was counted under its key.
+  [[nodiscard]] std::optional<EndpointCounts> Find(const snapshot::EndpointRow& row) const;
+};
+
+// One delivery of NetworkService::Count.
+struct CounterUpdate {
+  CounterStatus status = CounterStatus::kOff;
+  std::chrono::system_clock::time_point since{};  // The session's start, which counts run from.
+  std::shared_ptr<const NetworkCounterTable> table{};  // Null unless kCounting.
+  std::uint64_t events_lost = 0;                       // EventsLost plus RealTimeBuffersLost.
+  std::optional<Error> error{};                        // Why the status is kUnavailable.
+};
+
+}  // namespace qi::services

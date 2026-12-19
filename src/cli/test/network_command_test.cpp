@@ -99,6 +99,11 @@ class FakeService final : public services::NetworkService {
     ++watches_;
   }
   void StopWatching() override {}
+  void Count(std::chrono::milliseconds /*interval*/, std::uint64_t /*generation*/,
+             services::Updates<services::CounterUpdate> /*updates*/) override {
+    ++counts_;
+  }
+  void StopCounting() override {}
   services::Ticket Arrange(services::NetworkArrangeRequest request, std::uint64_t generation,
                            services::BusyGuard busy, services::Completion<Rows> done) override {
     filter_ = request.filter;
@@ -138,6 +143,7 @@ class FakeService final : public services::NetworkService {
   [[nodiscard]] const services::NetworkFilter& filter() const noexcept { return filter_; }
   [[nodiscard]] int resolves() const noexcept { return resolves_; }
   [[nodiscard]] int watches() const noexcept { return watches_; }
+  [[nodiscard]] int counts() const noexcept { return counts_; }
   [[nodiscard]] int cancels() const noexcept { return cancels_; }
   [[nodiscard]] DWORD take_thread() const noexcept { return take_thread_; }
 
@@ -161,6 +167,7 @@ class FakeService final : public services::NetworkService {
   enrich::NameOutcome outcome_ = enrich::NameOutcome::kNamed;
   int resolves_ = 0;
   int watches_ = 0;
+  int counts_ = 0;
   int cancels_ = 0;
   DWORD take_thread_ = 0;
 };
@@ -197,6 +204,7 @@ TEST(NetworkCommandTest, PrintsCsvRowsWithNamesOfOneProcessAndExitsZero) {
   EXPECT_EQ(service.filter().pid, kMockPid);
   EXPECT_EQ(service.resolves(), 1);
   EXPECT_EQ(service.watches(), 0);
+  EXPECT_EQ(service.counts(), 0);  // qi network starts no counters session.
   command->Finish();
   EXPECT_EQ(command->exit_code(), kHandlesOk);
   EXPECT_EQ(printed->out,

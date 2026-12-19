@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 
 #include "qi/common/expected.h"
@@ -30,6 +32,15 @@ class LoopbackSocket {
 
   // shutdown(SD_SEND): the half close that moves the connection's state.
   [[nodiscard]] Result<void> ShutdownSend() const;
+  // TCP: send until every byte of `data` is sent.
+  [[nodiscard]] Result<void> SendAll(std::span<const std::byte> data) const;
+  // TCP: recv until `size` bytes have arrived; ERROR_HANDLE_EOF when the peer closes first.
+  [[nodiscard]] Result<void> ReceiveAll(std::size_t size) const;
+  // UDP: one datagram to `peer`'s port on the loopback address of this socket's family.
+  [[nodiscard]] Result<void> SendTo(const LoopbackSocket& peer,
+                                    std::span<const std::byte> data) const;
+  // UDP: one datagram of at most `capacity` bytes; its size.
+  [[nodiscard]] Result<std::size_t> ReceiveFrom(std::size_t capacity) const;
   void Close() noexcept;
 
   [[nodiscard]] std::uint16_t port() const noexcept { return port_; }
