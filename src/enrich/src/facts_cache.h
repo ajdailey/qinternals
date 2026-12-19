@@ -16,11 +16,12 @@ struct Wanted {
   bool signature = false;
   bool version = false;
   native::RevocationMode mode = native::RevocationMode::kCacheOnly;  // Of the signature.
+  bool packed = false;
 
   // Whether an answer to this one answers `other`.
   [[nodiscard]] bool Covers(const Wanted& other) const noexcept {
     return (signature || !other.signature) && (version || !other.version) &&
-           (!other.signature || mode == other.mode);
+           (packed || !other.packed) && (!other.signature || mode == other.mode);
   }
 };
 
@@ -33,7 +34,7 @@ class FactsCache {
   // Those of the wanted facts it holds. An online verdict answers a cache-only request; a
   // cache-only verdict answers no online one.
   [[nodiscard]] FileFacts Find(const paths::FileIdentity& file, const Wanted& wanted);
-  // Keeps a verdict CanKeep allows, and version facts that were read.
+  // Keeps a verdict CanKeep allows, and the version and packer sign that were read.
   void Keep(const paths::FileIdentity& file, const FileFacts& facts);
 
   [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
@@ -44,6 +45,7 @@ class FactsCache {
     std::optional<Signature> online{};
     std::optional<Signature> cache_only{};
     std::optional<VersionFacts> version{};
+    std::optional<std::optional<PackedSign>> packed{};
   };
   struct Hash {
     [[nodiscard]] std::size_t operator()(const paths::FileIdentity& file) const noexcept;

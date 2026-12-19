@@ -21,7 +21,7 @@ int VersionOneInput(const std::uint8_t* data, std::size_t size) {
 }  // namespace qi::pe::fuzz
 
 // The unit test compiles this file with QI_FUZZ_REPLAY and calls VersionOneInput, since it links
-// both pe harnesses.
+// the pe harnesses.
 #ifndef QI_FUZZ_REPLAY
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
   return qi::pe::fuzz::VersionOneInput(data, size);

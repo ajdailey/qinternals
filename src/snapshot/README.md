@@ -9,7 +9,7 @@ callers run it on `Workers` (the ambient task in `history`, the handle and modul
 
 The `snapshot_model` library (`model/include`) holds the snapshot values (`process_snapshot.h`,
 `system_snapshot.h`, `module_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`,
-`dotnet.h` and `heatmap.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
+`dotnet.h`, `file_facts_map.h` and `heatmap.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
 through `services`; of `native` it includes only the value-only `qi/native/values.h`. The
 snapshotters and sources are in `include`, which `services`, lower layers and the `qinternals`
 program link.
@@ -108,7 +108,7 @@ column's error; the row stays.
 | Column | Query | Read |
 |---|---|---|
 | `kUser` | `OpenProcessToken`, `GetTokenInformation(TokenUser)`; the account name looked up per SID | SID once per key |
-| `kImagePath` | `QueryFullProcessImageNameW`, Win32 form | Once per key |
+| `kImagePath` | `QueryFullProcessImageNameW`, Win32 form | Once per key: a rename of the running file does not show. A file check reads the path again ([enrich README](../enrich/README.md#the-file-of-a-request)) |
 | `kGuiObjects` | `GuiResources::Counts` on the cached handle | Each snapshot |
 | `kJob` | `IsProcessInJob` for any job | Each snapshot: a process can join a job later |
 | `kPackage` | `GetPackageFullName`; empty for a process without a package | Once per key |
@@ -176,14 +176,24 @@ prefix, or all), its image and mapped-view allocations:
    protected processes other than System (Observed on 26300, elevated, 17 of 18). A process whose
    open or walk fails has no rows and its `ModuleProcess::failure`.
 2. The loader lists (`LoaderWalk`), joined by base: an image in both lists of a WOW64 process is one
-   `LoaderMembership::kBoth` row with the native entry's fields. A loader entry no allocation holds
+   `LoaderMembership::kBoth` row with the native entry's fields. An image whose NT path is the one
+   the kernel created the process from (`native::QueryNtImagePath`) is the main image
+   (`ModuleRow::main_image`); the loader list, which the process writes, does not decide it. That
+   path is read before and after the walk; when they differ, the process renamed its file, and the
+   walk runs once more. When they still differ, no row is the main image, and an image row named by
+   either is `ModuleRow::main_image_unidentified`. When a read gave a path and no row is either (a
+   rename away and back, one read failing), so is each image row whose file has the identity of a
+   file a read names (`paths::Identify`, never on a share), and the image row at the PEB's base
+   (`native::LoaderLists::image_base`), which the process writes. A loader entry no allocation holds
    (loaded or unloaded between the walks) is a row too.
 3. Each image's file headers (`pe::ParseHeaders` over its first 8 KiB, read through
    `\\?\GLOBALROOT` and the NT path), once per file per snapshot: the preferred base, the
    architecture, and the relocation (none, ASLR, or forced when the file lacks
    `IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE`). A file on a share ([`paths::OnShare`](../paths/README.md#shares))
    is read only with `ModuleScope::share_headers`, since its server can hold the call without end. Otherwise its
-   relocation is unknown, and its architecture too unless the WOW64 list gives it.
+   relocation is unknown, and its architecture too unless the WOW64 list gives it. An image without an
+   NT path is read by its loader path, which the process writes, only on a local drive
+   (`native::OnLocalDrive`) and under `\\?\`, so `CON.dll` is a file, whatever the scope.
 
 `ReleaseHandles` closes the cached process handles; it may run beside `TakeModules`.
 
@@ -246,11 +256,16 @@ stops at the next snapshot. `ColumnSets` are named layouts, at most 20, whose na
 characters and compare without case; `SaveRefusal` and `RenameRefusal` name why a set is not saved
 or renamed.
 
+`Files` and `FileNeedsOf` name the columns that show a process's file: Description, Company and Version
+its version resource, Verified Signer its signature. No snapshot reads them: what
+[`enrich`](../enrich/README.md) found comes as a `FileFactsMap`, by process (`FileRowKey`).
+
 `Classify` gives a row one `HighlightCategory`: the first of exiting, new, suspended, protected,
-packaged, job, service, .NET and own that holds and is switched on in the `HighlightPalette`. A value
+packed, packaged, job, service, .NET and own that holds and is switched on in the `HighlightPalette`. A value
 not read, or whose query failed, does not put the row in its category, and `ClassifyError` names the
-first failure. Whether a process runs .NET is not a snapshot column: the results come with the
-`ArrangeRequest` (`DotNetResults`).
+first failure. Whether a process runs .NET and whether its file has the sign of a packer
+(`enrich::PackedSign`) are not snapshot columns: the results come with the `ArrangeRequest`
+(`DotNetResults`, `FileFactsMap`).
 
 The palette has a switch per category and a color per category and theme, whose defaults are one
 table (`kDefaults`, `highlight.cpp`). Each default color gives its theme's text a contrast of at
@@ -277,6 +292,10 @@ function over values and runs on a worker (`services::ProcessService::Arrange`).
 Against the snapshot shown before, a process it lacks is new, and one that has left since keeps its
 row and place, exiting; a child it leaves behind stays under it. An exiting row is not counted, and
 is left out while its category is off. Pseudo rows are neither new nor exiting.
+
+A sort by a column of the files reads `ArrangeRequest::sort_files`, which the caller can keep older than
+the facts it shows, so that no answer alone moves a row. By Verified Signer, files without a trusted
+signature come before the signers, by verdict.
 
 The filter is a case-insensitive substring of the shown name, the decimal PID, the shown user (the
 SID while the account name is pending or when its lookup failed) and the image path.
@@ -332,7 +351,7 @@ every group.
 | `ProcessHighlightTest` | Category precedence, and which columns the switched-on categories read |
 | `DotNetDetectorTest`, `FileImageExportsTest` | Through fakes: each module and export that is evidence, the 32-bit list, a refused, incomplete or reused process, one read per image until the file changes, an image path not read, with its error; on this system, a system library's exports and this process |
 | `HighlightPaletteTest` | The text contrast of the default colors, and of dimmed text on any fill, in both themes |
-| `ColumnLayoutTest` | The requested columns, and the rules for layouts, sets and set names |
+| `ColumnLayoutTest` | The requested columns, what the file columns need, and the rules for layouts, sets and set names |
 | `HandleCacheTest` | A reused PID never read through the old key; one open per failure; a handle in use outlives `Clear` |
 | `AccountNamesTest` | A lookup that throws does not end the lookups |
 | `SnapshotterTest` | Through fakes: how often each column is read, the deltas, the parent links and the diff |
@@ -342,7 +361,7 @@ every group.
 | `ToolhelpListTest` | Through fakes: a PID reused between the listing and the open, refused opens, and the choice of list |
 | `SystemSnapshotTest` | The delta rules above. Every wait is for the times to pass the previous snapshot by more than two ticks per processor, so that a later read inside the tolerance still advanced. Not tested: the `logical_processors` count `FillDeltas` passes to `SystemCpuUsage`, checked by reading |
 | `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error |
-| `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked |
-| `ModuleJoinTest` | The join on made-up regions and lists: a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
+| `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked; a loader path that can lead to a server or a pipe never, and a device name or a last dot read as named |
+| `ModuleJoinTest` | The join on made-up regions and lists: the main image by the kernel's image path, not the loader list, and none after a rename during the walk, away and back, or with one read failing, the read's file found by identity, a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
 | `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; a module mapped raises the process's virtual size; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
 | `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads. With `SeDebugPrivilege` enabled, `ntoskrnl.exe` has a base, a size and a relocation, and `csrss.exe` (protected) lists region rows marked `kProtected` |

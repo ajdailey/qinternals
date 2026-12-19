@@ -11,10 +11,15 @@
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/controllers/controller_base.h"
+#include "qi/controllers/file_facts_tracker.h"
 #include "qi/controllers/handles_controller.h"
 #include "qi/controllers/selection_query.h"
+#include "qi/controllers/signatures_controller.h"
+#include "qi/services/file_facts_service.h"
 #include "qi/services/module_service.h"
 #include "qi/services/operation.h"
+#include "qi/services/settings_service.h"
+#include "qi/snapshot/file_facts_map.h"
 
 namespace qi::controllers {
 
@@ -36,6 +41,12 @@ struct ProcessModulesState {
   std::wstring failure;
   std::optional<std::chrono::system_clock::time_point> taken;  // The snapshot of the rows.
   std::size_t background_count = 0;
+  // What was checked of the rows' files, for the Verified column: never null.
+  std::shared_ptr<const snapshot::FileFactsMap> files =
+      std::make_shared<const snapshot::FileFactsMap>();
+  std::size_t files_left = 0;                       // Rows whose signature is still being checked.
+  std::vector<snapshot::FileRowKey> files_stopped;  // Rows whose check Stop ended, in order.
+  bool verify_signatures = false;  // Options > Verify Signatures: the Verified column shows.
   ProcessModuleEnablement enablement;
 
   friend bool operator==(const ProcessModulesState&, const ProcessModulesState&) = default;
@@ -64,11 +75,15 @@ class ProcessModulesView {
 // the mapping), and an idle process keeps it. Where the process list has no virtual size (the
 // Toolhelp32 list), every snapshot counts as a change. A change of process cancels the query in
 // flight. The rows of a query replace the shown ones when it completes; those of another process
-// with the same PID (a reuse) are left out. Confined to the controller thread; the service and
-// `view` outlive it.
+// with the same PID (a reuse) are left out. Once Verify Signatures is on, the signatures of the
+// rows on screen are checked in the background (FileFactsTracker). After each query, the rows on
+// screen with facts have their file's identity read again: a file replaced at the same path loses
+// the old file's facts, and those of another file at a base go at once. Confined to the controller
+// thread; the service and `view` outlive it.
 class ProcessModulesController final : public ControllerBase {
  public:
-  ProcessModulesController(services::ModuleService& service, ProcessModulesView& view);
+  ProcessModulesController(services::ModuleService& service, services::FileFactsService& files,
+                           SignaturesController& signatures, ProcessModulesView& view);
   ProcessModulesController(const ProcessModulesController&) = delete;
   ProcessModulesController& operator=(const ProcessModulesController&) = delete;
   ProcessModulesController(ProcessModulesController&&) = delete;
@@ -88,6 +103,14 @@ class ProcessModulesController final : public ControllerBase {
   // View input: whether the pane shows its Modules view.
   void SetVisible(bool visible);
   void SetNtPaths(bool nt_paths);
+  // View input: the `count` rows on screen from `first` on.
+  void ShowOnScreen(std::size_t first, std::size_t count);
+  // Verify Signature of `row`, one of the rows shown.
+  void VerifySignature(const services::FoundModule& row);
+  // Stop in the task list: the signature checks asked for now.
+  void StopFiles();
+  // The signature options, from SignaturesController.
+  void SetSignatures(const services::SignatureOptions& options);
 
   [[nodiscard]] const ProcessModulesState& state() const noexcept { return published_; }
 
@@ -97,10 +120,24 @@ class ProcessModulesController final : public ControllerBase {
   void StartQuery(const ProcessKey& process);
   void OnDone(std::uint64_t generation, Result<services::ModuleSearchResult> result);
   void ShowNoRows();
+  // Makes `rows` the rows shown; `by_base` is their services::IndexByBase.
+  void Take(std::shared_ptr<const std::vector<services::FoundModule>> rows,
+            std::vector<std::uint32_t> by_base);
+  // Asks for the signatures of the rows on screen while the options and the view ask for them.
+  void FollowFiles();
   void Publish();
 
   services::ModuleService& service_;
   ProcessModulesView& view_;
+  SignaturesController& signatures_;
+  FileFactsTracker files_;
+  services::SignatureOptions signature_options_;
+  std::shared_ptr<const std::vector<services::FoundModule>> rows_ =
+      std::make_shared<const std::vector<services::FoundModule>>();
+  std::vector<std::uint32_t> by_base_;  // services::IndexByBase of rows_.
+  std::size_t first_on_screen_ = 0;
+  std::size_t on_screen_ = 0;
+  bool visible_ = false;
   SelectionQuery selection_;
   bool nt_paths_ = false;
   std::size_t found_ = 0;

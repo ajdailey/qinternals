@@ -55,7 +55,8 @@ TEST(ModulesOutputTest, ARowAsTextAndAsCsv) {
   EXPECT_EQ(ModuleCsvRow(MockModule(), false, texts),
             L"explorer.exe,5412,0x7FFA12340000,0x1F000,image,x64,ASLR,0x180000000,native,3,"
             L"dynamic load,\"C:\\mock\\mock,one.dll\"");
-  EXPECT_EQ(ModulePathText(MockModule(), true), L"\\Device\\HarddiskVolume3\\mock\\mock,one.dll");
+  EXPECT_EQ(services::ModulePathText(MockModule(), true, texts.verdict),
+            L"\\Device\\HarddiskVolume3\\mock\\mock,one.dll");
 }
 
 TEST(ModulesOutputTest, TheLoaderReasonFillsTheLoaderColumns) {
@@ -96,6 +97,20 @@ TEST(ModulesOutputTest, APinnedModulesLoadCountIsANumberInCsv) {
             std::wstring::npos);
 }
 
+// The path is the process's own claim: the mapped file follows it when that is another one.
+TEST(ModulesOutputTest, AMappedFileOfAnotherNameIsNamed) {
+  const ModuleTexts texts = test::MockModuleTexts();
+  services::FoundModule module = MockModule();
+  module.path = L"C:\\mock\\stated.dll";
+  module.row.nt_path = L"\\Device\\MockVolume\\mapped.dll";
+  module.mapped_file = L"C:\\mock\\mapped.dll";
+  EXPECT_TRUE(FormatModuleRow(module, false, texts)
+                  .ends_with(L"C:\\mock\\stated.dll (mapped file: C:\\mock\\mapped.dll)"));
+  EXPECT_TRUE(FormatModuleRow(module, true, texts).ends_with(L" \\Device\\MockVolume\\mapped.dll"));
+  EXPECT_TRUE(ModuleCsvRow(module, false, texts).ends_with(L",C:\\mock\\stated.dll"));
+  EXPECT_TRUE(WithModuleFactsCsv(L"row", module, texts).ends_with(L",C:\\mock\\mapped.dll"));
+}
+
 TEST(ModulesOutputTest, FailuresAsLines) {
   const ModuleTexts texts = test::MockModuleTexts();
   EXPECT_EQ(ModuleSearchFailure(L"mock error", texts), L"qi: module search failed: mock error");
@@ -131,9 +146,9 @@ TEST(ModulesOutputTest, TheFactsFollowTheRow) {
   EXPECT_EQ(WithModuleFacts(L"row", module, texts),
             L"row | verified | Mock Signer | Mock, Inc. | =mock | 1.2.3.4");
   EXPECT_EQ(WithModuleFactsCsv(L"a,b", module, texts),
-            L"a,b,verified,Mock Signer,\"Mock, Inc.\",'=mock,1.2.3.4");
+            L"a,b,verified,Mock Signer,\"Mock, Inc.\",'=mock,1.2.3.4,");
   EXPECT_EQ(WithModuleFacts(L"row", MockModule(), texts), L"row | (no file) |  |  |  | ");
-  EXPECT_EQ(WithModuleFactsCsv(L"a,b", MockModule(), texts), L"a,b,(no file),,,,");
+  EXPECT_EQ(WithModuleFactsCsv(L"a,b", MockModule(), texts), L"a,b,(no file),,,,,");
 }
 
 TEST(ModulesOutputTest, EachVerdictHasItsWords) {

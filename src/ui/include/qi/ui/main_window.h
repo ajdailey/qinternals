@@ -24,9 +24,12 @@
 #include "qi/controllers/process_modules_controller.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/controllers/shell_controller.h"
+#include "qi/controllers/signatures_controller.h"
 #include "qi/controllers/symbols_controller.h"
+#include "qi/controllers/tasks.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/ui/about_dialog.h"
+#include "qi/ui/accessible_names.h"
 #include "qi/ui/busy_cursor.h"
 #include "qi/ui/color_chooser.h"
 #include "qi/ui/dialog.h"
@@ -102,6 +105,9 @@ enum class CommandId : WORD {
   kLowerThreads,        // Disabled until the thread list exists.
   kShowNtPaths,         // View > Show NT Paths.
   kSymbols,             // Options > Symbols.
+  kVerifySignatures,    // Options > Verify Signatures.
+  kCheckOnline,         // Options > Check Revocation Online.
+  kBackgroundTasks,     // The status row's count of running tasks.
   kColumnSet1 = 41000,  // View > Column Sets: the saved sets, at most snapshot::kMostColumnSets.
 };
 inline constexpr std::size_t kToolCount = 12;
@@ -133,8 +139,9 @@ struct MainWindowContext {
 // tooltip with the shortcut and an accessible name per button), the tab strip over five pages (the
 // first a ProcessesPage with its lower pane, a HandlesPane or a ModulesPane, the third a
 // HandlesPage, the fourth a ModulesPage) with the banner of an unelevated run between, and the
-// status row (CPU and Commit, notice, Paused, background-task count, new-warnings marker). It
-// renders the shell, processes, handles, modules, lower pane, log and About controllers' state and
+// status row (CPU and Commit, notice, Paused, the count of running tasks, a button that lists each
+// with Stop, the new-warnings marker). It renders the shell, processes, handles, modules, lower
+// pane, signatures, log and About controllers' state and
 // forwards every command to them; it decides no enabled state. An icon cache for a new DPI
 // (start-up icons of another side, WM_DPICHANGED) is built and prepared on a CPU worker and swapped
 // in when it arrives; a result older than the latest request, or arriving after the window ended,
@@ -144,7 +151,8 @@ struct MainWindowContext {
 class MainWindow final : public Window,
                          public controllers::ShellView,
                          public controllers::LogView,
-                         public controllers::AboutView {
+                         public controllers::AboutView,
+                         public controllers::SignaturesView {
  public:
   explicit MainWindow(MainWindowContext context);
   MainWindow(const MainWindow&) = delete;
@@ -161,7 +169,8 @@ class MainWindow final : public Window,
               controllers::HandlesController& handles,
               controllers::ProcessHandlesController& process_handles,
               controllers::ModulesController& modules,
-              controllers::ProcessModulesController& process_modules);
+              controllers::ProcessModulesController& process_modules,
+              controllers::SignaturesController& signatures);
   void Show(int show_command);
   // The message loop's hook, before TranslateMessage: the accelerators and the dialog keys of
   // the main window and its dialogs. True when `message` was handled.
@@ -180,6 +189,8 @@ class MainWindow final : public Window,
   void ShowAboutState(const controllers::AboutState& state) override;
   void OpenAbout() override;
   void ShowAboutFacts(const services::AboutLines& lines) override;
+  // controllers::SignaturesView.
+  void ShowSignaturesState(const controllers::SignaturesState& state) override;
 
   // Options > Symbols, the view of SymbolsController (main_window_symbols.cpp).
   [[nodiscard]] SymbolsWindow& symbols() noexcept { return symbols_; }
@@ -202,6 +213,7 @@ class MainWindow final : public Window,
   [[nodiscard]] HWND notice() const noexcept { return notice_; }
   [[nodiscard]] HWND counters() const noexcept { return counters_; }
   [[nodiscard]] HWND counters_tip() const noexcept { return counters_tip_; }
+  [[nodiscard]] HWND notice_tip() const noexcept { return notice_tip_; }
   [[nodiscard]] const ElevationBanner& banner() const noexcept { return banner_; }
   [[nodiscard]] Dialog* processes_dialog() const noexcept { return dialogs_.open(); }
   [[nodiscard]] HWND background() const noexcept { return background_; }
@@ -224,6 +236,8 @@ class MainWindow final : public Window,
   // True while the window exists and is not ending: a deferred open runs only then.
   [[nodiscard]] bool Accepting() const noexcept { return hwnd() != nullptr && !quitting_; }
   void Layout();  // With PlacePage, SelectTab and OnDpiChanged in main_window_layout.cpp.
+  // The status row alone: the parts shown from the right, the notice in what is left.
+  void LayoutStatusRow();
   void OnCommand(CommandId id);
   // `lparam` is the WM_NOTIFY parameter: an NMHDR at the start of the control's structure.
   [[nodiscard]] LRESULT OnNotify(LPARAM lparam);
@@ -254,7 +268,8 @@ class MainWindow final : public Window,
   void ShowProcessesMenus(const controllers::ProcessesState& state, bool column_sets_changed);
   // CPU and Commit, and the reason of a failed read as the part's tooltip.
   void ShowCounters();
-  void ShowCountersTip(std::wstring reasons);
+  // `text` as the tooltip of the status row's `part`, made in `tip` at the first call.
+  void ShowPartTip(HWND& tip, HWND part, std::wstring text);
   void CreateCounters();
   // The Handles tab's and the lower pane's commands and state (main_window_handles.cpp).
   // Runs `id` when it is a command of HandlesController or ProcessHandlesController; false leaves
@@ -294,6 +309,19 @@ class MainWindow final : public Window,
   void ShowModulesState(const controllers::ModulesState& state);
   // Open File Location for the Module context menus, through ShellController.
   [[nodiscard]] FileLocationAction FileLocation();
+  // The signature options, Verify Signature and the task list (main_window_signatures.cpp).
+  // Gives the lists' menus the enablement of Verify Signature.
+  void AttachSignatures(controllers::SignaturesController& signatures);
+  // Runs `id` when it is a command of SignaturesController; false leaves it.
+  bool OnSignaturesCommand(CommandId id);
+  // What runs now, from the states shown.
+  [[nodiscard]] std::vector<controllers::RunningTask> Tasks() const;
+  // The count of running tasks; its button shows while there is one.
+  void ShowTaskCount();
+  // The menu of running tasks over their button: choosing one stops it. Runs the menu's modal loop.
+  void ShowTasksMenu();
+  // Stops `task`, unless it ended while the menu was open.
+  void StopTask(const controllers::RunningTask& task);
   // True for a key the focused control takes before the accelerators: Space in a text field or on
   // a button, Ctrl+H in a text field.
   [[nodiscard]] static bool FocusTakes(const MSG& message);
@@ -301,9 +329,8 @@ class MainWindow final : public Window,
   // the message is dropped.
   [[nodiscard]] static bool RepeatsShortcut(const MSG& message);
 
-  // Options > Symbols (main_window_symbols.cpp): the Options menu into the menu bar `bar`, the
-  // command, and the state's menu item and busy count.
-  void AddSymbolsMenu(HMENU bar);
+  // Options > Symbols (main_window_symbols.cpp): the command, and the state's menu item and busy
+  // count.
   bool OnSymbolsCommand(CommandId id);
   void ShowSymbolsState(const controllers::SymbolsState& state);
 
@@ -346,6 +373,8 @@ class MainWindow final : public Window,
   std::wstring counters_text_;
   HWND counters_tip_ = nullptr;  // Owned by the window; made for the first failed read.
   HWND notice_ = nullptr;
+  HWND notice_tip_ = nullptr;  // Owned by the window; its whole text, which the part can cut.
+  std::unique_ptr<AccessibleNames> names_;  // The notice as a live region.
   HWND background_ = nullptr;
   HWND paused_ = nullptr;
   HWND new_warnings_ = nullptr;
@@ -362,15 +391,16 @@ class MainWindow final : public Window,
   controllers::ProcessHandlesController* process_handles_ = nullptr;
   controllers::ModulesController* modules_ = nullptr;
   controllers::ProcessModulesController* process_modules_ = nullptr;
+  controllers::SignaturesController* signatures_ = nullptr;
   controllers::ShellState shell_state_;
   controllers::LogState log_state_;
   controllers::AboutState about_state_;
   controllers::ProcessesState processes_state_;
   controllers::HandlesState handles_state_;
   controllers::ModulesState modules_state_;
-  // The queries of the lower pane's two views, while they run.
-  std::size_t handles_background_ = 0;
-  std::size_t modules_background_ = 0;
+  controllers::ProcessModulesState process_modules_state_;
+  controllers::SignaturesState signatures_state_;
+  std::size_t tasks_shown_ = 0;   // The count on the task button.
   int tab_ = 0;                   // The tab selected.
   std::uint64_t find_focus_ = 0;  // The latest DeferFocusFind; SelectTab of another tab drops it.
   bool minimized_ = false;

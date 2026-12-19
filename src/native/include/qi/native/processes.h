@@ -149,4 +149,9 @@ class ProcessHandle {
   bool owned_;
 };
 
+// QueryFullProcessImageNameW(PROCESS_NAME_NATIVE) on a HANDLE with
+// PROCESS_QUERY_LIMITED_INFORMATION: the NT path of the file the kernel created the process from,
+// as GetMappedFileNameW spells it ("\Device\HarddiskVolume3\a.exe").
+[[nodiscard]] Result<std::wstring> QueryNtImagePath(void* process);
+
 }  // namespace qi::native

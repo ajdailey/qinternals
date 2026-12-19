@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "qi/native/text.h"
+
 namespace qi::snapshot::detail {
 namespace {
 
@@ -80,11 +82,21 @@ AbsentReason ReasonForAbsent(const native::LoaderLists& lists,
   return reason;
 }
 
+bool ImagePathReads::Renamed() const {
+  return before && after && !native::EqualsIgnoringCase(*before, *after);
+}
+
 std::vector<ModuleRow> JoinModules(const ProcessKey& process,
                                    std::span<const native::MappedRegion> regions,
                                    const native::LoaderLists& lists,
                                    std::optional<bool> protected_process,
-                                   const NotExecutableQuery& not_executable) {
+                                   const NotExecutableQuery& not_executable,
+                                   const ImagePathReads& image_path,
+                                   const IdentityQuery& identify) {
+  const bool renamed = image_path.Renamed();
+  const auto named = [](const Result<std::wstring>& path, const std::wstring& nt_name) {
+    return path && !nt_name.empty() && native::EqualsIgnoringCase(nt_name, *path);
+  };
   const AbsentReason absent = ReasonForAbsent(lists, protected_process);
   const Result<native::LoaderModuleList>* wow64 = lists.wow64 ? &*lists.wow64 : nullptr;
   std::vector<ModuleRow> rows;
@@ -101,11 +113,15 @@ std::vector<ModuleRow> JoinModules(const ProcessKey& process,
       }
       continue;
     }
-    ModuleRow row{.process = process,
-                  .base = region.base,
-                  .size = region.size,
-                  .kind = ModuleKind::kImage,
-                  .nt_path = region.nt_name};
+    ModuleRow row{
+        .process = process,
+        .base = region.base,
+        .size = region.size,
+        .kind = ModuleKind::kImage,
+        .nt_path = region.nt_name,
+        .main_image = !renamed && image_path.before && named(image_path.after, region.nt_name),
+        .main_image_unidentified = renamed && (named(image_path.before, region.nt_name) ||
+                                               named(image_path.after, region.nt_name))};
     const native::LoaderModule* in_native = FindEntry(&lists.native, region.base);
     const native::LoaderModule* in_wow64 = FindEntry(wow64, region.base);
     row.lists = MembershipOf(in_native != nullptr, in_wow64 != nullptr);
@@ -139,6 +155,36 @@ std::vector<ModuleRow> JoinModules(const ProcessKey& process,
   };
   add_unjoined(&lists.native, false);
   add_unjoined(wow64, true);
+  if ((image_path.before || image_path.after) &&
+      std::ranges::none_of(rows, [](const ModuleRow& row) {
+        return row.main_image || row.main_image_unidentified;
+      })) {
+    // Each file a read names, by identity: after a rename away and back its row has another name.
+    std::vector<paths::FileIdentity> files;
+    for (const Result<std::wstring>* read : {&image_path.before, &image_path.after}) {
+      if (!*read || !identify) {
+        continue;
+      }
+      if (const Result<paths::FileIdentity> file = identify(**read)) {
+        files.push_back(*file);
+      }
+    }
+    const auto of_a_file = [&](const ModuleRow& row) {
+      if (files.empty() || row.nt_path.empty()) {
+        return false;
+      }
+      const Result<paths::FileIdentity> mapped = identify(row.nt_path);
+      return mapped && std::ranges::any_of(files, [&mapped](const paths::FileIdentity& file) {
+               return mapped->SameFile(file);
+             });
+    };
+    for (ModuleRow& row : rows) {
+      row.main_image_unidentified =
+          row.main_image_unidentified ||
+          (row.kind == ModuleKind::kImage &&
+           ((lists.image_base && row.base == *lists.image_base) || of_a_file(row)));
+    }
+  }
   std::ranges::sort(rows, {}, &ModuleRow::base);
   return rows;
 }

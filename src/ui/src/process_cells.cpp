@@ -176,6 +176,18 @@ template <typename T, typename ToText>
                                           : std::to_wstring(static_cast<std::uint32_t>(level));
 }
 
+// A text of the file's version resource: blank until it was read, and the reason when the read, or
+// that of the image path, failed.
+[[nodiscard]] std::wstring VersionText(const ProcessRow& row, const enrich::FileFacts* file,
+                                       std::wstring enrich::VersionFacts::* text,
+                                       const CellWords& words) {
+  if (file == nullptr || !file->version) {
+    return row.image_path && !*row.image_path ? Reason(row, row.image_path->error(), words)
+                                              : std::wstring();
+  }
+  return *file->version ? (**file->version).*text : Reason(row, file->version->error(), words);
+}
+
 [[nodiscard]] std::wstring Joined(const std::vector<std::wstring>& names) {
   std::wstring text;
   for (const std::wstring& name : names) {
@@ -185,6 +197,11 @@ template <typename T, typename ToText>
 }
 
 }  // namespace
+
+services::VerdictWords LoadVerdicts() {
+  // A word that is missing shows as nothing; UiStringsTest loads every one.
+  return services::LoadVerdictWords().value_or(services::VerdictWords{});
+}
 
 SizeWords SizeWords::Load() {
   return {.kib = Text(IDS_CELL_KIB), .mib = Text(IDS_CELL_MIB), .gib = Text(IDS_CELL_GIB)};
@@ -213,8 +230,17 @@ CellWords CellWords::Load() {
       .yes = Text(IDS_CELL_YES),
       .state_unknown = Text(IDS_STATE_UNKNOWN),
       .categories = {},
-      .protections = {}};
+      .protections = {},
+      .verdict = LoadVerdicts(),
+      .signatures_off = Text(IDS_SIGNATURES_OFF),
+      .signature_checking = Text(IDS_SIGNATURE_CHECKING),
+      .signature_stopped = Text(IDS_SIGNATURE_STOPPED),
+      .file_unread = Text(IDS_FILE_UNREAD),
+      .packed_rules = {}};
   for (int id = IDS_STATE_EXITING; std::wstring& word : words.categories) {
+    word = Text(id++);
+  }
+  for (int id = IDS_PACKED_SECTION_NAME; std::wstring& word : words.packed_rules) {
     word = Text(id++);
   }
   for (int id = IDS_PROTECTION_WINTCB_LIGHT; std::wstring& word : words.protections) {
@@ -223,7 +249,8 @@ CellWords CellWords::Load() {
   return words;
 }
 
-std::wstring CellText(const ProcessRow& row, ProcessColumn column, const CellWords& words) {
+std::wstring CellText(const ProcessRow& row, ProcessColumn column, const CellWords& words,
+                      const enrich::FileFacts* file) {
   switch (column) {
     case ProcessColumn::kName:
       return snapshot::ShownName(row, words.names);
@@ -243,6 +270,16 @@ std::wstring CellText(const ProcessRow& row, ProcessColumn column, const CellWor
       return GuiObjectsText(row, &snapshot::GuiObjectCounts::gdi, words);
     case ProcessColumn::kUserObjects:
       return GuiObjectsText(row, &snapshot::GuiObjectCounts::user, words);
+    case ProcessColumn::kDescription:
+      return VersionText(row, file, &enrich::VersionFacts::description, words);
+    case ProcessColumn::kCompany:
+      return VersionText(row, file, &enrich::VersionFacts::company, words);
+    case ProcessColumn::kVersion:
+      return VersionText(row, file, &enrich::VersionFacts::file_version, words);
+    case ProcessColumn::kSigner:
+      return file != nullptr && file->signature
+                 ? services::SignerText(*file->signature, words.verdict)
+                 : std::wstring();
     case ProcessColumn::kImagePath:
       return StateText(row, row.image_path, words, [](const std::wstring& path) { return path; });
     case ProcessColumn::kStartTime:
@@ -309,9 +346,14 @@ std::wstring CategoryWord(snapshot::HighlightCategory category, const CellWords&
              : words.categories.at(static_cast<std::size_t>(category) - 1);
 }
 
+std::wstring PackedText(const enrich::PackedSign& sign, const CellWords& words) {
+  return Filled(words.packed_rules.at(static_cast<std::size_t>(sign.rule)), sign.section);
+}
+
 std::wstring StateReason(const ProcessRow& row, const snapshot::HighlightPalette& highlights,
-                         const CellWords& words, const Result<bool>* dot_net) {
-  const Error* error = snapshot::ClassifyError(row, highlights, dot_net);
+                         const CellWords& words, const Result<bool>* dot_net,
+                         const enrich::FileFacts* file) {
+  const Error* error = snapshot::ClassifyError(row, highlights, dot_net, file);
   return error != nullptr ? Filled(words.state_unknown, Reason(row, *error, words))
                           : std::wstring();
 }

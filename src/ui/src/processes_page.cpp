@@ -263,7 +263,11 @@ void ProcessesPage::ShowState(const controllers::ProcessesState& state) {
   const bool order_changed = state.order != state_.order;
   const bool selection_changed = state.selection != state_.selection;
   const bool columns_changed = state.columns != state_.columns;
+  const bool files_changed = state.files != state_.files;
   state_ = state;
+  if (files_changed) {  // The cells look them up.
+    static_cast<void>(InvalidateRect(list_, nullptr, FALSE));
+  }
   if (columns_changed) {
     const UiSpan step(dispatcher, L"ProcessesPage::ShowState columns");
     columns_.Apply(list_, state_.columns, dpi_);

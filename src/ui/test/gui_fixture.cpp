@@ -22,6 +22,7 @@
 #include "qi/native/probes.h"
 #include "qi/native/windows_build.h"
 #include "qi/services/dotnet_service.h"
+#include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
 #include "qi/services/process_service.h"
@@ -319,6 +320,10 @@ void GuiTest::SetUp() {
   if (WatchdogRequested()) {
     watchdog_.emplace(*workers_, *dispatcher_, watchdog_log_, GetCurrentThreadId());
   }
+  files_->SetEveryOther({});
+  files_->SetImageSource(MockImages(mock_system_));
+  files_->SetMappedSource(&SystemMappedPath);
+  enricher_ = std::make_unique<enrich::Enricher>(*workers_, files_);
   location_ = std::make_unique<settings::PortableLocation>(folder_->path().wstring());
   store_ = std::make_unique<settings::SettingsStore>(*location_, *log_);
 }
@@ -352,7 +357,8 @@ void GuiTest::Start(settings::ThemeSetting theme) {
             services::MakeModuleService({.workers = workers_.get(),
                                          .dispatcher = dispatcher,
                                          .log = log_.get(),
-                                         .report = &report});
+                                         .report = &report,
+                                         .enricher = enricher_.get()});
         dispatcher->Post(L"probed", [this, probe = std::move(probe), handles = std::move(handles),
                                      modules = std::move(modules)]() mutable {
           handles_ = std::move(handles);
@@ -370,8 +376,8 @@ void GuiTest::Start(settings::ThemeSetting theme) {
           .processes = services::MakeAmbientProcessService(*ambient_, *workers_, *dispatcher_),
           .handles = std::move(handles_),
           .modules = std::move(modules_),
-          .dot_net =
-              services::MakeDotNetService(MockDotNet(mock_system_), *workers_, *dispatcher_)},
+          .dot_net = services::MakeDotNetService(MockDotNet(mock_system_), *workers_, *dispatcher_),
+          .files = services::MakeFileFactsService(*enricher_, *workers_, *dispatcher_)},
       colors_, std::move(probe),
       AppFacts{.own_sid = std::wstring(kMockOwnSid), .elevated = elevated_},
       [this](workers::Trigger trigger) {
@@ -496,6 +502,7 @@ void GuiTest::TearDown() {
   ambient_.reset();
   store_.reset();
   location_.reset();
+  enricher_.reset();
   dispatcher_.reset();
   workers_.reset();
   log_.reset();

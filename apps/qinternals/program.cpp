@@ -16,6 +16,8 @@
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/enrich/enricher.h"
+#include "qi/enrich/file_source.h"
 #include "qi/enrich/symbol_downloader.h"
 #include "qi/enrich/symbol_engine.h"
 #include "qi/history/ambient_refresh.h"
@@ -29,6 +31,7 @@
 #include "qi/native/scoped_privilege.h"
 #include "qi/native/threads.h"
 #include "qi/services/dotnet_service.h"
+#include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
 #include "qi/services/process_service.h"
@@ -67,9 +70,12 @@ struct StartedGui {
   qi::ui::UiProbe ui;
   qi::ui::AppFacts facts;
   std::unique_ptr<qi::history::AmbientRefresh> ambient;
+  // The program's one: every signature, version and header check shares its cache and its threads.
+  std::unique_ptr<qi::enrich::Enricher> enricher;
   std::unique_ptr<qi::services::HandleService> handles;
   std::unique_ptr<qi::services::ModuleService> modules;
   std::unique_ptr<qi::services::DotNetService> dot_net;
+  std::unique_ptr<qi::services::FileFactsService> files;
 
   // Makes `ambient` over the sources `report` allows; the process list chosen goes into it.
   void MakeAmbient(qi::native::ProbeReport& report, qi::workers::Workers& workers,
@@ -187,7 +193,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
                                 *gui->ambient, workers, dispatcher),
                             .handles = std::move(gui->handles),
                             .modules = std::move(gui->modules),
-                            .dot_net = std::move(gui->dot_net)},
+                            .dot_net = std::move(gui->dot_net),
+                            .files = std::move(gui->files)},
         colors, std::move(gui->ui), std::move(gui->facts),
         [&workers](qi::workers::Trigger trigger) { workers.Shutdown(trigger); });
     if (!app->Open(show)) {
@@ -251,8 +258,14 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     qi::native::ProbeReport search_report = report;
     started->handles = qi::services::MakeHandleService(
         {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &search_report});
-    started->modules = qi::services::MakeModuleService(
-        {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &search_report});
+    started->enricher = std::make_unique<qi::enrich::Enricher>(
+        workers, std::make_shared<qi::enrich::SystemFiles>());
+    started->modules = qi::services::MakeModuleService({.workers = &workers,
+                                                        .dispatcher = &dispatcher,
+                                                        .log = &log,
+                                                        .report = &search_report,
+                                                        .enricher = started->enricher.get()});
+    started->files = qi::services::MakeFileFactsService(*started->enricher, workers, dispatcher);
     started->dot_net = qi::services::MakeDotNetService(qi::snapshot::MakeDotNetDetector(report),
                                                        workers, dispatcher);
     started->MakeAmbient(report, workers, log);

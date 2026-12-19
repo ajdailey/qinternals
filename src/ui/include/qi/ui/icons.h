@@ -42,6 +42,7 @@ enum class UiIcon : std::uint8_t {
   kStateNew,
   kStateSuspended,
   kStateProtected,
+  kStatePacked,
   kStatePackaged,
   kStateJob,
   kStateService,
@@ -60,8 +61,8 @@ enum class UiIcon : std::uint8_t {
   kHandleAlpcPort,
   kHandleOther,  // Every other type.
 };
-inline constexpr std::size_t kUiIconCount = 42;
-inline constexpr std::size_t kStateIconCount = 9;
+inline constexpr std::size_t kUiIconCount = 43;
+inline constexpr std::size_t kStateIconCount = 10;
 inline constexpr std::size_t kHandleIconCount = 11;
 
 // A window's UI icons at one side in pixels, both inks, loaded from the executable's resources

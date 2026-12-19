@@ -1,6 +1,6 @@
 // The module sources against this process and its children: the loader lists (with an unlinked
 // module, a cycle and a WOW64 child), the region walk with a mapped data view, the image flags of
-// an image-resource mapping, and the kernel driver list.
+// an image-resource mapping, the kernel driver list, and the process flags.
 
 #include "qi/native/modules.h"
 
@@ -12,6 +12,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cwctype>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +23,8 @@
 
 #include "layouts/wow64_check.h"
 #include "process_info.h"
+#include "qi/native/devices.h"
+#include "qi/native/process_image.h"
 #include "qi/native/processes.h"
 #include "qi/native/testing/module_fixtures.h"
 #include "qi/test_support/scoped_temp_dir.h"
@@ -101,6 +104,40 @@ TEST(ModulesTest, TheRegionWalkFindsImagesAndAMappedDataView) {
   ASSERT_NE(mapped, nullptr);
   EXPECT_EQ(mapped->kind, RegionKind::kMapped);
   EXPECT_TRUE(EqualsIgnoringCase(FileNamePart(mapped->nt_name), L"mock_data.bin"));
+}
+
+// The file mapped at a base now, by its NT path; none at an address with no file.
+TEST(ModulesTest, TheMappedFileNameIsReadAtABase) {
+  const ProcessHandle self = OpenSelf(ProcessAccess::kQueryLimited);
+  const Result<std::wstring> image =
+      QueryMappedFileName(self.get(), BaseOf(GetModuleHandleW(nullptr)));
+  ASSERT_TRUE(image) << image.error().ToString();
+  EXPECT_TRUE(image->starts_with(L"\\Device\\")) << *image;
+  const Result<std::wstring> none = QueryMappedFileName(self.get(), 0);
+  ASSERT_FALSE(none);
+  EXPECT_EQ(none.error().code(), static_cast<std::uint32_t>(ERROR_FILE_NOT_FOUND));
+}
+
+// The process flags decode on this build: this process is neither secure nor ending.
+TEST(ProcessImageTest, ThisProcessIsNeitherSecureNorEnding) {
+  const ProcessHandle self = OpenSelf(ProcessAccess::kQueryLimited);
+  const Result<ProcessFlags> flags = QueryProcessFlags(self.get());
+  ASSERT_TRUE(flags) << flags.error().ToString();
+  EXPECT_FALSE(flags->secure);
+  EXPECT_FALSE(flags->deleting);
+}
+
+// The volume of the Windows folder is listed, fixed.
+TEST(DevicesTest, TheSystemVolumeIsListed) {
+  const std::vector<DriveDevice> drives = QueryDriveDevices();
+  const std::wstring windows = SystemDirectory().wstring();
+  const auto drive = std::ranges::find(drives, static_cast<wchar_t>(std::towupper(windows.front())),
+                                       &DriveDevice::letter);
+  ASSERT_NE(drive, drives.end());
+  const std::vector<VolumeDevice> volumes = QueryVolumeDevices();
+  const auto volume = std::ranges::find(volumes, drive->target, &VolumeDevice::device);
+  ASSERT_NE(volume, volumes.end()) << drive->target;
+  EXPECT_EQ(volume->drive_type, static_cast<unsigned int>(DRIVE_FIXED));
 }
 
 TEST(ModulesTest, AnImageResourceMappingIsNotExecutable) {

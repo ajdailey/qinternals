@@ -24,9 +24,7 @@ namespace qi::ui {
 // type's icon, Name, Access, Object. The Handle context menu holds Copy Name. UI thread only.
 class HandlesPane final : public LowerPane, public controllers::ProcessHandlesView {
  public:
-  // `state_changed` runs after the pane renders a state: the window's status row counts its query.
-  HandlesPane(const DialogContext& context, ProcessLookup processes,
-              std::function<void(const controllers::ProcessHandlesState&)> state_changed);
+  HandlesPane(const DialogContext& context, ProcessLookup processes);
   HandlesPane(const HandlesPane&) = delete;
   HandlesPane& operator=(const HandlesPane&) = delete;
   HandlesPane(HandlesPane&&) = delete;
@@ -53,8 +51,8 @@ class HandlesPane final : public LowerPane, public controllers::ProcessHandlesVi
   void SetColumns(UINT dpi) override;
   void ShowRowMenu(std::size_t row, POINT screen) override;
   [[nodiscard]] TitleShown Titled() const override;
+  void OnScreen(std::size_t /*first*/, std::size_t /*count*/) override {}
 
-  std::function<void(const controllers::ProcessHandlesState&)> state_changed_;
   HandleCellWords words_;
   bool images_ = false;
   std::shared_ptr<const std::vector<services::FoundHandle>> rows_ =

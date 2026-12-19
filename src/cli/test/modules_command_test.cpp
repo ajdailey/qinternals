@@ -46,6 +46,7 @@ class FakeService final : public services::ModuleService {
   services::Ticket Search(services::ModuleQuery query,
                           std::optional<services::ModuleOrder> /*order*/, std::uint64_t generation,
                           services::BusyGuard busy,
+                          services::Updates<services::ModuleCheckProgress> /*progress*/,
                           services::Completion<services::ModuleSearchResult> done) override {
     query_ = std::move(query);
     ++searches_;
@@ -198,7 +199,7 @@ TEST(ModulesCommandTest, TheSignatureOptionsReachTheQueryAndTheOutput) {
   const ModuleTexts texts = test::MockModuleTexts();
   ASSERT_EQ(printed->out.size(), 2U);
   EXPECT_EQ(printed->out.front(), texts.csv_header + L"," + texts.facts_csv_header);
-  EXPECT_TRUE(printed->out.back().ends_with(L"ntoskrnl.exe,(no file),,,,")) << printed->out.back();
+  EXPECT_TRUE(printed->out.back().ends_with(L"ntoskrnl.exe,(no file),,,,,")) << printed->out.back();
 }
 
 TEST(ModulesCommandTest, ASignatureCheckGoesOnlineUnlessTold) {

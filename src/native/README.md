@@ -29,7 +29,7 @@ zeros.
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
 | `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, ordinal comparison without case, and the invariant upper-case table of every UTF-16 code unit |
-| `processes.h` | Process list, system counters and `ProcessHandle`. `AccountNameOfSid` can block on a domain controller |
+| `processes.h` | Process list, system counters, `ProcessHandle` and `QueryNtImagePath`, the NT path of the file the kernel created a process from. `AccountNameOfSid` can block on a domain controller |
 | `modules.h` | A process's loader lists, image and mapped-view regions and image flags, and the kernel drivers ([below](#reading-another-process)). Each blocks: call it from a worker. A load reason is a `LoadReason` (`values.h`), mapped from the system's value; a value outside 0 to 9 is `kUnknown` |
 | `handles.h` | The system handle table, the object types, `DuplicatedHandle` (another process's handle, opened with `ProcessAccess::kDuplicateHandles`), `ObjectNameQuery` and `DeviceNameQuery` (no allocation or lock in `Run`, for the terminable worker; block on pending synchronous I/O), key names, and the targets of process, thread and token handles |
 | `symbols.h` | The symbol DLLs of a folder, the name of an address, and the address of an export of this process ([below](#symbol-session)) |
@@ -40,8 +40,9 @@ zeros.
 | `services.h` | The active Win32 services this process may query, with their processes |
 | `restart_event.h` | The wait for an elevated instance ([below](#restart-event)) |
 | `values.h` | The value types the queries return, with no query: the one native header the model libraries include |
-| `devices.h` | Drive devices, the Windows directory, the user SID and file identity; used by [`src/paths`](../paths/README.md) |
-| `open_file.h` | `OpenFile`: one open of a file that others can still write, replace and delete, for its bytes, its identity and its signature |
+| `devices.h` | Drive devices, volume devices with their drive types, the Windows directory, the user SID and file identity; used by [`src/paths`](../paths/README.md) |
+| `open_file.h` | `OpenFile`: one open of a file that others can still write, replace and delete, or only read (`Sharing::kRead`), for its bytes, its identity, its name on the volume and its signature |
+| `process_image.h` | A process's main image base (`PEB.ImageBaseAddress`), reads of its memory, the region at an address (`VirtualQueryEx`) and its secure and ending flags (`QueryProcessFlags`), for the image comparison. `QueryProcessFlags` fails on a short reply or one whose process ID is not the handle's |
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
 | `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
 
@@ -215,6 +216,22 @@ While held, the folder and the folders above it refuse rename and delete. This p
 other users and lower-integrity processes; a process of the same user can still redirect the folder
 (a mount point set on it once emptied).
 
+`OnLocalDrive` accepts `X:\...`, with or without `\\?\`, and `\\?\Volume{...}\...`, on a root
+`GetDriveTypeW` calls fixed, removable, CD-ROM or RAM disk. Every other form is refused unread: Windows reaches a
+server or a pipe through many spellings (`\/server`, `\\?\GLOBALROOT\GLOBAL??\UNC\...`,
+`\\?\pipe\...`). `OpenFile::Sharing::kRead` opens a file that others may read alone, so nobody renames, writes or deletes
+it while the handle is open. `OpenFile` and `QueryFileIdentity`, which open files other processes name, set
+`SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`: a pipe server behind such a name can identify
+this program and not act as it.
+
+`QueryFileIdentity` and `OpenFile::Identity` read the volume serial and file ID from `FileIdInfo`.
+FAT32 fails it with `ERROR_INVALID_PARAMETER` (Observed on 26100). On that error, and only on a
+volume whose file system `GetVolumeInformationByHandleW` names FAT, FAT32 or exFAT, they read
+`GetFileInformationByHandle`: the 32-bit serial, and the 64-bit file index in the low 8 bytes of the
+ID. Any other volume failing `FileIdInfo`, such as a share whose server lacks it, gives that error,
+as does a failed file system read: a server's file index need not be unique. Every index-form
+identity is on a volume `OpenFile::EntryPlaceIds` marks.
+
 `IsAtOrUnder` and `PathIsAtOrUnder` compare final paths by whole components, with no answer for a
 DOS name against a volume GUID name. Final paths compare in one form: `\\?\` dropped, `\\?\UNC\` as
 `\\`, `\\?\Volume{guid}\` kept for a volume without a drive letter.
@@ -363,6 +380,8 @@ The first use of any undocumented interface resolves all of them from `ntdll` wi
 `RunProbes` calls one probe per registered interface (`src/probes/probes.cpp`) and reports each
 as available or "unavailable on this Windows build" with the reason. A feature chooses its
 implementation from the report and does not call an interface the report lists as unavailable.
+`QueryProcessFlags` and `QueryMappedFileName` are called without consulting the report, each
+checking its own reply.
 `RunProbes` blocks while it walks the system handle table and loads `psapi.dll`: call it from a
 worker.
 
@@ -389,6 +408,7 @@ first WOW64 read ([Layout tables](#layout-tables)).
 | `NtQueryObject(ObjectNameInformation)`, `NtQueryKey(KeyNameInformation)` | The name of `HKLM\SOFTWARE` |
 | `NtQueryInformationFile(FileVolumeNameInformation)` | The Windows directory's device: `QueryDosDeviceW` of its drive |
 | `NtQueryInformationProcess(ProcessCommandLineInformation)` | `GetCommandLineW` |
+| `NtQueryInformationProcess(ProcessBasicInformation, extended)` | The full structure returned, `UniqueProcessId` equal to `GetCurrentProcessId`, `IsSecureProcess` clear |
 | `NtQueryVirtualMemory(MemoryMappedFilenameInformation)` | This executable's file name |
 | `NtQueryVirtualMemory(MemoryImageInformation)` | `ImageNotExecutable` clear on this executable, set on `System32\cmd.exe` mapped with `LOAD_LIBRARY_AS_IMAGE_RESOURCE` |
 | `NtQueryInformationThread(ThreadQuerySetWin32StartAddress)` | The calling thread's start address lies in a module of this process |
@@ -479,7 +499,8 @@ reports where the walk ended (`LoaderWalkEnd`), never a hang:
 | `kChanged` | A link of 0, an entry or name that cannot be read, or a Blink that does not name the entry before it: the walk takes no loader lock |
 
 `ReadLoaderLists` reads the native list and, for a WOW64 process, the PEB32 list
-(`CheckedWow64Rows`), each once more when it ended `kChanged`. `ReadMappedRegions` walks
+(`CheckedWow64Rows`), each once more when it ended `kChanged`, and `PEB.ImageBaseAddress`
+(`LoaderLists::image_base`). `ReadMappedRegions` walks
 `VirtualQueryEx` on a `PROCESS_QUERY_LIMITED_INFORMATION` handle, one entry per image or mapped
 allocation, named by `GetMappedFileNameW`. `ReadKernelDrivers` fails with
 `ERROR_PRIVILEGE_NOT_HELD` when every base is 0 (withheld from a token without administrator
@@ -511,11 +532,13 @@ The executable is `qi_native_test` where the area names no other.
 | `KitsFeedbackTest`, `LocalMachineRedirectTest` | The setting in a private hive: absent, 0, 1, other types, the second key alone. The redirect hides both keys and restores `HKLM`, for another thread and after an exception too |
 | `CallHidingFeedbackTest` | With a mock in place of `SymInitializeW`: the redirect is on during the call and off after it, also when the call fails; when the redirect cannot be set, the call never runs |
 | `PinnedFileTest` | Another content and a link to the right content are refused; a held file cannot be written, replaced, renamed or deleted; a file open for writing is refused |
-| `OpenFileTest` | A replaced file is read as it was opened; a write by another program shows in a second identity, one of the same size with its last write time set back too |
+| `DevicesTest` (`native-access`) | The Windows folder's volume listed, fixed |
+| `FileIdentityTest` | With `FileIdInfo` failing as on FAT32, a FAT32 volume's ID is the volume serial and file index; an NTFS volume, a failed file system read, a failed `GetFileInformationByHandle` and another `FileIdInfo` error give an error |
+| `OpenFileTest` | Opened with read sharing alone, a file cannot be renamed and another reader still opens it; a replaced file is read as it was opened; a write by another program shows in a second identity, one of the same size with its last write time set back too; a pipe server can only identify the reader |
 | `CatalogSearchTest`, `DecidingSignatureTest` | Over fake searches: SHA-1 after SHA-256, the catalog that decides among several, a search that fails part way; which of the file's own results are searched for, and that only a catalog that verifies replaces one |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
-| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp` |
+| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; `OnLocalDrive` over each form, a share and a pipe in each spelling |
 | `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |
@@ -526,12 +549,13 @@ The executable is `qi_native_test` where the area names no other.
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `HandlesTest` | This process's handles in the table (grown from one byte) with their types; named and unnamed objects, a key, the devices of the pipe root and `NUL`, and process, thread and token targets read through duplicates; a closed handle value refused |
 | String table, text, threads, console, stack capture | Each helper's contract. `MakeStackCapture`'s choice reads the hang watchdog's thread, or under emulation fails with the unavailable text; `UnavailableStackCapture` is tested directly on every host |
+| `ProcessImageTest` (`native-access`) | This process's flags decode: neither secure nor ending |
 | Layout rows, WOW64 check (`native-access`) | Each row covering the running build matches a live process, a planted wrong offset fails, and a stop ends the WOW64 check |
 | Probe report (`native-access`) | Every probe is available on a build in `kVerifiedBuilds`; prints the report |
 | `SystemLayoutTest` (`native-access`) | The class 5 check refuses each offset moved by 8 bytes, naming the field. The decoder's 32-bit check refuses the shifted parent when any process on the host runs outside session 0, otherwise the Toolhelp32 comparison does |
 | `SuspendedProcessTest` (`native-access`) | The suspended state read from this build's thread records |
-| `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list |
-| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first |
+| `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list; the file mapped at a base, and none at 0 |
+| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first; `FatVolumeTest`: on a FAT32 VHD that diskpart makes and detaches, a file's ID is the same through its path and an open handle, and is its file index where `FileIdInfo` fails there (skipped where it reads) |
 
 `qi_native_testing` (`testing/include`, sources in `src/testing`) holds the module fixtures the
 module tests link: a module loaded as a module, without references or as an image resource; the

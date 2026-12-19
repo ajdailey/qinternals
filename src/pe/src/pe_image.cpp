@@ -36,7 +36,20 @@ constexpr std::uint32_t kMaxDataDirectories = 16;
 constexpr std::size_t kExportDirectoryIndex = 0;
 constexpr std::size_t kResourceDirectoryIndex = 2;
 constexpr std::size_t kCertificateDirectoryIndex = 4;
+constexpr std::size_t kBaseRelocationIndex = 5;
 constexpr std::size_t kDebugDirectoryIndex = 6;
+constexpr std::size_t kLoadConfigIndex = 10;
+constexpr std::size_t kImportAddressTableIndex = 12;
+constexpr std::size_t kComDescriptorIndex = 14;
+constexpr std::size_t kSizeOfHeaders = 60;
+// Base relocations: a block of a page RVA and the block's size, then 16-bit entries, the type in
+// the top 4 bits.
+constexpr std::size_t kRelocationBlockHeader = 8;
+constexpr unsigned kRelocationTypeShift = 12;
+constexpr std::uint16_t kRelocationOffsetMask = 0x0FFF;
+constexpr std::uint16_t kRelocationAbsolute = 0;
+constexpr std::uint16_t kRelocationHighLow = 3;
+constexpr std::uint16_t kRelocationDir64 = 10;
 
 // File header fields, from its start.
 constexpr std::size_t kMachine = 0;
@@ -158,6 +171,9 @@ Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image) {
   const auto entry_point = ReadAt<std::uint32_t>(*optional, kEntryPoint);
   const auto size_of_image = ReadAt<std::uint32_t>(*optional, kSizeOfImage);
   const auto dll_characteristics = ReadAt<std::uint16_t>(*optional, kDllCharacteristics);
+  headers.size_of_headers = ReadAt<std::uint32_t>(*optional, kSizeOfHeaders).value_or(0);
+  headers.image_base_field = {.offset = optional_start + layout.image_base,
+                              .size = layout.image_base_size};
   const auto directory_count = ReadAt<std::uint32_t>(*optional, layout.directory_count);
   if (!base || !entry_point || !size_of_image || !dll_characteristics || !directory_count) {
     return std::unexpected(BadImage(std::format(L"optional header at 0x{:X}: {} bytes, truncated",
@@ -168,7 +184,8 @@ Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image) {
   headers.size_of_image = *size_of_image;
   headers.dll_characteristics = *dll_characteristics;
   const std::uint32_t directories = std::min(*directory_count, kMaxDataDirectories);
-  for (std::size_t index : {kExportDirectoryIndex, kResourceDirectoryIndex}) {
+  for (std::size_t index : {kExportDirectoryIndex, kResourceDirectoryIndex, kBaseRelocationIndex,
+                            kLoadConfigIndex, kImportAddressTableIndex, kComDescriptorIndex}) {
     if (index >= directories) {
       continue;
     }
@@ -179,8 +196,12 @@ Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image) {
       return std::unexpected(BadImage(std::format(
           L"data directory {} outside the {}-byte optional header", index, *optional_size)));
     }
-    DataDirectory& directory =
-        index == kExportDirectoryIndex ? headers.export_directory : headers.resource_directory;
+    DataDirectory& directory = index == kExportDirectoryIndex      ? headers.export_directory
+                               : index == kResourceDirectoryIndex  ? headers.resource_directory
+                               : index == kBaseRelocationIndex     ? headers.base_relocations
+                               : index == kLoadConfigIndex         ? headers.load_config
+                               : index == kImportAddressTableIndex ? headers.import_address_table
+                                                                   : headers.com_descriptor;
     directory = DataDirectory{.rva = *rva, .size = *size};
   }
   // The one directory that holds a file offset. None in a header that ends before it.
@@ -287,7 +308,39 @@ Result<std::vector<std::string>> ExportNames(std::span<const std::byte> image,
 }
 
 std::optional<FileRange> ExportFileRange(const ImageHeaders& headers) noexcept {
-  const DataDirectory& directory = headers.export_directory;
+  return FileRangeOf(headers, headers.export_directory);
+}
+
+Result<std::vector<Relocation>> ParseRelocations(std::span<const std::byte> directory) {
+  std::vector<Relocation> relocations;
+  std::size_t at = 0;
+  while (directory.size() - at >= kRelocationBlockHeader) {
+    const auto page = ReadAt<std::uint32_t>(directory, at).value_or(0);
+    const auto size = ReadAt<std::uint32_t>(directory, at + sizeof(std::uint32_t)).value_or(0);
+    if (size < kRelocationBlockHeader || size > directory.size() - at) {
+      return std::unexpected(BadImage(std::format(
+          L"base relocation block at 0x{:X}: {} bytes, outside the directory", at, size)));
+    }
+    for (std::size_t entry = at + kRelocationBlockHeader;
+         entry + sizeof(std::uint16_t) <= at + size; entry += sizeof(std::uint16_t)) {
+      const std::uint16_t value = ReadAt<std::uint16_t>(directory, entry).value_or(0);
+      const auto type = static_cast<std::uint16_t>(value >> kRelocationTypeShift);
+      const std::uint32_t rva = page + (value & kRelocationOffsetMask);
+      if (type != kRelocationAbsolute) {
+        relocations.push_back(
+            {.rva = rva,
+             .width = static_cast<std::uint8_t>(type == kRelocationDir64     ? sizeof(std::uint64_t)
+                                                : type == kRelocationHighLow ? sizeof(std::uint32_t)
+                                                                             : 0)});
+      }
+    }
+    at += size;
+  }
+  return relocations;
+}
+
+std::optional<FileRange> FileRangeOf(const ImageHeaders& headers,
+                                     DataDirectory directory) noexcept {
   if (directory.rva == 0 || directory.size == 0) {
     return std::nullopt;
   }

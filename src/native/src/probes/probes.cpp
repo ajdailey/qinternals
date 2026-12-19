@@ -31,6 +31,9 @@ constexpr std::array kProbes = {
     ProbeDefinition{.interface_name = kVolumeNameProbe, .run = probes::ProbeVolumeNameInformation},
     ProbeDefinition{.interface_name = L"NtQueryInformationProcess(ProcessCommandLineInformation)",
                     .run = probes::ProbeProcessCommandLine},
+    ProbeDefinition{
+        .interface_name = L"NtQueryInformationProcess(ProcessBasicInformation, extended)",
+        .run = probes::ProbeSecureProcessFlag},
     ProbeDefinition{.interface_name = L"NtQueryVirtualMemory(MemoryMappedFilenameInformation)",
                     .run = probes::ProbeMappedFileName},
     ProbeDefinition{.interface_name = kImageInformationProbe, .run = probes::ProbeImageInformation},

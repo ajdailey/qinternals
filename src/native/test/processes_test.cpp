@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -17,6 +18,8 @@
 #include "qi/native/devices.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/result_value.h"
+#include "qi/test_support/scoped_temp_dir.h"
+#include "qi/test_support/suspended_child.h"
 
 namespace qi::native {
 namespace {
@@ -30,6 +33,27 @@ constexpr std::optional<std::int64_t> kUnchanged = 0;
   const auto self =
       std::ranges::find(list.records, GetCurrentProcessId(), &SystemProcessRecord::pid);
   return self == list.records.end() ? nullptr : &*self;
+}
+
+// A running program's file can be renamed and another file can take its name. The image path must
+// name the file that runs, since the signature shown for the process is that file's.
+TEST(ProcessesTest, TheImagePathFollowsARenameOfTheRunningFile) {
+  const test_support::ScopedTempDir folder;
+  const std::filesystem::path started = folder.path() / L"mockstarted.exe";
+  const std::filesystem::path moved = folder.path() / L"mockmoved.exe";
+  std::wstring system(MAX_PATH, L'\0');
+  system.resize(GetSystemDirectoryW(system.data(), MAX_PATH));
+  std::filesystem::copy_file(std::filesystem::path(system) / L"cmd.exe", started);
+  const test_support::SuspendedChild child(L"\"" + started.wstring() + L"\" /d /k");
+  ASSERT_TRUE(child.started());
+  std::filesystem::rename(started, moved);
+  std::filesystem::copy_file(moved, started);
+  const Result<ProcessHandle> handle =
+      ProcessHandle::Open(child.id(), ProcessAccess::kQueryLimited);
+  ASSERT_TRUE(handle);
+  const Result<std::wstring> path = handle->ImagePath();
+  ASSERT_TRUE(path) << path.error().ToString();
+  EXPECT_TRUE(EqualsIgnoringCase(*path, moved.wstring())) << *path;
 }
 
 TEST(ProcessesTest, TheProcessListHoldsThisProcess) {

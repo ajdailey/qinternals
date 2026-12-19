@@ -297,6 +297,34 @@ Outcome ProbeProcessCommandLine(const Context& /*context*/) {
   return {};
 }
 
+Outcome ProbeSecureProcessFlag(const Context& /*context*/) {
+  const nt::NtQueryInformationProcessFn query = nt::Ntdll().query_information_process;
+  if (query == nullptr) {
+    return MissingExport(L"NtQueryInformationProcess");
+  }
+  nt::ProcessExtendedBasicInformation info{};
+  info.size = sizeof(info);
+  ULONG returned = 0;
+  const NTSTATUS status =
+      query(GetCurrentProcess(), nt::kProcessBasicInformation, &info, sizeof(info), &returned);
+  if (status < 0) {
+    return Unavailable(
+        Error::NtStatus(status, L"NtQueryInformationProcess(ProcessBasicInformation, extended)")
+            .ToString());
+  }
+  if (returned != sizeof(info)) {
+    return Unavailable(std::format(L"{} bytes returned, expected {}", returned, sizeof(info)));
+  }
+  if (info.basic_info.UniqueProcessId != GetCurrentProcessId()) {
+    return Mismatch(L"the process ID", std::to_wstring(info.basic_info.UniqueProcessId),
+                    std::to_wstring(GetCurrentProcessId()));
+  }
+  if ((info.flags & nt::kIsSecureProcess) != 0) {
+    return Unavailable(L"this process is marked secure");
+  }
+  return {};
+}
+
 Outcome ProbeMappedFileName(const Context& /*context*/) {
   const nt::NtQueryVirtualMemoryFn query = nt::Ntdll().query_virtual_memory;
   if (query == nullptr) {

@@ -21,8 +21,32 @@ works: the process tree with a filter, highlights, columns and live counters,
 and a lower pane with the selected process's handles or modules. The Handles
 tab searches the open handles of every process by name and type, and the
 Modules tab the loaded modules and mapped files of every process by path;
-`qi.exe` (`qi handles`, `qi modules`) searches both also by process. Capture,
+`qi.exe` (`qi handles`, `qi modules`) searches both also by process. Both
+programs show the version and check the signature of a file
+([Signature checks](#signature-checks)). Capture,
 the network list and file unlocking are not built yet.
+
+## Signature checks
+
+QInternals checks no signature until asked:
+
+| Where | What is checked |
+|---|---|
+| Options > Verify Signatures (off at first) | The files of the rows on screen, in the background: the Verified Signer column of the Processes tab, which turning the option on shows, and the Verified column the lower pane then has |
+| Verify on the Modules tab, then Search | Every file the search finds. Not verified only leaves out the files whose verdict is `verified`, also with `(image not compared: ...)`; untrusted and unknown ones stay |
+| Verify Signature in the menu of a process or a module | That file |
+| `qi modules -s` or `-u` | Every file the search finds ([below](#command-line)) |
+
+By default Windows then contacts the servers named in the certificates, for revocation data and for an
+issuer certificate that a signature lacks. Options > Check Revocation Online, on at first, turns that
+off for every check in the window, and `-c` for `qi modules`; a file whose status is not in Windows'
+cache then shows "verified, revocation not checked online". An Auto-refresh of the Modules tab asks no
+server.
+
+The Description, Company and Version columns and the "May be packed" highlight read the file alone. A
+file on a network share is read only for a search with Verify, Verify Signature and `qi modules`. An
+Auto-refresh of a search with Verify reads none: such a row then shows `(not checked: on a share)`,
+unless Verify Signature gave it a verdict, which stays while the same file is mapped there.
 
 ## Building
 
@@ -70,23 +94,24 @@ pattern.
 
 `qi modules` lists each process's images and mapped data views whose path contains `<pattern>`, with
 `-p`, `-r`, `--`, `-n` and `-v` as for `qi handles`. A text row is the process, PID, base, size,
-kind and path; a 32-bit image of a 32-bit process shows the file that is mapped, such as
-`SysWOW64\ntdll.dll`, where the loader names `System32`. The kinds are `image`, `mapped` (a data
-view) and `resource` (an image mapped with `LOAD_LIBRARY_AS_IMAGE_RESOURCE`). The CSV adds the
-architecture, the relocation (`none`, `ASLR`, or `forced` for an image moved although it is not
-dynamic-base), the preferred base, the loader lists that hold the image (`native`, `WOW64` or both),
-the load count (4294967295 for a module the loader never unloads) and the load reason. A protected
-process lists its images and views with "(unavailable: protected process)" for the load count and
-reason. The System process lists the kernel drivers when run elevated; without administrator rights
-the system withholds every driver address (measured on 26300) and System is reported on stderr
-instead. A process whose memory cannot be read is reported on stderr and the search goes on.
+kind and path, with "(mapped file: ...)" after a path that names another file than the mapped one; a
+32-bit image of a 32-bit process shows the file that is mapped, such as `SysWOW64\ntdll.dll`, where
+the loader names `System32`. The kinds are `image`, `mapped` (a data view) and `resource` (an image
+mapped with `LOAD_LIBRARY_AS_IMAGE_RESOURCE`). The CSV adds the architecture, the relocation
+(`none`, `ASLR`, or `forced` for an image moved although it is not dynamic-base), the preferred
+base, the loader lists that hold the image (`native`, `WOW64` or both), the load count (4294967295
+for a module the loader never unloads) and the load reason. A protected process lists its images and
+views with "(unavailable: protected process)" for the load count and reason. The System process
+lists the kernel drivers when run elevated; without administrator rights the system withholds every
+driver address (measured on 26300) and System is reported on stderr instead. A process whose memory
+cannot be read is reported on stderr and the search goes on.
 
 Three options add the signature and the version of each row's file:
 
 | Option | Effect |
 |---|---|
-| `-s` | After each row, its file's verdict, signer, company, description and file version, separated by `\|`; with `-v`, five more CSV columns. A version that could not be read prints as empty columns, like a file without one. The rows print once every file is checked |
-| `-u` | As `-s`, with only the rows that are not plain `verified`: a file whose revocation status is unknown and a row without a file stay in |
+| `-s` | After each row, its file's verdict, signer, company, description and file version, separated by `\|`; with `-v`, six more CSV columns, the last being the mapped file where the row's path names another one. A version that could not be read prints as empty columns, like a file without one. The rows print once every file is checked |
+| `-u` | As `-s`, with only the rows that are not plain `verified`: a file whose revocation status is unknown and a row without a file stay in, a `verified` one with `(image not compared: ...)` does not |
 | `-c` | With `-s` or `-u`: revocation data from Windows' cache only; no certificate server is asked. Alone it has no effect |
 
 ```
@@ -109,10 +134,41 @@ the run meanwhile. Files on a network share are checked too.
 | `revoked` | A certificate of the signature was revoked |
 | `(could not be read: ...)` | The error |
 | `(changed during the check)` | The file's content, name, links or attributes changed meanwhile |
+| `image in memory differs from its file (...)` | A process's main image runs code its file does not hold |
+| `(not checked: on a share)` | A check nobody asked for left a file on a network share alone, or the process gives a path that is not on a local drive |
 | `(no file)` | The row has no path |
 
 The verdict is for the file on disk now, which can differ from what a process loaded from that path.
-For a row whose mapped file Windows does not name, it is for the file the process itself reports.
+It is for the mapped file, which a row names when the path the process reports is another file's: the
+file was renamed since, or the process changed its own list. For a row whose mapped file Windows does
+not name, it is for the file the process reports, read only on a local drive: a process can write a
+path that leads to a server or a pipe. Two paths are told apart by opening both files for their
+identity; a file on a network share is not opened for that, and two such paths must name the same
+server, share and path.
+
+In the window and in `qi modules -s`, a process's verdict is for the file it runs and a module's for
+the file mapped at its base when the check runs. The check opens the file at the path Windows gives
+for the process's image or for the base, locks that path against rename for a moment, and then
+requires the locked file to be the opened one and Windows to give the same path. A program that
+renames or swaps its file gets its own file's verdict or `(changed during the check)`; so does a
+module whose base maps another file than its row's. Not covered: files on a network share, and
+mapped data files, whose name alone is compared.
+
+The verdict is of the file's content when the check runs, which a process can have changed after it
+started (Process Herpaderping, Doppelganging). The window, and `qi modules -s` for a process's main
+image, compare the image in memory with its file: its headers and its read-only code, in every
+mapping of the file. A difference reads `image in memory differs from its file (...)`, and so does a
+part of a mapping, still mapped, that cannot be read once the process is open. A process QInternals cannot open
+for reading keeps its verdict with `(image not compared: ...)`, and so does a secure (IUM) process,
+whose memory no other process can read, and one that exits during the check. A live process that
+maps no image of its file reads `differs (no mapping of the file)`. A process that renames its file during `qi modules -s`, or
+whose file name cannot be read before or after the listing, reads `(image not compared: main
+image not identified)`. Not compared: read-only data, writable
+code, the `fothk` section Windows writes into as it maps a program, code outside the file's mappings,
+loaded modules, and changes made after the check
+([enrich README](src/enrich/README.md#image-in-memory)). An AnyCPU .NET Framework program can read
+`differs`: the loader rewrites its headers. So can a program run under a debugger, which writes its
+breakpoints into the code.
 The signer's name of a file that is not verified proves nothing.
 
 A CSV field that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a

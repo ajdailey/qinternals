@@ -226,6 +226,7 @@ TEST_F(ModulesTabTest, TheContextMenuCopiesThePathAndOpensItsFolder) {
   ASSERT_TRUE(Pump([this] { return !launcher().shown().empty(); })) << "Open File Location";
   ASSERT_EQ(launcher().shown().size(), 1U);
   EXPECT_TRUE(native::EqualsIgnoringCase(launcher().shown().front(), path));
+  EXPECT_EQ(menu_disabled(), (std::vector<bool>{false, false, false})) << "and Verify Signature";
   Settle();
 
   services::FoundModule no_file;
@@ -278,13 +279,30 @@ TEST_F(ModulesTabTest, APinnedModulesLoadCountIsAWord) {
   EXPECT_EQ(count(), L"4294967294");
 }
 
+// A row whose path is another file than the mapped one says so in its description too: the Path
+// cell can be cut. An empty Verified cell says why.
+TEST_F(ModulesTabTest, ARowDescriptionNamesTheMappedFile) {
+  Start();
+  const ModuleCellWords words = ModuleCellWords::Load();
+  services::FoundModule module;
+  module.row.nt_path = LR"(\Device\MockVolume\b.dll)";
+  module.path = LR"(C:\mock\a.dll)";
+  module.mapped_file = LR"(C:\mock\b.dll)";
+  EXPECT_EQ(ModuleDescription(module, words, words.signature_unchecked),
+            L"the process gives another path than the mapped file, C:\\mock\\b.dll, signature not "
+            L"checked: the search did not verify");
+  module.mapped_file.clear();
+  EXPECT_EQ(ModuleDescription(module, words, {}), L"");
+}
+
 // At the window's least size, under the banner of an unelevated run.
 TEST_F(ModulesTabTest, ThePageFitsTheLeastWindowSize) {
   set_elevated(false);
   Start();
   ASSERT_NE(IsWindowVisible(app().window().banner().hwnd()), FALSE);
   SendCommand(static_cast<int>(CommandId::kTab4));
-  ExpectLeastSizeFits(modules(), {modules().mapped_views(), modules().relocated_only()});
+  ExpectLeastSizeFits(modules(), {modules().mapped_views(), modules().relocated_only(),
+                                  modules().verify(), modules().unverified_only()});
   Settle();
 }
 

@@ -17,7 +17,9 @@
 
 #include "page_controls.h"
 #include "qi/controllers/modules_controller.h"
+#include "qi/services/checked_file.h"
 #include "qi/services/module_service.h"
+#include "qi/snapshot/file_facts_map.h"
 #include "qi/ui/module_cells.h"
 #include "qi/ui/report_list.h"
 #include "qi/ui/strings.h"
@@ -52,7 +54,13 @@ void ModulesPage::CreateFilters() {
   relocated_only_ = MakeControl(L"BUTTON", IDS_MODULES_RELOCATED_ONLY, WS_TABSTOP | BS_AUTOCHECKBOX,
                                 kFirstFilterId + 1);
   AddFilter({.window = mapped_views_, .width = 0, .combo = false});
+  verify_ =
+      MakeControl(L"BUTTON", IDS_MODULES_VERIFY, WS_TABSTOP | BS_AUTOCHECKBOX, kFirstFilterId + 2);
+  unverified_only_ = MakeControl(L"BUTTON", IDS_MODULES_UNVERIFIED_ONLY,
+                                 WS_TABSTOP | BS_AUTOCHECKBOX, kFirstFilterId + 3);
   AddFilter({.window = relocated_only_, .width = 0, .combo = false});
+  AddFilter({.window = verify_, .width = 0, .combo = false});
+  AddFilter({.window = unverified_only_, .width = 0, .combo = false});
 }
 
 void ModulesPage::ShowRows(const std::shared_ptr<const std::vector<FoundModule>>& rows,
@@ -64,8 +72,12 @@ void ModulesPage::ShowRows(const std::shared_ptr<const std::vector<FoundModule>>
 }
 
 void ModulesPage::ShowState(const controllers::ModulesState& state) {
+  const bool checked_changed = state.checked != state_.checked;
   state_ = state;
   Render();
+  if (checked_changed && list() != nullptr) {  // The cells look them up.
+    static_cast<void>(InvalidateRect(list(), nullptr, FALSE));
+  }
   if (state_changed_) {
     state_changed_(state_);
   }
@@ -80,7 +92,7 @@ SearchShown ModulesPage::Shown() const {
                     .count = state_.found == 1 ? Text(IDS_MODULES_COUNT_ONE)
                                                : Format(IDS_MODULES_COUNT, state_.found),
                     .status = {},
-                    .percent = std::nullopt,  // One result at the end: no share to show.
+                    .percent = std::nullopt,  // But for the checks, no share to show.
                     .auto_refresh = state_.auto_refresh,
                     .arrow = ArrowOf(kModulesTabColumns, state_.order),
                     .nt_paths = state_.nt_paths,
@@ -94,6 +106,10 @@ SearchShown ModulesPage::Shown() const {
   switch (state_.search) {
     case SearchState::kSearching:
       shown.status = Text(IDS_MODULES_SEARCHING);
+      if (const services::ModuleCheckProgress& checks = state_.checks; checks.files > 0) {
+        shown.status = Format(IDS_MODULES_CHECKING, checks.checked, checks.files);
+        shown.percent = static_cast<int>(checks.checked * detail::kPercent / checks.files);
+      }
       break;
     case SearchState::kCanceled:
       shown.status = Text(IDS_HANDLES_CANCELED);
@@ -116,28 +132,44 @@ SearchShown ModulesPage::Shown() const {
 void ModulesPage::ShowFilters() {
   detail::SetChecked(mapped_views_, state_.query.mapped_views);
   detail::SetChecked(relocated_only_, state_.query.relocated_only);
+  detail::SetChecked(verify_, state_.verify);
+  detail::SetChecked(unverified_only_, state_.unverified_only);
+  Enable(verify_, state_.enablement.enabled(ModuleCommand::kVerify));
+  Enable(unverified_only_, state_.enablement.enabled(ModuleCommand::kUnverifiedOnly));
   Enable(mapped_views_, state_.enablement.enabled(ModuleCommand::kMappedViews));
   Enable(relocated_only_, state_.enablement.enabled(ModuleCommand::kRelocatedOnly));
 }
 
 ListRowKey ModulesPage::KeyOf(std::size_t row) const { return ModuleRowKey(rows_->at(row)); }
 
+const enrich::FileFacts* ModulesPage::CheckedOf(const FoundModule& row) const {
+  return snapshot::FindFacts(state_.checked.get(), FileKeyOf(row));
+}
+
 std::wstring ModulesPage::CellText(int row, ModuleColumn column) const {
   const std::optional<std::size_t> found = RowAt(row);
-  return found ? ModuleCellText(rows_->at(*found), column, state_.nt_paths, words_)
+  return found ? ModuleCellText(rows_->at(*found), column, state_.nt_paths, words_,
+                                CheckedOf(rows_->at(*found)))
                : std::wstring();
 }
 
 std::wstring ModulesPage::CellOf(const ListCell& cell) const {
   const std::optional<ModuleColumn> column = ColumnOf(kModulesTabColumns, cell.subitem);
-  return column ? ModuleCellText(rows_->at(cell.row), *column, state_.nt_paths, words_)
+  const FoundModule& row = rows_->at(cell.row);
+  return column ? ModuleCellText(row, *column, state_.nt_paths, words_, CheckedOf(row))
                 : std::wstring();
 }
 
 int ModulesPage::ImageOf(const ListCell& /*cell*/) const { return I_IMAGENONE; }
 
 std::wstring ModulesPage::ReasonOf(std::size_t row) const {
-  return ModuleReasonText(rows_->at(row), words_);
+  const FoundModule& module = rows_->at(row);
+  const enrich::FileFacts* checked = CheckedOf(module);
+  const bool verdict =
+      (checked != nullptr && checked->signature) || (module.facts && module.facts->signature);
+  return ModuleDescription(
+      module, words_,
+      verdict || services::FileOf(module).empty() ? std::wstring() : words_.signature_unchecked);
 }
 
 void ModulesPage::SetColumns(UINT dpi) { SetReportColumns(list(), kModulesTabColumns, dpi); }
@@ -147,7 +179,12 @@ void ModulesPage::ShowRowMenu(std::size_t row, POINT screen) {
   const FoundModule module = rows_->at(row);
   ShowModuleMenu(*context().dispatcher, hwnd(), screen,
                  state_.enablement.enabled(ModuleCommand::kCopyPath), module,
-                 ModuleCellText(module, ModuleColumn::kPath, state_.nt_paths, words_), location_);
+                 ModulePathOf(module, state_.nt_paths), location_,
+                 {.enabled = verify_enabled_ && verify_enabled_(), .run = [this, &module] {
+                    if (controller_ != nullptr) {
+                      controller_->VerifySignature(module);
+                    }
+                  }});
 }
 
 void ModulesPage::OnFind(std::wstring pattern) {
@@ -201,6 +238,10 @@ void ModulesPage::OnFilter(const Notice& notice) {
     controller_->SetMappedViews(Checked(mapped_views_));
   } else if (notice.id == GetDlgCtrlID(relocated_only_)) {
     controller_->SetRelocatedOnly(Checked(relocated_only_));
+  } else if (notice.id == GetDlgCtrlID(verify_)) {
+    controller_->SetVerify(Checked(verify_));
+  } else if (notice.id == GetDlgCtrlID(unverified_only_)) {
+    controller_->SetUnverifiedOnly(Checked(unverified_only_));
   }
 }
 

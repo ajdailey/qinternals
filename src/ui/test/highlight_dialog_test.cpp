@@ -67,9 +67,9 @@ TEST_F(HighlightDialogTest, EachCategoryHasALabelAndASample) {
     labels.push_back(ItemText(choices, row, Part::kLabel));
     EXPECT_EQ(ItemText(choices, row, Part::kSample), L"Sample");
   }
-  EXPECT_EQ(labels,
-            (std::vector<std::wstring>{L"Exiting", L"New", L"Suspended", L"Protected", L"Packaged",
-                                       L"In a job", L"Service", L".NET", L"Own"}));
+  EXPECT_EQ(labels, (std::vector<std::wstring>{L"Exiting", L"New", L"Suspended", L"Protected",
+                                               L"May be packed", L"Packaged", L"In a job",
+                                               L"Service", L".NET", L"Own"}));
 }
 
 // Every sample has its category's color, also in the selected row and the row under the pointer;

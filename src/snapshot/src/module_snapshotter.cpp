@@ -16,7 +16,10 @@
 #include "module_join.h"
 #include "probe_choice.h"
 #include "qi/native/files.h"
+#include "qi/native/processes.h"
 #include "qi/native/text.h"
+#include "qi/paths/file_identity.h"
+#include "qi/paths/share.h"
 #include "qi/pe/pe_image.h"
 
 namespace qi::snapshot {
@@ -39,23 +42,39 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
 
 // The rows of one process other than System, from its region walk on `handle` (a HANDLE with
 // PROCESS_QUERY_LIMITED_INFORMATION), or the region walk's failure. `protection` is nullopt when
-// the protection level is unknown.
+// the protection level is unknown. The image path is read before and after the walk; a rename in
+// between takes the walk once more (detail::ImagePathReads).
 [[nodiscard]] Result<std::vector<ModuleRow>> ProcessRows(const ModuleProcess& process,
                                                          std::optional<bool> protection,
                                                          void* handle, const ModuleSources& sources,
                                                          const std::stop_token& stop) {
-  Result<std::vector<native::MappedRegion>> regions = native::ReadMappedRegions(handle, stop);
-  if (!regions) {
-    return std::unexpected(regions.error());
+  constexpr int kTries = 2;
+  for (int attempt = 1;; ++attempt) {
+    detail::ImagePathReads image_path{.before = native::QueryNtImagePath(handle), .after = {}};
+    Result<std::vector<native::MappedRegion>> regions = native::ReadMappedRegions(handle, stop);
+    if (!regions) {
+      return std::unexpected(regions.error());
+    }
+    const native::LoaderLists lists = sources.loader->Read(process.key.pid, stop);
+    image_path.after = native::QueryNtImagePath(handle);
+    if (image_path.Renamed() && attempt < kTries) {
+      continue;
+    }
+    return detail::JoinModules(
+        process.key, *regions, lists, protection,
+        [&sources, handle](std::uint64_t base) -> std::optional<bool> {
+          Result<bool> flag = sources.image_flags->NotExecutable(handle, base);
+          return flag ? std::optional<bool>(*flag) : std::nullopt;
+        },
+        image_path,
+        [](const std::wstring& nt_path) -> Result<paths::FileIdentity> {
+          // A file on a share, which a process can map from a server of its choice, is not opened.
+          if (paths::OnShare(nt_path)) {
+            return std::unexpected(Error::Win32(kErrorNotSupported, L"a file on a share"));
+          }
+          return paths::Identify(std::wstring(LR"(\\?\GLOBALROOT)") + nt_path);
+        });
   }
-  const native::LoaderLists lists = sources.loader->Read(process.key.pid, stop);
-  std::vector<ModuleRow> rows =
-      detail::JoinModules(process.key, *regions, lists, protection,
-                          [&sources, handle](std::uint64_t base) -> std::optional<bool> {
-                            Result<bool> flag = sources.image_flags->NotExecutable(handle, base);
-                            return flag ? std::optional<bool>(*flag) : std::nullopt;
-                          });
-  return rows;
 }
 
 }  // namespace

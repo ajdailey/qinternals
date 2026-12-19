@@ -10,6 +10,7 @@
 #include "qi/enrich/file_facts.h"
 #include "qi/native/values.h"
 #include "qi/services/module_service.h"
+#include "qi/services/verdict_text.h"
 #include "qi/snapshot/module_snapshot.h"
 
 namespace qi::cli {
@@ -36,26 +37,21 @@ struct ModuleTexts {
   std::wstring facts_line;  // {0} row, {1} verdict, {2} signer, {3} company, {4} description,
                             // {5} file version.
   std::wstring facts_csv_header;
-  std::wstring no_file;
-  std::wstring not_checked_online;  // Verdict::kRevocationUnknown of a cache-only check.
-  std::array<std::wstring, enrich::kVerdictCount> verdicts;  // kNotTrusted's and kUnreadable's: {}.
-  std::array<std::wstring, enrich::kTrustProblemCount> trust_problems;  // {}: its code.
+  services::VerdictWords verdict;
 };
 
 // Every string of ModuleTexts from the running executable; fails with the first that cannot be
 // read.
 [[nodiscard]] Result<ModuleTexts> LoadModuleTexts();
 
-// The path column: the NT path with `nt_paths` where the row has one, else the drive form.
-[[nodiscard]] std::wstring ModulePathText(const services::FoundModule& module, bool nt_paths);
 // The kind column: an image-resource mapping has words of its own.
 [[nodiscard]] std::wstring ModuleKindText(const snapshot::ModuleRow& row, const ModuleTexts& texts);
-// A row as text, through ModuleTexts::line.
+// A row as text, through ModuleTexts::line, with services::ModulePathText's path.
 [[nodiscard]] std::wstring FormatModuleRow(const services::FoundModule& module, bool nt_paths,
                                            const ModuleTexts& texts);
 // A row as CSV (CsvField): process, PID, base, size, kind, architecture, relocation, preferred
 // base, loader lists, load count, load reason, path. Addresses and sizes in hexadecimal; a load
-// count or load reason the row lacks holds the loader reason's words.
+// count or load reason the row lacks holds the loader reason's words. The path is the row's alone.
 [[nodiscard]] std::wstring ModuleCsvRow(const services::FoundModule& module, bool nt_paths,
                                         const ModuleTexts& texts);
 // The verdict column of a search with a check: a row without a file says so.
@@ -66,7 +62,8 @@ struct ModuleTexts {
 [[nodiscard]] std::wstring WithModuleFacts(std::wstring_view line,
                                            const services::FoundModule& module,
                                            const ModuleTexts& texts);
-// `line`, the row as ModuleCsvRow gives it, with the columns of ModuleTexts::facts_csv_header.
+// `line`, the row as ModuleCsvRow gives it, with the columns of ModuleTexts::facts_csv_header: the
+// last is the mapped file where the path names another one, else empty.
 [[nodiscard]] std::wstring WithModuleFactsCsv(std::wstring_view line,
                                               const services::FoundModule& module,
                                               const ModuleTexts& texts);

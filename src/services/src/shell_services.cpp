@@ -141,6 +141,19 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
     });
   }
 
+  [[nodiscard]] SignatureOptions signature_options() const override {
+    const settings::Settings current = shared_->current();
+    return {.verify = current.Value(settings::kSignaturesVerifyKey) == L"true",
+            .online = current.Value(settings::kSignaturesOnlineKey) != L"false"};
+  }
+
+  void SaveSignatureOptions(const SignatureOptions& options) override {
+    shared_->Change([options](const settings::Settings& current) {
+      return current.WithValue(settings::kSignaturesVerifyKey, options.verify ? L"true" : L"false")
+          .WithValue(settings::kSignaturesOnlineKey, options.online ? L"true" : L"false");
+    });
+  }
+
   // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket Flush(std::uint64_t generation, BusyGuard busy, Completion<void> done) override {
     return TicketOf(context().workers->Submit(

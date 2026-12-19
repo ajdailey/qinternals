@@ -31,9 +31,9 @@ constexpr UINT kChooseMessage = WM_APP + 1;
 constexpr int kSampleColumn = 1;
 // snapshot::kHighlightCategories' labels, in order.
 constexpr std::array<int, snapshot::kHighlightCategories.size()> kLabels{
-    IDS_CATEGORY_EXITING,   IDS_CATEGORY_NEW,      IDS_CATEGORY_SUSPENDED,
-    IDS_CATEGORY_PROTECTED, IDS_CATEGORY_PACKAGED, IDS_CATEGORY_JOB,
-    IDS_CATEGORY_SERVICE,   IDS_CATEGORY_DOTNET,   IDS_CATEGORY_OWN};
+    IDS_CATEGORY_EXITING, IDS_CATEGORY_NEW,      IDS_CATEGORY_SUSPENDED, IDS_CATEGORY_PROTECTED,
+    IDS_CATEGORY_PACKED,  IDS_CATEGORY_PACKAGED, IDS_CATEGORY_JOB,       IDS_CATEGORY_SERVICE,
+    IDS_CATEGORY_DOTNET,  IDS_CATEGORY_OWN};
 
 // The category of the list's row; nullopt past the end.
 [[nodiscard]] std::optional<HighlightCategory> CategoryAt(std::ptrdiff_t row) {

@@ -414,15 +414,27 @@ TEST(ProcessArrangementTest, DotNetResultsMarkTheirRows) {
   return row;
 }
 
+// The facts of a file whose every text is `text`.
+[[nodiscard]] std::shared_ptr<const enrich::FileFacts> FactsOf(const std::wstring& text) {
+  return std::make_shared<const enrich::FileFacts>(enrich::FileFacts{
+      .signature = enrich::Signature{.verdict = enrich::Verdict::kVerified, .signer = text},
+      .version = enrich::VersionFacts{
+          .company = text, .description = text, .product = text, .file_version = text}});
+}
+
 // Every column a user can show: the smaller value first, then last, and the Interrupts row, which
 // has none, last both times (its name and time aside).
 TEST(ProcessArrangementTest, EveryColumnSortsByItsValue) {
   const std::vector<ProcessRow> rows{FullRow(kServices, 2), FullRow(kOrphan, 1),
                                      Row(kInterrupts, L"")};
+  const auto files = std::make_shared<const FileFactsMap>(FileFactsMap{
+      {{.process = kServices}, FactsOf(L"mock b")}, {{.process = kOrphan}, FactsOf(L"mock a")}});
   for (std::size_t i = 0; i < kProcessColumnCount; ++i) {
     const auto column = static_cast<ProcessColumn>(i);
-    const auto first = [&rows, column](SortDirection direction) {
-      const ArrangedRows arranged = Arrange(Request(rows, L"", FlatBy(column, direction)));
+    const auto first = [&rows, &files, column](SortDirection direction) {
+      ArrangeRequest request = Request(rows, L"", FlatBy(column, direction));
+      request.sort_files = files;
+      const ArrangedRows arranged = Arrange(request);
       std::vector<std::uint32_t> pids;
       pids.reserve(arranged.rows.size());
       for (const ArrangedRow& row : arranged.rows) {

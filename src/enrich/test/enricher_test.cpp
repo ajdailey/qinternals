@@ -1,5 +1,6 @@
 // The Enricher on Workers over fake files: which requests share a check or a kept answer, the
-// limits, and the files that are not checked. Its shutdown is in enricher_shutdown_test.cpp.
+// limits, and the files that are not checked. Its checks of a process image are in
+// enricher_process_test.cpp, its shutdown in enricher_shutdown_test.cpp.
 
 #include "qi/enrich/enricher.h"
 
@@ -16,10 +17,13 @@
 #include <string>
 
 #include "enricher_fakes.h"
+#include "enricher_fixture.h"
 #include "qi/common/error.h"
+#include "qi/common/process_key.h"
 #include "qi/enrich/file_facts.h"
 #include "qi/native/signatures.h"
 #include "qi/test_support/recording_log_sink.h"
+#include "qi/test_support/remote_spellings.h"
 #include "qi/workers/workers.h"
 
 namespace qi::enrich {
@@ -27,41 +31,12 @@ namespace {
 
 using native::RevocationMode;
 using test::Answer;
-using test::FakeFile;
+using test::EnricherTest;
 using test::FakeFiles;
+using test::kPath;
+using test::SignatureOf;
 using test::WaitUntil;
 using workers::Priority;
-
-constexpr const wchar_t* kPath = LR"(C:\mock\a.dll)";
-
-[[nodiscard]] FileRequest SignatureOf(const std::wstring& path,
-                                      RevocationMode mode = RevocationMode::kCacheOnly,
-                                      Priority priority = Priority::kNormal) {
-  return {.path = path, .signature = true, .version = false, .mode = mode, .priority = priority};
-}
-
-class EnricherTest : public ::testing::Test {
- protected:
-  void TearDown() override {
-    workers_.Shutdown(workers::Trigger::kRunEnd);
-    EXPECT_EQ(log_.Count(L"WARN"), 0U);
-  }
-
-  [[nodiscard]] FakeFiles& files() { return *files_; }
-  [[nodiscard]] Enricher& enricher() { return enricher_; }
-  // The verdict of one request, waited for.
-  [[nodiscard]] std::optional<Verdict> Check(const FileRequest& request) {
-    Answer answer;
-    static_cast<void>(enricher_.Request(request, answer.Done()));
-    return answer.WaitVerdict();
-  }
-
- private:
-  test_support::RecordingLogSink log_;
-  workers::Workers workers_{{}, log_};
-  std::shared_ptr<FakeFiles> files_ = std::make_shared<FakeFiles>();
-  Enricher enricher_{workers_, files_};
-};
 
 TEST_F(EnricherTest, OneOpenGivesBothFactsAndTheAnswerIsKept) {
   files().Set(kPath, {.id = 1});
@@ -77,6 +52,23 @@ TEST_F(EnricherTest, OneOpenGivesBothFactsAndTheAnswerIsKept) {
   EXPECT_EQ(files().counts().opened, 1);
   EXPECT_EQ(Check(SignatureOf(kPath)), Verdict::kVerified);
   EXPECT_EQ(files().counts().checked, 1) << "the second answer is the kept one";
+}
+
+TEST_F(EnricherTest, ThePackerSignIsReadAloneAndKept) {
+  files().Set(kPath, {.id = 1, .packed = PackedSign{.section = L"UPX0"}});
+  FileRequest request;
+  request.file.path = kPath;
+  request.packed = true;
+  for (int i = 0; i < 2; ++i) {
+    Answer answer;
+    static_cast<void>(enricher().Request(request, answer.Done()));
+    const std::shared_ptr<const FileFacts> facts = answer.Wait();
+    ASSERT_NE(facts, nullptr);
+    ASSERT_TRUE(facts->packed && *facts->packed);
+    EXPECT_EQ(**facts->packed, PackedSign{.section = L"UPX0"});
+    EXPECT_FALSE(facts->signature || facts->version);
+  }
+  EXPECT_EQ(files().counts().checked, 0) << "no signature check";
 }
 
 TEST_F(EnricherTest, AReplacedFileIsCheckedAgain) {
@@ -174,13 +166,61 @@ TEST_F(EnricherTest, AFileOnAShareIsOpenedOnlyWhenAskedFor) {
   EXPECT_EQ(Check(SignatureOf(kShared)), Verdict::kVerified);
 }
 
+// A loader path is written by its process: a path that can lead to a server or a pipe is not
+// opened, also when the user asks.
+TEST_F(EnricherTest, AStatedPathIsOpenedOnALocalDriveAlone) {
+  files().SetEveryOther({});
+  for (const wchar_t* path : test_support::kRemoteSpellings) {
+    EXPECT_EQ(Check({.file = {.path = path, .stated = true},
+                     .signature = true,
+                     .priority = Priority::kNormal}),
+              Verdict::kNotChecked)
+        << path;
+  }
+  EXPECT_TRUE(files().opened().empty());
+}
+
+// A request for no fact opens the file for its identity alone.
+TEST_F(EnricherTest, ARequestForNoFactGivesTheFile) {
+  constexpr std::uint64_t kId = 7;
+  files().Set(kPath, {.id = kId});
+  Answer answer;
+  static_cast<void>(
+      enricher().Request({.file = {.path = kPath}, .priority = Priority::kLazy}, answer.Done()));
+  const std::shared_ptr<const FileFacts> facts = answer.Wait();
+  ASSERT_NE(facts, nullptr);
+  ASSERT_TRUE(facts->file && *facts->file);
+  EXPECT_EQ((*facts->file)->last_write, kId);
+  EXPECT_FALSE(facts->signature || facts->version || facts->packed);
+  EXPECT_FALSE(facts->entry_place_ids);
+  EXPECT_EQ(files().counts().checked, 0);
+}
+
+// A file whose file system cannot be read counts as on FAT: each request reads it, and its answer
+// carries FileFacts::entry_place_ids.
+TEST_F(EnricherTest, AFileOfAnUnknownFileSystemIsReadByEachRequest) {
+  constexpr std::uint32_t kErrorAccessDenied = 5;
+  files().Set(
+      kPath,
+      {.id = 1, .entry_place_ids = std::unexpected(Error::Win32(kErrorAccessDenied, L"mock"))});
+  for (int i = 0; i < 2; ++i) {
+    Answer answer;
+    static_cast<void>(enricher().Request(SignatureOf(kPath), answer.Done()));
+    const std::shared_ptr<const FileFacts> facts = answer.Wait();
+    ASSERT_NE(facts, nullptr);
+    EXPECT_EQ(test::SignatureIn(*facts).verdict, Verdict::kVerified);
+    EXPECT_TRUE(facts->entry_place_ids);
+  }
+  EXPECT_EQ(files().counts().checked, 2) << "neither answer from the cache";
+}
+
 // Lazy checks leave one thread to a request the user makes; a waiting request can be dropped.
 TEST_F(EnricherTest, LazyChecksLeaveAThreadAndAWaitingOneCanBeDropped) {
   struct Held {
     std::shared_ptr<std::binary_semaphore> gate = std::make_shared<std::binary_semaphore>(0);
     Answer answer;
   };
-  std::array<Held, Enricher::kMostLazyChecks> holding;
+  std::array<Held, Enricher::kMostLazySignatures> holding;
   constexpr std::uint64_t kFirstHeldId = 10;
   std::uint64_t id = kFirstHeldId;
   for (Held& held : holding) {
@@ -189,7 +229,7 @@ TEST_F(EnricherTest, LazyChecksLeaveAThreadAndAWaitingOneCanBeDropped) {
     static_cast<void>(enricher().Request(
         SignatureOf(path, RevocationMode::kCacheOnly, Priority::kLazy), held.answer.Done()));
   }
-  constexpr int kHeld = static_cast<int>(Enricher::kMostLazyChecks);
+  constexpr int kHeld = static_cast<int>(Enricher::kMostLazySignatures);
   ASSERT_TRUE(WaitUntil([this] { return files().counts().entered == kHeld; }));
   files().Set(kPath, {.id = 1});
   Answer dropped;
@@ -198,6 +238,12 @@ TEST_F(EnricherTest, LazyChecksLeaveAThreadAndAWaitingOneCanBeDropped) {
   constexpr const wchar_t* kAsked = LR"(C:\mock\asked.dll)";
   files().Set(kAsked, {.id = 2});
   EXPECT_EQ(Check(SignatureOf(kAsked)), Verdict::kVerified) << "while the lazy checks are held";
+  Answer version;
+  static_cast<void>(enricher().Request(
+      {.file = {.path = kAsked}, .version = true, .priority = Priority::kLazy}, version.Done()));
+  const std::shared_ptr<const FileFacts> read = version.Wait();
+  ASSERT_NE(read, nullptr) << "a lazy read of the version finds a thread too";
+  EXPECT_EQ(test::VersionIn(*read).company, L"Mock Company");
   EXPECT_FALSE(dropped.gone());
   enricher().Drop(waiting);
   EXPECT_TRUE(dropped.gone());
@@ -206,7 +252,7 @@ TEST_F(EnricherTest, LazyChecksLeaveAThreadAndAWaitingOneCanBeDropped) {
     held.gate->release();
     EXPECT_EQ(held.answer.WaitVerdict(), Verdict::kVerified);
   }
-  EXPECT_EQ(files().counts().opened, kHeld + 1) << "the dropped request opened nothing";
+  EXPECT_EQ(files().counts().opened, kHeld + 2) << "the dropped request opened nothing";
 }
 
 // Every read of a lazy check runs in background mode, and nothing after them: the I/O thread, the

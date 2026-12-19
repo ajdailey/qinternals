@@ -31,6 +31,7 @@ qi_add_core_library(
   src/probes/system_probes.cpp
   src/process_info.cpp
   src/process_memory.cpp
+  src/process_image.cpp
   src/processes.cpp
   src/remote_memory.cpp
   src/restart_event.cpp
@@ -113,8 +114,8 @@ qi_add_test(
   test/suspended_process_test.cpp
   test/system_layout_test.cpp
   test/wow64_check_test.cpp)
-# Elevated: SeDebugPrivilege, ETW sessions.
-qi_add_test(native LANE admin test/admin_test.cpp)
+# Elevated: SeDebugPrivilege, ETW sessions, a FAT32 VHD.
+qi_add_test(native LANE admin test/admin_test.cpp test/fat_volume_test.cpp)
 # The Internet: revocation data from the certificates' servers.
 qi_add_test(native LANE online test/signatures_online_test.cpp)
 # The signature tests read the signed dbghelp.dll beside the executable and build unsigned images.

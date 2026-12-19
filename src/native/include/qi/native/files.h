@@ -82,9 +82,11 @@ struct FileStamp {
 // What GetDriveTypeW answers for a root such as C:\ or \\?\Volume{...}\.
 using DriveTypeOf = std::function<unsigned int(const std::wstring& root)>;
 
-// Whether the file at `path`, in Win32 form with or without the \\?\ prefix, is on a drive of this
-// computer. A UNC path is not, and `drive_type` is not asked; nor is a DRIVE_REMOTE root, or a path
-// without a root. Reads no file.
+// Whether `path` is X:\..., with or without the \\?\ prefix, or \\?\Volume{...}\..., on a drive of
+// this computer. Every other form is not, and `drive_type` is not asked: Windows reads a server, a
+// pipe or another device in many spellings. Reads no
+// file; a folder link to a server is not seen. Only a fixed, removable, CD-ROM or RAM disk root is
+// local.
 [[nodiscard]] bool OnLocalDrive(std::wstring_view path, const DriveTypeOf& drive_type);
 // With GetDriveTypeW.
 [[nodiscard]] bool OnLocalDrive(std::wstring_view path);

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "fakes.h"
+#include "files_fakes.h"
 #include "modules_fakes.h"
 #include "qi/common/error.h"
 #include "qi/common/process_key.h"
@@ -80,6 +81,16 @@ class ProcessModulesControllerTest : public ::testing::Test {
   [[nodiscard]] FakeModuleService& service() noexcept { return service_; }
   [[nodiscard]] FakeProcessModulesView& view() noexcept { return view_; }
   [[nodiscard]] ProcessModulesController& controller() noexcept { return controller_; }
+  [[nodiscard]] FakeFileFactsService& files() noexcept { return files_; }
+  [[nodiscard]] FakeNotices& notices() noexcept { return notices_; }
+  // Answers the lazy requests for `nt_path`.
+  void Answer(const std::wstring& nt_path, const std::wstring& signer) {
+    files_.Answer({{nt_path, SignedFacts(signer)}});
+  }
+  void CompleteVerify(Result<services::FileFactsPointer> result) {
+    EXPECT_TRUE(files_.verify().Complete(dispatcher_, std::move(result)));
+    static_cast<void>(dispatcher_.Drain());
+  }
   // Completes search `index` (the latest by default) with `result`.
   void Complete(Result<services::ModuleSearchResult> result,
                 std::optional<std::size_t> index = {}) {
@@ -92,7 +103,13 @@ class ProcessModulesControllerTest : public ::testing::Test {
   test_support::ManualDispatcher dispatcher_;
   FakeModuleService service_{check_, dispatcher_};
   FakeProcessModulesView view_{check_};
-  ProcessModulesController controller_{service_, view_};
+  FakeFileFactsService files_{check_, dispatcher_};
+  FakeSettingsService settings_{check_, services::ThemeChoice::kLight};
+  FakeNotices notices_{check_};
+  FakeSignaturesView signatures_view_{check_};
+  SignaturesController signatures_{files_, settings_, notices_, signatures_view_,
+                                   MockVerdictWords()};
+  ProcessModulesController controller_{service_, files_, signatures_, view_};
 };
 
 TEST_F(ProcessModulesControllerTest, AQueryRunsForTheSelectionOnceVisible) {
@@ -220,6 +237,186 @@ TEST_F(ProcessModulesControllerTest, StopCancelsAndDisablesCopyPath) {
   EXPECT_EQ(view().row_count(), 0U);
   controller().Follow(kOther, kSnapshot, kSize);
   EXPECT_EQ(service().queries().size(), 1U);
+}
+
+// The modules of `process`, one per path, at bases from 1 on.
+[[nodiscard]] services::ModuleSearchResult Files(const ProcessKey& process,
+                                                 const std::vector<std::wstring>& nt_paths) {
+  auto rows = std::make_shared<std::vector<services::FoundModule>>();
+  for (const std::wstring& path : nt_paths) {
+    services::FoundModule row;
+    row.row.process = process;
+    row.row.base = rows->size() + 1;
+    row.row.nt_path = path;
+    row.path = path;
+    rows->push_back(row);
+  }
+  const std::size_t count = rows->size();
+  return {.rows = std::move(rows), .modules = count, .processes = 1, .failures = {}, .taken = {}};
+}
+
+// `result` with every row at base 1.
+[[nodiscard]] services::ModuleSearchResult AtBaseOne(services::ModuleSearchResult result) {
+  auto rows = std::make_shared<std::vector<services::FoundModule>>(*result.rows);
+  for (services::FoundModule& row : *rows) {
+    row.row.base = 1;
+  }
+  result.rows = std::move(rows);
+  return result;
+}
+
+// Only with the option on, and only the rows on screen, as the files Windows names. A requery asks
+// nothing again, and another file at a base is asked for anew.
+TEST_F(ProcessModulesControllerTest, TheSignaturesOfTheRowsOnScreenAreChecked) {
+  constexpr const wchar_t* kFirst = L"\\Device\\mock\\a.dll";
+  constexpr const wchar_t* kSecond = L"\\Device\\mock\\b.dll";
+  constexpr const wchar_t* kThird = L"\\Device\\mock\\c.dll";
+  controller().SetVisible(true);
+  controller().Follow(kMock, kSnapshot, kSize);
+  Complete(Files(kMock, {kFirst, kSecond}));
+  controller().ShowOnScreen(0, 1);
+  EXPECT_EQ(files().requests(), 0);
+  controller().SetSignatures({.verify = true, .online = true});
+  EXPECT_TRUE(view().state().verify_signatures);
+  EXPECT_EQ(files().paths(), std::vector<std::wstring>{kFirst});
+  EXPECT_EQ(view().state().files_left, 1U);
+  EXPECT_EQ(controller().busy_count(), 0U);
+  Answer(kFirst, L"mock a");
+  const snapshot::FileRowKey first{.process = kMock, .base = 1};
+  ASSERT_NE(snapshot::FindFacts(view().state().files.get(), first), nullptr);
+  controller().ShowOnScreen(1, 2);
+  EXPECT_EQ(files().paths(), std::vector<std::wstring>{kSecond});
+
+  controller().Follow(kMock, kSnapshot + 2 * kSnapshot, kSize + 1);
+  Complete(Files(kMock, {kThird, kSecond}));
+  EXPECT_EQ(files().paths(), std::vector<std::wstring>{kSecond}) << "the request goes on";
+  controller().ShowOnScreen(0, 2);
+  EXPECT_EQ(files().paths(), (std::vector<std::wstring>{kSecond, kThird}));
+  EXPECT_EQ(snapshot::FindFacts(view().state().files.get(), first), nullptr) << "of another file";
+  controller().StopFiles();
+  EXPECT_TRUE(files().paths().empty());
+  controller().SetVisible(false);
+  controller().SetSignatures({.verify = false, .online = true});
+  EXPECT_FALSE(view().state().verify_signatures);
+}
+
+TEST_F(ProcessModulesControllerTest, VerifySignatureGivesANoticeAndKeepsItsResult) {
+  controller().SetVisible(true);
+  controller().Follow(kMock, kSnapshot, kSize);
+  const services::ModuleSearchResult result = Files(kMock, {L"\\Device\\mock\\a.dll"});
+  Complete(result);
+  controller().VerifySignature(result.rows->front());
+  ASSERT_EQ(files().verified().size(), 1U);
+  EXPECT_EQ(files().verified().front().first.nt_path, L"\\Device\\mock\\a.dll");
+  CompleteVerify(SignedFacts(L"Mock Signer"));
+  EXPECT_EQ(notices().notices().back().detail, L"a.dll: verified: Mock Signer");
+  EXPECT_NE(snapshot::FindFacts(view().state().files.get(), {.process = kMock, .base = 1}),
+            nullptr);
+}
+
+// A row scrolled away loses the facts of its file when another file comes to its base; a row on
+// screen has its file opened again after each query, and a file replaced at the same path is
+// checked again.
+TEST_F(ProcessModulesControllerTest, AnotherFileAtABaseHasNoFactsOfTheOldOne) {
+  constexpr const wchar_t* kFirst = L"\\Device\\mock\\a.dll";
+  constexpr const wchar_t* kSecond = L"\\Device\\mock\\b.dll";
+  constexpr const wchar_t* kEvil = L"\\Device\\mock\\evil.dll";
+  constexpr std::uint64_t kSigned = 1;
+  constexpr std::uint64_t kReplaced = 2;
+  const snapshot::FileRowKey first{.process = kMock, .base = 1};
+  controller().SetVisible(true);
+  controller().SetSignatures({.verify = true, .online = true});
+  controller().Follow(kMock, kSnapshot, kSize);
+  Complete(Files(kMock, {kFirst, kSecond}));
+  controller().ShowOnScreen(0, 1);
+  files().Answer({{kFirst, FromFile(SignedFacts(L"mock a"), kSigned)}});
+  controller().ShowOnScreen(1, 1);
+  controller().Follow(kMock, kSnapshot + 2 * kSnapshot, kSize + 1);
+  Complete(Files(kMock, {kEvil, kSecond}));
+  EXPECT_EQ(snapshot::FindFacts(view().state().files.get(), first), nullptr) << "off screen";
+
+  controller().ShowOnScreen(0, 1);
+  files().Answer({{kEvil, FromFile(SignedFacts(L"mock evil"), kSigned)}});
+  controller().Follow(kMock, kSnapshot + 4 * kSnapshot, kSize + 2);
+  Complete(Files(kMock, {kEvil, kSecond}));
+  ASSERT_EQ(files().open().size(), 1U);
+  EXPECT_FALSE(files().open().front().wants.any()) << "the identity of the row on screen";
+  files().Answer({{kEvil, FromFile(SignedFacts(L"mock evil"), kReplaced)}});
+  ASSERT_EQ(files().open().size(), 1U);
+  EXPECT_TRUE(files().open().front().wants.signature) << "the same path, another file";
+  ASSERT_NE(snapshot::FindFacts(view().state().files.get(), first), nullptr);
+  EXPECT_EQ(SignerIn(*snapshot::FindFacts(view().state().files.get(), first)), L"mock evil")
+      << "shown until the answer";
+}
+
+// A check that ends after a query put another file at its base gives that row nothing.
+TEST_F(ProcessModulesControllerTest, ACheckThatEndsAfterAnotherFileCameLeavesItAlone) {
+  controller().SetVisible(true);
+  controller().Follow(kMock, kSnapshot, kSize);
+  const services::ModuleSearchResult result = Files(kMock, {L"\\Device\\mock\\a.dll"});
+  Complete(result);
+  controller().VerifySignature(result.rows->front());
+  controller().Follow(kMock, kSnapshot + 2 * kSnapshot, kSize + 1);
+  Complete(Files(kMock, {L"\\Device\\mock\\b.dll"}));
+  CompleteVerify(SignedFacts(L"Mock Signer"));
+  EXPECT_EQ(snapshot::FindFacts(view().state().files.get(), {.process = kMock, .base = 1}),
+            nullptr);
+}
+
+// A requery with more modules keeps a verdict by hand: the lookup reads the new result's index.
+TEST_F(ProcessModulesControllerTest, AVerdictAtALaterBaseStaysAfterARequery) {
+  constexpr const wchar_t* kFirst = L"\\Device\\mock\\z.dll";
+  constexpr const wchar_t* kSecond = L"\\Device\\mock\\a.dll";
+  const snapshot::FileRowKey second{.process = kMock, .base = 2};
+  controller().SetVisible(true);
+  controller().Follow(kMock, kSnapshot, kSize);
+  Complete(Files(kMock, {kFirst}));
+  controller().Follow(kMock, kSnapshot + 2 * kSnapshot, kSize + 1);
+  const services::ModuleSearchResult result = Files(kMock, {kFirst, kSecond});
+  Complete(result);
+  controller().VerifySignature(result.rows->at(1));
+  CompleteVerify(SignedFacts(L"Mock Signer"));
+  ASSERT_NE(snapshot::FindFacts(view().state().files.get(), second), nullptr);
+  controller().Follow(kMock, kSnapshot + 4 * kSnapshot, kSize + 2);
+  Complete(Files(kMock, {kFirst, kSecond, L"\\Device\\mock\\c.dll"}));
+  EXPECT_NE(snapshot::FindFacts(view().state().files.get(), second), nullptr);
+}
+
+// A requery with fewer modules keeps the verdict of a module still in it.
+TEST_F(ProcessModulesControllerTest, AShorterRequeryKeepsAVerdictStillInIt) {
+  constexpr const wchar_t* kFirst = L"\\Device\\mock\\z.dll";
+  constexpr const wchar_t* kSecond = L"\\Device\\mock\\a.dll";
+  const snapshot::FileRowKey second{.process = kMock, .base = 2};
+  controller().SetVisible(true);
+  controller().Follow(kMock, kSnapshot, kSize);
+  const services::ModuleSearchResult result =
+      Files(kMock, {kFirst, kSecond, L"\\Device\\mock\\c.dll"});
+  Complete(result);
+  controller().VerifySignature(result.rows->at(1));
+  CompleteVerify(SignedFacts(L"Mock Signer"));
+  ASSERT_NE(snapshot::FindFacts(view().state().files.get(), second), nullptr);
+  controller().Follow(kMock, kSnapshot + 2 * kSnapshot, kSize + 1);
+  Complete(Files(kMock, {kFirst, kSecond}));
+  EXPECT_NE(snapshot::FindFacts(view().state().files.get(), second), nullptr);
+}
+
+// Two rows at one base: the facts stay while the last maps their file.
+TEST_F(ProcessModulesControllerTest, TwoRowsAtABaseKeepTheFactsOfTheLast) {
+  constexpr const wchar_t* kFirst = L"\\Device\\mock\\a.dll";
+  constexpr const wchar_t* kSecond = L"\\Device\\mock\\b.dll";
+  const snapshot::FileRowKey first{.process = kMock, .base = 1};
+  controller().SetVisible(true);
+  controller().Follow(kMock, kSnapshot, kSize);
+  const services::ModuleSearchResult result = Files(kMock, {kFirst});
+  Complete(result);
+  controller().VerifySignature(result.rows->front());
+  CompleteVerify(SignedFacts(L"Mock Signer"));
+  controller().Follow(kMock, kSnapshot + 2 * kSnapshot, kSize + 1);
+  Complete(AtBaseOne(Files(kMock, {kSecond, kFirst})));
+  EXPECT_NE(snapshot::FindFacts(view().state().files.get(), first), nullptr);
+  controller().Follow(kMock, kSnapshot + 4 * kSnapshot, kSize + 2);
+  Complete(AtBaseOne(Files(kMock, {kFirst, kSecond})));
+  EXPECT_EQ(snapshot::FindFacts(view().state().files.get(), first), nullptr);
 }
 
 }  // namespace

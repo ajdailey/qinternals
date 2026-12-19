@@ -137,6 +137,7 @@ void HandlesController::StartSearch(const services::HandleQuery& query, services
       service_.Discard(std::move(sorting_));
     }
   }
+  ++search_number_;
   const std::uint64_t generation = NextGeneration(kSearchKind);
   searched_ = query;
   searched_once_ = true;
@@ -410,6 +411,7 @@ void HandlesController::Publish() {
   state.nt_paths = nt_paths_;
   state.pattern_error = pattern_error_;
   state.search = search_;
+  state.search_number = search_number_;
   state.done = done_;
   state.total = total_;
   state.found = rows_->size();

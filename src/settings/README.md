@@ -55,15 +55,17 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 |---|---|---|
 | `log.file` | `true`, `false` (Help > Debug Log File) | `false` |
 | `processes.column_sets.<n>` | `<columns> <name>`: a value as `processes.columns`, a space, the set's name (View > Column Sets); an unreadable set is left out, and so is a name past the 20th | None |
-| `processes.columns` | `<column>:<width>` in display order, separated by commas, the width at 96 DPI, held between 20 and 4000 (View > Columns); a column that is unknown or has no readable width is left out, and a value with none left reads as the default | The default columns |
+| `processes.columns` | `<column>:<width>` in display order, separated by commas, the width at 96 DPI, held between 20 and 4000 (View > Columns); a column that is unknown or has no readable width is left out, and a value with none left reads as the default. The default layout writes no key | The default columns |
 | `processes.heatmap` | `true`, `false` (View > Heatmap Shading) | `false` |
-| `processes.highlight.<category>` | `true`, `false`, with a category of `exiting`, `new`, `suspended`, `protected`, `packaged`, `job`, `service`, `dotnet`, `own` (View > Highlight Colors) | `true` |
+| `processes.highlight.<category>` | `true`, `false`, with a category of `exiting`, `new`, `suspended`, `protected`, `packed`, `packaged`, `job`, `service`, `dotnet`, `own` (View > Highlight Colors) | `true` |
 | `processes.highlight.<category>.<theme>` | `#rrggbb`, with a theme of `light` or `dark` | The category's color for the theme |
 | `processes.interval_ms` | `500`, `1000`, `2000`, `5000`, `10000` (View > Update Interval) | `1000` |
 | `processes.lower_pane` | `true`, `false` (View > Show Lower Pane) | `true` |
 | `processes.lower_view` | `handles`, `modules` (View > Lower Pane) | `handles` |
 | `processes.order` | `tree`, or `<column>.asc` or `<column>.desc` (the Processes tab's order) | `tree` |
 | `processes.pseudo_rows` | `true`, `false` (View > Show Pseudo Rows) | `true` |
+| `signatures.online` | `true`, `false` (Options > Check Revocation Online) | `true` |
+| `signatures.verify` | `true`, `false` (Options > Verify Signatures) | `false` |
 | `symbols.cache` | A full drive path without `;` (Options > Symbols); a value the dialog would refuse reads as the default | `Symbols` in the settings folder |
 | `symbols.server` | An `https://` URL without user information, query or fragment (Options > Symbols); a value the dialog would refuse reads as none. Save Diagnostics writes `<set>` in its place (`kWithheldFromDiagnostics`) | None: no symbol request leaves the computer |
 | `view.theme` | `light`, `dark`, `system` (View > Theme) | `system` |

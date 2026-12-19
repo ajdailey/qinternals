@@ -210,17 +210,21 @@ TEST_F(ModulesControllerTest, StopDisablesEveryCommandAndDropsTheResult) {
 TEST_F(ModulesControllerTest, StartShowsTheEnablementTable) {
   controller().Start();
   ASSERT_EQ(view().states().size(), 1U);
-  EXPECT_EQ(EnabledOf(view().states().back()),
-            AllBut({ModuleCommand::kCancel, ModuleCommand::kRefresh}));
+  EXPECT_EQ(
+      EnabledOf(view().states().back()),
+      AllBut({ModuleCommand::kUnverifiedOnly, ModuleCommand::kCancel, ModuleCommand::kRefresh}));
   controller().Search();
-  EXPECT_EQ(EnabledOf(controller().state()), AllBut({ModuleCommand::kRefresh}));
+  EXPECT_EQ(EnabledOf(controller().state()),
+            AllBut({ModuleCommand::kUnverifiedOnly, ModuleCommand::kRefresh}));
   service().Complete(Found(1));
   dispatcher().Drain();
-  EXPECT_EQ(EnabledOf(controller().state()), AllBut({ModuleCommand::kCancel}));
+  EXPECT_EQ(EnabledOf(controller().state()),
+            AllBut({ModuleCommand::kUnverifiedOnly, ModuleCommand::kCancel}));
   controller().SetRegex(true);
   controller().SetPattern(L"(");
-  EXPECT_EQ(EnabledOf(controller().state()),
-            AllBut({ModuleCommand::kCancel, ModuleCommand::kSearch}));
+  EXPECT_EQ(
+      EnabledOf(controller().state()),
+      AllBut({ModuleCommand::kUnverifiedOnly, ModuleCommand::kCancel, ModuleCommand::kSearch}));
 }
 
 // The filters are the query's, on as the controller was made with; Refresh runs the query of the

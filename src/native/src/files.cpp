@@ -50,6 +50,10 @@ constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
   return file;
 }
 
+[[nodiscard]] bool IsDriveLetter(wchar_t letter) noexcept {
+  return (letter >= L'A' && letter <= L'Z') || (letter >= L'a' && letter <= L'z');
+}
+
 [[nodiscard]] Result<std::uint64_t> SizeOf(HANDLE file, const std::wstring& path) {
   LARGE_INTEGER size{};
   if (GetFileSizeEx(file, &size) == 0) {
@@ -58,24 +62,22 @@ constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
   return static_cast<std::uint64_t>(size.QuadPart);
 }
 
-// The root of `path` as GetDriveTypeW takes it; empty for a UNC path or one without a root.
+// The root of `path` as GetDriveTypeW takes it, for X:\... and \\?\Volume{...}\...; empty for
+// every other form, which can lead to a server or a pipe.
 [[nodiscard]] std::wstring RootOf(std::wstring_view path) {
   constexpr std::wstring_view kPrefix = LR"(\\?\)";
-  constexpr std::wstring_view kUnc = LR"(UNC\)";
-  const std::wstring_view prefix = path.starts_with(kPrefix) ? kPrefix : std::wstring_view();
-  const std::wstring_view rest = path.substr(prefix.size());
-  const bool unc = prefix.empty() ? rest.starts_with(LR"(\\)")
-                                  : EqualsIgnoringCase(rest.substr(0, kUnc.size()), kUnc);
-  const std::size_t end = rest.find(L'\\');
-  if (unc || end == 0 || end == std::wstring_view::npos) {
-    return {};
+  constexpr std::wstring_view kVolume = L"Volume{";
+  constexpr std::size_t kDriveRoot = 3;  // C:\.
+  const bool prefixed = path.starts_with(kPrefix);
+  const std::wstring_view rest = path.substr(prefixed ? kPrefix.size() : 0);
+  if (rest.size() >= kDriveRoot && IsDriveLetter(rest.front()) &&
+      rest.substr(1).starts_with(LR"(:\)")) {
+    return std::wstring(rest.substr(0, kDriveRoot));
   }
-  const std::wstring_view device = rest.substr(0, end);
-  if (device.back() == L':') {
-    return std::wstring(device) + L'\\';  // C:\, the prefix dropped.
-  }
-  // Only a prefixed path names another device, such as a volume.
-  return prefix.empty() ? std::wstring() : std::wstring(prefix).append(device) + L'\\';
+  const std::wstring_view device = rest.substr(0, rest.find(L'\\'));
+  const bool volume = prefixed && device.size() < rest.size() && device.ends_with(L'}') &&
+                      EqualsIgnoringCase(device.substr(0, kVolume.size()), kVolume);
+  return volume ? std::wstring(kPrefix).append(device) + L'\\' : std::wstring();
 }
 
 }  // namespace
@@ -196,7 +198,13 @@ Result<std::vector<std::byte>> ReadFileRange(const std::wstring& path, ByteRange
 
 bool OnLocalDrive(std::wstring_view path, const DriveTypeOf& drive_type) {
   const std::wstring root = RootOf(path);
-  return !root.empty() && drive_type(root) != DRIVE_REMOTE;
+  if (root.empty()) {
+    return false;
+  }
+  // DRIVE_UNKNOWN and DRIVE_NO_ROOT_DIR include a letter pointed at a pipe.
+  const unsigned int type = drive_type(root);
+  return type == DRIVE_FIXED || type == DRIVE_REMOVABLE || type == DRIVE_CDROM ||
+         type == DRIVE_RAMDISK;
 }
 
 bool OnLocalDrive(std::wstring_view path) {

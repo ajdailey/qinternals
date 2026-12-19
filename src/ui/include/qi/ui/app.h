@@ -15,10 +15,12 @@
 #include "qi/controllers/process_modules_controller.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/controllers/shell_controller.h"
+#include "qi/controllers/signatures_controller.h"
 #include "qi/controllers/symbols_controller.h"
 #include "qi/native/probes.h"
 #include "qi/native/windows_build.h"
 #include "qi/services/dotnet_service.h"
+#include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
 #include "qi/services/process_service.h"
@@ -74,12 +76,13 @@ struct AppServices {
   std::unique_ptr<services::HandleService> handles;
   std::unique_ptr<services::ModuleService> modules;
   std::unique_ptr<services::DotNetService> dot_net;
+  std::unique_ptr<services::FileFactsService> files;
 };
 
 // The GUI of qinternals.exe: the theme, the modal register, the busy cursor, the main window and
-// the shell, processes, handles, modules, lower pane, log, About and Options > Symbols controllers
-// over their services. Created on the UI thread after start-up; destroyed after Workers' shutdown,
-// since queued tasks use the services. UI thread only.
+// the shell, processes, handles, modules, lower pane, signatures, log, About and Options > Symbols
+// controllers over their services. Created on the UI thread after start-up; destroyed after
+// Workers' shutdown, since queued tasks use the services. UI thread only.
 class App {
  public:
   // `dispatcher`, `worker_pool` and `colors` outlive the App; `end_session` runs the ordered
@@ -115,6 +118,7 @@ class App {
   [[nodiscard]] controllers::ProcessModulesController& process_modules() noexcept {
     return process_modules_;
   }
+  [[nodiscard]] controllers::SignaturesController& signatures() noexcept { return signatures_; }
   [[nodiscard]] ModalShells& modals() noexcept { return modals_; }
   [[nodiscard]] BusyCursor& busy() noexcept { return busy_; }
   [[nodiscard]] Theme& theme() noexcept { return theme_; }
@@ -133,6 +137,7 @@ class App {
   controllers::LogController log_;
   controllers::AboutController about_;
   controllers::SymbolsController symbols_;
+  controllers::SignaturesController signatures_;  // Before the lists, whose checks it runs.
   controllers::ProcessesController processes_;
   controllers::HandlesController handles_;
   controllers::ProcessHandlesController process_handles_;

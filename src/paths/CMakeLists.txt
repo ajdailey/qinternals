@@ -1,4 +1,4 @@
-qi_add_core_library(paths src/file_identity.cpp src/path_map.cpp src/share.cpp)
+qi_add_core_library(paths src/file_identity.cpp src/local_devices.cpp src/path_map.cpp src/share.cpp)
 target_link_libraries(qi_paths PUBLIC qi::common qi::native)
 
 qi_add_test(paths test/file_identity_test.cpp test/path_map_test.cpp

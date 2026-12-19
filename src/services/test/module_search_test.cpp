@@ -81,7 +81,7 @@ class ModuleSearchTest : public ::testing::Test {
   // The rows `query` finds; empty after a test failure.
   [[nodiscard]] std::vector<FoundModule> Search(const ModuleQuery& query) {
     const Result<ModuleSearchResult> result =
-        RunModuleSearch(sources_, query, std::nullopt, std::stop_token());
+        RunModuleSearch(sources_, query, std::nullopt, {}, std::stop_token());
     if (!result) {
       ADD_FAILURE() << result.error().ToString();
       return {};
@@ -97,6 +97,7 @@ class ModuleSearchTest : public ::testing::Test {
   workers::Workers workers_{{}, log_};
   std::shared_ptr<std::vector<std::wstring>> paths_ = std::make_shared<std::vector<std::wstring>>();
   std::shared_ptr<enrich::test::FakeFiles> files_ = std::make_shared<enrich::test::FakeFiles>();
+  enrich::Enricher enricher_{workers_, files_};
   ModuleSearchSources sources_{
       {.processes = std::make_unique<SystemOnly>(),
        .opener = std::make_unique<snapshot::NativeProcessOpener>(),
@@ -105,7 +106,7 @@ class ModuleSearchTest : public ::testing::Test {
        .drivers = std::make_unique<OneDriver>(),
        .headers = std::make_unique<RecordingReader>(paths_)},
       std::make_unique<paths::SystemDeviceSource>(),
-      std::make_unique<enrich::Enricher>(workers_, files_)};
+      enricher_};
 };
 
 TEST_F(ModuleSearchTest, HeadersOnAShareAreReadOnlyWhenTheQueryAsks) {

@@ -34,6 +34,7 @@ A status-bar message is a `Notice` (`notice.h`): a kind the view words from its 
 detail, a warning flag and a serial. `ShellController` implements `Notices`; the log, About, symbols and
 processes controllers send their results and failures there. A later notice replaces the shown one.
 The view dismisses a notice after 8 s by its serial, so a dismissal never clears a later notice.
+Turning Verify Signatures on, a Verify Signature and a sort that reads every file give one too.
 An operation its controller canceled gives none. The one ERROR_CANCELLED that gives a notice is a
 declined administrator prompt (`kRestartDeclined`).
 
@@ -144,6 +145,22 @@ is saved before it is taken; the filter is not saved.
   lower pane follows with the selection's handle count and virtual size.
 - Show Lower Pane toggles the saved `lower_pane`; Lower Pane > Handles and > Modules, Show Handles
   and Show Modules show it with that view, also saved (`lower_view`). None arranges the rows.
+- `ShowOnScreen` also gives the [FileFactsTracker](#filefactstracker) the rows whose files the shown
+  columns and the packed highlight need: the version, the headers, and the signature once Verify
+  Signatures is on. Hidden or minimized (`SetMinimized`), none is read. A packer sign found arranges
+  the rows again, continuous; every other answer only fills its cells.
+- A sort by a column of the files asks for every process's, says how many are left in a notice, and
+  places the rows twice: by the answers there when the user sorts, and by all of them once the last is
+  in. A row without one is last meanwhile, and an answer or a new pair in between moves no row by it.
+- `VerifySignature` checks one process's file through the
+  [SignaturesController](#signaturescontroller), also for an exiting row, whose check then says the
+  process is gone; its verdict shows in Verified Signer also with Verify Signatures off. Turning that
+  option on shows Verified Signer, saved as the user's choice; turning it off empties the column.
+- The file of a process is its image (`services::CheckedFile::process`). The check reads the image
+  path from the process just before the open, since a process can rename its running file and put
+  another at the path a snapshot read
+  ([enrich README](../enrich/README.md#the-file-of-a-request)).
+- An exiting row keeps its facts while it shows, and asks for none.
 - While the .NET highlight is on, `ShowOnScreen` passes the processes on screen to the
   [DotNetTracker](#dotnettracker). A changed result arranges the pair shown again, continuous.
 
@@ -175,6 +192,65 @@ forgotten.
   rows last shown are checked.
 - A read that failed is kept as the error: the row is in no .NET category, and its description gives
   the reason.
+
+### FileFactsTracker
+
+What is known of the files of one list's rows: the lazy tier over a `FileFactsFeed` ([services
+README](../services/README.md#filefactsservice)). The Processes tab and the lower pane's Modules view
+have one each.
+
+- It asks for the rows needed, in their order, and drops the requests of a row no longer needed
+  (scrolled away, or a hidden or minimized list). Each request has an id, so a late answer to a dropped
+  one changes nothing.
+- The version and the headers of every row come before the signatures, in requests of their own: a
+  certificate server that does not answer holds up the signature alone.
+- Answers are held by row, a process or a module's base, until the row is forgotten. A new snapshot asks
+  nothing again, also not for an online verdict the `Enricher` does not keep. Another file under the
+  same key starts again, and so does a used PID, which is another process. `Forget` gets each row
+  with its file, so a list forgets a row whose file changed, on screen or not.
+- After `Recheck`, each needed row with facts has its file opened for its identity alone (a request
+  for no fact, which no task counts). Another file at the same path, a DLL replaced between two loads
+  at one base, is asked for again while the old facts show; facts the list does not want now, a verdict
+  by hand among them, are dropped. A file on a share, which a lazy request does not open, keeps its
+  facts. A file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`), whose identity another file
+  can take, is asked for again at each recheck; a check still open then stands, so one slower
+  than the rechecks answers.
+- An answer that does not last (`FileAnswer::lasting`) is asked for again 1 and 10 minutes after it
+  (`kFileRechecks`), at the next `Show` while the row is needed; then it stays. A recheck dropped
+  before its answer is not counted. Verify Signature asks at any time.
+- Turning Check Revocation Online on asks again for the signatures checked without the servers. Turning
+  it off drops what waits for the servers and asks without them; a verdict they gave stands.
+- A check the user asks for drops the lazy requests for its file once it has started (`Hold`), and
+  none follows until it ends. A refused one drops none.
+- `StopAsking`, the task list's Stop, leaves the rows asked for without an answer until the columns, the
+  options or the sort change. `stopped()` lists them, for the rows' descriptions.
+
+## SignaturesController
+
+Behind `SignaturesView`: the two signature options, saved as they change, and Verify Signature. The
+lists' controllers follow the options (`Start`). Nothing is checked by the options alone but the rows on
+screen of a list that shows a signature column, and only with Verify Signatures on. Turning it on while
+servers are asked gives a notice that says so and names the option that stops it.
+
+Verify Signature runs one check at a time, busy, under the revocation option of the moment. Turning
+Check Revocation Online off during an online check starts it again without the servers, with the same
+result callback, unless the user canceled it; the old check's answer is dropped, though a check already inside Windows runs to its
+end. Its notice names the file, the verdict and the signer, a warning unless the verdict trusts the
+signer; a failed check gives its error.
+
+| Command | Enabled when |
+|---|---|
+| Verify Signatures, Check Revocation Online | Not stopped |
+| Verify Signature | Not stopped, none in flight |
+| Cancel (Stop in the task list) | Not stopped, one in flight |
+
+## Running tasks
+
+`RunningTasks` (`tasks.h`) makes the status bar's task list from the controllers' states: handle and
+module searches, an Auto-refresh included, a Verify Signature, and the rows whose files are still read or
+checked, each with its figures. A search or a check carries its number (`RunningTask::number`), so a
+Stop chosen after it ended stops no later one. To add a kind, add it to `TaskKind`, a line here and a
+case to `MainWindow::StopTask`. Reads that last a moment, such as a lower pane query, are not listed.
 
 ## HandlesController
 
@@ -273,12 +349,30 @@ Modules tab and `qi modules`.
   sort, sorts the arriving rows again before they show, as part of the search.
 - `SearchFor` takes a pattern from the Handles tab and searches; a refused one only shows why.
 - Auto-refresh runs as `HandlesController`'s.
+- With Verify, off at first, a search checks every file (`ModuleQuery::check`); the state carries the
+  files checked so far. Options > Verify Signatures does not set it. Not verified only, enabled with it,
+  leaves out the rows with a plain verified signature, as `qi modules -u`: an untrusted, unknown or
+  missing one stays.
+- The revocation option is that of the search's start. Turning it off during a search that asks the
+  servers starts the search again without them.
+- An Auto-refresh starts by itself, so it asks no server and opens no file on a share: a verdict the
+  `Enricher` did not keep then shows as not checked online.
+- `VerifySignature` checks one row's file; the verdict stays with the row (`ModulesState::checked`, a
+  [FileFactsTracker](#filefactstracker) of its own) while the same file is mapped there: a check that
+  ends after a search put another file at the base gives that row nothing. A search with a check the
+  user asked for drops every such verdict; any other search keeps them and has their files' identities
+  read again, so a file replaced at the path loses its verdict. A sort by Verified reads the search's
+  verdicts alone.
+- Applying a result reads only the rows with such a verdict, found through the result's index by
+  process and base (`services::IndexByBase`, built on the search's worker): a whole-system result has
+  about 19,000 rows on the test system, too many for a pass on the UI thread.
 
 | Command | Enabled when |
 |---|---|
 | Search | Not stopped, the pattern accepted |
 | Cancel | Not stopped, a search in flight |
 | Refresh | Not stopped, a search has completed |
+| Not verified only | Not stopped, Verify on |
 | Every other command | Not stopped |
 
 ## ProcessModulesController
@@ -286,7 +380,10 @@ Modules tab and `qi modules`.
 Behind `ProcessModulesView`. It drives the lower pane's Modules view as `ProcessHandlesController`
 does the Handles view, through `ModuleService::Search` for the PID, mapped views and the reason of a
 failed process included. One PID is one process in a module snapshot, so a reuse leaves every row
-out.
+out. With Verify Signatures on, the signatures of the rows on screen are checked in the background
+([FileFactsTracker](#filefactstracker)). A query forgets the facts of a row with another file at its
+base, on screen or not, and has the rows on screen with facts read again (`Recheck`). Verify Signature
+works as on the Modules tab; with the column hidden, its notice alone gives the verdict.
 
 | Command | Enabled when |
 |---|---|
@@ -303,8 +400,12 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | `ProcessesControllerTest` | The `ProcessesController` contract above, in three source files; also a submission that throws after its task was queued, a closed Dispatcher and a controller destroyed with results queued |
 | `HandlesControllerTest` | The `HandlesController` contract above: batches appended, a replaced search dropped, cancel, failure, a refused pattern, Refresh, Auto-refresh, the sort, a sort of replaced rows dropped, an Auto-refresh's rows shown with their order and leaving a sort running, hiding stopping an Auto-refresh, `Stop`, batches appended without moving the rows, a small result giving back its room |
 | `ModulesControllerTest` | The `ModulesController` contract above: rows and failures of a search, a replaced search dropped, cancel, failure, a refused pattern, the filters and Refresh, the sort, Auto-refresh with a stale result, `SearchFor`, the enablement table, `Stop` |
-| `ProcessModulesControllerTest` | The `ProcessModulesController` contract above: the virtual size as the change mark, a process change, a PID reuse, a canceled and a failed query, a hidden pane, `Stop` |
+| `ProcessModulesControllerTest` | The `ProcessModulesController` contract above: the virtual size as the change mark, a process change, a PID reuse, a canceled and a failed query, a hidden pane, the signatures of the rows on screen, another file at a base on screen and off, a check that ends after another file came, `Stop` |
 | `DotNetTrackerTest` | The `DotNetTracker` contract above |
+| `FileFactsTrackerTest` | The `FileFactsTracker` contract above, on a clock the test moves |
+| `ProcessesFilesTest` | The file reads of the Processes tab: by column, highlight and screen, hidden and minimized, a reused PID and the exiting row, an option changed during a check, Verified Signer shown by the option, the sort's two placements, Verify Signature and a refused one, Stop and the rows it stopped |
+| `ModulesChecksTest` | Verify and Not verified only, the revocation option before and during a search, the progress, what an Auto-refresh asks, a verdict by hand kept by file, through an Auto-refresh, and after a late check |
+| `SignaturesControllerTest`, `RunningTasksTest` | The options, their notice, a check and its ends, a check started again without the servers but not a canceled one; each task from its state and number |
 | `ProcessHandlesControllerTest` | The `ProcessHandlesController` and `SelectionQuery` contracts above: a query per selection while visible, the handle-count condition and the rest as long as the query, a hidden pane querying the newest selection when shown, a process change canceling with the stale batch and result dropped by generation alone, a PID reuse left out, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |
 | `ShellControllerTest` | The elevated restart: nothing starts before the settings are written, and the window closes only once the new instance shows |

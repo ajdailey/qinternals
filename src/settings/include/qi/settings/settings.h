@@ -23,6 +23,9 @@ inline constexpr std::wstring_view kSymbolServerKey = L"symbols.server";
 inline constexpr std::wstring_view kSymbolCacheKey = L"symbols.cache";
 // The keys Save Diagnostics withholds: their values name the user's servers.
 inline constexpr std::array<std::wstring_view, 1> kWithheldFromDiagnostics{kSymbolServerKey};
+// Options > Verify Signatures and Check Revocation Online.
+inline constexpr std::wstring_view kSignaturesVerifyKey = L"signatures.verify";
+inline constexpr std::wstring_view kSignaturesOnlineKey = L"signatures.online";
 // The Processes tab's; services reads and writes their values (processes_view_setting.h).
 inline constexpr std::wstring_view kProcessesOrderKey = L"processes.order";
 inline constexpr std::wstring_view kProcessesPseudoRowsKey = L"processes.pseudo_rows";

@@ -33,10 +33,14 @@ $arguments = @('--quiet', '--cover_children', '--working_dir', $repo, '--modules
     # --label-exclude replaces the preset's exclusion, so it names all four lanes.
     $ctest, '--preset', 'x64-debug', '--label-exclude', '^(admin|gui|native-access|online)$')
 Push-Location $repo
+# A debugger writes breakpoints into the code it covers: QiCheckModules.cmake then accepts that
+# qi.exe's image in memory differs from its file.
+$env:QI_UNDER_COVERAGE = '1'
 try {
     Invoke-QiNative $OpenCppCoverage $arguments | Out-Host
     Assert-QiExitCode 'OpenCppCoverage'
 } finally {
+    Remove-Item Env:QI_UNDER_COVERAGE -ErrorAction SilentlyContinue
     Pop-Location
 }
 if (-not (Test-Path -LiteralPath $report)) { throw "OpenCppCoverage wrote no $report" }

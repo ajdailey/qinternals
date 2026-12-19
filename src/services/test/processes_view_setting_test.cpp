@@ -61,6 +61,17 @@ TEST(ProcessesViewSettingTest, EveryOrderReadsBack) {
       << "the other keys stay";
 }
 
+// The default layout writes no key, so the defaults of a later build reach it; another one does,
+// and going back removes it.
+TEST(ProcessesViewSettingTest, TheDefaultLayoutHasNoKey) {
+  EXPECT_FALSE(WithProcessesView(Settings(), {}).Value(settings::kProcessesColumnsKey));
+  ProcessesViewChoice choice;
+  choice.columns = ColumnLayout().WithShown(std::vector{ProcessColumn::kCompany});
+  const Settings chosen = WithProcessesView(Settings(), choice);
+  EXPECT_TRUE(chosen.Value(settings::kProcessesColumnsKey));
+  EXPECT_FALSE(WithProcessesView(chosen, {}).Value(settings::kProcessesColumnsKey));
+}
+
 TEST(ProcessesViewSettingTest, TheColumnsAndHighlightsReadBack) {
   constexpr int kWidth = 123;
   constexpr snapshot::Rgb kLight = 0x00AB01;

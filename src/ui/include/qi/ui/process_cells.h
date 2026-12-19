@@ -11,7 +11,9 @@
 #include <string>
 
 #include "qi/common/expected.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/native/values.h"
+#include "qi/services/verdict_text.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/highlight.h"
@@ -46,6 +48,16 @@ inline constexpr std::array<ProcessListColumn, snapshot::kProcessColumnCount> kP
     {.column = snapshot::ProcessColumn::kUserObjects,
      .title = IDS_COLUMN_USER_OBJECTS,
      .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kDescription,
+     .title = IDS_COLUMN_DESCRIPTION,
+     .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kCompany,
+     .title = IDS_COLUMN_COMPANY,
+     .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kVersion,
+     .title = IDS_COLUMN_VERSION,
+     .format = LVCFMT_LEFT},
+    {.column = snapshot::ProcessColumn::kSigner, .title = IDS_COLUMN_SIGNER, .format = LVCFMT_LEFT},
     {.column = snapshot::ProcessColumn::kImagePath,
      .title = IDS_COLUMN_IMAGE_PATH,
      .format = LVCFMT_LEFT},
@@ -132,6 +144,9 @@ struct SizeWords {
 // Bytes as whole KiB, rounded up so that only 0 reads 0, then MiB and GiB with one decimal.
 [[nodiscard]] std::wstring SizeText(std::uint64_t bytes, const SizeWords& words);
 
+// services::LoadVerdictWords, with empty words when it fails.
+[[nodiscard]] services::VerdictWords LoadVerdicts();
+
 // The string-table words of the process list's cells; {} is a std::format field.
 struct CellWords {
   snapshot::PseudoRowNames names;
@@ -149,23 +164,37 @@ struct CellWords {
   std::array<std::wstring, snapshot::kHighlightCategories.size()> categories;
   std::array<std::wstring, static_cast<std::size_t>(native::ProtectionLevel::kApp) + 1> protections;
 
+  services::VerdictWords verdict;
+  // Why Verified Signer is empty: the option is off, the check runs or was stopped, or the image
+  // path was not read ({}: why).
+  std::wstring signatures_off;
+  std::wstring signature_checking;
+  std::wstring signature_stopped;
+  std::wstring file_unread;
+  std::array<std::wstring, enrich::kPackedRuleCount> packed_rules;  // {}: the section.
+
   [[nodiscard]] static CellWords Load();
 };
 
 // The text of `row`'s cell in `column`. A CPU or I/O rate of 0, or not known yet (the first
 // snapshot, a new process), is blank, and so is what a pseudo row has no value for; a value whose
-// query failed is the reason.
+// query failed is the reason. `file` is what was checked of its file, null for nothing: the columns
+// of the file are blank until they were.
 [[nodiscard]] std::wstring CellText(const snapshot::ProcessRow& row, snapshot::ProcessColumn column,
-                                    const CellWords& words);
+                                    const CellWords& words,
+                                    const enrich::FileFacts* file = nullptr);
 
 // `category`'s word; empty for kNone.
 [[nodiscard]] std::wstring CategoryWord(snapshot::HighlightCategory category,
                                         const CellWords& words);
+// The rule and the section of a packer sign, as "may be packed: ...".
+[[nodiscard]] std::wstring PackedText(const enrich::PackedSign& sign, const CellWords& words);
 // Why a value that `highlights` classifies `row` by was not read; empty when each one was.
-// `dot_net` is whether the process runs .NET, null when not checked.
+// `dot_net` is whether the process runs .NET, null when not checked, and `file` as CellText's.
 [[nodiscard]] std::wstring StateReason(const snapshot::ProcessRow& row,
                                        const snapshot::HighlightPalette& highlights,
                                        const CellWords& words,
-                                       const Result<bool>* dot_net = nullptr);
+                                       const Result<bool>* dot_net = nullptr,
+                                       const enrich::FileFacts* file = nullptr);
 
 }  // namespace qi::ui

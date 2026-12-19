@@ -11,7 +11,7 @@
 
 namespace qi::snapshot {
 
-// The columns the Processes tab offers, in the order its Columns dialog lists them; the first nine
+// The columns the Processes tab offers, in the order its Columns dialog lists them; the first ten
 // show by default.
 enum class ProcessColumn : std::uint8_t {
   kName,
@@ -23,6 +23,10 @@ enum class ProcessColumn : std::uint8_t {
   kUser,
   kGdiObjects,
   kUserObjects,
+  kDescription,  // From the version resource of the process's file, as kCompany and kVersion.
+  kCompany,
+  kVersion,
+  kSigner,  // The verdict on the file's signature, with the signer it trusts.
   kImagePath,
   kStartTime,
   kParentPid,
@@ -48,8 +52,18 @@ enum class ProcessColumn : std::uint8_t {
   kServices,
   kSuspended,
 };
-inline constexpr std::size_t kProcessColumnCount = 33;
-inline constexpr std::size_t kDefaultColumnCount = 9;
+inline constexpr std::size_t kProcessColumnCount = 37;
+inline constexpr std::size_t kDefaultColumnCount = 10;
+
+// What a list needs to know of its rows' files.
+struct FileNeeds {
+  bool version = false;
+  bool signature = false;
+
+  friend bool operator==(const FileNeeds&, const FileNeeds&) = default;
+};
+// What `column` shows of a process's file.
+[[nodiscard]] FileNeeds FileNeedsOf(ProcessColumn column);
 
 // One shown column and its width in pixels at 96 DPI.
 struct ShownColumn {
@@ -79,6 +93,8 @@ class ColumnLayout {
   [[nodiscard]] ColumnLayout WithShown(std::span<const ProcessColumn> chosen) const;
   // The snapshot columns the shown ones read.
   [[nodiscard]] ColumnSet Requested() const;
+  // What the shown columns show of the files.
+  [[nodiscard]] FileNeeds Files() const;
 
   friend bool operator==(const ColumnLayout&, const ColumnLayout&) = default;
 

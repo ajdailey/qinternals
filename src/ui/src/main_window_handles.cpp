@@ -194,6 +194,7 @@ void MainWindow::ShowBoundViews() {
     return;
   }
   // View-bound work pauses while its view does not show.
+  processes_->SetMinimized(minimized_);
   handles_->SetVisible(!minimized_ && tab_ == kHandlesTab);
   modules_->SetVisible(!minimized_ && tab_ == kModulesTab);
   const bool pane = !minimized_ && tab_ == kProcessesTab && processes_state_.lower_pane;

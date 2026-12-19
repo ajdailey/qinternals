@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -17,18 +18,18 @@ namespace qi::services::detail {
 // Building it blocks (the path map, the case table).
 struct ModuleSearchSources {
   ModuleSearchSources(snapshot::ModuleSources system, std::unique_ptr<paths::DeviceSource> devices,
-                      std::unique_ptr<enrich::Enricher> files);
+                      enrich::Enricher& files);
 
   snapshot::ModuleSnapshotter snapshotter;
   paths::PathMap paths;
   std::shared_ptr<const query::CaseTable> fold;
-  std::unique_ptr<enrich::Enricher> enricher;
+  enrich::Enricher* enricher;  // The program's, which outlives the service.
 };
 
-// One ModuleService::Search, run on an I/O worker. No process handle stays open after it.
-[[nodiscard]] Result<ModuleSearchResult> RunModuleSearch(ModuleSearchSources& sources,
-                                                         const ModuleQuery& query,
-                                                         const std::optional<ModuleOrder>& order,
-                                                         const std::stop_token& stop);
+// One ModuleService::Search, run on an I/O worker; `progress` as FileAnswers::Wait's. No process
+// handle stays open after it.
+[[nodiscard]] Result<ModuleSearchResult> RunModuleSearch(
+    ModuleSearchSources& sources, const ModuleQuery& query, const std::optional<ModuleOrder>& order,
+    const std::function<void(const ModuleCheckProgress&)>& progress, const std::stop_token& stop);
 
 }  // namespace qi::services::detail

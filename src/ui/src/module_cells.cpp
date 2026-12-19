@@ -7,9 +7,12 @@
 #include <format>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "qi/controllers/modules_controller.h"
+#include "qi/services/checked_file.h"
 #include "qi/services/module_service.h"
+#include "qi/services/verdict_text.h"
 #include "qi/snapshot/module_snapshot.h"
 #include "qi/ui/dialog.h"
 #include "qi/ui/report_list.h"
@@ -57,6 +60,11 @@ ModuleCellWords ModuleCellWords::Load() {
   words.pinned = Text(IDS_MODULE_PINNED);
   words.process_failed = Text(IDS_MODULES_PROCESS_FAILED);
   words.drivers_withheld = Text(IDS_MODULES_DRIVERS_WITHHELD);
+  words.verdict = LoadVerdicts();
+  words.mapped_note = Text(IDS_ROW_MAPPED_FILE);
+  words.signature_unchecked = Text(IDS_SIGNATURE_UNCHECKED);
+  words.signature_checking = Text(IDS_SIGNATURE_CHECKING);
+  words.signature_stopped = Text(IDS_SIGNATURE_STOPPED);
   return words;
 }
 
@@ -68,8 +76,26 @@ std::wstring ModuleReasonText(const FoundModule& row, const ModuleCellWords& wor
                              : Filled(words.process_failed, row.failure);
 }
 
+std::wstring ModuleDescription(const FoundModule& row, const ModuleCellWords& words,
+                               const std::wstring& signature) {
+  std::wstring text;
+  for (const std::wstring& part :
+       {ModuleReasonText(row, words),
+        row.mapped_file.empty() ? std::wstring() : Filled(words.mapped_note, row.mapped_file),
+        signature}) {
+    if (!part.empty()) {
+      text.append(text.empty() ? L"" : L", ").append(part);
+    }
+  }
+  return text;
+}
+
+std::wstring ModulePathOf(const FoundModule& row, bool nt_paths) {
+  return nt_paths && !row.row.nt_path.empty() ? row.row.nt_path : row.path;
+}
+
 std::wstring ModuleCellText(const FoundModule& row, ModuleColumn column, bool nt_paths,
-                            const ModuleCellWords& words) {
+                            const ModuleCellWords& words, const enrich::FileFacts* checked) {
   const snapshot::ModuleRow& module = row.row;
   if (column == ModuleColumn::kProcess) {
     return row.process_name;
@@ -91,7 +117,7 @@ std::wstring ModuleCellText(const FoundModule& row, ModuleColumn column, bool nt
     case ModuleColumn::kKind:
       return module.image_resource ? words.kinds.back() : Word(words.kinds, module.kind);
     case ModuleColumn::kPath:
-      return nt_paths && !module.nt_path.empty() ? module.nt_path : row.path;
+      return services::ModulePathText(row, nt_paths, words.verdict);
     case ModuleColumn::kArchitecture:
       return Word(words.architectures, module.architecture);
     case ModuleColumn::kRelocation:
@@ -105,8 +131,20 @@ std::wstring ModuleCellText(const FoundModule& row, ModuleColumn column, bool nt
     case ModuleColumn::kLoadReason:
       return module.load_reason ? Word(words.load_reasons, *module.load_reason)
                                 : LoaderReasonText(module, words);
+    case ModuleColumn::kVerified: {
+      const enrich::FileFacts* const facts =
+          checked != nullptr && checked->signature ? checked : row.facts.get();
+      if (facts != nullptr && facts->signature) {
+        return services::SignerText(*facts->signature, words.verdict);
+      }
+      return services::FileOf(row).empty() ? words.verdict.no_file : std::wstring();
+    }
   }
   return {};
+}
+
+snapshot::FileRowKey FileKeyOf(const FoundModule& row) noexcept {
+  return {.process = row.row.process, .base = row.row.base};
 }
 
 ListRowKey ModuleRowKey(const FoundModule& row) noexcept {
@@ -115,17 +153,22 @@ ListRowKey ModuleRowKey(const FoundModule& row) noexcept {
 
 void ShowModuleMenu(Win32Dispatcher& dispatcher, HWND owner, POINT screen, bool copy_enabled,
                     const FoundModule& row, const std::wstring& path,
-                    const FileLocationAction& location) {
+                    const FileLocationAction& location, const VerifyAction& verify) {
   const controllers::ModuleRowCommands commands = controllers::CommandsOf(row);
-  const std::array<ContextItem, 2> items{
-      {{.text = IDS_MENU_COPY_PATH,
-        .enabled = copy_enabled && commands.copy_path,
-        .task = L"Copy Path",
-        .run = [&] { static_cast<void>(CopyText(owner, path)); }},
-       {.text = IDS_MENU_OPEN_FILE_LOCATION,
-        .enabled = commands.open_file_location && location.enabled(),
-        .task = L"Open File Location",
-        .run = [&] { location.open(row.file); }}}};
+  std::vector<ContextItem> items{{{.text = IDS_MENU_COPY_PATH,
+                                   .enabled = copy_enabled && commands.copy_path,
+                                   .task = L"Copy Path",
+                                   .run = [&] { static_cast<void>(CopyText(owner, path)); }},
+                                  {.text = IDS_MENU_OPEN_FILE_LOCATION,
+                                   .enabled = commands.open_file_location && location.enabled(),
+                                   .task = L"Open File Location",
+                                   .run = [&] { location.open(row.file); }}}};
+  if (commands.verify_signature) {
+    items.push_back({.text = IDS_MENU_VERIFY_SIGNATURE,
+                     .enabled = verify.enabled,
+                     .task = L"Verify Signature",
+                     .run = verify.run});
+  }
   ShowContextMenu(dispatcher, owner, screen, items);
 }
 

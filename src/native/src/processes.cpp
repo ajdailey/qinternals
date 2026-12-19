@@ -226,11 +226,13 @@ Result<IoCounters> ProcessHandle::Io() const {
                     .other_bytes = counters.OtherTransferCount};
 }
 
-Result<std::wstring> ProcessHandle::ImagePath() const {
+namespace {
+
+[[nodiscard]] Result<std::wstring> QueryImagePath(HANDLE process, DWORD flags) {
   std::wstring path(kFirstPathChars, L'\0');
   for (;;) {
     auto size = static_cast<DWORD>(path.size());
-    if (QueryFullProcessImageNameW(handle_, 0, path.data(), &size) != FALSE) {
+    if (QueryFullProcessImageNameW(process, flags, path.data(), &size) != FALSE) {
       path.resize(size);
       return path;
     }
@@ -240,6 +242,14 @@ Result<std::wstring> ProcessHandle::ImagePath() const {
     }
     path.assign(path.size() * 2, L'\0');
   }
+}
+
+}  // namespace
+
+Result<std::wstring> ProcessHandle::ImagePath() const { return QueryImagePath(handle_, 0); }
+
+Result<std::wstring> QueryNtImagePath(void* process) {
+  return QueryImagePath(process, PROCESS_NAME_NATIVE);
 }
 
 Result<UserSid> ProcessHandle::User() const {

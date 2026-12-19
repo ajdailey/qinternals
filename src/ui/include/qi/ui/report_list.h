@@ -143,6 +143,7 @@ struct ContextItem {
   bool enabled = true;
   TaskName task;  // The UI task `run` is timed as.
   std::function<void()> run;
+  std::wstring label{};  // Shown instead of `text` when not empty.
 };
 // A context menu of `items` at `screen`, owned by `owner`. The item chosen runs as a UI task of
 // `dispatcher`; the menu's loop runs nested in the caller's, untimed.

@@ -8,11 +8,13 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/snapshot/process_snapshot.h"
 
 namespace qi::snapshot {
@@ -47,19 +49,23 @@ constexpr const wchar_t* kOwnSid = L"S-1-5-21-0-0-0-2";
 TEST(ProcessHighlightTest, PrecedencePicksOneCategory) {
   const ProcessRow row = EveryState();
   const Result<bool> dot_net = true;
+  enrich::FileFacts file;
+  file.packed = std::optional(enrich::PackedSign{.section = L"UPX0"});
   HighlightPalette palette = EveryCategory();
   std::vector<HighlightCategory> order;
   for (;;) {
     const HighlightCategory first = Classify(
-        row, {.is_new = true, .exiting = true, .own_sid = kOwnSid, .dot_net = &dot_net}, palette);
+        row,
+        {.is_new = true, .exiting = true, .own_sid = kOwnSid, .dot_net = &dot_net, .file = &file},
+        palette);
     if (first == kNone) {
       break;
     }
     order.push_back(first);
     palette.Switch(first, false);  // The next one down shows.
   }
-  EXPECT_EQ(order, (std::vector{kExiting, kNew, kSuspended, kProtected, kPackaged, kJob, kService,
-                                kDotNet, kOwn}));
+  EXPECT_EQ(order, (std::vector{kExiting, kNew, kSuspended, kProtected, kPacked, kPackaged, kJob,
+                                kService, kDotNet, kOwn}));
 }
 
 TEST(ProcessHighlightTest, EachCategoryFollowsItsRowState) {
@@ -135,6 +141,30 @@ TEST(ProcessHighlightTest, DotNetFollowsTheCheck) {
   palette.Switch(kDotNet, false);
   EXPECT_EQ(classify(&found), kNone);
   EXPECT_EQ(ClassifyError(row, palette, &refused), nullptr);
+}
+
+// Only a sign that was found puts a row in the category; a file that could not be read gives the
+// reason.
+TEST(ProcessHighlightTest, PackedFollowsTheSignOfTheFile) {
+  HighlightPalette palette = EveryCategory();
+  const ProcessRow row;
+  const auto classify = [&](const enrich::FileFacts* file) {
+    return Classify(row, {.own_sid = {}, .file = file}, palette);
+  };
+  enrich::FileFacts facts;
+  EXPECT_EQ(classify(nullptr), kNone);
+  EXPECT_EQ(classify(&facts), kNone) << "not checked";
+  facts.packed = std::optional<enrich::PackedSign>();
+  EXPECT_EQ(classify(&facts), kNone);
+  facts.packed = std::optional(enrich::PackedSign{.section = L"UPX0"});
+  EXPECT_EQ(classify(&facts), kPacked);
+  EXPECT_EQ(ClassifyError(row, palette, nullptr, &facts), nullptr);
+  facts.packed = std::unexpected(Error::Win32(kErrorAccessDenied, L"mock read"));
+  EXPECT_EQ(classify(&facts), kNone);
+  ASSERT_NE(ClassifyError(row, palette, nullptr, &facts), nullptr);
+  EXPECT_EQ(ClassifyError(row, palette, nullptr, &facts)->code(), kErrorAccessDenied);
+  palette.Switch(kPacked, false);
+  EXPECT_EQ(ClassifyError(row, palette, nullptr, &facts), nullptr);
 }
 
 TEST(ProcessHighlightTest, ACategorySwitchedOffReadsNothing) {

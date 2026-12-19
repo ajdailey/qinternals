@@ -44,6 +44,10 @@ constexpr std::array<Named<ProcessColumn>, snapshot::kProcessColumnCount> kColum
     {L"user", ProcessColumn::kUser},
     {L"gdi_objects", ProcessColumn::kGdiObjects},
     {L"user_objects", ProcessColumn::kUserObjects},
+    {L"description", ProcessColumn::kDescription},
+    {L"company", ProcessColumn::kCompany},
+    {L"version", ProcessColumn::kVersion},
+    {L"signer", ProcessColumn::kSigner},
     {L"image_path", ProcessColumn::kImagePath},
     {L"start_time", ProcessColumn::kStartTime},
     {L"parent_pid", ProcessColumn::kParentPid},
@@ -75,6 +79,7 @@ constexpr std::array<Named<HighlightCategory>, snapshot::kHighlightCategories.si
         {L"new", HighlightCategory::kNew},
         {L"suspended", HighlightCategory::kSuspended},
         {L"protected", HighlightCategory::kProtected},
+        {L"packed", HighlightCategory::kPacked},
         {L"packaged", HighlightCategory::kPackaged},
         {L"job", HighlightCategory::kJob},
         {L"service", HighlightCategory::kService},
@@ -262,10 +267,14 @@ Settings WithProcessesView(const Settings& settings, const ProcessesViewChoice& 
   for (const snapshot::NamedColumns& set : choice.column_sets) {
     sets.push_back(std::format(L"{} {}", TextOf(set.columns), set.name));
   }
+  // The default layout has no key: a later build's defaults reach it.
+  const Settings columns =
+      choice.columns == ColumnLayout()
+          ? settings.WithoutValue(settings::kProcessesColumnsKey)
+          : settings.WithValue(settings::kProcessesColumnsKey, TextOf(choice.columns));
   return WithHighlights(
-      settings.WithValue(settings::kProcessesOrderKey, TextOf(choice.order))
+      columns.WithValue(settings::kProcessesOrderKey, TextOf(choice.order))
           .WithValue(settings::kProcessesPseudoRowsKey, choice.show_pseudo_rows ? kTrue : kFalse)
-          .WithValue(settings::kProcessesColumnsKey, TextOf(choice.columns))
           .WithList(settings::kProcessesColumnSetsKey, sets)
           .WithValue(settings::kProcessesHeatmapKey, choice.heatmap ? kTrue : kFalse)
           .WithValue(settings::kProcessesIntervalKey, std::to_wstring(choice.interval.count()))

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 
+#include "qi/native/values.h"
 #include "qi/services/busy.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/arranged_rows.h"
@@ -24,6 +25,22 @@ inline constexpr std::chrono::milliseconds kDefaultUpdateInterval{1000};
 
 // The lower pane's view: View > Lower Pane.
 enum class LowerView : std::uint8_t { kHandles, kModules };
+
+// How the program checks signatures.
+struct SignatureOptions {
+  // Options > Verify Signatures: the rows on screen are checked by themselves. Off, only what the
+  // user asks for is.
+  bool verify = false;
+  // Options > Check Revocation Online, for every check: Windows asks the servers the certificates
+  // name for revocation data and missing issuer certificates. Off, no server is asked.
+  bool online = true;
+
+  [[nodiscard]] native::RevocationMode mode() const noexcept {
+    return online ? native::RevocationMode::kOnline : native::RevocationMode::kCacheOnly;
+  }
+
+  friend bool operator==(const SignatureOptions&, const SignatureOptions&) = default;
+};
 
 // What the Processes tab keeps between runs.
 struct ProcessesViewChoice {
@@ -59,6 +76,10 @@ class SettingsService {
   [[nodiscard]] virtual ProcessesViewChoice processes_view() const = 0;
   // Continuous: saves `choice` under the processes. keys (settings README), as SaveTheme saves.
   virtual void SaveProcessesView(const ProcessesViewChoice& choice) = 0;
+  // The signature options qinternals.conf held at start.
+  [[nodiscard]] virtual SignatureOptions signature_options() const = 0;
+  // Continuous: saves `options` under the signatures. keys, as SaveTheme saves.
+  virtual void SaveSignatureOptions(const SignatureOptions& options) = 0;
   // Busy: writes the newest settings on the I/O pool, after a save in progress, when a choice is
   // not in the file yet, and completes with the write's result; otherwise writes nothing and
   // succeeds, as without a settings folder. While the store saves nothing (a folder that refuses

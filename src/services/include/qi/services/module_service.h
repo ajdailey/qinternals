@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "qi/common/process_key.h"
 #include "qi/enrich/file_facts.h"
 #include "qi/native/values.h"
 #include "qi/query/regex_error.h"
@@ -20,6 +21,10 @@
 namespace qi {
 class LogSink;
 }  // namespace qi
+
+namespace qi::enrich {
+class Enricher;
+}  // namespace qi::enrich
 
 namespace qi::native {
 struct ProbeReport;
@@ -40,6 +45,13 @@ struct ModuleCheck {
   // Only rows without a verified signature, one whose revocation status is unknown and a row
   // without a file among them.
   bool unverified_only = false;
+  // The user asked for this search: its checks go first, and files on a share are opened. Without
+  // it they are lazy (enrich::FileRequest::priority): a file on a share is Verdict::kNotChecked.
+  bool asked = true;
+
+  [[nodiscard]] bool asks_servers() const noexcept {
+    return revocation == native::RevocationMode::kOnline;
+  }
 
   friend bool operator==(const ModuleCheck&, const ModuleCheck&) = default;
 };
@@ -78,6 +90,9 @@ struct FoundModule {
   std::wstring process_name;
   // The drive form: the loader path, else the NT path through the path map.
   std::wstring path;
+  // The mapped file's display form when `path` names another file, which a process can bring about:
+  // it writes its loader list. Empty when both are one file. The facts are those of the mapped one.
+  std::wstring mapped_file{};
   // The mapped file as a drive or UNC path, for the shell: the NT path through the path map, since
   // a 32-bit process's loader path can name the 64-bit file beside its own; else the loader path.
   // Empty when neither is such a path.
@@ -114,6 +129,9 @@ enum class ModuleColumn : std::uint8_t {
   kRelocation,
   kLoadCount,
   kLoadReason,
+  // The facts a search with a check gave: files without a trusted signature by verdict, then the
+  // others by signer.
+  kVerified,
 };
 
 struct ModuleOrder {
@@ -128,6 +146,13 @@ struct ModuleOrder {
 // missing value first; stable, so equal rows keep their order.
 [[nodiscard]] std::vector<std::uint32_t> SortModules(std::span<const FoundModule> rows,
                                                      const ModuleOrder& order);
+// The indexes of `rows` by process, then base; rows of one process and base keep their order.
+[[nodiscard]] std::vector<std::uint32_t> IndexByBase(std::span<const FoundModule> rows);
+// The rows of `process` at `base`, through `by_base`, the IndexByBase of `rows`: their indexes in
+// row order.
+[[nodiscard]] std::span<const std::uint32_t> RowsAt(std::span<const FoundModule> rows,
+                                                    std::span<const std::uint32_t> by_base,
+                                                    const ProcessKey& process, std::uint64_t base);
 
 struct ModuleSearchResult {
   std::shared_ptr<const std::vector<FoundModule>> rows;  // By PID, then base.
@@ -136,7 +161,20 @@ struct ModuleSearchResult {
   std::size_t processes = 0;                             // Processes in the scope.
   std::vector<ModuleFailure> failures;
   std::chrono::system_clock::time_point taken;
+  // IndexByBase of `rows`, built on the search's worker: the controller finds a row by its process
+  // and base without a pass over the rows on the UI thread.
+  std::vector<std::uint32_t> by_base{};
 };
+
+// How far the checks of a search are.
+struct ModuleCheckProgress {
+  std::size_t checked = 0;
+  std::size_t files = 0;  // Distinct files; 0 before the first is asked for.
+
+  friend bool operator==(const ModuleCheckProgress&, const ModuleCheckProgress&) = default;
+};
+// How often a search reports it.
+inline constexpr std::chrono::milliseconds kCheckProgressInterval{100};
 
 // The module search, for the controllers. Called on the controller thread; every result arrives
 // there through the Dispatcher.
@@ -156,11 +194,13 @@ class ModuleService {
   // A module snapshot of the query's processes on the I/O pool (snapshot::ModuleSnapshotter),
   // filtered by the query and sorted by `order` when there is one. Busy when `busy` raises the
   // busy count (Search, Refresh), continuous when it does not or is empty (Auto-refresh, the lower
-  // pane). With a check, the task waits for the facts of every file (enrich::Enricher). Fails with
-  // ERROR_INVALID_PARAMETER for a refused pattern, the snapshot's error, or
-  // ERROR_CANCELLED after Cancel.
+  // pane). With a check, the task waits for the facts of every file (enrich::Enricher), and
+  // `progress`, which may be empty, gets a changed count once per kCheckProgressInterval. Fails
+  // with ERROR_INVALID_PARAMETER for a refused pattern, the snapshot's error, or ERROR_CANCELLED
+  // after Cancel.
   [[nodiscard]] virtual Ticket Search(ModuleQuery query, std::optional<ModuleOrder> order,
                                       std::uint64_t generation, BusyGuard busy,
+                                      Updates<ModuleCheckProgress> progress,
                                       Completion<ModuleSearchResult> done) = 0;
   // Busy: SortModules over `rows` on the CPU pool. `busy` must raise the busy count.
   [[nodiscard]] virtual Ticket Sort(std::shared_ptr<const std::vector<FoundModule>> rows,
@@ -180,6 +220,7 @@ struct ModuleContext {
   LogSink* log = nullptr;
   // The process list choice appends its note to the report (snapshot::ChooseProcessList).
   native::ProbeReport* report = nullptr;
+  enrich::Enricher* enricher = nullptr;  // The program's one, for a query with a check.
 };
 
 // The ModuleService over this system, through the sources the probe report allows. Builds the path

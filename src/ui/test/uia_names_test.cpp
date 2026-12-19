@@ -256,6 +256,8 @@ TEST_F(UiaNamesTest, TheModulesControlsAreNamedAndARowSaysWhatItLacks) {
   EXPECT_EQ(first(modules.regex()), L"Regular expression");
   EXPECT_EQ(first(modules.mapped_views()), L"Mapped views");
   EXPECT_EQ(first(modules.relocated_only()), L"Relocated only");
+  EXPECT_EQ(first(modules.verify()), L"Verify");
+  EXPECT_EQ(first(modules.unverified_only()), L"Not verified only");
   EXPECT_EQ(first(modules.auto_refresh()), L"Auto-refresh interval");
   EXPECT_EQ(first(modules.list()), L"Modules found");
   EXPECT_EQ(first(app().window().modules_pane().list()), L"Modules of the selected process");
@@ -301,7 +303,14 @@ TEST_F(UiaNamesTest, EachRowDescribesItsDepthAndCategory) {
   constexpr ProcessKey kChild{.pid = 900, .create_time = 300};
   constexpr ProcessKey kDenied{.pid = 1000, .create_time = 400};
   constexpr ProcessKey kDotNet{.pid = 1100, .create_time = 500};
-  std::vector<MockProcess> nested(4);
+  constexpr ProcessKey kPacked{.pid = 1200, .create_time = 600};
+  files().Set(L"\\\\?\\" + std::wstring(kPackedPath),
+              {.id = 1, .packed = enrich::PackedSign{.section = L"UPX0"}});
+  constexpr std::size_t kNested = 5;
+  std::vector<MockProcess> nested(kNested);
+  nested.at(4).key = kPacked;
+  nested.at(4).name = L"mockpacked.exe";
+  nested.at(4).path = std::wstring(kPackedPath);
   nested.at(0).key = kParent;
   nested.at(0).name = L"mockparent.exe";
   nested.at(1).key = kChild;
@@ -332,9 +341,26 @@ TEST_F(UiaNamesTest, EachRowDescribesItsDepthAndCategory) {
   ASSERT_TRUE(Pump([&description] {
     return description(L"mockdotnet.exe") == L"Tree level 1, .NET";
   })) << "once the background check found it";
+  ASSERT_TRUE(Pump([&description] {
+    return description(L"mockpacked.exe") ==
+           L"Tree level 1, may be packed: section UPX0 has the name of a packer's";
+  }));
+  // An empty Verified Signer cell says why.
+  app().processes().SetColumns(
+      snapshot::ColumnLayout().WithShown(std::vector{snapshot::ProcessColumn::kSigner}));
+  EXPECT_EQ(description(L"mockparent.exe"),
+            L"Tree level 1, signature not checked: Options > Verify Signatures is off");
+  SendCommand(static_cast<int>(CommandId::kVerifySignatures));
+  const std::wstring checking = description(L"mockparent.exe");
+  EXPECT_TRUE(checking == L"Tree level 1, signature being checked" || checking == L"Tree level 1")
+      << checking;
+  ASSERT_TRUE(Pump([&description] { return description(L"mockparent.exe") == L"Tree level 1"; }))
+      << "once its verdict is in";
+  EXPECT_TRUE(description(L"mockdenied.exe").contains(L", no file: "))
+      << "the image path was not read: " << description(L"mockdenied.exe");
   app().processes().SortBy(snapshot::ProcessColumn::kName);
   ASSERT_TRUE(Pump([this] { return app().processes().busy_count() == 0; }));
-  EXPECT_EQ(description(L"mockchild.exe"), L"service");
+  ASSERT_TRUE(Pump([&description] { return description(L"mockchild.exe") == L"service"; }));
   EXPECT_EQ(description(L"mockparent.exe"), L"");
 }
 
@@ -390,8 +416,8 @@ TEST_F(UiaNamesTest, TheDialogListsHaveTheirRowsAndChecks) {
     Dialog& dialog = *app().window().processes_dialog();
     const std::vector<Element> rows =
         ReadElements(workers(), dynamic_cast<HighlightColorsDialog&>(dialog).list(), Checks::kRead);
-    for (const wchar_t* label : {L"Exiting", L"New", L"Suspended", L"Protected", L"Packaged",
-                                 L"In a job", L"Service", L".NET", L"Own"}) {
+    for (const wchar_t* label : {L"Exiting", L"New", L"Suspended", L"Protected", L"May be packed",
+                                 L"Packaged", L"In a job", L"Service", L".NET", L"Own"}) {
       ASSERT_NO_FATAL_FAILURE(expect(rows, label, std::wstring(label) != L"In a job"));
     }
     dialog.Close();

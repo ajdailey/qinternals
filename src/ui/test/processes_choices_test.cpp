@@ -68,21 +68,27 @@ class ProcessesChoicesTest : public ProcessesTabTest {
     }
     return false;
   }
-  // Pumps until the background check has marked mockdotnet.exe; false past the bound.
-  [[nodiscard]] bool WaitForDotNet() {
+  // Pumps until the background checks have marked mockdotnet.exe and mockpacked.exe; false past the
+  // bound.
+  [[nodiscard]] bool WaitForChecks() {
     return Pump([this] {
-      const int row = RowOf(L"mockdotnet.exe");
-      return row >= 0 && page().rows()->rows.at(static_cast<std::size_t>(row)).highlight ==
-                             HighlightCategory::kDotNet;
+      const auto marked = [this](const wchar_t* name, HighlightCategory category) {
+        const int row = RowOf(name);
+        return row >= 0 &&
+               page().rows()->rows.at(static_cast<std::size_t>(row)).highlight == category;
+      };
+      return marked(L"mockdotnet.exe", HighlightCategory::kDotNet) &&
+             marked(L"mockpacked.exe", HighlightCategory::kPacked);
     });
   }
   void ExpectFills(bool dark) {
     const CapturedWindow captured(list());
     ASSERT_TRUE(captured.ok());
     const snapshot::HighlightPalette palette = app().processes().state().highlights;
-    const std::array<std::pair<const wchar_t*, HighlightCategory>, 7> rows{
+    const std::array<std::pair<const wchar_t*, HighlightCategory>, 8> rows{
         {{L"mocksuspended.exe", HighlightCategory::kSuspended},
          {L"mockprotected.exe", HighlightCategory::kProtected},
+         {L"mockpacked.exe", HighlightCategory::kPacked},
          {L"mockpackaged.exe", HighlightCategory::kPackaged},
          {L"mockjob.exe", HighlightCategory::kJob},
          {L"mockservice.exe", HighlightCategory::kService},
@@ -101,8 +107,9 @@ class ProcessesChoicesTest : public ProcessesTabTest {
 };
 
 TEST_F(ProcessesChoicesTest, HighlightFillsAndStateIconsFollowTheTheme) {
+  PackTheMock();
   StartWithEveryHighlight(OnePerCategory());
-  ASSERT_TRUE(WaitForDotNet());
+  ASSERT_TRUE(WaitForChecks());
   ASSERT_NO_FATAL_FAILURE(ExpectFills(false));
   Command(static_cast<int>(CommandId::kThemeDark));
   ASSERT_TRUE(Pump([this] { return app().theme().dark(); }));
@@ -138,7 +145,10 @@ TEST_F(ProcessesChoicesTest, NewAndExitingRowsAreMarkedForOneUpdate) {
 
 TEST_F(ProcessesChoicesTest, HighlightColorsDialogRepaintsTheRows) {
   constexpr snapshot::Rgb kChosen = 0x40C0FF;
-  constexpr int kJobRow = 5;  // In precedence order.
+  // The dialog lists the categories in precedence order.
+  const int kJobRow =
+      static_cast<int>(std::ranges::find(snapshot::kHighlightCategories, HighlightCategory::kJob) -
+                       snapshot::kHighlightCategories.begin());
   StartWithEveryHighlight(OnePerCategory());
   const snapshot::HighlightPalette before = app().processes().state().highlights;
   const auto change = [this](int closing) {
@@ -249,10 +259,10 @@ TEST_F(ProcessesChoicesTest, AHeaderDragAndAWidthAreKept) {
   done.hdr = {
       .hwndFrom = ListView_GetHeader(list()), .idFrom = 0, .code = static_cast<UINT>(HDN_ENDDRAG)};
   static_cast<void>(SendMessageW(page().hwnd(), WM_NOTIFY, 0, std::bit_cast<LPARAM>(&done)));
-  ASSERT_TRUE(Pump([this] {
-    return app().processes().state().columns.columns().front().column ==
-           ProcessColumn::kUserObjects;
-  }));
+  // Reversed: the default layout's last column comes first.
+  const ProcessColumn last = snapshot::ColumnLayout().columns().back().column;
+  ASSERT_TRUE(Pump(
+      [this, last] { return app().processes().state().columns.columns().front().column == last; }));
   const snapshot::ColumnLayout layout = app().processes().state().columns;
   EXPECT_EQ(layout.columns().back().column, ProcessColumn::kName);
   const auto pid =

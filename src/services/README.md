@@ -4,8 +4,8 @@ Asynchronous adapters between the controllers and the components: each method st
 call on the right `Workers` pool and delivers the result to the controller thread through the
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
 restart](#elevated-restart)), `qi-file-location` ([Open File Location](#open-file-location)),
-`qi-names` and `qi-token-sid` ([HandleService](#handleservice)). The `Enricher` of
-[ModuleService](#moduleservice) starts `qi-verify-<n>` for a query with a check.
+`qi-names` and `qi-token-sid` ([HandleService](#handleservice)). The program's `Enricher`, which the
+services are given, starts `qi-verify-<n>` for a check of a file.
 
 ## Dependencies
 
@@ -25,7 +25,9 @@ headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futur
 | `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
 | `handle_service.h` | `HandleService`, `HandleQuery`, `FoundHandle`, `HandleBatch`, `HandleSearchResult`, `MakeHandleService` |
 | `module_service.h` | `ModuleService`, `ModuleQuery`, `ModuleOrder`, `FoundModule`, `ModuleFailure`, `ModuleSearchResult`, `MakeModuleService` |
+| `checked_file.h`, `verdict_text.h` | `CheckedFile`, the file of a row; the words of a verdict and of a module's path ([Verdict words](#verdict-words)) |
 | `dotnet_service.h` | `DotNetService`, `MakeDotNetService` |
+| `file_facts_service.h` | `FileFactsService`, `FileFactsFeed`, `FileWants`, `FileAnswer`, `MakeFileFactsService` |
 | `log_service.h`, `about_service.h`, `settings_service.h`, `file_service.h` | `LogService`, `AboutService`, `SettingsService`, `FileService`: the shell's services |
 | `restart_service.h` | `RestartService`: File > Restart as Administrator |
 | `shell_services.h` | `ShellContext`, `ShellServices`, `MakeShellServices`; component types are only forward-declared |
@@ -44,7 +46,7 @@ current one. A one-shot operation returns a `Ticket` whose `Cancel` stops the ta
 | Dispatcher closed (shutdown step 1) | Never runs |
 
 A busy operation takes a `BusyGuard` from the controller's `ActivityCounts`; a continuous one may
-take a continuous guard, which raises the background count the status bar shows. The posted task
+take a continuous guard, which raises the controller's background count. The posted task
 releases the guard before it runs the completion, so the completion reads the lowered counts. When
 the Dispatcher drops the posted task, the guard is released where the task is destroyed, on a worker
 or the closing thread, so the counts are atomics. When the post itself fails (out of memory), the
@@ -65,6 +67,8 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `process watch` | `ProcessService::Watch` |
 | `warnings watch` | `LogService::WatchWarnings` |
 | `handle batch` | `HandleService::Search`: a batch of rows |
+| `file facts answers` | A `FileFactsFeed`: the answers since the last delivery |
+| `module check progress` | `ModuleService::Search` with a check: the files checked so far |
 | `handle auto-refresh tick`, `module auto-refresh tick` | `HandleService::RunEvery`, `ModuleService::RunEvery` |
 
 ## ProcessService
@@ -121,13 +125,13 @@ name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows kee
 ## ModuleService
 
 `MakeModuleService` builds the service over the process list, loader walk and image flags the probe
-report allows (`snapshot::ModuleSnapshotter`), the path map, the upper-case table and an
-`enrich::Enricher` of its own; it blocks, so a program calls it from a worker.
+report allows (`snapshot::ModuleSnapshotter`), the path map, the upper-case table and the program's
+`enrich::Enricher`; it blocks, so a program calls it from a worker.
 
 | Method | Pool | Busy | Delivers |
 |---|---|---|---|
 | `CheckPattern` | The caller's thread | - | As `HandleService::CheckPattern` |
-| `Search` | I/O | Busy or continuous, as the guard passed | One result: the rows, their order (`SortModules`) when one is asked for, the processes read and those whose modules could not be read |
+| `Search` | I/O | Busy or continuous, as the guard passed | One result: the rows, their order (`SortModules`) when one is asked for, their index by process and base (`IndexByBase`), the processes read and those whose modules could not be read. With a check, before it: the files checked so far, when the count changed, at most every 100 ms |
 | `Sort` | CPU | Busy | `SortModules` over the rows passed |
 | `Discard`, `RunEvery` | CPU | Continuous | As `HandleService`'s |
 
@@ -142,6 +146,7 @@ its filters (`ModuleFilter`) show:
 | `FoundModule` | Holds |
 |---|---|
 | `path` | The loader path, else the path map's display form of the NT path. For an image in the WOW64 loader list, the mapped file's drive or UNC path when it has one (`ShownPath`), since a 32-bit process's loader path can name the 64-bit file in `System32` |
+| `mapped_file` | The mapped file's display form when `path` names another file ([Mapped file](#mapped-file)), else empty |
 | `file` | The mapped file as a drive or UNC path, for Open File Location: from the NT path, else the loader path; empty without one |
 | `facts` | The signature and version of the file, for a query with a `check`; null for a row without a file |
 | `failure` | Why the process's modules could not be read. Such a row stands for its process under `failed_processes`, while neither a pattern nor `relocated_only` filters the rows |
@@ -151,23 +156,79 @@ README](../snapshot/README.md#module-snapshot)). `qi modules` sets it. The GUI d
 and the lower pane query by themselves, and a server that does not answer would hold I/O workers.
 
 `check` reads the facts of each row's file through the [`Enricher`](../enrich/README.md#enricher), with
-one normal request per distinct path, files on a share included. Paths are compared exactly, since a
+one normal request per distinct file, files on a share included. Paths are compared exactly, since a
 folder can tell names apart by case. The search waits for every answer on its I/O worker and delivers
 the rows with their facts. Under `unverified_only` it then leaves out the `kVerified` rows.
 
-- The file checked is the one the NT path names, under `\\?\GLOBALROOT`. A row without an NT path is
-  checked by the path its process reports in its loader list, which that process can write.
+- The file checked is the one mapped at the row's base when the check runs, which must be the row's
+  file, bound by a lock, a data file by its name alone (`CheckedFile::base`, `data`, [enrich
+  README](../enrich/README.md#the-file-of-a-request)), through the first row of each file, then each
+  next row when that process exited or unmapped it, and the NT path alone only when every row's is
+  gone. Another row takes that answer only while its own base maps the file (`GetMappedFileNameW`,
+  one handle per process for the search), read with the file locked at its path
+  (`enrich::Enricher::WhileLocked`; a mapped data file unlocked), or its process is gone; else it
+  reads `kChanged`. On FAT and exFAT, where a file moved into the checked file's directory entry
+  takes its identity, each other row is checked by itself instead. A main
+  image row is checked by itself, so its image in memory is compared for its process; a driver's
+  by its NT path, `\??\` as `\GLOBAL??\`. A row without an NT path is checked by the path its process
+  reports in its loader list, which that process can write, only on a local drive and under `\\?\`
+  (`enrich::FileTarget::stated`). A row of `snapshot::ModuleRow::main_image_unidentified` is checked
+  as a module, and its signature's `image` reads `main image not identified`.
+- Without `asked`, for a search that started by itself, the checks are lazy: they come after every other
+  one, and a file on a share is not opened.
 - A canceled search, or the shutdown, drops the checks that have not started and does not wait for
   one that runs. A check that ends unanswered as the shutdown begins cancels the search too.
 - When a thread for a check or an answer cannot start, the search fails with that error.
 - Each such search holds one of the I/O pool's 4 threads and needs another for its answers: 4 at once
-  wait for each other until canceled. Only `qi modules -s` asks for a check, once.
+  wait for each other until canceled.
+
+### Mapped file
+
+A process writes its own loader list, so the path in it can name another file than the one mapped, which
+the facts are of. `MappedNames` compares the two for each row, the shown path first in display form
+(`\SystemRoot` as the Windows folder):
+
+- Paths equal but for case are one file.
+- A mapped file on a share is not opened: the shown path in NT form (`PathMap::ToNt`, a mapped drive
+  through its redirector) must name the same server, share and path, else it is another file. Another
+  name of the same server counts as another file.
+- Otherwise the identities of both files decide, each opened for its attributes, the shown path only
+  where `native::OnLocalDrive` accepts it. A path whose file is gone or cannot be opened names another
+  one, as after a rename of a loaded file.
+
+`ModulePathText` writes the mapped file after the path.
+
+Case alone tells no two files apart here, so a folder that does can hide the difference.
+
+### Search handles
 
 The snapshotter's process handles are closed after each search (`ReleaseHandles`), as
 `HandleService`'s are.
 
 A refused pattern fails with `ERROR_INVALID_PARAMETER`, a search canceled before its result is whole
 with `ERROR_CANCELLED`.
+
+## Verdict words
+
+`VerdictText` gives a verdict's words and `SignerText` puts the signer's name after them where the
+verdict trusts it ("verified: Mock Signer"), so a cut cell keeps the verdict; `LoadVerdictWords` reads them from `apps/verdict_strings.rc`, which both programs
+include, so `qi modules -s` and the GUI say the same. A missing revocation status is always part of the
+text.
+
+## FileFactsService
+
+Checks of files for the window's lists, over the program's [`Enricher`](../enrich/README.md#enricher).
+
+| Method | Busy | Behavior |
+|---|---|---|
+| `OpenFeed` | Continuous, with no guard | A `FileFactsFeed` per list. `Request` asks for the wanted facts of one file at lazy priority, so a file on a share is not opened, or for no fact, for its identity; `Drop` forgets it. The answers arrive together, at most every 100 ms (`kFactsInterval`), by a timer that runs only while a request is open. A request that fails at once is delivered in a task of its own |
+| `Verify` | Busy | The signature and version of one file, at normal priority, also on a share. An I/O worker waits for the answer, as a search with a check does. A cancel ends the wait, not a check that runs |
+
+Every answer has facts: a file that could not be read, or a check without a thread, gives facts that say
+so. `FileAnswer::lasting` is false for an answer another check can change: a failure, a file that changed
+meanwhile, and a verdict a server can change (`enrich::CanKeep`). On a share it is true. `SameFile`
+tells a list whether facts read from one identity hold for the identity a later answer gives; never
+for a file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`).
 
 ## DotNetService
 
@@ -203,6 +264,7 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `FileService::OpenFileLocation` | I/O | Busy | The file's folder shown with the file selected, through `Launcher::ShowInFolder` |
 | `SettingsService::ReadAppMode` | I/O | Continuous | Whether Windows' app mode is dark; the read logged at DEBUG |
 | `SettingsService::SaveTheme` | I/O | Continuous | Nothing: saves `view.theme` |
+| `SettingsService::SaveSignatureOptions` | I/O | Continuous | Nothing: saves the `signatures.` keys |
 | `SettingsService::SaveProcessesView` | I/O | Continuous | Nothing: saves the `processes.` keys ([settings README](../settings/README.md)) |
 | `SettingsService::Flush` | I/O | Busy | Whether the choices are in the file ([Settings flush](#settings-flush)) |
 | `RestartService::Restart` | I/O | Busy | Success once the elevated instance's window shows ([Elevated restart](#elevated-restart)) |
@@ -317,12 +379,14 @@ states none: a component's own timer or thread holds no busy guard.
 | `handle auto-refresh` | Continuous | `HandleService::RunEvery`: the Auto-refresh interval |
 | `names` | Continuous | `HandleService`'s terminable `qi-names` thread |
 | `token-sid` | Continuous | `HandleService`'s `qi-token-sid` thread: token account lookups |
-| `module snapshot` | Busy | `ModuleService::Search` with a busy guard: Search, Refresh, `qi modules` |
+| `module snapshot` | Busy | `ModuleService::Search` with a busy guard: Search, Refresh, `qi modules`, with Verify until every file is checked |
 | `module refresh` | Continuous | `ModuleService::Search` without one: Auto-refresh, the lower pane |
 | `module sort` | Busy | `ModuleService::Sort`: a header click, Show NT Paths |
 | `module discard` | Continuous | `ModuleService::Discard`: a replaced result |
 | `module auto-refresh` | Continuous | `ModuleService::RunEvery`: the Auto-refresh interval |
 | `dotnet check` | Continuous | `DotNetService::Detect`: processes on screen |
+| `verify signature` | Busy | `FileFactsService::Verify`: Verify Signature on a row |
+| `file facts updates` | Continuous | A `FileFactsFeed`'s timer, while a request is open |
 | `ambient refresh` | Continuous | `AmbientRefresh`'s `Every` |
 | `sid` | Continuous | `AmbientRefresh`'s `qi-sid` thread |
 | `symbol lookup` | Continuous | `enrich::SymbolEngine::Find`: one request, then the next |
@@ -369,12 +433,16 @@ states none: a component's own timer or thread holds no busy guard.
 | `AbandonableCallTest` | The answer, also after the waiting task gave up (its process is closed); no call after a stop; what the call holds released before the answer |
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
-| `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, the timer; the two `ntdll.dll` files of a 32-bit child |
+| `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, one with a check and its progress, a loaded DLL renamed behind its path, the timer; the two `ntdll.dll` files of a 32-bit child |
 | `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks |
-| `ModuleChecksTest`, `ModuleChecksThreadTest`, `CheckedPathTest` | One check per file, names that differ in case, rows without a file, the unverified filter, a shutdown while a check is held and as one ends, a missing thread; the NT path before the loader path |
+| `FileFactsServiceTest` | A feed's answers in few deliveries, dropped requests and an ended feed, which answers last, a mapped file on a share by itself and asked for, a loader path there never, a held check with a cancel and the shutdown |
+| `ProcessFileTest` | On this system: a program that renamed its running file after a snapshot read its path is checked by the file it runs |
+| `MappedNamesTest` | When the path of a row names another file than the mapped one; no path that can lead to a server or a pipe is opened; on shares, server, share and path decide |
+| `VerdictTextTest` | The words load; a signer is named only beside a verdict that trusts it |
+| `ModuleChecksTest`, `ModuleChecksThreadTest`, `CheckedPathTest` | A file checked through the next row when the first process is gone, and by its NT path alone; a row whose base maps another file, its name read with the file locked; a gone row; each other row checked by itself on FAT; the lock tried once more; an unidentified main image; a device name or a last dot in a stated path read as named, a driver's path through `GLOBAL??`; one check per file, names that differ in case, rows without a file, the unverified filter, the progress, a file on a share in a search nobody asked for, a loader path on a share never opened, a shutdown while a check is held and as one ends, a missing thread; the NT path before the loader path, and the target of each kind of file |
 | `ModuleFilterTest` | The pattern over both path forms, the kind and relocation filters, when failed processes show; one filter over many rows |
-| `SortModulesTest`, `ShownPathTest`, `ShellPathTest` | Each column's order; the path shown by loader list; which path forms the shell is given |
+| `SortModulesTest`, `IndexByBaseTest`, `ShownPathTest`, `ShellPathTest` | Each column's order; the rows at one process and base; the path shown by loader list; which path forms the shell is given |
 | `DotNetServiceTest` | A result per process, delivered once; a cancel between two processes |
 | `TokenAccountsTest` | A shutdown while an account lookup blocks ends inside the join bound with no WARN, and the waiting search gets no name |
 | `ProcessServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: coalesced publications, the busy count back to 0 on every outcome, and ERROR_CANCELLED for a refresh canceled while queued |
-| `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default |
+| `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default; the default layout writes no key |

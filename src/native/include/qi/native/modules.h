@@ -43,6 +43,7 @@ struct LoaderModuleList {
 struct LoaderLists {
   Result<LoaderModuleList> native;
   std::optional<Result<LoaderModuleList>> wow64;  // nullopt: not a WOW64 process.
+  std::optional<std::uint64_t> image_base{};      // QueryImageBase; nullopt when it fails.
 };
 
 // Reads the loader lists through the PEB loader layout rows (the WOW64 row checked against a child
@@ -65,6 +66,11 @@ struct MappedRegion {
   // when the call fails.
   std::wstring nt_name;
 };
+
+// GetMappedFileNameW at `base` of `process` (a process HANDLE with
+// PROCESS_QUERY_LIMITED_INFORMATION): the NT device path of the file mapped there now. Fails with
+// ERROR_FILE_NOT_FOUND when no file is.
+[[nodiscard]] Result<std::wstring> QueryMappedFileName(void* process, std::uint64_t base);
 
 // Each image and mapped allocation of `process` (a process HANDLE, such as ProcessHandle::get()),
 // in address order. `process` needs PROCESS_QUERY_LIMITED_INFORMATION only, so a protected process

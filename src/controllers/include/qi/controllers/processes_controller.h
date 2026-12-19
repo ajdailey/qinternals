@@ -12,15 +12,20 @@
 #include "qi/common/process_key.h"
 #include "qi/controllers/controller_base.h"
 #include "qi/controllers/dotnet_tracker.h"
+#include "qi/controllers/file_facts_tracker.h"
 #include "qi/controllers/notice.h"
+#include "qi/controllers/signatures_controller.h"
 #include "qi/history/published.h"
 #include "qi/services/busy.h"
+#include "qi/services/checked_file.h"
 #include "qi/services/dotnet_service.h"
+#include "qi/services/file_facts_service.h"
 #include "qi/services/operation.h"
 #include "qi/services/process_service.h"
 #include "qi/services/settings_service.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/file_facts_map.h"
 #include "qi/snapshot/highlight.h"
 #include "qi/snapshot/process_snapshot.h"
 
@@ -68,6 +73,14 @@ struct ProcessesState : services::ProcessesViewChoice {
   UpdateMode updates = UpdateMode::kLive;
   SystemFigure cpu;     // Busy time of every processor.
   SystemFigure commit;  // Committed memory of the commit limit.
+  // What was checked of the rows' files, for the file columns and the packed highlight: never null.
+  std::shared_ptr<const snapshot::FileFactsMap> files =
+      std::make_shared<const snapshot::FileFactsMap>();
+  std::size_t files_left = 0;  // Rows whose file is still being read or checked.
+  // Rows whose signature check Stop ended, in order.
+  std::vector<snapshot::FileRowKey> files_stopped;
+  bool checks_signatures = false;  // Some of them wait for a signature.
+  bool verify_signatures = false;  // Options > Verify Signatures.
   std::size_t busy_count = 0;
   ProcessEnablement enablement;
 
@@ -90,6 +103,10 @@ class ProcessesView {
   virtual void ShowState(const ProcessesState& state) = 0;
 };
 
+// The file of `process`: its image, whose path the check reads again (services::CheckedFile).
+// Empty when the snapshot did not read the image path.
+[[nodiscard]] services::CheckedFile FileOf(const snapshot::ProcessRow& process);
+
 // A column set's new name.
 struct ColumnSetRename {
   std::wstring from;
@@ -109,6 +126,12 @@ struct ColumnSetRename {
 // While the .NET highlight is on, the processes on screen are checked for .NET in the background
 // (DotNetTracker); a changed result arranges the pair shown again, continuous.
 //
+// The files of the processes on screen are read in the background (FileFactsTracker) for the file
+// columns that show and the packed highlight, and their signatures checked for Verified Signer once
+// Verify Signatures is on. A sort by a file column needs every process's. Its rows are placed by
+// the answers there when the user sorts, and placed again once every answer asked for is in: not at
+// each answer, and a row without one is last meanwhile.
+//
 // One arrangement runs at a time. A later request waits for it and takes the newest state when it
 // starts; a user change also cancels the one in flight, whose result is dropped.
 //
@@ -122,7 +145,8 @@ class ProcessesController final : public ControllerBase {
   // is this program's user, for the own highlight, empty when it could not be read. The choices
   // start as `settings` holds them, and each change is saved; the filter is not.
   ProcessesController(services::ProcessService& service, services::DotNetService& dot_net,
-                      services::SettingsService& settings, Notices& notices, ProcessesView& view,
+                      services::FileFactsService& files, services::SettingsService& settings,
+                      SignaturesController& signatures, Notices& notices, ProcessesView& view,
                       snapshot::PseudoRowNames names, std::wstring own_sid);
   ProcessesController(const ProcessesController&) = delete;
   ProcessesController& operator=(const ProcessesController&) = delete;
@@ -164,14 +188,26 @@ class ProcessesController final : public ControllerBase {
   void ShowLowerPane(services::LowerView view);
   void Cancel();
 
-  // View input: the processes on screen, which are checked for .NET (DotNetTracker) while that
-  // highlight is on and the tab shows.
+  // Verify Signature of the file of `process`, a row shown, also an exiting one, through
+  // SignaturesController; the result shows in the Verified Signer column, whatever the options.
+  // Nothing for a process without a file.
+  void VerifySignature(const snapshot::ProcessRow& process);
+  // Stop in the task list: the file reads and signature checks asked for now.
+  void StopFiles();
+  // The signature options, from SignaturesController: first those the program starts with. Turning
+  // Verify Signatures on later shows Verified Signer, a choice saved as the user's.
+  void SetSignatures(const services::SignatureOptions& options);
+
+  // View input: the processes on screen, whose files are read (FileFactsTracker) and which are
+  // checked for .NET (DotNetTracker) while the columns and highlights need it and the tab shows.
   void ShowOnScreen(std::vector<ProcessKey> processes);
   // View input: the selected row, or none.
   void Select(std::optional<ProcessKey> key);
   // View input: whether the tab shows. Hidden, nothing is arranged; showing it arranges the newest
   // pair when a request was held back.
   void SetVisible(bool visible);
+  // View input: whether the window is minimized, when no file is read.
+  void SetMinimized(bool minimized);
 
   [[nodiscard]] const ProcessesState& state() const noexcept { return published_; }
 
@@ -196,6 +232,18 @@ class ProcessesController final : public ControllerBase {
       services::ProcessesViewChoice choice);
   // The .NET checks run while their highlight is on and the tab shows.
   void FollowDotNet();
+  // The file checks (processes_files.cpp).
+  // Asks for what the columns and highlights need of the rows on screen, or of every row for a sort
+  // by a file column.
+  void FollowFiles();
+  void OnFiles(bool packed_changed);
+  // Whether the list is sorted by a column of the files.
+  [[nodiscard]] bool SortsByFile() const;
+  // The facts a sort places the rows by; new ones only once every answer is in, or for a sort the
+  // user chose.
+  [[nodiscard]] const std::shared_ptr<const snapshot::FileFactsMap>& SortFiles();
+  // Says that a sort the user chose reads every process's file, while some are left.
+  void NotifySortReads();
   // The columns the snapshots read for `choice`.
   [[nodiscard]] static snapshot::ColumnSet Requested(const services::ProcessesViewChoice& choice);
   // Arranges pair_ with the current choices: now, after the arrangement in flight, or when the tab
@@ -223,6 +271,14 @@ class ProcessesController final : public ControllerBase {
   std::optional<ProcessKey> selection_;
   UpdateMode updates_ = UpdateMode::kLive;
   DotNetTracker dot_net_;
+  SignaturesController& signatures_;
+  FileFactsTracker files_;
+  services::SignatureOptions signature_options_;
+  bool signatures_followed_ = false;  // SetSignatures was called.
+  std::vector<ProcessKey> on_screen_;
+  std::shared_ptr<const snapshot::FileFactsMap> sort_files_;  // SortFiles' last.
+  bool sort_chosen_ = false;  // The user sorted since the last arrangement began.
+  bool minimized_ = false;
   history::Latest newest_;  // The newest pair received.
   history::Latest pair_;    // The pair the list shows or is about to; frozen while paused.
   // The snapshot of the rows shown, and the one they were marked new and exiting against.

@@ -8,18 +8,26 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "file_handles.h"
+#include "qi/common/expected.h"
+#include "qi/native/devices.h"
+#include "qi/native/open_file.h"
 #include "qi/test_support/handle_count_guard.h"
+#include "qi/test_support/remote_spellings.h"
 #include "qi/test_support/result_value.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
@@ -176,7 +184,14 @@ TEST(OnLocalDriveTest, OnlyADriveOfThisComputerIsRead) {
   EXPECT_FALSE(on_drive(LR"(\\?\unc\mockserver\share\a.exe)", DRIVE_FIXED));
   EXPECT_FALSE(on_drive(LR"(mock\a.exe)", DRIVE_FIXED)) << "no root";
   EXPECT_FALSE(on_drive(L"", DRIVE_FIXED));
+  for (const wchar_t* path : test_support::kRemoteSpellings) {
+    EXPECT_FALSE(on_drive(path, DRIVE_FIXED)) << path;
+  }
   EXPECT_TRUE(asked.empty());
+  EXPECT_FALSE(on_drive(LR"(Y:\mock)", DRIVE_UNKNOWN)) << "a letter for a pipe";
+  EXPECT_FALSE(on_drive(LR"(Q:\mock)", DRIVE_NO_ROOT_DIR));
+  EXPECT_TRUE(on_drive(LR"(R:\mock)", DRIVE_CDROM));
+  EXPECT_TRUE(on_drive(LR"(S:\mock)", DRIVE_RAMDISK));
 }
 
 TEST(QueryFileStampTest, AWriteChangesTheStamp) {
@@ -206,6 +221,142 @@ TEST(ReadFileRangeTest, ReadsFromTheOffsetUpToTheEnd) {
   EXPECT_EQ(read(3, 8), std::vector<std::byte>{std::byte{4}}) << "up to the end";
   EXPECT_TRUE(read(8, 1).empty()) << "past the end";
   EXPECT_EQ(ReadFileHead(path, 4).value_or(std::vector<std::byte>()), bytes);
+}
+
+// Opened with read sharing alone, a file cannot be renamed, written or deleted by others.
+TEST(OpenFileTest, AReadOnlySharedFileIsLockedAgainstRename) {
+  const ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"mock.bin").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("mock")));
+  {
+    const Result<OpenFile> locked = OpenFile::Open(path, OpenFile::Sharing::kRead);
+    ASSERT_TRUE(locked) << locked.error().ToString();
+    EXPECT_EQ(MoveFileExW(path.c_str(), (path + L".moved").c_str(), 0), FALSE);
+    EXPECT_EQ(GetLastError(), static_cast<DWORD>(ERROR_SHARING_VIOLATION));
+    EXPECT_TRUE(OpenFile::Open(path)) << "another reader opens it";
+  }
+  EXPECT_NE(MoveFileExW(path.c_str(), (path + L".moved").c_str(), 0), FALSE);
+}
+
+// The temp folder is on NTFS or ReFS, whose file IDs stay with the file.
+TEST(OpenFileTest, AnNtfsFileHasItsOwnId) {
+  const ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"mock.bin").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("mock")));
+  const Result<OpenFile> file = OpenFile::Open(path);
+  ASSERT_TRUE(file) << file.error().ToString();
+  const Result<bool> entry_place = file->EntryPlaceIds();
+  ASSERT_TRUE(entry_place) << entry_place.error().ToString();
+  EXPECT_FALSE(*entry_place);
+}
+
+// Fails FileIdInfo with ERROR_INVALID_PARAMETER, as FAT32 does.
+BOOL NoFileIdInfo(HANDLE /*file*/, FILE_ID_INFO* /*id*/) {
+  SetLastError(ERROR_INVALID_PARAMETER);
+  return FALSE;
+}
+
+// Writes `value` and its NUL to `name`, `chars` characters.
+BOOL WriteName(std::wstring_view value, wchar_t* name, DWORD chars) {
+  if (value.size() >= chars) {
+    SetLastError(ERROR_INSUFFICIENT_BUFFER);
+    return FALSE;
+  }
+  std::ranges::copy(value, name);
+  *std::next(name, static_cast<std::ptrdiff_t>(value.size())) = L'\0';
+  return TRUE;
+}
+
+// FileIdInfo fails with ERROR_INVALID_PARAMETER on FAT32. On a FAT, FAT32 or exFAT volume the ID is
+// then the volume serial and file index GetFileInformationByHandle reads. On another volume, after
+// a failed file system read or a failed GetFileInformationByHandle, and on another FileIdInfo
+// error, the identity is that error.
+TEST(FileIdentityTest, WithoutFileIdInfoOnlyAFatVolumeIdIsTheFileIndex) {
+  const ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"mock.bin").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("mock")));
+  const wil::unique_hfile file(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+                                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                           nullptr, OPEN_EXISTING, 0, nullptr));
+  ASSERT_TRUE(file);
+  BY_HANDLE_FILE_INFORMATION expected{};
+  ASSERT_NE(GetFileInformationByHandle(file.get(), &expected), FALSE);
+  std::array<std::uint8_t, kFileIdBytes> index{};
+  const std::uint64_t value =
+      (std::uint64_t{expected.nFileIndexHigh} << 32U) | expected.nFileIndexLow;
+  std::memcpy(index.data(), &value, sizeof(value));
+  const IdentityReads& windows = WindowsIdentityReads();
+
+  const IdentityReads fat{
+      .file_id = NoFileIdInfo,
+      .file_system = [](HANDLE /*file*/, wchar_t* name,
+                        DWORD chars) { return WriteName(L"FAT32", name, chars); },
+      .by_handle = windows.by_handle};
+  const Result<FileIdentityFields> fallback = IdentityOfHandle(file.get(), fat);
+  ASSERT_TRUE(fallback) << fallback.error().ToString();
+  EXPECT_EQ(fallback->volume_serial, expected.dwVolumeSerialNumber);
+  EXPECT_EQ(fallback->file_id, index);
+  const FileIdentityFields id =
+      test_support::ValueOf(IdentityOfHandle(file.get())).value_or(FileIdentityFields{});
+  EXPECT_EQ(fallback->last_write, id.last_write);
+  EXPECT_EQ(fallback->change_time, id.change_time);
+  EXPECT_EQ(fallback->size, 4U);
+
+  const auto fails = [&file](const IdentityReads& reads, DWORD code, const std::wstring& call) {
+    const Result<FileIdentityFields> identity = IdentityOfHandle(file.get(), reads);
+    ASSERT_FALSE(identity) << call;
+    EXPECT_EQ(identity.error().code(), static_cast<std::uint32_t>(code)) << call;
+    EXPECT_NE(identity.error().ToString().find(call), std::wstring::npos)
+        << identity.error().ToString();
+  };
+  fails({.file_id = NoFileIdInfo,
+         .file_system = [](HANDLE /*file*/, wchar_t* name,
+                           DWORD chars) { return WriteName(L"NTFS", name, chars); },
+         .by_handle = windows.by_handle},
+        ERROR_INVALID_PARAMETER, L"FileIdInfo");
+  fails({.file_id = NoFileIdInfo,
+         .file_system = [](HANDLE /*file*/, wchar_t* /*name*/, DWORD /*chars*/) -> BOOL {
+           SetLastError(ERROR_ACCESS_DENIED);
+           return FALSE;
+         },
+         .by_handle = windows.by_handle},
+        ERROR_ACCESS_DENIED, L"GetVolumeInformationByHandleW");
+  fails({.file_id = NoFileIdInfo,
+         .file_system = fat.file_system,
+         .by_handle = [](HANDLE /*file*/, BY_HANDLE_FILE_INFORMATION* /*info*/) -> BOOL {
+           SetLastError(ERROR_ACCESS_DENIED);
+           return FALSE;
+         }},
+        ERROR_ACCESS_DENIED, L"GetFileInformationByHandle");
+  fails({.file_id = [](HANDLE /*file*/, FILE_ID_INFO* /*id*/) -> BOOL {
+           SetLastError(ERROR_ACCESS_DENIED);
+           return FALSE;
+         },
+         .file_system = fat.file_system,
+         .by_handle = windows.by_handle},
+        ERROR_ACCESS_DENIED, L"FileIdInfo");
+}
+
+// A path another process names can be a pipe of that process: its server can identify this
+// program and not act as it.
+TEST(OpenFileTest, APipeServerCanOnlyIdentifyTheReader) {
+  const std::wstring name = std::format(LR"(\\.\pipe\qi-mock-{})", GetCurrentProcessId());
+  const wil::unique_hfile pipe(CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX,
+                                                PIPE_TYPE_BYTE | PIPE_WAIT, 1, 0, 0, 0, nullptr));
+  ASSERT_TRUE(pipe);
+  const Result<OpenFile> reader = OpenFile::Open(name);
+  ASSERT_TRUE(reader) << reader.error().ToString();
+  ASSERT_TRUE(ConnectNamedPipe(pipe.get(), nullptr) != FALSE ||
+              GetLastError() == ERROR_PIPE_CONNECTED);
+  ASSERT_NE(ImpersonateNamedPipeClient(pipe.get()), FALSE) << GetLastError();
+  const auto revert = wil::scope_exit([]() noexcept { static_cast<void>(RevertToSelf()); });
+  wil::unique_handle token;
+  ASSERT_NE(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, token.put()), FALSE);
+  SECURITY_IMPERSONATION_LEVEL level = SecurityAnonymous;
+  DWORD size = 0;
+  ASSERT_NE(GetTokenInformation(token.get(), TokenImpersonationLevel, &level, sizeof(level), &size),
+            FALSE);
+  EXPECT_EQ(level, SecurityIdentification);
 }
 
 }  // namespace

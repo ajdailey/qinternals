@@ -23,7 +23,7 @@ using test::FakeFiles;
 using test::WaitUntil;
 
 [[nodiscard]] FileRequest OnlineCheckOf(const std::wstring& path) {
-  return {.path = path,
+  return {.file = {.path = path},
           .signature = true,
           .version = false,
           .mode = native::RevocationMode::kOnline,

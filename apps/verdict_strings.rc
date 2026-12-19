@@ -1,0 +1,30 @@
+// The signature verdicts (qi/services/verdict_resource_ids.h). The including .rc includes
+// <windows.h> first; LoadResourceString reads English (United States).
+
+#include "qi/services/verdict_resource_ids.h"
+
+STRINGTABLE
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+BEGIN
+    IDS_FACTS_NO_FILE "(no file)"
+    IDS_FACTS_NOT_ONLINE "verified, revocation not checked online"
+    IDS_VERDICT_VERIFIED "verified"
+    IDS_VERDICT_REVOCATION_UNKNOWN "verified, revocation unknown: no answer from the servers"
+    IDS_VERDICT_UNSIGNED "unsigned"
+    IDS_VERDICT_DAMAGED "damaged signature"
+    IDS_VERDICT_NOT_TRUSTED "not trusted: {}"
+    IDS_VERDICT_REVOKED "revoked"
+    IDS_VERDICT_UNREADABLE "(could not be read: {})"
+    IDS_VERDICT_CHANGED "(changed during the check)"
+    IDS_VERDICT_NOT_CHECKED "(not checked: on a share)"
+    IDS_VERDICT_IMAGE_DIFFERS "image in memory differs from its file ({})"
+    IDS_PROBLEM_CONTENT_CHANGED "the file was changed after it was signed ({})"
+    IDS_PROBLEM_UNTRUSTED_ROOT "untrusted root certificate ({})"
+    IDS_PROBLEM_INCOMPLETE_CHAIN "issuer certificate missing ({})"
+    IDS_PROBLEM_EXPIRED "certificate expired ({})"
+    IDS_PROBLEM_DISTRUSTED "certificate blocked ({})"
+    IDS_PROBLEM_OTHER "{}"
+    IDS_FACTS_SIGNED "{1}: {0}"
+    IDS_FACTS_MAPPED_FILE "{0} (mapped file: {1})"
+    IDS_FACTS_IMAGE_NOT_COMPARED "{0} (image not compared: {1})"
+END

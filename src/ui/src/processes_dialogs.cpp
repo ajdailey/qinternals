@@ -20,7 +20,7 @@ namespace {
 constexpr SIZE kColumnsSize{.cx = 320, .cy = 420};
 constexpr SIZE kSaveSize{.cx = 360, .cy = 130};
 constexpr SIZE kSetsSize{.cx = 360, .cy = 320};
-constexpr SIZE kHighlightsSize{.cx = 400, .cy = 280};
+constexpr SIZE kHighlightsSize{.cx = 400, .cy = 306};
 
 }  // namespace
 

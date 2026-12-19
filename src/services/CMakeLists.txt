@@ -5,9 +5,12 @@ qi_add_core_library(
   src/ambient_process_service.cpp
   src/busy.cpp
   src/dotnet_service.cpp
+  src/file_answers.cpp
+  src/file_facts_service.cpp
   src/handle_filter.cpp
   src/handle_order.cpp
   src/handle_service.cpp
+  src/mapped_name.cpp
   src/module_checks.cpp
   src/module_filter.cpp
   src/module_order.cpp
@@ -18,7 +21,8 @@ qi_add_core_library(
   src/shared_settings.cpp
   src/shell_services.cpp
   src/symbols.cpp
-  src/token_accounts.cpp)
+  src/token_accounts.cpp
+  src/verdict_text.cpp)
 target_link_libraries(
   qi_services
   PUBLIC qi::common qi::workers qi::snapshot_model qi::history_model qi::names_model qi::query_model
@@ -35,17 +39,21 @@ target_link_libraries(
           qi::native
           qi::wil)
 
-# services_test.rc gives the executable the About string table; qi::startup gives rc.exe its ids.
+# services_test.rc gives the executable the About and verdict string tables; qi::startup gives rc.exe
+# the About ids.
 qi_add_test(
   services
   test/abandonable_call_test.cpp
   test/busy_test.cpp
   test/delivery_test.cpp
   test/dotnet_service_test.cpp
+  test/file_facts_service_test.cpp
   test/handle_service_test.cpp
+  test/mapped_name_test.cpp
   test/module_checks_test.cpp
   test/module_search_test.cpp
   test/module_service_test.cpp
+  test/process_file_test.cpp
   test/process_service_test.cpp
   test/processes_view_setting_test.cpp
   test/services_test.rc
@@ -53,10 +61,12 @@ qi_add_test(
   test/shell_launch_test.cpp
   test/shell_services_test.cpp
   test/symbol_service_test.cpp
-  test/token_accounts_test.cpp)
+  test/token_accounts_test.cpp
+  test/verdict_text_test.cpp)
 # enricher_fakes.h and rename_probe.h come from the enrich tests, debug_builder.h from the pe tests.
 target_include_directories(qi_services_test PRIVATE src "${PROJECT_SOURCE_DIR}/src/enrich/test"
                                                     "${PROJECT_SOURCE_DIR}/src/pe/test")
-target_link_libraries(qi_services_test PRIVATE qi::test_support qi::history qi::snapshot qi::log
+target_link_libraries(qi_services_test PRIVATE qi::test_support qi::native_testing qi::history
+                                               qi::snapshot qi::log
                                                qi::settings qi::startup qi::query qi::names qi::enrich
                                                qi::wil)

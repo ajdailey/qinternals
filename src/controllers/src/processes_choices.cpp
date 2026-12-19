@@ -128,7 +128,12 @@ void ProcessesController::Choose(services::ProcessesViewChoice next) {
   // Saved before the choice is taken: a save that throws leaves the command to repeat.
   settings_.SaveProcessesView(next);
   const services::ProcessesViewChoice before = std::exchange(choice_, std::move(next));
+  sort_chosen_ = sort_chosen_ || choice_.order != before.order;
   FollowDotNet();
+  FollowFiles();
+  if (choice_.order != before.order) {
+    NotifySortReads();
+  }
   if (Requested(choice_) != Requested(before)) {
     service_.SetColumns(Requested(choice_));
   }

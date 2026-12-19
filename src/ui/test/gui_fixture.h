@@ -26,8 +26,10 @@
 #include <string>
 #include <vector>
 
+#include "enricher_fakes.h"
 #include "gdi_settle.h"
 #include "mock_processes.h"
+#include "qi/enrich/enricher.h"
 #include "qi/history/ambient_refresh.h"
 #include "qi/log/log.h"
 #include "qi/services/handle_service.h"
@@ -206,6 +208,9 @@ class GuiTest : public ::testing::Test {
   void Quiesce();
   [[nodiscard]] App& app() { return *app_; }
   [[nodiscard]] log::Log& log() { return *log_; }
+  // The files every signature, version and header check reads: no test asks a server. Each file is
+  // signed by "Mock Signer" until a test says otherwise.
+  [[nodiscard]] enrich::test::FakeFiles& files() { return *files_; }
   [[nodiscard]] FakeLauncher& launcher() { return *launcher_; }
   [[nodiscard]] Win32Dispatcher& dispatcher() { return *dispatcher_; }
   [[nodiscard]] workers::Workers& workers() { return *workers_; }
@@ -229,7 +234,9 @@ class GuiTest : public ::testing::Test {
   std::shared_ptr<MockSystem> mock_system_ = std::make_shared<MockSystem>();
   std::unique_ptr<history::AmbientRefresh> ambient_;
   std::shared_ptr<UiProbe> probe_;  // Once the worker's probe ended; the App takes its contents.
-  // Likewise; the App takes them.
+  std::shared_ptr<enrich::test::FakeFiles> files_ = std::make_shared<enrich::test::FakeFiles>();
+  std::unique_ptr<enrich::Enricher> enricher_;
+  // As probe_; the App takes them.
   std::unique_ptr<services::HandleService> handles_;
   std::unique_ptr<services::ModuleService> modules_;
   std::unique_ptr<App> app_;

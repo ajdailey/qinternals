@@ -57,9 +57,16 @@ struct ImageHeaders {
   std::uint32_t time_date_stamp = 0;
   std::uint16_t characteristics = 0;
   std::uint16_t dll_characteristics = 0;
+  std::uint32_t size_of_headers = 0;
+  // Where the file holds ImageBase, which the loader can set to the base it chose, and its width.
+  FileRange image_base_field;
   DataDirectory export_directory;
   DataDirectory resource_directory;
   DataDirectory debug_directory;  // Empty when the header ends before it.
+  DataDirectory base_relocations;
+  DataDirectory import_address_table;  // Written by the loader.
+  DataDirectory com_descriptor;        // The .NET (COR20) header.
+  DataDirectory load_config;           // IMAGE_LOAD_CONFIG_DIRECTORY.
   // The embedded signatures, as the header states it: it can lie past the end of the file. Empty
   // for an image without one.
   FileRange certificate_table;
@@ -70,8 +77,44 @@ struct ImageHeaders {
   }
 };
 
+inline constexpr std::uint16_t kRelocsStripped = 0x0001;         // IMAGE_FILE_RELOCS_STRIPPED
+inline constexpr std::uint32_t kSectionExecutable = 0x20000000;  // IMAGE_SCN_MEM_EXECUTE
+inline constexpr std::uint32_t kSectionWritable = 0x80000000;    // IMAGE_SCN_MEM_WRITE
+
 // The DOS, file and optional headers and the section table. Fails with kErrorBadExeFormat.
 [[nodiscard]] Result<ImageHeaders> ParseHeaders(std::span<const std::byte> image);
+
+// Where the file holds `directory`'s bytes: nullopt when it has none, or they are not all in one
+// section's file data.
+[[nodiscard]] std::optional<FileRange> FileRangeOf(const ImageHeaders& headers,
+                                                   DataDirectory directory) noexcept;
+
+// A base relocation: the RVA of a value the loader adds the difference of the bases to, and the
+// value's width in bytes: 4 for HIGHLOW, 8 for DIR64, 0 for any other type, whose bytes a reader
+// cannot predict.
+struct Relocation {
+  std::uint32_t rva = 0;
+  std::uint8_t width = 0;
+
+  friend bool operator==(const Relocation&, const Relocation&) = default;
+};
+// The relocations of the base relocation directory's bytes, in order, ABSOLUTE padding left out.
+// Fails with kErrorBadExeFormat for a block shorter than its header or running past `directory`.
+[[nodiscard]] Result<std::vector<Relocation>> ParseRelocations(
+    std::span<const std::byte> directory);
+
+// The file offset of the dynamic value relocation table that `load_config`, the bytes at
+// FileRangeOf(headers.load_config), names by section and offset; nullopt when the load
+// configuration has no such fields, names none, or names a place outside that section's file data.
+[[nodiscard]] std::optional<std::uint64_t> DynamicRelocationsOffset(
+    const ImageHeaders& headers, std::span<const std::byte> load_config) noexcept;
+// The places that the function override entries (IMAGE_DYNAMIC_RELOCATION_FUNCTION_OVERRIDE) of
+// a version 1 dynamic value relocation table name, in table order: `table` starts at its
+// IMAGE_DYNAMIC_RELOCATION_TABLE header. The width is 4 for X64_REL32 and ARM64_BRANCH26, 0 for
+// any other type. Fails with kErrorBadExeFormat for another version, or an entry, an override or a
+// relocation block running past its container.
+[[nodiscard]] Result<std::vector<Relocation>> FunctionOverrideRelocations(
+    std::span<const std::byte> table, bool pe32_plus);
 
 // The names in the export table, in table order; empty when the image has no export directory.
 // Fails with kErrorBadExeFormat when the directory, the name table or a name lies outside a

@@ -14,6 +14,7 @@
 #include "qi/common/expected.h"
 #include "qi/controllers/handles_controller.h"
 #include "qi/services/busy.h"
+#include "qi/services/checked_file.h"
 #include "qi/services/module_service.h"
 #include "qi/services/operation.h"
 
@@ -45,6 +46,9 @@ constexpr std::array<Rule, kModuleCommandCount> kRules{{
      .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = ModuleCommand::kRelocatedOnly,
      .enabled = [](const Inputs& in) { return !in.stopped; }},
+    {.command = ModuleCommand::kVerify, .enabled = [](const Inputs& in) { return !in.stopped; }},
+    {.command = ModuleCommand::kUnverifiedOnly,
+     .enabled = [](const Inputs& in) { return !in.stopped && in.verify; }},
     {.command = ModuleCommand::kNtPaths, .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = ModuleCommand::kProcess, .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = ModuleCommand::kRefresh,
@@ -69,12 +73,22 @@ static_assert(RulesFollowTheCommands(), "one rule per ModuleCommand, in order");
 
 ModuleRowCommands CommandsOf(const services::FoundModule& row) {
   return {.copy_path = row.failure.empty() && !row.path.empty(),
-          .open_file_location = row.failure.empty() && !row.file.empty()};
+          .open_file_location = row.failure.empty() && !row.file.empty(),
+          .verify_signature = !services::FileOf(row).empty()};
 }
 
 ModulesController::ModulesController(services::ModuleService& service, ModulesView& view,
-                                     services::ModuleQuery initial)
-    : ControllerBase(kOperationCount), service_(service), view_(view), query_(std::move(initial)) {}
+                                     services::ModuleQuery initial,
+                                     SignaturesController* signatures)
+    : ControllerBase(kOperationCount),
+      service_(service),
+      view_(view),
+      signatures_(signatures),
+      query_(std::move(initial)) {
+  if (signatures_ != nullptr) {
+    checked_.emplace(signatures_->files(), [this](bool /*packed_changed*/) { Publish(); });
+  }
+}
 
 ModulesController::~ModulesController() {
   if (!stopped()) {
@@ -91,6 +105,9 @@ void ModulesController::Stop() {
     return;
   }
   MarkStopped();
+  if (checked_) {
+    checked_->Stop();
+  }
   for (services::Ticket* ticket : {&ticket_, &sort_, &timer_}) {
     ticket->Cancel();
     *ticket = services::Ticket();
@@ -127,12 +144,21 @@ void ModulesController::Refresh() {
 void ModulesController::StartSearch(const services::ModuleQuery& query, services::Busy busy) {
   ticket_.Cancel();
   background_ = busy == services::Busy::kContinuous;
+  ++search_number_;
   const std::uint64_t generation = NextGeneration(kSearchKind);
-  searching_ = query;
+  searching_ = WithCheck(query, busy);
   searching_order_ = order_;
+  checks_ = {};
   search_ = SearchState::kSearching;
   failure_.clear();
-  ticket_ = service_.Search(query, order_, generation, Enter(kSearchKind, busy),
+  ticket_ = service_.Search(searching_, order_, generation, Enter(kSearchKind, busy),
+                            WhileAlive([this](std::uint64_t reported_generation,
+                                              const services::ModuleCheckProgress& checks) {
+                              if (IsCurrent(kSearchKind, reported_generation)) {
+                                checks_ = checks;
+                                Publish();
+                              }
+                            }),
                             WhileAlive([this](std::uint64_t done_generation,
                                               Result<services::ModuleSearchResult> result) {
                               OnDone(done_generation, std::move(result));
@@ -225,6 +251,9 @@ void ModulesController::SetVisible(bool visible) {
     return;
   }
   visible_ = visible;
+  if (checked_) {
+    checked_->SetActive(visible_);
+  }
   RestartTimer();
   if (!visible_ && background_ && search_ == SearchState::kSearching) {
     // An Auto-refresh stops with its view; the rows shown stay those of the last completed search.
@@ -309,6 +338,8 @@ void ModulesController::OnDone(std::uint64_t generation,
   searched_ = searching_;
   std::shared_ptr<const std::vector<services::FoundModule>> old =
       std::exchange(rows_, std::move(result->rows));
+  by_base_ = std::move(result->by_base);
+  KeepChecked(searched_);
   found_ = result->modules;
   processes_ = result->processes;
   failures_ = std::move(result->failures);
@@ -356,7 +387,8 @@ ModulesController::EnablementInputs ModulesController::CurrentInputs() const {
   return EnablementInputs{.stopped = stopped(),
                           .searching = search_ == SearchState::kSearching,
                           .pattern_valid = !pattern_error_,
-                          .searched = rows_ != nullptr};
+                          .searched = rows_ != nullptr,
+                          .verify = query_.check.has_value()};
 }
 
 void ModulesController::Publish() {
@@ -365,7 +397,14 @@ void ModulesController::Publish() {
   state.query = query_;
   state.nt_paths = nt_paths_;
   state.pattern_error = pattern_error_;
+  state.verify = query_.check.has_value();
+  state.unverified_only = unverified_only_;
+  state.checks = checks_;
+  if (checked_) {
+    state.checked = checked_->facts();
+  }
   state.search = search_;
+  state.search_number = search_number_;
   state.found = found_;
   state.processes = processes_;
   state.failures = failures_;

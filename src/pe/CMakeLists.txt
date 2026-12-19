@@ -1,5 +1,5 @@
-qi_add_core_library(pe src/debug_info.cpp src/packed_image.cpp src/pe_image.cpp
-                    src/resource_directory.cpp src/version_resource.cpp)
+qi_add_core_library(pe src/debug_info.cpp src/dynamic_relocations.cpp src/packed_image.cpp
+                    src/pe_image.cpp src/resource_directory.cpp src/version_resource.cpp)
 target_link_libraries(qi_pe PUBLIC qi::common)
 
 # The three harnesses are compiled in, with QI_FUZZ_REPLAY so none defines LLVMFuzzerTestOneInput;
@@ -10,6 +10,7 @@ qi_add_test(
   test/packed_image_test.cpp
   test/pe_corpus_test.cpp
   test/pe_image_test.cpp
+  test/relocations_test.cpp
   ../../fuzz/pdb_info/pdb_info_fuzz.cpp
   ../../fuzz/pe_headers/pe_headers_fuzz.cpp
   ../../fuzz/pe_version/pe_version_fuzz.cpp)

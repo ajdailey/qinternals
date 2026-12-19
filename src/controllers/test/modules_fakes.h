@@ -42,8 +42,12 @@ class FakeModuleService final : public services::ModuleService {
   }
   services::Ticket Search(services::ModuleQuery query, std::optional<services::ModuleOrder> order,
                           std::uint64_t generation, services::BusyGuard busy,
+                          services::Updates<services::ModuleCheckProgress> progress,
                           services::Completion<services::ModuleSearchResult> done) override {
     check_->Check("Search");
+    progress_.push_back(
+        std::make_shared<services::Updates<services::ModuleCheckProgress>>(std::move(progress)));
+    progress_generations_.push_back(generation);
     queries_.push_back(std::move(query));
     orders_.push_back(order);
     searches_.push_back(std::make_unique<Pending<services::ModuleSearchResult>>());
@@ -79,8 +83,21 @@ class FakeModuleService final : public services::ModuleService {
   // Posts search `index`'s result (the latest by default).
   void Complete(Result<services::ModuleSearchResult> result,
                 std::optional<std::size_t> index = {}) {
+    if (result && result->rows) {
+      result->by_base = services::IndexByBase(*result->rows);  // As RunModuleSearch.
+    }
     static_cast<void>(searches_.at(index.value_or(searches_.size() - 1))
                           ->Complete(*dispatcher_, std::move(result)));
+  }
+  // Posts a count of search `index` (the latest by default).
+  void Progress(const services::ModuleCheckProgress& count, std::optional<std::size_t> index = {}) {
+    const std::size_t search = index.value_or(progress_.size() - 1);
+    dispatcher_->Post(L"mock progress", [updates = progress_.at(search), count,
+                                         generation = progress_generations_.at(search)] {
+      if (*updates) {
+        (*updates)(generation, count);
+      }
+    });
   }
   // Posts sort `index`'s result (the latest by default).
   void CompleteSort(Result<std::vector<std::uint32_t>> result,
@@ -125,6 +142,8 @@ class FakeModuleService final : public services::ModuleService {
   std::vector<services::ModuleQuery> queries_;
   std::vector<std::optional<services::ModuleOrder>> orders_;
   std::vector<std::unique_ptr<Pending<services::ModuleSearchResult>>> searches_;
+  std::vector<std::shared_ptr<services::Updates<services::ModuleCheckProgress>>> progress_;
+  std::vector<std::uint64_t> progress_generations_;
   std::vector<std::shared_ptr<const std::vector<services::FoundModule>>> sorted_;
   std::vector<services::ModuleOrder> sort_orders_;
   std::vector<std::unique_ptr<Pending<std::vector<std::uint32_t>>>> sorts_;

@@ -10,11 +10,16 @@
 
 #include "qi/common/expected.h"
 #include "qi/controllers/controller_base.h"
+#include "qi/controllers/file_facts_tracker.h"
 #include "qi/controllers/handles_controller.h"
+#include "qi/controllers/signatures_controller.h"
 #include "qi/query/regex_error.h"
 #include "qi/services/busy.h"
+#include "qi/services/checked_file.h"
 #include "qi/services/module_service.h"
 #include "qi/services/operation.h"
+#include "qi/services/settings_service.h"
+#include "qi/snapshot/file_facts_map.h"
 
 namespace qi::controllers {
 
@@ -23,18 +28,20 @@ namespace qi::controllers {
 enum class ModuleCommand : std::uint8_t {
   kSearch,
   kCancel,
-  kPattern,        // The Find box: the name or path filter.
-  kRegex,          // The .* toggle.
-  kMappedViews,    // The Mapped views check box.
-  kRelocatedOnly,  // The Relocated only check box.
-  kNtPaths,        // View > Show NT Paths.
-  kProcess,        // The processes a search lists (qi modules -p).
-  kRefresh,        // Refresh: the rows' query again.
-  kAutoRefresh,    // The Auto-refresh interval.
-  kSort,           // A column header click.
-  kCopyPath,       // The Module context menu's Copy Path.
+  kPattern,         // The Find box: the name or path filter.
+  kRegex,           // The .* toggle.
+  kMappedViews,     // The Mapped views check box.
+  kRelocatedOnly,   // The Relocated only check box.
+  kVerify,          // The Verify check box: a search checks every file.
+  kUnverifiedOnly,  // The Not verified only check box.
+  kNtPaths,         // View > Show NT Paths.
+  kProcess,         // The processes a search lists (qi modules -p).
+  kRefresh,         // Refresh: the rows' query again.
+  kAutoRefresh,     // The Auto-refresh interval.
+  kSort,            // A column header click.
+  kCopyPath,        // The Module context menu's Copy Path.
 };
-inline constexpr std::size_t kModuleCommandCount = 12;
+inline constexpr std::size_t kModuleCommandCount = 14;
 
 using ModuleEnablement = Enablement<ModuleCommand, kModuleCommandCount>;
 
@@ -42,6 +49,7 @@ using ModuleEnablement = Enablement<ModuleCommand, kModuleCommandCount>;
 struct ModuleRowCommands {
   bool copy_path = false;           // Not for a process whose modules could not be read.
   bool open_file_location = false;  // For a row with a file the shell can show.
+  bool verify_signature = false;    // For a row with a file; without one the menu leaves it out.
 };
 [[nodiscard]] ModuleRowCommands CommandsOf(const services::FoundModule& row);
 
@@ -50,7 +58,14 @@ struct ModulesState {
   services::ModuleQuery query;
   bool nt_paths = false;  // Rows show their NT path instead of the drive form.
   std::optional<query::RegexError> pattern_error;
+  bool verify = false;           // The next search checks the files.
+  bool unverified_only = false;  // It then leaves out the rows with a plain verified signature.
   SearchState search = SearchState::kIdle;
+  std::uint64_t search_number = 0;       // Of the last search started, for Stop in the task list.
+  services::ModuleCheckProgress checks;  // Of the search in flight, with a check.
+  // Verify Signature's results by row, which stand before the rows' own facts: never null.
+  std::shared_ptr<const snapshot::FileFactsMap> checked =
+      std::make_shared<const snapshot::FileFactsMap>();
   std::size_t found = 0;                          // Modules among the rows.
   std::size_t processes = 0;                      // Processes the last search read.
   std::vector<services::ModuleFailure> failures;  // Processes whose modules could not be read.
@@ -90,13 +105,17 @@ class ModulesView {
 // runs cancels it, and the older search's result is dropped. The rows shown stay until a search
 // completes, whose rows arrive sorted. Search and Refresh are busy. Auto-refresh runs the rows'
 // query again every interval while the tab is visible and no search runs, and when the tab shows
-// again; it is continuous. A replaced result is dropped through ModuleService::Discard. Confined
-// to the controller thread; the service and `view` outlive it.
+// again; it is continuous. With Verify, a search checks every file, under the revocation option of
+// the moment; turning that option off during one starts it again without the servers. An
+// Auto-refresh asks no server and opens no file on a share: what it cannot answer from the kept
+// verdicts shows as not checked. A replaced result is dropped through ModuleService::Discard.
+// Confined to the controller thread; the service and `view` outlive it.
 class ModulesController final : public ControllerBase {
  public:
   // `initial` is the query the Find bar starts with.
+  // `signatures` runs Verify Signature; null where there is none (qi modules).
   ModulesController(services::ModuleService& service, ModulesView& view,
-                    services::ModuleQuery initial = {});
+                    services::ModuleQuery initial = {}, SignaturesController* signatures = nullptr);
   ModulesController(const ModulesController&) = delete;
   ModulesController& operator=(const ModulesController&) = delete;
   ModulesController(ModulesController&&) = delete;
@@ -118,6 +137,13 @@ class ModulesController final : public ControllerBase {
   void SetRegex(bool regex);
   void SetMappedViews(bool mapped_views);
   void SetRelocatedOnly(bool relocated_only);
+  void SetVerify(bool verify);
+  // Only while Verify is on.
+  void SetUnverifiedOnly(bool unverified_only);
+  // Verify Signature of `row`, one of the rows shown.
+  void VerifySignature(const services::FoundModule& row);
+  // The signature options, from SignaturesController.
+  void SetSignatures(const services::SignatureOptions& options);
   void SetNtPaths(bool nt_paths);
   // One process by PID, or the processes whose name starts with `name`; neither lists every
   // process.
@@ -139,10 +165,19 @@ class ModulesController final : public ControllerBase {
     bool searching = false;
     bool pattern_valid = true;
     bool searched = false;  // A search completed: Refresh has a query.
+    bool verify = false;
   };
 
  private:
   void StartSearch(const services::ModuleQuery& query, services::Busy busy);
+  // `query` with its check under the options of the moment, or as one nobody asked for
+  // (modules_checks.cpp, as the next one).
+  [[nodiscard]] services::ModuleQuery WithCheck(services::ModuleQuery query,
+                                                services::Busy busy) const;
+  // Drops the results of Verify Signature a completed search replaces: all of them after a search
+  // with a check the user asked for, else those of rows gone or with another file. Reads only the
+  // rows with a result.
+  void KeepChecked(const services::ModuleQuery& query);
   void OnDone(std::uint64_t generation, Result<services::ModuleSearchResult> result);
   // The order changed during the search: its rows are sorted again on a worker, as the end of the
   // search, so they show with their order in one step.
@@ -161,11 +196,21 @@ class ModulesController final : public ControllerBase {
 
   services::ModuleService& service_;
   ModulesView& view_;
+  SignaturesController* signatures_;
   services::ModuleQuery query_;
+  // The query's check is query_.check; this is what it was last, kept while Verify is off.
+  bool unverified_only_ = false;
+  std::optional<services::SignatureOptions> signature_options_;  // None for qi modules.
+  services::ModuleCheckProgress checks_;
+  // Verify Signature's results by row, with the file of each; none for qi modules. Their files'
+  // identities are read again after each search (FileFactsTracker::Recheck).
+  std::optional<FileFactsTracker> checked_;
   bool nt_paths_ = false;
   std::optional<query::RegexError> pattern_error_;
   SearchState search_ = SearchState::kIdle;
+  std::uint64_t search_number_ = 0;
   std::shared_ptr<const std::vector<services::FoundModule>> rows_;
+  std::vector<std::uint32_t> by_base_;  // services::IndexByBase of rows_.
   std::size_t found_ = 0;
   std::size_t processes_ = 0;
   std::vector<services::ModuleFailure> failures_;

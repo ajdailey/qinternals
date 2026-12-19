@@ -48,17 +48,30 @@ void MainWindow::Layout() {
   for (HWND page : pages_) {
     static_cast<void>(MoveWindow(page, 0, page_top, width, status_top - gap - page_top, TRUE));
   }
-  int right = width - gap;
-  if (IsWindowVisible(new_warnings_) != FALSE) {
+  LayoutStatusRow();
+}
+
+void MainWindow::LayoutStatusRow() {
+  RECT client{};
+  static_cast<void>(GetClientRect(hwnd(), &client));
+  const int gap = metrics_.gap;
+  const int status_top = client.bottom - metrics_.row - gap;
+  const auto shown = [](HWND part) {
+    return (GetWindowLongPtrW(part, GWL_STYLE) & WS_VISIBLE) != 0;
+  };
+  int right = client.right - client.left - gap;
+  if (shown(new_warnings_)) {
     const int button = metrics_.text * 8;
     static_cast<void>(
         MoveWindow(new_warnings_, right - button, status_top, button, metrics_.row, TRUE));
     right -= button + gap;
   }
-  const int counts = metrics_.text * 10;
-  static_cast<void>(
-      MoveWindow(background_, right - counts, status_top, counts, metrics_.row, TRUE));
-  right -= counts + gap;
+  if (shown(background_)) {
+    const int counts = metrics_.text * 10;
+    static_cast<void>(
+        MoveWindow(background_, right - counts, status_top, counts, metrics_.row, TRUE));
+    right -= counts + gap;
+  }
   if (processes_state_.updates == controllers::UpdateMode::kPaused) {
     const int paused = metrics_.text * 4;
     static_cast<void>(MoveWindow(paused_, right - paused, status_top, paused, metrics_.row, TRUE));

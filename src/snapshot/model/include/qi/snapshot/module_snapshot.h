@@ -70,6 +70,11 @@ struct ModuleRow {
   std::wstring loader_path{};  // The loader entry's FullDllName; empty outside the loader lists.
   // An image mapped not executable and in no loader list: LOAD_LIBRARY_AS_IMAGE_RESOURCE.
   bool image_resource = false;
+  // An image of the file the kernel created the process from: the process's main image.
+  bool main_image = false;
+  // An image named by that file's path before or after the region walk, when the two differ: the
+  // process renamed its file, and no row is the main image.
+  bool main_image_unidentified = false;
   LoaderMembership lists = LoaderMembership::kNone;
   LoaderReason loader_reason = LoaderReason::kNone;
   std::wstring loader_detail{};  // The error, for LoaderReason::kFailed.

@@ -6,23 +6,24 @@
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
 namespace qi::enrich::detail {
 
-void CheckQueue::Add(const std::wstring& path, const Wanted& wanted, bool lazy, Waiter waiter) {
-  auto entry = waiting_.find({wanted.mode, path});
+void CheckQueue::Add(const FileTarget& target, const Wanted& wanted, bool lazy, Waiter waiter) {
+  auto entry = waiting_.find({wanted.mode, target});
   if (entry == waiting_.end()) {
     // In the queue first: out of memory after it, the check runs for nobody.
-    const auto check = std::make_shared<Check>(Check{.path = path, .wanted = wanted, .lazy = lazy});
+    const auto check =
+        std::make_shared<Check>(Check{.target = target, .wanted = wanted, .lazy = lazy});
     (lazy ? lazy_ : normal_).push_back(check);
     entry = waiting_.emplace(KeyOf(*check), check).first;
   }
   Check& check = *entry->second;
   check.wanted.signature = check.wanted.signature || wanted.signature;
   check.wanted.version = check.wanted.version || wanted.version;
+  check.wanted.packed = check.wanted.packed || wanted.packed;
   if (check.lazy && !lazy) {
     check.lazy = false;
     std::erase(lazy_, entry->second);
@@ -31,15 +32,27 @@ void CheckQueue::Add(const std::wstring& path, const Wanted& wanted, bool lazy, 
   check.waiters.push_back(std::move(waiter));
 }
 
-bool CheckQueue::CanStart() const noexcept {
+std::deque<std::shared_ptr<Check>>::const_iterator CheckQueue::NextLazy() const {
   const auto lazy = std::ranges::count_if(running_, [](const auto& check) { return check->lazy; });
-  return !normal_.empty() || (!lazy_.empty() && std::cmp_less(lazy, most_lazy_));
+  if (std::cmp_greater_equal(lazy, limits_.lazy)) {
+    return lazy_.end();
+  }
+  const auto signatures = std::ranges::count_if(
+      running_, [](const auto& check) { return check->lazy && check->wanted.signature; });
+  const bool full = std::cmp_greater_equal(signatures, limits_.lazy_signatures);
+  return std::ranges::find_if(
+      lazy_, [full](const auto& check) { return !full || !check->wanted.signature; });
 }
 
 std::shared_ptr<Check> CheckQueue::Start() {
-  std::deque<std::shared_ptr<Check>>& queue = normal_.empty() ? lazy_ : normal_;
-  running_.push_back(queue.front());
-  queue.pop_front();
+  if (normal_.empty()) {
+    const auto next = NextLazy();
+    running_.push_back(*next);
+    lazy_.erase(next);
+  } else {
+    running_.push_back(normal_.front());
+    normal_.pop_front();
+  }
   waiting_.erase(KeyOf(*running_.back()));
   return running_.back();
 }

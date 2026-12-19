@@ -8,12 +8,11 @@
 
 namespace qi::test_support {
 
-// A suspended cmd.exe, terminated and closed on destruction. Resumed, it waits for a command on a
-// console of its own, which no window shows.
+// A suspended process, terminated and closed on destruction: cmd.exe, which, resumed, waits for a
+// command on a console of its own that no window shows, or that of another command line.
 class SuspendedChild {
  public:
-  SuspendedChild() {
-    std::wstring command = L"cmd.exe /d /k";
+  explicit SuspendedChild(std::wstring command = L"cmd.exe /d /k") {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info{};

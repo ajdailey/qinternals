@@ -11,6 +11,7 @@ if(NOT QI_SANITIZE STREQUAL "fuzzer")
                                    "${PROJECT_SOURCE_DIR}/cmake/QiCheckVersion.cmake")
   add_test(NAME qi_handles COMMAND "${CMAKE_COMMAND}" "-DQI=$<TARGET_FILE:qi>" -P
                                    "${PROJECT_SOURCE_DIR}/cmake/QiCheckHandles.cmake")
-  add_test(NAME qi_modules COMMAND "${CMAKE_COMMAND}" "-DQI=$<TARGET_FILE:qi>" -P
+  add_test(NAME qi_modules COMMAND "${CMAKE_COMMAND}" "-DQI=$<TARGET_FILE:qi>"
+                                   "-DQI_SANITIZE=${QI_SANITIZE}" -P
                                    "${PROJECT_SOURCE_DIR}/cmake/QiCheckModules.cmake")
 endif()

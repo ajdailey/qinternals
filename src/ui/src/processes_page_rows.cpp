@@ -8,7 +8,6 @@
 // clang-format on
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cwchar>
@@ -20,10 +19,14 @@
 #include <vector>
 
 #include "qi/common/process_key.h"
+#include "qi/controllers/processes_controller.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/native/text.h"
 #include "qi/services/settings_service.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/file_facts_map.h"
+#include "qi/snapshot/highlight.h"
 #include "qi/ui/processes_page.h"
 #include "qi/ui/report_list.h"
 #include "qi/ui/row_colors.h"
@@ -50,16 +53,20 @@ void ProcessesPage::OnContextMenu(POINT screen) {
     return;
   }
   const int index = ContextMenuRow(list_, screen);  // Selects the row: the selection follows.
-  if (ProcessAt(index) == nullptr) {
+  const ProcessRow* const process = ProcessAt(index);
+  if (process == nullptr) {
     return;
   }
+  // Copied now: the rows can change while the menu is open.
+  const ProcessRow row = *process;
+  const bool has_file = !controllers::FileOf(row).empty();
   const bool enabled = state_.enablement.enabled(controllers::ProcessCommand::kLowerPane);
   const auto show = [this](services::LowerView view) {
     if (controller_ != nullptr) {
       controller_->ShowLowerPane(view);
     }
   };
-  const std::array<ContextItem, 2> items{
+  std::vector<ContextItem> items{
       {{.text = IDS_MENU_SHOW_HANDLES,
         .enabled = enabled,
         .task = L"Show Handles",
@@ -67,6 +74,16 @@ void ProcessesPage::OnContextMenu(POINT screen) {
        {.text = IDS_MENU_SHOW_MODULES, .enabled = enabled, .task = L"Show Modules", .run = [&show] {
           show(services::LowerView::kModules);
         }}}};
+  if (has_file) {
+    items.push_back({.text = IDS_MENU_VERIFY_SIGNATURE,
+                     .enabled = verify_enabled_ && verify_enabled_(),
+                     .task = L"Verify Signature",
+                     .run = [this, &row] {
+                       if (controller_ != nullptr) {
+                         controller_->VerifySignature(row);
+                       }
+                     }});
+  }
   ShowContextMenu(*context_.dispatcher, hwnd(), screen, items);
 }
 
@@ -111,23 +128,53 @@ const ProcessRow* ProcessesPage::ProcessAt(int index) const {
   return row != nullptr ? &rows_->Process(*row) : nullptr;
 }
 
+const enrich::FileFacts* ProcessesPage::FactsOf(const ProcessRow& process) const {
+  return snapshot::FindFacts(state_.files.get(), {.process = process.key});
+}
+
 std::wstring ProcessesPage::DescribeRow(int index) const {
   const ArrangedRow* row = RowAt(index);
   if (row == nullptr) {
     return {};
   }
+  const ProcessRow& process = rows_->Process(*row);
+  const enrich::FileFacts* file = FactsOf(process);
+  const enrich::PackedSign* packed = row->highlight == snapshot::HighlightCategory::kPacked
+                                         ? snapshot::PackedSignIn(file)
+                                         : nullptr;
   std::wstring text;
   for (const std::wstring& part :
        {state_.order.layout == ProcessLayout::kTree ? Format(IDS_ROW_LEVEL, row->depth + 1)
                                                     : std::wstring(),
-        CategoryWord(row->highlight, words_),
-        StateReason(rows_->Process(*row), state_.highlights, words_,
-                    rows_->DotNetOf(rows_->Process(*row).key))}) {
+        packed != nullptr ? PackedText(*packed, words_) : CategoryWord(row->highlight, words_),
+        StateReason(process, state_.highlights, words_, rows_->DotNetOf(process.key), file),
+        state_.columns.Shows(ProcessColumn::kSigner) ? SignerReason(process, file)
+                                                     : std::wstring()}) {
     if (!part.empty()) {
       text.append(text.empty() ? L"" : L", ").append(part);
     }
   }
   return text;
+}
+
+std::wstring ProcessesPage::SignerReason(const ProcessRow& process,
+                                         const enrich::FileFacts* file) const {
+  if (file != nullptr && file->signature) {
+    return {};
+  }
+  if (process.image_path && !*process.image_path) {
+    return Filled(words_.file_unread, process.image_path->error().ToString());
+  }
+  if (controllers::FileOf(process).empty()) {
+    return {};
+  }
+  if (!state_.verify_signatures) {
+    return words_.signatures_off;
+  }
+  return std::ranges::binary_search(state_.files_stopped,
+                                    snapshot::FileRowKey{.process = process.key})
+             ? words_.signature_stopped
+             : words_.signature_checking;
 }
 
 int ProcessesPage::FindRow(const std::wstring& text, int start) const {
@@ -153,7 +200,7 @@ void ProcessesPage::OnDisplayInfo(LVITEMW& item) const {
   }
   const std::optional<ProcessColumn> column = columns_.At(item.iSubItem);
   if ((item.mask & LVIF_TEXT) != 0 && item.pszText != nullptr && item.cchTextMax > 0 && column) {
-    const std::wstring text = CellText(*process, *column, words_);
+    const std::wstring text = CellText(*process, *column, words_, FactsOf(*process));
     static_cast<void>(wcsncpy_s(item.pszText, static_cast<std::size_t>(item.cchTextMax),
                                 text.c_str(), _TRUNCATE));
   }

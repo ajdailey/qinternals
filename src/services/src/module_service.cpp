@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -16,7 +17,6 @@
 #include "module_search.h"
 #include "qi/common/log_sink.h"
 #include "qi/enrich/enricher.h"
-#include "qi/enrich/file_source.h"
 #include "qi/native/probes.h"
 #include "qi/paths/path_map.h"
 #include "qi/query/regex.h"
@@ -47,8 +47,7 @@ class SystemModuleService final : public ModuleService {
         dispatcher_(context.dispatcher),
         sources_(std::make_shared<detail::ModuleSearchSources>(
             SystemSources(context), std::make_unique<paths::SystemDeviceSource>(),
-            std::make_unique<enrich::Enricher>(*context.workers,
-                                               std::make_shared<enrich::SystemFiles>()))) {}
+            *context.enricher)) {}
 
   [[nodiscard]] std::optional<query::RegexError> CheckPattern(std::wstring_view pattern,
                                                               bool regex) const override {
@@ -61,9 +60,11 @@ class SystemModuleService final : public ModuleService {
 
   // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket Search(ModuleQuery query, std::optional<ModuleOrder> order, std::uint64_t generation,
-                BusyGuard busy, Completion<ModuleSearchResult> done) override {
-    auto work = [sources = sources_, input = std::move(query), order](const std::stop_token& stop) {
-      return detail::RunModuleSearch(*sources, input, order, stop);
+                BusyGuard busy, Updates<ModuleCheckProgress> progress,
+                Completion<ModuleSearchResult> done) override {
+    auto work = [sources = sources_, input = std::move(query), order,
+                 report = Reporter(generation, std::move(progress))](const std::stop_token& stop) {
+      return detail::RunModuleSearch(*sources, input, order, report, stop);
     };
     if (busy.raises_busy()) {
       return TicketOf(workers_->Submit(
@@ -109,6 +110,21 @@ class SystemModuleService final : public ModuleService {
   }
 
  private:
+  // What a search calls on its worker with each count. The controller's callback runs, and ends,
+  // on the controller thread or with the task.
+  [[nodiscard]] std::function<void(const ModuleCheckProgress&)> Reporter(
+      std::uint64_t generation, Updates<ModuleCheckProgress> progress) {
+    if (!progress) {
+      return nullptr;
+    }
+    return [dispatcher = dispatcher_, generation,
+            shared = std::make_shared<Updates<ModuleCheckProgress>>(std::move(progress))](
+               const ModuleCheckProgress& count) {
+      dispatcher->Post(L"module check progress",
+                       [shared, generation, count] { (*shared)(generation, count); });
+    };
+  }
+
   template <typename T>
   [[nodiscard]] std::unique_ptr<detail::Delivery<T>> MakeDelivery(workers::TaskName name,
                                                                   std::uint64_t generation,

@@ -57,9 +57,10 @@ struct HandlesState {
   bool nt_paths = false;  // Rows show their NT name instead of the drive form.
   std::optional<query::RegexError> pattern_error;  // The pattern as a regular expression.
   SearchState search = SearchState::kIdle;
-  std::size_t done = 0;   // Handles named so far.
-  std::size_t total = 0;  // Handles to name.
-  std::size_t found = 0;  // Rows.
+  std::uint64_t search_number = 0;  // Of the last search started, for Stop in the task list.
+  std::size_t done = 0;             // Handles named so far.
+  std::size_t total = 0;            // Handles to name.
+  std::size_t found = 0;            // Rows.
   std::size_t pending_io = 0;
   std::size_t background_count = 0;  // An Auto-refresh search or its sort in flight.
   std::wstring failure;
@@ -177,6 +178,7 @@ class HandlesController final : public ControllerBase {
   bool nt_paths_ = false;
   std::optional<query::RegexError> pattern_error_;
   SearchState search_ = SearchState::kIdle;
+  std::uint64_t search_number_ = 0;
   std::size_t done_ = 0;
   std::size_t total_ = 0;
   std::size_t pending_io_ = 0;

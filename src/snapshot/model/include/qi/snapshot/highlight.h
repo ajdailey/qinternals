@@ -6,6 +6,7 @@
 #include <string>
 
 #include "qi/common/expected.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/snapshot/process_snapshot.h"
 
 namespace qi::snapshot {
@@ -18,6 +19,7 @@ enum class HighlightCategory : std::uint8_t {
   kNew,        // Joined it.
   kSuspended,  // Every thread suspended.
   kProtected,  // A protection level other than none.
+  kPacked,     // Its file has a sign of a packer (enrich::PackedSign): it may be packed.
   kPackaged,   // A package identity.
   kJob,        // In a job.
   kService,    // Hosts a service.
@@ -25,10 +27,11 @@ enum class HighlightCategory : std::uint8_t {
   kOwn,        // Runs as this program's user.
 };
 // The categories but kNone.
-inline constexpr std::array<HighlightCategory, 9> kHighlightCategories{
-    HighlightCategory::kExiting,   HighlightCategory::kNew,      HighlightCategory::kSuspended,
-    HighlightCategory::kProtected, HighlightCategory::kPackaged, HighlightCategory::kJob,
-    HighlightCategory::kService,   HighlightCategory::kDotNet,   HighlightCategory::kOwn};
+inline constexpr std::array<HighlightCategory, 10> kHighlightCategories{
+    HighlightCategory::kExiting,   HighlightCategory::kNew,     HighlightCategory::kSuspended,
+    HighlightCategory::kProtected, HighlightCategory::kPacked,  HighlightCategory::kPackaged,
+    HighlightCategory::kJob,       HighlightCategory::kService, HighlightCategory::kDotNet,
+    HighlightCategory::kOwn};
 
 // 0xRRGGBB.
 using Rgb = std::uint32_t;
@@ -89,7 +92,13 @@ struct HighlightInputs {
   std::wstring own_sid;  // This program's user; empty when it could not be read.
   // Whether the process runs .NET; null when it was not checked.
   const Result<bool>* dot_net = nullptr;
+  // What was checked of its file; null for nothing.
+  const enrich::FileFacts* file = nullptr;
 };
+
+// The sign of a packer in `file`; null without one, for null, and when it was not checked or could
+// not be read.
+[[nodiscard]] const enrich::PackedSign* PackedSignIn(const enrich::FileFacts* file);
 
 // The first category of `row` that `palette` has switched on. A value not read, or whose query
 // failed, leaves the row out of that value's category only.
@@ -97,8 +106,9 @@ struct HighlightInputs {
                                          const HighlightPalette& palette);
 
 // The error of the first value the switched-on categories read of `row` that failed; null when
-// none did. `dot_net` is HighlightInputs::dot_net.
+// none did. `dot_net` and `file` are HighlightInputs'.
 [[nodiscard]] const Error* ClassifyError(const ProcessRow& row, const HighlightPalette& palette,
-                                         const Result<bool>* dot_net = nullptr);
+                                         const Result<bool>* dot_net = nullptr,
+                                         const enrich::FileFacts* file = nullptr);
 
 }  // namespace qi::snapshot

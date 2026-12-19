@@ -69,6 +69,16 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
       return IDS_NOTICE_RESTART_FAILED;
     case NoticeKind::kSymbolServerSet:
       return IDS_NOTICE_SYMBOL_SERVER;
+    case NoticeKind::kSignaturesOnline:
+      return IDS_NOTICE_SIGNATURES_ONLINE;
+    case NoticeKind::kSignature:
+      return IDS_NOTICE_SIGNATURE;
+    case NoticeKind::kSignatureFailed:
+      return IDS_NOTICE_SIGNATURE_FAILED;
+    case NoticeKind::kSortReadsFiles:
+      return IDS_NOTICE_SORT_READS;
+    case NoticeKind::kSortChecksSignatures:
+      return IDS_NOTICE_SORT_CHECKS;
   }
   return IDS_NOTICE_ABOUT_FAILED;
 }
@@ -230,12 +240,14 @@ void MainWindow::ShowNotice(const std::optional<controllers::Notice>& notice) {
     context_.dialogs.dispatcher->Cancel(notice_timer_);
     notice_timer_ = 0;
   }
+  const std::wstring text =
+      notice ? Format(NoticeText(notice->kind), notice->detail) : std::wstring();
+  static_cast<void>(SetWindowTextW(notice_, text.c_str()));
+  ShowPartTip(notice_tip_, notice_, text);
   if (!notice) {
-    static_cast<void>(SetWindowTextW(notice_, L""));
     return;
   }
-  const std::wstring text = Format(NoticeText(notice->kind), notice->detail);
-  static_cast<void>(SetWindowTextW(notice_, text.c_str()));
+  NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, notice_, OBJID_CLIENT, CHILDID_SELF);
   notice_timer_ = context_.dialogs.dispatcher->After(
       kNoticeShown, L"notice timeout",
       [this, serial = notice->serial, alive = std::weak_ptr<int>(alive_)] {
@@ -250,12 +262,8 @@ void MainWindow::UpdateCounts() {
   context_.dialogs.busy->SetCount(shell_state_.busy_count + log_state_.busy_count +
                                   about_state_.busy_count + processes_state_.busy_count +
                                   handles_state_.busy_count + modules_state_.busy_count +
-                                  symbols_.busy_count());
-  const std::size_t background = shell_state_.background_count + log_state_.background_count +
-                                 handles_state_.background_count + modules_state_.background_count +
-                                 handles_background_ + modules_background_;
-  const std::wstring text = background > 0 ? Format(IDS_STATUS_BACKGROUND, background) : L"";
-  static_cast<void>(SetWindowTextW(background_, text.c_str()));
+                                  signatures_state_.busy_count + symbols_.busy_count());
+  ShowTaskCount();
 }
 
 void MainWindow::ShowLogState(const controllers::LogState& state) {

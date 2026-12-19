@@ -237,8 +237,27 @@ template <typename T>
   return IsPseudo(row) ? SortValue() : SortValue(value);
 }
 
+[[nodiscard]] SortValue VersionValue(const enrich::FileFacts* file,
+                                     std::wstring enrich::VersionFacts::* text) {
+  if (file == nullptr || !file->version || !*file->version) {
+    return {};
+  }
+  const std::wstring& value = (**file->version).*text;
+  return value.empty() ? SortValue() : SortValue(std::wstring_view(value));
+}
+
+// A number sorts before a text.
+[[nodiscard]] SortValue SignerValue(const enrich::FileFacts* file) {
+  if (file == nullptr || !file->signature) {
+    return {};
+  }
+  const enrich::Signature& signature = *file->signature;
+  return enrich::SignerKnown(signature) ? SortValue(std::wstring_view(signature.signer))
+                                        : SortValue(static_cast<std::uint64_t>(signature.verdict));
+}
+
 [[nodiscard]] SortValue ValueOf(const ProcessRow& row, ProcessColumn column,
-                                const PseudoRowNames& names) {
+                                const PseudoRowNames& names, const enrich::FileFacts* file) {
   switch (column) {
     case ProcessColumn::kName:
       return std::wstring_view(ShownName(row, names));
@@ -264,6 +283,14 @@ template <typename T>
       return row.gui_objects && *row.gui_objects
                  ? SortValue(std::uint64_t{(**row.gui_objects).user})
                  : SortValue();
+    case ProcessColumn::kDescription:
+      return VersionValue(file, &enrich::VersionFacts::description);
+    case ProcessColumn::kCompany:
+      return VersionValue(file, &enrich::VersionFacts::company);
+    case ProcessColumn::kVersion:
+      return VersionValue(file, &enrich::VersionFacts::file_version);
+    case ProcessColumn::kSigner:
+      return SignerValue(file);
     case ProcessColumn::kImagePath:
       return TextValue(row.image_path);
     case ProcessColumn::kStartTime:
@@ -324,10 +351,10 @@ template <typename T>
 
 // Two values of one column, both known.
 [[nodiscard]] std::weak_ordering Compare(const SortValue& a, const SortValue& b) {
-  if (const auto* text = std::get_if<std::wstring_view>(&a)) {
-    const auto* other = std::get_if<std::wstring_view>(&b);
-    return other != nullptr ? native::CompareIgnoringCase(*text, *other)
-                            : std::weak_ordering::equivalent;
+  const auto* text = std::get_if<std::wstring_view>(&a);
+  const auto* other = std::get_if<std::wstring_view>(&b);
+  if (text != nullptr && other != nullptr) {
+    return native::CompareIgnoringCase(*text, *other);
   }
   return a < b ? std::weak_ordering::less
                : (b < a ? std::weak_ordering::greater : std::weak_ordering::equivalent);
@@ -343,8 +370,11 @@ template <typename T>
   std::vector<Entry> entries;
   for (std::uint32_t i = 0; i < rows.size(); ++i) {
     if (matches.at(i)) {
+      const ProcessRow& row = *rows.at(i).row;
       entries.push_back(
-          {.index = i, .value = ValueOf(*rows.at(i).row, request.order.column, request.names)});
+          {.index = i,
+           .value = ValueOf(row, request.order.column, request.names,
+                            FindFacts(request.sort_files.get(), {.process = row.key}))});
     }
   }
   const bool descending = request.order.direction == SortDirection::kDescending;
@@ -388,7 +418,8 @@ void Mark(std::vector<ArrangedRow>& placed, const std::vector<Source>& sources,
                              {.is_new = source.is_new,
                               .exiting = source.exiting,
                               .own_sid = request.own_sid,
-                              .dot_net = FindDotNet(request.dot_net.get(), KeyOf(source))},
+                              .dot_net = FindDotNet(request.dot_net.get(), KeyOf(source)),
+                              .file = FindFacts(request.files.get(), {.process = KeyOf(source)})},
                              request.highlights);
     if (request.heatmap) {
       row.heat = Heat(*source.row, scale);

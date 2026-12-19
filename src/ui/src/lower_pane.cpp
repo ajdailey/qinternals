@@ -91,6 +91,25 @@ void LowerPane::Layout() {
   static_cast<void>(MoveWindow(title_, gap_, 0, std::max(0, width - (2 * gap_)), row_, TRUE));
   static_cast<void>(
       MoveWindow(list_, 0, row_, width, std::max(0, static_cast<int>(client.bottom) - row_), TRUE));
+  ReportOnScreen();  // More rows can be on screen.
+}
+
+void LowerPane::ReportOnScreen() {
+  if (reporting_ || closed_) {
+    return;
+  }
+  context_.dispatcher->Defer(L"visible pane rows", [this, alive = std::weak_ptr<int>(alive_)] {
+    if (alive.expired()) {
+      return;
+    }
+    reporting_ = false;
+    if (!closed_ && list_ != nullptr) {
+      // A row cut off at the bottom too.
+      OnScreen(static_cast<std::size_t>(std::max(ListView_GetTopIndex(list_), 0)),
+               static_cast<std::size_t>(std::max(ListView_GetCountPerPage(list_), 0)) + 1);
+    }
+  });
+  reporting_ = true;
 }
 
 std::optional<std::size_t> LowerPane::RowAt(int row) const {
@@ -113,6 +132,7 @@ void LowerPane::ReplaceRows(const std::function<void()>& take) {
       SendMessageW(list_, LVM_SETITEMCOUNT, RowCount(), LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL));
   anchor.Restore(list_, static_cast<int>(RowCount()), key_at);
   static_cast<void>(InvalidateRect(list_, nullptr, FALSE));
+  ReportOnScreen();
 }
 
 void LowerPane::Render(bool cells_changed) {
@@ -183,6 +203,10 @@ LRESULT LowerPane::Handle(UINT message, WPARAM wparam, LPARAM lparam) {
       const NMHDR& header = *std::bit_cast<const NMHDR*>(lparam);
       if (list_ != nullptr && header.hwndFrom == list_ && header.code == LVN_GETDISPINFOW) {
         OnDisplayInfo(std::bit_cast<NMLVDISPINFOW*>(lparam)->item);
+        return 0;
+      }
+      if (list_ != nullptr && header.hwndFrom == list_ && header.code == LVN_ODCACHEHINT) {
+        ReportOnScreen();  // Sent before a paint with other rows on screen.
         return 0;
       }
       if (list_ != nullptr && header.hwndFrom == list_ && header.code == LVN_ODFINDITEMW) {

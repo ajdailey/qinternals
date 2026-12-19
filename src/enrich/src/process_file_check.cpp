@@ -1,0 +1,122 @@
+#include "process_file_check.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "image_compare.h"
+#include "qi/common/error.h"
+#include "qi/enrich/file_facts.h"
+
+namespace qi::enrich::detail {
+namespace {
+
+constexpr std::uint32_t kErrorFileInvalid = 1006;     // ERROR_FILE_INVALID: altered meanwhile.
+constexpr std::uint32_t kErrorSharingViolation = 32;  // ERROR_SHARING_VIOLATION
+
+}  // namespace
+
+Result<void> WhileLockedRetried(FileSource& files, const std::wstring& path,
+                                const FileSource::Held& held) {
+  Result<void> locked = files.WhileLocked(path, held);
+  if (!locked && locked.error().code() == kErrorSharingViolation) {
+    locked = files.WhileLocked(path, held);
+  }
+  return locked;
+}
+
+Result<ProcessFileCheck::OpenedFile> ProcessFileCheck::Open(const std::wstring& path) const {
+  Result<std::unique_ptr<SourceFile>> file = files_->Open(path);
+  if (!file) {
+    return std::unexpected(file.error());
+  }
+  const Result<paths::FileIdentity> identity = (*file)->Identity();
+  if (!identity) {
+    return std::unexpected(identity.error());
+  }
+  return OpenedFile{.file = *std::move(file), .identity = *identity};
+}
+
+Result<std::wstring> ProcessFileCheck::Locate(const FileTarget& target) const {
+  return target.base ? files_->MappedPath(*target.process, *target.base)
+                     : files_->ImagePath(*target.process);
+}
+
+std::optional<Error> ProcessFileCheck::NotItsFile(const FileTarget& target,
+                                                  const std::wstring& path,
+                                                  const OpenedFile& opened) const {
+  std::optional<Error> wrong;
+  const Result<void> locked =
+      WhileLockedRetried(*files_, path, [&](const FileSource::LockedFile& file) {
+        const Result<std::wstring> opened_name = opened.file->Name();
+        const Result<std::wstring> now = Locate(target);
+        if (!opened_name || !now) {
+          wrong = opened_name ? now.error() : opened_name.error();
+        } else if (file.identity != opened.identity || file.name != *opened_name || *now != path) {
+          wrong = Error::Win32(kErrorFileInvalid, L"the file was renamed while it was read");
+        }
+      });
+  return locked ? wrong : std::optional<Error>(locked.error());
+}
+
+ProcessFileCheck::ImageFinding ProcessFileCheck::CompareImages(const OpenedFile& opened,
+                                                               const ProcessKey& process,
+                                                               const std::wstring& path,
+                                                               const std::stop_token& stop) const {
+  if (const Result<bool> secure = files_->SecureProcess(process); secure && *secure) {
+    return {.differs = std::nullopt, .reason = kSecureProcess};
+  }
+  const Result<std::vector<ImageMemory>> images = files_->ProcessImage(
+      process, opened.identity, path.substr(path.find_last_of(L'\\') + 1), stop);
+  if (!images) {
+    return {.differs = std::nullopt, .reason = images.error().ToString()};
+  }
+  ImageFinding finding;
+  bool compared = false;
+  for (const ImageMemory& image : *images) {
+    const Result<std::optional<std::wstring>> difference = opened.file->CompareImage(image);
+    if (!difference && finding.reason.empty()) {
+      finding.reason = difference.error().ToString();
+    } else if (difference && *difference) {
+      return {.differs = *difference, .reason = {}};
+    }
+    const bool unmapped = !difference && difference.error().code() == kErrorMappingUnmapped;
+    compared = compared || difference.has_value() || (image.mapped && !unmapped);
+  }
+  if (!compared) {
+    // The mappings vanish when the process exits: asked after the walk, an ending process is not
+    // read; a live one runs no image of its file.
+    if (std::ranges::any_of(*images, [](const ImageMemory& image) { return image.exited(); })) {
+      return {.differs = std::nullopt, .reason = ExitedError(L"image").ToString()};
+    }
+    return {.differs = L"no mapping of the file", .reason = {}};
+  }
+  return finding;
+}
+
+FileFactsDone ProcessFileCheck::WithFinding(FileFactsDone done, ImageFinding finding) {
+  return [inner = std::move(done),
+          finding = std::move(finding)](const FileFactsResult& result) mutable {
+    if (!result || !(*result)->signature) {
+      inner(result);
+      return;
+    }
+    FileFacts facts = **result;
+    if (finding.differs) {
+      facts.signature = Signature{.verdict = Verdict::kImageDiffers,
+                                  .mode = facts.signature->mode,
+                                  .image = *finding.differs};
+    } else {
+      facts.signature->image = finding.reason;
+    }
+    inner(std::make_shared<const FileFacts>(std::move(facts)));
+  };
+}
+
+}  // namespace qi::enrich::detail

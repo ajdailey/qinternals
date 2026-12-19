@@ -1,7 +1,8 @@
 # The snapshot values (process_snapshot.h, system_snapshot.h, arranged_rows.h,
-# column_layout.h, dotnet.h, highlight.h, heatmap.h) and the GuiResources seam are a model library of their own.
+# column_layout.h, dotnet.h, file_facts_map.h, highlight.h, heatmap.h) and the GuiResources seam are a
+# model library of their own, over enrich's: rows sort by and show what was checked of their files.
 qi_add_model_library(snapshot_model)
-target_link_libraries(qi_snapshot_model INTERFACE qi::common qi::native)
+target_link_libraries(qi_snapshot_model INTERFACE qi::common qi::native qi::enrich_model)
 
 qi_add_core_library(
   snapshot
@@ -25,6 +26,7 @@ target_link_libraries(qi_snapshot PUBLIC qi::snapshot_model qi::common qi::nativ
 
 qi_add_test(
   snapshot
+  test/arrange_files_test.cpp
   test/arrange_test.cpp
   test/column_layout_test.cpp
   test/dotnet_detector_test.cpp

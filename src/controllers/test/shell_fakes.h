@@ -93,6 +93,17 @@ class FakeSettingsService final : public services::SettingsService {
     view_ = choice;
     ++view_saves_;
   }
+  [[nodiscard]] services::SignatureOptions signature_options() const override {
+    return signatures_;
+  }
+  void SaveSignatureOptions(const services::SignatureOptions& options) override {
+    check_->Check("SaveSignatureOptions");
+    if (std::exchange(fail_next_save_, false)) {
+      throw std::bad_alloc();
+    }
+    signatures_ = options;
+  }
+  void set_signature_options(const services::SignatureOptions& options) { signatures_ = options; }
   void set_processes_view(const services::ProcessesViewChoice& choice) { view_ = choice; }
   // How often SaveProcessesView saved; processes_view() is the last choice.
   [[nodiscard]] int view_saves() const noexcept { return view_saves_; }
@@ -119,6 +130,7 @@ class FakeSettingsService final : public services::SettingsService {
   ThreadCheck* check_;
   services::ThemeChoice theme_;
   std::vector<services::ThemeChoice> saved_;
+  services::SignatureOptions signatures_;
   services::ProcessesViewChoice view_;
   int view_saves_ = 0;
   bool fail_next_save_ = false;

@@ -451,4 +451,44 @@ inline std::vector<Seed> VersionSeeds() {
   return seeds;
 }
 
+// A version 1 dynamic value relocation table with one function override entry: one override
+// whose relocation block, at `page`, holds `entries` (type << 12 | offset), padded to 4 bytes.
+// `symbol_bytes` is 8 for PE32+, 4 for PE32.
+inline Bytes BuildOverrideTable(std::uint32_t page, const std::vector<std::uint16_t>& entries,
+                                std::size_t symbol_bytes = sizeof(std::uint64_t)) {
+  constexpr std::uint32_t kFunctionOverride = 7;
+  constexpr std::size_t kBlockHeader = 8;
+  constexpr std::size_t kOverrideHeader = 16;
+  constexpr std::uint32_t kOriginalRva = 0x5000;
+  constexpr std::uint32_t kOverridingRva = 0x6000;
+  Bytes block;
+  Put(block, 0, page);
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    Put(block, kBlockHeader + (i * sizeof(std::uint16_t)), entries.at(i));
+  }
+  PadTo4(block);
+  Put(block, sizeof(std::uint32_t), static_cast<std::uint32_t>(block.size()));
+  Bytes override_entry;
+  Put(override_entry, 0, kOriginalRva);
+  Put(override_entry, 2 * sizeof(std::uint32_t), static_cast<std::uint32_t>(sizeof(std::uint32_t)));
+  Put(override_entry, 3 * sizeof(std::uint32_t), static_cast<std::uint32_t>(block.size()));
+  Put(override_entry, kOverrideHeader, kOverridingRva);
+  override_entry.insert(override_entry.end(), block.begin(), block.end());
+  Bytes body;
+  Put(body, 0, static_cast<std::uint32_t>(override_entry.size()));
+  body.insert(body.end(), override_entry.begin(), override_entry.end());
+  Bytes table;
+  Put(table, 0, std::uint32_t{1});
+  const std::size_t entry = 2 * sizeof(std::uint32_t);
+  if (symbol_bytes == sizeof(std::uint64_t)) {
+    Put(table, entry, std::uint64_t{kFunctionOverride});
+  } else {
+    Put(table, entry, kFunctionOverride);
+  }
+  Put(table, entry + symbol_bytes, static_cast<std::uint32_t>(body.size()));
+  table.insert(table.end(), body.begin(), body.end());
+  Put(table, sizeof(std::uint32_t), static_cast<std::uint32_t>(table.size() - entry));
+  return table;
+}
+
 }  // namespace qi::pe::testing

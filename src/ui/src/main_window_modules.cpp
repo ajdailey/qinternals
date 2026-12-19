@@ -1,5 +1,5 @@
 // The main window's part of the Modules tab: making its page, the Handles tab's Modules button,
-// what the status row counts of its state, and Open File Location. The page is ModulesPage.
+// the running tasks of its state, and Open File Location. The page is ModulesPage.
 
 #include <windows.h>
 

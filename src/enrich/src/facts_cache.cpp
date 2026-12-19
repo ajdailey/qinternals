@@ -34,13 +34,17 @@ FileFacts FactsCache::Find(const paths::FileIdentity& file, const Wanted& wanted
   if (wanted.version && entry.version) {
     facts.version = *entry.version;
   }
+  if (wanted.packed && entry.packed) {
+    facts.packed = *entry.packed;
+  }
   return facts;
 }
 
 void FactsCache::Keep(const paths::FileIdentity& file, const FileFacts& facts) {
   const bool signature = facts.signature && CanKeep(*facts.signature);
   const bool version = facts.version && facts.version->has_value();
-  if (!signature && !version) {
+  const bool packed = facts.packed && facts.packed->has_value();
+  if (!signature && !version && !packed) {
     return;
   }
   auto found = by_file_.find(file);
@@ -55,6 +59,9 @@ void FactsCache::Keep(const paths::FileIdentity& file, const FileFacts& facts) {
   }
   if (version) {
     entry.version = **facts.version;
+  }
+  if (packed) {
+    entry.packed = **facts.packed;
   }
   if (entries_.size() > capacity_) {
     by_file_.erase(entries_.back().file);

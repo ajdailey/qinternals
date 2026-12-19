@@ -5,6 +5,7 @@
 #include "qi/common/version.h"
 #include "qi/startup/usage_resource_ids.h"
 #include "../about_strings.rc"
+#include "../verdict_strings.rc"
 #include "../../src/ui/ui_strings.rc"
 // Configured into the build tree by src/ui/CMakeLists.txt.
 #include "ui_icons.rc"

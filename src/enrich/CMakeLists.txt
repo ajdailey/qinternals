@@ -1,14 +1,17 @@
 # The facts of a file (file_facts.h) are a model library of their own.
 qi_add_model_library(enrich_model)
-target_link_libraries(qi_enrich_model INTERFACE qi::common qi::native)
+target_link_libraries(qi_enrich_model INTERFACE qi::common qi::native qi::paths)
 
 qi_add_core_library(
   enrich
   src/check_queue.cpp
   src/enricher.cpp
   src/facts_cache.cpp
+  src/image_compare.cpp
+  src/image_regions.cpp
   src/file_source.cpp
   src/image_headers.cpp
+  src/process_file_check.cpp
   src/symbol_cache.cpp
   src/symbol_downloader.cpp
   src/symbol_engine.cpp
@@ -24,9 +27,13 @@ target_link_libraries(qi_enrich PUBLIC qi::enrich_model qi::common qi::native qi
 qi_add_test(
   enrich
   test/check_queue_test.cpp
+  test/enricher_process_test.cpp
   test/enricher_test.cpp
   test/enricher_shutdown_test.cpp
   test/facts_cache_test.cpp
+  test/image_compare_test.cpp
+  test/image_regions_test.cpp
+  test/process_file_check_test.cpp
   test/symbol_download_engine_test.cpp
   test/symbol_downloader_test.cpp
   test/symbol_engine_test.cpp

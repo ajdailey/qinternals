@@ -88,6 +88,8 @@ class LowerPane : public Window {
   virtual void SetColumns(UINT dpi) = 0;
   virtual void ShowRowMenu(std::size_t row, POINT screen) = 0;
   [[nodiscard]] virtual TitleShown Titled() const = 0;
+  // `count` rows from `first` on are on screen, after the rows, the scroll or the size changed.
+  virtual void OnScreen(std::size_t first, std::size_t count) = 0;
 
   // `take` makes another result the rows: the same rows stay selected and on top.
   void ReplaceRows(const std::function<void()>& take);
@@ -104,6 +106,8 @@ class LowerPane : public Window {
   void OnDisplayInfo(LVITEMW& item) const;
   void OnContextMenu(POINT screen);
   void ShowTitle();
+  // Runs OnScreen from a deferred task, once per loop turn.
+  void ReportOnScreen();
 
   DialogContext context_;
   ProcessLookup processes_;
@@ -114,6 +118,8 @@ class LowerPane : public Window {
   int gap_ = 0;
   int row_ = 0;
   bool closed_ = false;
+  bool reporting_ = false;                                 // A ReportOnScreen task is queued.
+  std::shared_ptr<int> alive_ = std::make_shared<int>(0);  // Expires with the pane.
 };
 
 }  // namespace qi::ui

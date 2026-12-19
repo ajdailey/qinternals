@@ -8,6 +8,7 @@
 
 #include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/dotnet.h"
+#include "qi/snapshot/file_facts_map.h"
 #include "qi/snapshot/heatmap.h"
 #include "qi/snapshot/highlight.h"
 #include "qi/snapshot/process_snapshot.h"
@@ -49,7 +50,11 @@ struct ArrangeRequest {
   HighlightPalette highlights;
   std::wstring own_sid;  // This program's user, for HighlightCategory::kOwn.
   std::shared_ptr<const DotNetResults> dot_net{};  // For HighlightCategory::kDotNet; null: none.
-  bool heatmap = false;                            // Computes ArrangedRow::heat.
+  std::shared_ptr<const FileFactsMap> files{};     // For HighlightCategory::kPacked; null: none.
+  // What a sort by a file's column compares, which can be older than `files`, so that rows do not
+  // move at each answer; null: no row has a value.
+  std::shared_ptr<const FileFactsMap> sort_files{};
+  bool heatmap = false;              // Computes ArrangedRow::heat.
   std::uint64_t physical_bytes = 0;  // The memory cells' scale; 0 leaves them unshaded.
 };
 

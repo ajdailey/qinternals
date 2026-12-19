@@ -114,6 +114,16 @@ struct MemoryImageInformation {
 };
 inline constexpr ULONG kImageNotExecutable = 0x2U;
 
+// PROCESS_EXTENDED_BASIC_INFORMATION: ProcessBasicInformation fills it when the length and `size`
+// are its size. Flags bit 2 is IsProcessDeleting, bit 7 IsSecureProcess (an IUM trustlet).
+struct ProcessExtendedBasicInformation {
+  SIZE_T size;
+  PROCESS_BASIC_INFORMATION basic_info;
+  ULONG flags;
+};
+inline constexpr ULONG kIsProcessDeleting = 0x4U;
+inline constexpr ULONG kIsSecureProcess = 0x80U;
+
 // The 64-bit sizes of the structures above.
 inline constexpr std::size_t kSystemHandleInformationExSize = 16;
 inline constexpr std::size_t kSystemHandleTableEntryInfoExSize = 40;
@@ -123,6 +133,8 @@ static_assert(sizeof(SystemHandleTableEntryInfoEx) == kSystemHandleTableEntryInf
 static_assert(sizeof(ObjectTypeInformation) == kObjectTypeInformationSize);
 inline constexpr std::size_t kMemoryImageInformationSize = 24;
 static_assert(sizeof(MemoryImageInformation) == kMemoryImageInformationSize);
+inline constexpr std::size_t kProcessExtendedBasicInformationSize = 64;
+static_assert(sizeof(ProcessExtendedBasicInformation) == kProcessExtendedBasicInformationSize);
 
 using NtQuerySystemInformationFn = NTSTATUS(NTAPI*)(ULONG information_class, void* information,
                                                     ULONG length, ULONG* return_length);

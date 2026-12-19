@@ -41,7 +41,7 @@ class ControllerBase {
 
   // Operations the user started and that have not finished: the busy cursor shows while above 0.
   [[nodiscard]] std::size_t busy_count() const noexcept { return counts_->busy(); }
-  // Continuous operations holding a guard: the status bar's background count.
+  // Continuous operations holding a guard.
   [[nodiscard]] std::size_t background_count() const noexcept { return counts_->background(); }
 
  protected:

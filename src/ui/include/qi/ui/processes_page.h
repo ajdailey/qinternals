@@ -10,9 +10,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qi/controllers/processes_controller.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/ui/accessible_names.h"
@@ -32,12 +34,11 @@ namespace qi::ui {
 // The Processes tab's page: the filter row (label, edit, Clear, row count) over a virtual list
 // (LVS_OWNERDATA) of the rows ProcessesController has arranged, and the lower pane under it, which
 // takes 40% of the height below the filter row while shown. The Process context menu holds Show
-// Handles and Show Modules. It renders the controller's rows
-// and state and forwards input: the filter text, a header click, drag or width, the selected row.
-// A cell's text, icons, indent and colors are looked up while the list paints; nothing is loaded
-// then.
-// Each executable's icon comes from an ImageIconCache, asked for the rows on screen after an
-// update or a scroll. UI thread only.
+// Handles, Show Modules and, for a process with a file, Verify Signature. It renders the
+// controller's rows and state and forwards input: the filter text, a header click, drag or width,
+// the selected row. A cell's text, icons, indent and colors are looked up while the list paints;
+// nothing is loaded then. Each executable's icon comes from an ImageIconCache, asked for the rows
+// on screen after an update or a scroll. UI thread only.
 class ProcessesPage final : public Window, public controllers::ProcessesView {
  public:
   // `state_changed` runs after the page renders a state: the window's menus, toolbar and status
@@ -56,6 +57,8 @@ class ProcessesPage final : public Window, public controllers::ProcessesView {
   // metrics, which give the list its columns. False on failure.
   [[nodiscard]] bool Create(HWND parent);
   void Attach(controllers::ProcessesController& controller) noexcept { controller_ = &controller; }
+  // Whether the Process menu's Verify Signature is enabled now.
+  void SetVerifyEnabled(std::function<bool()> enabled) { verify_enabled_ = std::move(enabled); }
   // Sizes for `metrics`' DPI: the columns scale with it and the icons load again at its side.
   void SetMetrics(const Metrics& metrics);
   // Gives the filter and the list their accessible names, and each row its description: COM and the
@@ -120,10 +123,16 @@ class ProcessesPage final : public Window, public controllers::ProcessesView {
   // The arranged row and its process at `index`; null past the end.
   [[nodiscard]] const snapshot::ArrangedRow* RowAt(int index) const;
   [[nodiscard]] const snapshot::ProcessRow* ProcessAt(int index) const;
+  // What was checked of `process`'s file; null for nothing.
+  [[nodiscard]] const enrich::FileFacts* FactsOf(const snapshot::ProcessRow& process) const;
   [[nodiscard]] std::wstring DescribeRow(int index) const;
+  // Why `process`'s Verified Signer cell is empty; empty when it is not.
+  [[nodiscard]] std::wstring SignerReason(const snapshot::ProcessRow& process,
+                                          const enrich::FileFacts* file) const;
 
   DialogContext context_;
   std::function<void(const controllers::ProcessesState&)> state_changed_;
+  std::function<bool()> verify_enabled_;
   CellWords words_;
   ListColumns columns_;
   ImageIconCache icons_;

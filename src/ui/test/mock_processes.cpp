@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -17,6 +18,7 @@
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/enrich/file_source.h"
 #include "qi/native/files.h"
 #include "qi/native/modules.h"
 #include "qi/snapshot/dotnet_detector.h"
@@ -221,6 +223,22 @@ std::uint64_t MockSystem::CountTake() {
   return ++takes_;
 }
 
+std::function<std::optional<std::wstring>(const ProcessKey& process)> MockImages(
+    std::shared_ptr<MockSystem> system) {
+  return [system = std::move(system)](const ProcessKey& process) -> std::optional<std::wstring> {
+    for (const MockProcess& mock : system->processes()) {
+      if (mock.key == process && !mock.path.empty()) {
+        return L"\\\\?\\" + mock.path;
+      }
+    }
+    return std::nullopt;
+  };
+}
+
+Result<std::wstring> SystemMappedPath(const ProcessKey& process, std::uint64_t base) {
+  return enrich::SystemFiles().MappedPath(process, base);
+}
+
 std::unique_ptr<history::AmbientRefresh> MockAmbient(workers::Workers& workers, LogSink& log,
                                                      const std::shared_ptr<MockSystem>& system) {
   return std::make_unique<history::AmbientRefresh>(
@@ -266,7 +284,8 @@ std::vector<MockProcess> ManyMockProcesses(std::size_t count, const std::wstring
 }
 
 std::vector<MockProcess> OnePerCategory() {
-  constexpr std::size_t kPlain = 7;
+  constexpr std::size_t kPlain = 8;
+  constexpr std::size_t kPacked = 7;
   constexpr std::size_t kOwn = 6;
   constexpr std::size_t kDotNet = 5;
   std::vector<MockProcess> processes(kPlain + 1);
@@ -288,6 +307,8 @@ std::vector<MockProcess> OnePerCategory() {
   processes.at(kDotNet).dot_net = true;
   processes.at(kOwn).name = L"mockown.exe";
   processes.at(kOwn).own = true;
+  processes.at(kPacked).name = L"mockpacked.exe";
+  processes.at(kPacked).path = std::wstring(kPackedPath);
   processes.at(kPlain).name = L"mockplain.exe";
   return processes;
 }

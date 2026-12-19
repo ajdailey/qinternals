@@ -67,9 +67,10 @@ bool MainWindow::CreateMenus() {
   wil::unique_hmenu interval =
       popup({CommandId::kInterval1, CommandId::kInterval2, CommandId::kInterval3,
              CommandId::kInterval4, CommandId::kInterval5});
+  wil::unique_hmenu options = popup({CommandId::kVerifySignatures, CommandId::kCheckOnline});
   wil::unique_hmenu help = popup({CommandId::kShowLog, CommandId::kDebugLogFile,
                                   CommandId::kOpenLogFolder, CommandId::kSaveDiagnostics});
-  if (!bar || !file || !theme || !view || !sets || !interval || !help) {
+  if (!bar || !file || !theme || !view || !sets || !interval || !options || !help) {
     return false;
   }
   static_cast<void>(AppendMenuW(file.get(), MF_SEPARATOR, 0, nullptr));
@@ -83,13 +84,15 @@ bool MainWindow::CreateMenus() {
   attach(view.get(), interval, IDS_MENU_UPDATE_INTERVAL);
   static_cast<void>(AppendMenuW(view.get(), MF_SEPARATOR, 0, nullptr));
   attach(view.get(), theme, IDS_MENU_THEME);
+  static_cast<void>(AppendMenuW(options.get(), MF_SEPARATOR, 0, nullptr));
+  append(options.get(), {CommandId::kSymbols});
   static_cast<void>(AppendMenuW(help.get(), MF_SEPARATOR, 0, nullptr));
   std::wstring about = Text(IDS_MENU_ABOUT);
   static_cast<void>(AppendMenuW(help.get(), MF_STRING, Id(CommandId::kAbout), about.c_str()));
   attach(bar.get(), file, IDS_MENU_FILE);
   attach(bar.get(), view, IDS_MENU_VIEW);
   AddHandlesMenus(bar.get());
-  AddSymbolsMenu(bar.get());
+  attach(bar.get(), options, IDS_MENU_OPTIONS);
   attach(bar.get(), help, IDS_MENU_HELP);
   if (SetMenu(hwnd(), bar.get()) == 0) {
     return false;

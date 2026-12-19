@@ -13,8 +13,10 @@
 
 #include "dotnet_fakes.h"
 #include "fakes.h"
+#include "files_fakes.h"
 #include "qi/common/process_key.h"
 #include "qi/controllers/processes_controller.h"
+#include "qi/controllers/signatures_controller.h"
 #include "qi/history/published.h"
 #include "qi/services/settings_service.h"
 #include "qi/snapshot/arranged_rows.h"
@@ -55,11 +57,13 @@ class ProcessesControllerTest : public ::testing::Test {
   [[nodiscard]] FakeProcessesView& view() noexcept { return view_; }
   [[nodiscard]] FakeSettingsService& settings() noexcept { return settings_; }
   [[nodiscard]] FakeDotNetService& dot_net() noexcept { return dot_net_; }
+  [[nodiscard]] FakeFileFactsService& files() noexcept { return files_; }
+  [[nodiscard]] SignaturesController& signatures() noexcept { return signatures_; }
   [[nodiscard]] FakeNotices& notices() noexcept { return notices_; }
   // The controller under test, made on the first call.
   [[nodiscard]] ProcessesController& controller() {
     if (!controller_) {
-      controller_.emplace(service_, dot_net_, settings_, notices_, view_,
+      controller_.emplace(service_, dot_net_, files_, settings_, signatures_, notices_, view_,
                           snapshot::PseudoRowNames{.idle = L"mock idle", .interrupts = L"mock dpc"},
                           kMockSid);
     }
@@ -81,6 +85,10 @@ class ProcessesControllerTest : public ::testing::Test {
   FakeDotNetService dot_net_{check_, dispatcher_};
   FakeSettingsService settings_{check_, services::ThemeChoice::kLight};
   FakeNotices notices_{check_};
+  FakeFileFactsService files_{check_, dispatcher_};
+  FakeSignaturesView signatures_view_{check_};
+  SignaturesController signatures_{files_, settings_, notices_, signatures_view_,
+                                   MockVerdictWords()};
   FakeProcessesView view_{check_};
   std::optional<ProcessesController> controller_;
 };

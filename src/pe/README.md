@@ -11,8 +11,12 @@ image fails with an `Error` naming the structure and its offset, never a read ou
 
 | Call | Returns | Fails with |
 |---|---|---|
-| `ParseHeaders` | Machine, PE32 or PE32+, `ImageBase`, `SizeOfImage`, `TimeDateStamp`, characteristics (`dynamic_base()` for `DYNAMIC_BASE`), the entry point, the export, resource and debug directories, the certificate table as the header states it (a file offset, which can lie past the end), the section table | `kErrorBadExeFormat` (193): no `MZ` or `PE` signature, a header past the end, an unknown optional-header magic, a data directory outside the optional header, more than 96 sections |
+| `ParseHeaders` | Machine, PE32 or PE32+, `ImageBase`, `SizeOfImage`, `TimeDateStamp`, characteristics (`dynamic_base()` for `DYNAMIC_BASE`), the entry point, `SizeOfHeaders`, where the file holds `ImageBase`, the export, resource, base relocation, debug, load configuration, import address table and .NET header directories, the certificate table as the header states it (a file offset, which can lie past the end), the section table | `kErrorBadExeFormat` (193): no `MZ` or `PE` signature, a header past the end, an unknown optional-header magic, a data directory outside the optional header, more than 96 sections |
 | `ExportNames` | The export table's names in table order; empty without an export directory | `kErrorBadExeFormat`: the directory, the name table or a name outside a section's file data, a name with no NUL within 4,096 bytes, more than 65,536 names (ordinals are 16 bits), or names copied past the file's size |
+| `FileRangeOf` | Where the file holds a data directory's bytes | `nullopt`: none, or not in one section's file data |
+| `ParseRelocations` | The base relocations of the relocation directory's bytes: HIGHLOW and DIR64 with their widths, another type with width 0 | `kErrorBadExeFormat`: a block past the bytes |
+| `DynamicRelocationsOffset` | The file offset of the dynamic value relocation table the load configuration's bytes name by section (1-based) and offset | `nullopt`: a configuration that ends before those fields, section 0, or a place outside the section's file data |
+| `FunctionOverrideRelocations` | The places the function override entries of a version 1 table name: X64_REL32 and ARM64_BRANCH26 with width 4, another type with width 0 | `kErrorBadExeFormat`: another version, or an entry, an override or a block past its container |
 | `ExportFileRange` | Where the file holds the export directory's bytes, names included, so a caller reads them alone | `nullopt`: no export directory, or one outside its section's file data |
 | `ExportNamesInBlock` | `ExportNames` over those bytes | As `ExportNames`, and for a table or a name outside the block |
 | `FindVersionResource` | The bytes of the `RT_VERSION` resource under the first name, in the language `LanguageRank` puts first | `kErrorResourceTypeNotFound` (1813) without one; `kErrorBadExeFormat` for a directory, an entry or the version data outside the file data, or an entry of the wrong kind at a level |
@@ -71,7 +75,7 @@ A rule passes over such a section only; another section of the image can still m
 
 | Target | Input | Fails the run when |
 |---|---|---|
-| `pe_headers` | A whole file: headers, exports, the export block alone, the version resource found in it, the packed signs | `ParseHeaders` accepts more than 96 sections, `ExportNames`, `ExportNamesInBlock`, `FindVersionResource` or `ParseVersionResource` fails with a code other than its documented one, the version resource lies outside the input, or a packed sign names no section |
+| `pe_headers` | A whole file: headers, exports, the export block alone, the base relocations, the function overrides, the version resource found in it, the packed signs | `ParseHeaders` accepts more than 96 sections, `ExportNames`, `ExportNamesInBlock`, `ParseRelocations`, `FunctionOverrideRelocations`, `FindVersionResource` or `ParseVersionResource` fails with a code other than its documented one, the version resource lies outside the input, or a packed sign names no section |
 | `pe_version` | A version resource | `ParseVersionResource` fails with a code other than `kErrorInvalidData` |
 | `pdb_info` | A PDB file | `ReadPdbIdentity` fails with a code other than `kErrorInvalidData`, or asks for a range outside the input |
 
@@ -86,5 +90,7 @@ and `fuzz/pdb_info/corpus` are valid and malformed images, resources and PDBs th
 |---|---|
 | `PackedImageTest` | Each rule, their order, ordinary images, the discardable and `.textbss` sections passed over, a section without a virtual size, and the fields read from both image formats |
 | `PeImageTest` | Both image formats, export names (also from their block alone, cut at every byte) and version tables; truncations, huge counts, overlapping or outside tables and malformed version blocks; a version resource read without the whole file and at most 64 KiB of it; the language chosen among several; the certificate table |
+| `BaseRelocationsTest` | Base relocations of two blocks, a block past the directory, another type |
+| `DynamicRelocationsTest` | The places an override names in PE32 and PE32+ tables, another symbol skipped, each size past its container and version 2 refused, the table found by section in both load configuration layouts |
 | `DebugInfoTest`, `PdbInfoTest` | The CodeView record among other entries and formats, each malformed directory and record; PDBs of every block size, read in under 256 bytes, every truncation and each malformation; the GUID and either age |
 | `PeCorpusTest` | Each seed equals the builder's bytes, replays through its harness (the three compiled in with `QI_FUZZ_REPLAY`) and parses to its expected outcome |

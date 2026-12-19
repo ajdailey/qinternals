@@ -16,11 +16,13 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "gui_fixture.h"
 #include "mock_processes.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/settings/settings.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/highlight.h"
@@ -46,6 +48,14 @@ class ProcessesTabTest : public GuiTest {
     Start(theme);
     TakeSnapshot();
     TakeSnapshot();
+  }
+  // The path a check of the file at `path` opens.
+  [[nodiscard]] static std::wstring Checked(std::wstring_view path) {
+    return std::wstring(L"\\\\?\\").append(path);
+  }
+  // Gives mockpacked.exe's file the sign of a packer.
+  void PackTheMock() {
+    files().Set(Checked(kPackedPath), {.id = 1, .packed = enrich::PackedSign{.section = L"UPX0"}});
   }
   // StartWith, then every highlight on, whatever its default.
   void StartWithEveryHighlight(std::vector<MockProcess> processes,

@@ -49,12 +49,12 @@ namespace {
   return text;
 }
 
-[[nodiscard]] TTTOOLINFOW CountersTool(HWND counters, std::wstring& text) {
+[[nodiscard]] TTTOOLINFOW PartTool(HWND part, std::wstring& text) {
   TTTOOLINFOW tool{};
   tool.cbSize = sizeof(TTTOOLINFOW);
   tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-  tool.hwnd = GetParent(counters);
-  tool.uId = std::bit_cast<UINT_PTR>(counters);
+  tool.hwnd = GetParent(part);
+  tool.uId = std::bit_cast<UINT_PTR>(part);
   tool.lpszText = text.data();
   return tool;
 }
@@ -248,21 +248,20 @@ void MainWindow::ShowCounters() {
   }
   if (counters_tip_ != nullptr || !reasons.empty()) {
     const UiSpan step(*context_.dialogs.dispatcher, L"counters tooltip");
-    ShowCountersTip(std::move(reasons));
+    ShowPartTip(counters_tip_, counters_, std::move(reasons));
   }
 }
 
-void MainWindow::ShowCountersTip(std::wstring reasons) {
-  TTTOOLINFOW tool = CountersTool(counters_, reasons);  // An empty tip does not show.
+void MainWindow::ShowPartTip(HWND& tip, HWND part, std::wstring text) {
+  TTTOOLINFOW tool = PartTool(part, text);  // An empty tip does not show.
   UINT message = TTM_UPDATETIPTEXTW;
-  if (counters_tip_ == nullptr) {
-    counters_tip_ =
-        CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP, 0, 0, 0,
-                        0, hwnd(), nullptr, GetModuleHandleW(nullptr), nullptr);
-    context_.dialogs.theme->ApplyTooltip(counters_tip_);
+  if (tip == nullptr) {
+    tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP, 0, 0,
+                          0, 0, hwnd(), nullptr, GetModuleHandleW(nullptr), nullptr);
+    context_.dialogs.theme->ApplyTooltip(tip);
     message = TTM_ADDTOOLW;
   }
-  static_cast<void>(SendMessageW(counters_tip_, message, 0, std::bit_cast<LPARAM>(&tool)));
+  static_cast<void>(SendMessageW(tip, message, 0, std::bit_cast<LPARAM>(&tool)));
 }
 
 bool MainWindow::FocusTakes(const MSG& message) {

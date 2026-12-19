@@ -1,9 +1,13 @@
+#include <algorithm>
 #include <compare>
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "qi/common/process_key.h"
+#include "qi/enrich/file_facts.h"
 #include "qi/native/text.h"
 #include "qi/services/module_service.h"
 #include "qi/snapshot/module_snapshot.h"
@@ -18,6 +22,24 @@ namespace {
 
 [[nodiscard]] std::wstring_view PathOf(const FoundModule& module, bool nt_paths) {
   return nt_paths && !module.row.nt_path.empty() ? module.row.nt_path : module.path;
+}
+
+// A row that was not checked first, then by verdict, the trusted signatures last and by signer.
+[[nodiscard]] std::weak_ordering CompareVerdicts(const FoundModule& left,
+                                                 const FoundModule& right) {
+  const auto signature = [](const FoundModule& module) {
+    return module.facts && module.facts->signature ? &*module.facts->signature : nullptr;
+  };
+  const enrich::Signature* const a = signature(left);
+  const enrich::Signature* const b = signature(right);
+  if (a == nullptr || b == nullptr) {
+    return (a != nullptr) <=> (b != nullptr);
+  }
+  const bool known = enrich::SignerKnown(*a);
+  if (known != enrich::SignerKnown(*b)) {
+    return known <=> enrich::SignerKnown(*b);
+  }
+  return known ? CompareText(a->signer, b->signer) : std::weak_ordering(a->verdict <=> b->verdict);
 }
 
 [[nodiscard]] std::weak_ordering Compare(const FoundModule& left, const FoundModule& right,
@@ -45,8 +67,14 @@ namespace {
       return a.load_count <=> b.load_count;
     case ModuleColumn::kLoadReason:
       return a.load_reason <=> b.load_reason;
+    case ModuleColumn::kVerified:
+      return CompareVerdicts(left, right);
   }
   return std::weak_ordering::equivalent;
+}
+
+[[nodiscard]] std::pair<ProcessKey, std::uint64_t> BaseOf(const FoundModule& module) {
+  return {module.row.process, module.row.base};
 }
 
 }  // namespace
@@ -57,6 +85,21 @@ std::vector<std::uint32_t> SortModules(std::span<const FoundModule> rows,
                                [&order](const FoundModule& left, const FoundModule& right) {
                                  return Compare(left, right, order);
                                });
+}
+
+std::vector<std::uint32_t> IndexByBase(std::span<const FoundModule> rows) {
+  return detail::SortedIndexes(rows, false, [](const FoundModule& left, const FoundModule& right) {
+    return std::weak_ordering(BaseOf(left) <=> BaseOf(right));
+  });
+}
+
+std::span<const std::uint32_t> RowsAt(std::span<const FoundModule> rows,
+                                      std::span<const std::uint32_t> by_base,
+                                      const ProcessKey& process, std::uint64_t base) {
+  const auto found = std::ranges::equal_range(
+      by_base, std::pair(process, base), std::less{},
+      [rows](std::uint32_t index) { return BaseOf(*(rows.begin() + index)); });
+  return {found.begin(), found.end()};
 }
 
 }  // namespace qi::services

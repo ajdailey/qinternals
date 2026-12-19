@@ -32,6 +32,10 @@ constexpr std::array<Definition, kProcessColumnCount> kDefinitions{{
     {.column = ProcessColumn::kUser, .width = 190, .reads = Column::kUser},
     {.column = ProcessColumn::kGdiObjects, .width = 85, .reads = Column::kGuiObjects},
     {.column = ProcessColumn::kUserObjects, .width = 90, .reads = Column::kGuiObjects},
+    {.column = ProcessColumn::kDescription, .width = 200, .reads = std::nullopt},
+    {.column = ProcessColumn::kCompany, .width = 150, .reads = std::nullopt},
+    {.column = ProcessColumn::kVersion, .width = 110, .reads = std::nullopt},
+    {.column = ProcessColumn::kSigner, .width = 240, .reads = std::nullopt},
     {.column = ProcessColumn::kImagePath, .width = 320, .reads = Column::kImagePath},
     {.column = ProcessColumn::kStartTime, .width = 130, .reads = std::nullopt},
     {.column = ProcessColumn::kParentPid, .width = 75, .reads = std::nullopt},
@@ -82,6 +86,12 @@ template <typename Sets>
 
 }  // namespace
 
+FileNeeds FileNeedsOf(ProcessColumn column) {
+  return {.version = column == ProcessColumn::kDescription || column == ProcessColumn::kCompany ||
+                     column == ProcessColumn::kVersion,
+          .signature = column == ProcessColumn::kSigner};
+}
+
 ColumnLayout::ColumnLayout() {
   for (const Definition& definition : std::span(kDefinitions).first(kDefaultColumnCount)) {
     columns_.push_back({.column = definition.column, .width = definition.width});
@@ -118,6 +128,16 @@ ColumnLayout ColumnLayout::WithShown(std::span<const ProcessColumn> chosen) cons
     }
   }
   return ColumnLayout(columns);
+}
+
+FileNeeds ColumnLayout::Files() const {
+  FileNeeds needs;
+  for (const ShownColumn& shown : columns_) {
+    const FileNeeds column = FileNeedsOf(shown.column);
+    needs.version = needs.version || column.version;
+    needs.signature = needs.signature || column.signature;
+  }
+  return needs;
 }
 
 ColumnSet ColumnLayout::Requested() const {

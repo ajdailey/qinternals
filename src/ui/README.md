@@ -4,8 +4,8 @@ The Win32 views of `qinternals.exe` (layer 9): the main window, the Processes ta
 pane, the Handles and Modules tabs, the dialogs, the theme, the UI icons, the Win32 dispatcher,
 `ModalShells` and the busy cursor. The views render controller state and forward input to the
 controllers (`ShellController`, `ProcessesController`, `HandlesController`,
-`ProcessHandlesController`, `ModulesController`, `ProcessModulesController`, `LogController`,
-`AboutController`, `SymbolsController`); they hold no domain state, and the controllers decide every enabled state, a
+`ProcessHandlesController`, `ModulesController`, `ProcessModulesController`, `SignaturesController`,
+`LogController`, `AboutController`, `SymbolsController`); they hold no domain state, and the controllers decide every enabled state, a
 context menu item's per row included (`controllers::CommandsOf`). A ui
 library: the UI-thread bans (`qi/ui_thread_bans.h`) and Semgrep `ui-thread-no-blocking` apply to
 every source. It is the one target allowed to link [`ui_native`](../ui_native/README.md).
@@ -128,7 +128,7 @@ implemented.
 | File | Restart as Administrator, Exit |
 | View | Show Lower Pane, Lower Pane (Handles, Modules; Threads disabled, the reason in its text), Process Tree, Show Pseudo Rows, Columns, Column Sets, Highlight Colors, Heatmap Shading, Show NT Paths, Refresh Now, Pause Updates, Update Interval, Theme |
 | Find | Find Handle or DLL: the Handles tab with the focus in Find |
-| Options | Symbols ([Options > Symbols](#options--symbols)) |
+| Options | Verify Signatures, off at first; Check Revocation Online, on at first, whose text names the servers and the download it stops; Symbols ([Options > Symbols](#options--symbols)) |
 | Help | Show Log, Debug Log File, Open Log Folder, Save Diagnostics, About |
 
 Show NT Paths sets the form of every handle and module view: `MainWindow` passes it to their four
@@ -197,10 +197,14 @@ comctl32's, icon side + 8 for every mixed button whatever the padding or button 
 An unelevated run shows `ElevationBanner` under the tab strip; Hide removes it for the run, and
 Restart as Administrator is also under File.
 
-The status row holds CPU and Commit, the notice, "Paused", the background-task count and the
-new-warnings marker, a button that opens Show Log. CPU and Commit are those of the pair the list
+The status row holds CPU and Commit, the notice, "Paused", the task button and the new-warnings marker, a
+button that opens Show Log. The task button shows while a task runs (`controllers::RunningTasks`) and
+counts them; hidden, it leaves its room to the notice. Pressed, it opens a menu with each task and its
+figures; choosing one stops it, unless that task ended while the menu was open. The menu's loop is not
+a UI task, so `WM_COMMAND` handles the button before it starts one. CPU and Commit are those of the pair the list
 shows, so both freeze while paused. An unknown or failed figure shows its label alone, a failed one
-with the reason in the part's tooltip.
+with the reason in the part's tooltip. The notice has its whole text as its tooltip and is a live
+region, which a screen reader reads as it changes: the result of Verify Signature can show nowhere else.
 
 ## Processes tab
 
@@ -218,6 +222,8 @@ Typing in the list selects the next row whose name starts with the text (`LVN_OD
 | Memory sizes, byte counts, I/O | Whole K rounded up below 1 M, then M and G with one decimal; I/O is bytes per second, blank at 0 and until known |
 | User | `DOMAIN\user`; the SID while the name is looked up or has none |
 | Job, Suspended | "yes", or blank; Suspended is "unavailable" for a process whose state is unknown |
+| Description, Company, Version | The text of the file's version resource; blank until it was read, and for a file without one |
+| Verified Signer | `services::SignerText`: the verdict, then the signer, or the verdict alone where it trusts no signer. Blank for a file not checked; the row's description says why: the option off, the check running or stopped, or the image path not read |
 | Package, Protection, Services | The package full name; the protection level; the service names between commas; blank for none |
 | Started | Local date and time; blank when unknown |
 | Kernel Time, User Time | `h:mm:ss.fff` |
@@ -237,15 +243,15 @@ and the query's state. The pane has no splitter: its share is fixed.
 | View | Columns |
 |---|---|
 | Handles | Handle, Type with the type icon, Name, Access, Object (an address the system withholds reads "(withheld)") |
-| Modules | The Modules tab's but Process and PID |
+| Modules | The Modules tab's but Process and PID; Verified, the last, only while Verify Signatures is on. Adding or removing it keeps the other widths; a new DPI sets every one |
 
 The rows of all three lists have a context menu:
 
 | Context menu | Items |
 |---|---|
-| Process | Show Handles, Show Modules (`ProcessesController::ShowLowerPane`) |
+| Process | Show Handles, Show Modules (`ProcessesController::ShowLowerPane`); Verify Signature for a process with a file |
 | Handle, in the pane and on the Handles tab | Copy Name: the name or reason as the row shows it |
-| Module, in the pane and on the Modules tab | Copy Path: the path as the row shows it, disabled for a process whose modules could not be read; Open File Location, disabled for a row without a drive or UNC path |
+| Module, in the pane and on the Modules tab | Copy Path: the path as the row shows it, without the mapped file after it, disabled for a process whose modules could not be read; Open File Location, disabled for a row without a drive or UNC path; Verify Signature for a row with a file |
 
 A right click selects the row first. The menus' other items arrive with their commands and are not
 shown before. Open File Location runs on a thread of its own ([services
@@ -269,6 +275,15 @@ hides one.
 Saving a column set replaces a set of that name. A new set past 20 and a rename to another set's
 name leave the dialog open with the reason under the name.
 
+### File columns
+
+The cells look up what `ProcessesState::files` holds while the list paints; an answer repaints the list
+and moves no row. The page names the rows on screen with the icons it asks for, and the controller reads
+only their files ([FileFactsTracker](../controllers/README.md#filefactstracker)); the lower pane reports
+its rows on screen the same way (`LowerPane::ReportOnScreen`). Turning Verify Signatures on shows
+Verified Signer. Verify Signature gives its result as a status-bar notice with the verdict and the
+signer, and in the column when that shows.
+
 ### Highlights and heatmap
 
 A row's category (`snapshot::HighlightCategory`) is its fill, its state icon and its accessible
@@ -281,6 +296,10 @@ The .NET category comes from a background check of the rows on screen
 ([controllers README](../controllers/README.md#dotnettracker)), which the page names with the icons
 it asks for: a row takes its color once its check is done. The check's accuracy is not measured
 ([snapshot README](../snapshot/README.md#net-check)).
+
+The packed category comes from the headers of the file, read as the file columns are. Its word is "may be
+packed", and the row's description names the rule and the section: the signs prove nothing
+([pe README](../pe/README.md#packed-images)).
 
 View > Highlight Colors edits the colors of the theme the window draws, not of both. Its Change
 Color posts itself a message before it calls `ColorChooser`: `ChooseColorW` runs its own message
@@ -334,9 +353,9 @@ rows under the elevation banner. `WindowMoves` places the controls in one step (
 
 | | Handles | Modules |
 |---|---|---|
-| Filters | Type, Unnamed | Mapped views (on), Relocated only |
-| Columns | Process, PID, Handle, Type with the type icon, Name | Process, PID, Base, Size, Kind, Path, Architecture, Relocation, Load Count, Load Reason |
-| Rows arrive | In batches, with a percentage and a progress bar | Once, sorted, when the search completes; the rows before stay until then |
+| Filters | Type, Unnamed | Mapped views (on), Relocated only, Verify, Not verified only (enabled with Verify) |
+| Columns | Process, PID, Handle, Type with the type icon, Name | Process, PID, Base, Size, Kind, Path, Verified, Architecture, Relocation, Load Count, Load Reason |
+| Rows arrive | In batches, with a percentage and a progress bar | Once, sorted, when the search completes; the rows before stay until then. With Verify, the progress row counts the files checked, with a bar |
 | A row without its data | The reason in the Name cell | The loader reason in Load Count and Load Reason, worded as `qi modules -v`; a process whose modules could not be read has one row with the reason in Path |
 
 - Rows: a page shows the controller's vector and keeps no copy. The list shows the rows in the order
@@ -360,6 +379,12 @@ rows under the elevation banner. `WindowMoves` places the controls in one step (
   place.
 - Names and paths: the drive form, or the NT form under Show NT Paths. A 32-bit image of a 32-bit
   process shows the file that is mapped, not the loader's `System32` form.
+- A module whose path names another file than the mapped one has the mapped file after it in the Path
+  cell ([services README](../services/README.md#mapped-file)), and in the row's description, since the
+  cell can be cut.
+- Verified is blank for a file that was not checked, with the reason in the row's description, and
+  "(no file)" for a row without one. Not verified only is named for what it leaves in: unsigned,
+  untrusted and unknown alike.
 - Load Count reads "pinned" for a module the loader never unloads (0xFFFFFFFF) and sorts by the
   number.
 - Processes not read: their rows show while neither a pattern nor Relocated only filters the list,
@@ -501,8 +526,9 @@ Strings are in `ui_strings.rc`, a fragment `qinternals.rc` includes with the Abo
 interactive desktop; the default presets leave it out.
 
 `GuiTest` builds an `App` over the real shell services in a temporary portable folder with a fake
-launcher, and the real process service over mock processes (`MockSystem`, whose ambient timer a test
-starts when it needs one). It runs `ProbeUi` on an I/O worker and opens the window from a dispatched
+launcher, the real process service over mock processes (`MockSystem`, whose ambient timer a test
+starts when it needs one), and an `Enricher` over fake files (`FakeFiles`), so no test asks a
+certificate server. It runs `ProbeUi` on an I/O worker and opens the window from a dispatched
 task, both as `RunProgram` does, and pumps until the controls have their accessible names and the
 window holds icons of its DPI's side.
 
@@ -547,7 +573,8 @@ is assumed, not measured.
 | `HandlesTabTest` | Over the real handle service: a search finding this process's file by name; Cancel; a refused pattern's reason as typed; a theme switch with rows shown; GDI and USER counts over 50 tab switches with rows shown; two searches with Unnamed and an Auto-refresh over the whole system with no UI task over 100 ms; Find Handle or DLL; the lower pane following the selection and hidden by Show Lower Pane; the three context menus held open 150 ms, with Copy Name and Show Handles chosen, the menu key's menu, and GDI and USER counts; a sorted list's top row and selection across a replacement; the page at the window's least size under the elevation banner; the selection kept across two sorts, a Refresh and an Auto-refresh; no lower-pane query while minimized; both handle views made after the first show (a hook refuses every search page and pane while the window is hidden), in a theme set before |
 | `SearchTabOpenTest` | The first selection of the Handles or Modules tab lays the page out once, in the Processes page's place and the window's font, and moves no other part of the window; the focus in Find comes in a task of its own, and a tab switch, a disabled window or the end of the window drops it |
 | `WindowMovesTest` | Children placed in one step; a child that is gone is left out, without a USER object left behind |
-| `ModulesTabTest` | Over the real module service: a search finding this process's `ntdll.dll`, with its NT path; Cancel; the filters and a refused pattern; a theme switch with rows shown; GDI and USER counts over 50 tab switches with rows shown; two searches and an Auto-refresh over the whole system, sorted, with no UI task over 100 ms; the Handles tab's Modules button; Copy Path and Open File Location, and which is disabled without a file or for a process not read; a sorted list's top row and selection across a replacement; the page at the window's least size under the elevation banner; the reasons of processes not read; "pinned"; the lower pane switched between Handles and Modules across selection changes, with only the view shown querying; Show Modules; a theme set before a view is made |
+| `ModulesTabTest` | Over the real module service: a search finding this process's `ntdll.dll`, with its NT path; Cancel; the filters and a refused pattern; a theme switch with rows shown; GDI and USER counts over 50 tab switches with rows shown; two searches and an Auto-refresh over the whole system, sorted, with no UI task over 100 ms; the Handles tab's Modules button; Copy Path and Open File Location, and which is disabled without a file or for a process not read; a sorted list's top row and selection across a replacement; the page at the window's least size under the elevation banner; the reasons of processes not read; "pinned"; a row's description with its mapped file and why Verified is empty; the lower pane switched between Handles and Modules across selection changes, with only the view shown querying; Show Modules; a theme set before a view is made |
+| `SignaturesTest` | Over fake files: the file columns shown, hidden and in both themes; the options, Verified Signer shown from the default layout, and the notice of the servers with its tooltip; an unknown revocation status; Verify Signature on a process and on a module; a sort by Description over more rows than a page; a search of the whole system with Verify, one file unsigned, and with Not verified only, with no UI task over 100 ms; Cancel of one whose checks do not answer; GDI and USER counts over 50 tab switches with verdicts shown; the lower pane's column and its kept widths; the notice in the room of a hidden task button; the task button, its menu and Stop |
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; an update sends `LVM_SETITEMCOUNT` only for a new row count; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
@@ -557,7 +584,7 @@ is assumed, not measured.
 | `RowColorsTest`, `CellTextTest` | Dimmed text's contrast on every fill; a failed query's reason, with `ERROR_INVALID_PARAMETER` read as an exited process only where the open gave it |
 | `GuiResourcesTest` | The counts equal `GetGuiResources`; another session's process is refused before the call |
 | `ThemeTest` | The main window, About and Show Log follow a switch, also the owner a modal disabled; the app-mode read; GDI and USER counts and the icon cache over 50 switches |
-| `UiaNamesTest` | The names and row descriptions a UI Automation client reads, also past the sixteenth row, the Handles and Modules tabs' controls and the reasons of rows that lack data; a .NET row; a planted unnamed button reads empty |
+| `UiaNamesTest` | The names and row descriptions a UI Automation client reads, also past the sixteenth row, the Handles and Modules tabs' controls and the reasons of rows that lack data; a .NET and a packed row, and why Verified Signer is empty, the option off, the check running and the image path not read; a planted unnamed button reads empty |
 | `UiStringsTest` | Every `IDS_` id loads and is not empty |
 | `SymbolsDialogTest` | The menu opens the dialog with the choice in force; Microsoft's Server; OK refusing an `http://` URL and staying open, and saving a choice with the first server's notice; Test failing at once without a symbol engine and reporting in the dialog, the busy count back to 0; a field change clearing the result; Open with a server field the dialog would refuse; a refused cache folder running nothing; a theme switch with the dialog open. No test asks a server |
 | `IconSwapsTest` | Disabled, run by name: prints the GDI and USER counts after each of ten icon swaps |

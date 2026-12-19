@@ -36,7 +36,6 @@ constexpr SIZE kDefaultSize{.cx = 1200, .cy = 800};  // Logical pixels.
 constexpr SIZE kMinimumSize{.cx = 480, .cy = 480};
 constexpr int kTabsId = 300;
 constexpr int kNoticeId = 302;
-constexpr int kBackgroundId = 303;
 constexpr int kPausedId = 304;
 constexpr unsigned kLowWordMask = 0xFFFF;
 
@@ -78,16 +77,12 @@ MainWindow::MainWindow(MainWindowContext context)
           FileLocation()),
       handles_pane_(
           context_.dialogs,
-          [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; },
-          [this](const controllers::ProcessHandlesState& state) {
-            handles_background_ = state.background_count;
-            UpdateCounts();
-          }),
+          [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; }),
       modules_pane_(
           context_.dialogs,
           [this] { return processes_page_.rows() ? processes_page_.rows()->processes : nullptr; },
           [this](const controllers::ProcessModulesState& state) {
-            modules_background_ = state.background_count;
+            process_modules_state_ = state;
             UpdateCounts();
           },
           FileLocation()),
@@ -154,7 +149,8 @@ void MainWindow::Attach(controllers::ShellController& shell, controllers::LogCon
                         controllers::HandlesController& handles,
                         controllers::ProcessHandlesController& process_handles,
                         controllers::ModulesController& modules,
-                        controllers::ProcessModulesController& process_modules) {
+                        controllers::ProcessModulesController& process_modules,
+                        controllers::SignaturesController& signatures) {
   shell_ = &shell;
   log_ = &log;
   about_controller_ = &about;
@@ -166,6 +162,8 @@ void MainWindow::Attach(controllers::ShellController& shell, controllers::LogCon
   processes_page_.Attach(processes);
   handles_page_.Attach(handles);
   modules_page_.Attach(modules);
+  modules_pane_.Attach(process_modules);
+  AttachSignatures(signatures);
   dialogs_.Attach(processes, hwnd());
 }
 
@@ -187,6 +185,8 @@ void MainWindow::Show(int show_command) {
     modules_page_.NameControls();
     handles_pane_.NameControls();
     modules_pane_.NameControls();
+    names_ = std::make_unique<AccessibleNames>();
+    names_->Live(notice_);  // A result that shows nowhere else is read out.
   });
 }
 
@@ -211,11 +211,11 @@ void MainWindow::CreateChildren() {
   CreateCounters();
   notice_ = CreateWindowExW(
       0, L"STATIC", L"",
-      WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS | SS_CENTERIMAGE, 0, 0, 0, 0,
-      hwnd(), MenuId(kNoticeId), instance, nullptr);
-  background_ = CreateWindowExW(0, L"STATIC", L"",
-                                WS_CHILD | WS_VISIBLE | SS_RIGHT | SS_NOPREFIX | SS_CENTERIMAGE, 0,
-                                0, 0, 0, hwnd(), MenuId(kBackgroundId), instance, nullptr);
+      WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS | SS_CENTERIMAGE | SS_NOTIFY,
+      0, 0, 0, 0, hwnd(), MenuId(kNoticeId), instance, nullptr);
+  background_ =
+      CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0, hwnd(),
+                      MenuId(Id(CommandId::kBackgroundTasks)), instance, nullptr);
   paused_ = CreateWindowExW(0, L"STATIC", Text(IDS_STATUS_PAUSED).c_str(),
                             WS_CHILD | SS_RIGHT | SS_NOPREFIX | SS_CENTERIMAGE, 0, 0, 0, 0, hwnd(),
                             MenuId(kPausedId), instance, nullptr);
@@ -275,6 +275,7 @@ void MainWindow::Quit(workers::Trigger trigger) {
     process_handles_->Stop();
     modules_->Stop();
     process_modules_->Stop();
+    signatures_->Stop();
   }
   if (symbols_controller_ != nullptr) {
     symbols_controller_->Stop();
@@ -284,6 +285,7 @@ void MainWindow::Quit(workers::Trigger trigger) {
   modules_page_.Close();
   handles_pane_.Close();
   modules_pane_.Close();
+  names_.reset();
   dialogs_.Close();
   symbols_.Close();
   about_.reset();
@@ -291,7 +293,8 @@ void MainWindow::Quit(workers::Trigger trigger) {
 }
 
 void MainWindow::OnCommand(CommandId id) {
-  if (shell_ == nullptr || OnProcessesCommand(id) || OnHandlesCommand(id) || OnSymbolsCommand(id)) {
+  if (shell_ == nullptr || OnProcessesCommand(id) || OnHandlesCommand(id) ||
+      OnSignaturesCommand(id) || OnSymbolsCommand(id)) {
     return;
   }
   switch (id) {
@@ -408,8 +411,13 @@ LRESULT MainWindow::Handle(UINT message, WPARAM wparam, LPARAM lparam) {
       return 0;
     }
     case WM_COMMAND: {
+      const auto command = static_cast<CommandId>(wparam & kLowWordMask);
+      if (command == CommandId::kBackgroundTasks) {
+        ShowTasksMenu();  // Not timed: the menu's modal loop runs inside.
+        return 0;
+      }
       const UiTask timed(dispatcher, L"WM_COMMAND");
-      OnCommand(static_cast<CommandId>(wparam & kLowWordMask));
+      OnCommand(command);
       return 0;
     }
     case WM_NOTIFY: {

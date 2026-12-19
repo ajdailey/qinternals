@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "format_text.h"
 #include "qi/cli/cli_resource_ids.h"
@@ -89,18 +90,14 @@ Result<ModuleTexts> LoadModuleTexts() {
           .and_then([&] { return LoadRun(IDS_LOAD_STATIC_DEPENDENCY, texts.load_reasons, 0); })
           .and_then([&] { return load(IDS_FACTS_LINE, texts.facts_line); })
           .and_then([&] { return load(IDS_FACTS_CSV_HEADER, texts.facts_csv_header); })
-          .and_then([&] { return load(IDS_FACTS_NO_FILE, texts.no_file); })
-          .and_then([&] { return load(IDS_FACTS_NOT_ONLINE, texts.not_checked_online); })
-          .and_then([&] { return LoadRun(IDS_VERDICT_VERIFIED, texts.verdicts, 0); })
-          .and_then([&] { return LoadRun(IDS_PROBLEM_CONTENT_CHANGED, texts.trust_problems, 0); });
+          .and_then([&] {
+            return services::LoadVerdictWords().transform(
+                [&texts](services::VerdictWords&& words) { texts.verdict = std::move(words); });
+          });
   if (!loaded) {
     return std::unexpected(loaded.error());
   }
   return texts;
-}
-
-std::wstring ModulePathText(const services::FoundModule& module, bool nt_paths) {
-  return nt_paths && !module.row.nt_path.empty() ? module.row.nt_path : module.path;
 }
 
 std::wstring ModuleKindText(const snapshot::ModuleRow& row, const ModuleTexts& texts) {
@@ -111,7 +108,7 @@ std::wstring FormatModuleRow(const services::FoundModule& module, bool nt_paths,
                              const ModuleTexts& texts) {
   return FormatText(texts.line, module.process_name, module.row.process.pid, module.row.base,
                     module.row.size, ModuleKindText(module.row, texts),
-                    ModulePathText(module, nt_paths));
+                    services::ModulePathText(module, nt_paths, texts.verdict));
 }
 
 std::wstring ModuleCsvRow(const services::FoundModule& module, bool nt_paths,
@@ -127,31 +124,13 @@ std::wstring ModuleCsvRow(const services::FoundModule& module, bool nt_paths,
                      CsvField(Word(texts.lists, row.lists)),
                      CsvField(LoaderField(row, count, texts)),
                      CsvField(LoaderField(row, LoadReasonText(row, texts), texts)),
-                     CsvField(ModulePathText(module, nt_paths)));
+                     CsvField(nt_paths && !row.nt_path.empty() ? row.nt_path : module.path));
 }
 
 std::wstring ModuleVerdictText(const services::FoundModule& module, const ModuleTexts& texts) {
-  if (!module.facts) {
-    return texts.no_file;
-  }
-  const enrich::Signature signature = module.facts->signature.value_or(enrich::Signature{});
-  const std::wstring& words = Word(texts.verdicts, signature.verdict);
-  switch (signature.verdict) {
-    case enrich::Verdict::kRevocationUnknown:
-      return signature.mode == native::RevocationMode::kCacheOnly ? texts.not_checked_online
-                                                                  : words;
-    case enrich::Verdict::kNotTrusted: {
-      // The chain's error bits where they are the reason, else Windows' code.
-      const std::wstring code = signature.chain_errors != 0
-                                    ? std::format(L"chain 0x{:08X}", signature.chain_errors)
-                                    : std::format(L"0x{:08X}", signature.code);
-      return FormatText(words, FormatText(Word(texts.trust_problems, signature.problem), code));
-    }
-    case enrich::Verdict::kUnreadable:
-      return FormatText(words, signature.error);
-    default:
-      return words;
-  }
+  return module.facts ? services::VerdictText(module.facts->signature.value_or(enrich::Signature{}),
+                                              texts.verdict)
+                      : texts.verdict.no_file;
 }
 
 std::wstring WithModuleFacts(std::wstring_view line, const services::FoundModule& module,
@@ -164,9 +143,10 @@ std::wstring WithModuleFacts(std::wstring_view line, const services::FoundModule
 std::wstring WithModuleFactsCsv(std::wstring_view line, const services::FoundModule& module,
                                 const ModuleTexts& texts) {
   const enrich::VersionFacts version = VersionOf(module);
-  return std::format(L"{},{},{},{},{},{}", line, CsvField(ModuleVerdictText(module, texts)),
+  return std::format(L"{},{},{},{},{},{},{}", line, CsvField(ModuleVerdictText(module, texts)),
                      CsvField(SignerOf(module)), CsvField(version.company),
-                     CsvField(version.description), CsvField(version.file_version));
+                     CsvField(version.description), CsvField(version.file_version),
+                     CsvField(module.mapped_file));
 }
 
 std::wstring ModuleSearchFailure(std::wstring_view error, const ModuleTexts& texts) {

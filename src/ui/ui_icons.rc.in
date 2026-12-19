@@ -56,6 +56,8 @@ IDI_UI_STATE_SUSPENDED_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-susp
 IDI_UI_STATE_SUSPENDED_DARK ICON "@QI_REPO@/assets/icons/ui/rendered/state-suspended-dark.ico"
 IDI_UI_STATE_PROTECTED_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-protected-light.ico"
 IDI_UI_STATE_PROTECTED_DARK ICON "@QI_REPO@/assets/icons/ui/rendered/state-protected-dark.ico"
+IDI_UI_STATE_PACKED_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-packed-light.ico"
+IDI_UI_STATE_PACKED_DARK ICON "@QI_REPO@/assets/icons/ui/rendered/state-packed-dark.ico"
 IDI_UI_STATE_PACKAGED_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-packaged-light.ico"
 IDI_UI_STATE_PACKAGED_DARK ICON "@QI_REPO@/assets/icons/ui/rendered/state-packaged-dark.ico"
 IDI_UI_STATE_JOB_LIGHT ICON "@QI_REPO@/assets/icons/ui/rendered/state-job-light.ico"

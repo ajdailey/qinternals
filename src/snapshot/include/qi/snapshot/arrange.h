@@ -11,7 +11,9 @@ namespace qi::snapshot {
 // a row with an unknown create time last). A row whose parent is absent or left out goes to its
 // nearest shown ancestor, or is a root; every member of a cycle of parent links is a root. With a
 // filter, the matches and their ancestors, the ancestors that do not match dimmed.
-// Flat: the matches by the column's value, a row without one last in both directions.
+// Flat: the matches by the column's value, a row without one last in both directions. By kSigner,
+// the files without a trusted signature come before the others in ascending order, by verdict, and
+// the others by signer.
 // With `previous`, a process that left it since keeps its row and its place, exiting, and a child
 // it leaves behind stays under it; pseudo rows are never new or exiting. Exiting rows are left out
 // while their category is off.

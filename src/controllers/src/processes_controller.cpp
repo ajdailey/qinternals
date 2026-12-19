@@ -123,7 +123,9 @@ constexpr double kPercent = 100.0;
 
 ProcessesController::ProcessesController(services::ProcessService& service,
                                          services::DotNetService& dot_net,
-                                         services::SettingsService& settings, Notices& notices,
+                                         services::FileFactsService& files,
+                                         services::SettingsService& settings,
+                                         SignaturesController& signatures, Notices& notices,
                                          ProcessesView& view, snapshot::PseudoRowNames names,
                                          std::wstring own_sid)
     : ControllerBase(kOperationCount),
@@ -134,8 +136,11 @@ ProcessesController::ProcessesController(services::ProcessService& service,
       names_(std::move(names)),
       own_sid_(std::move(own_sid)),
       choice_(Normalized(settings.processes_view())),
-      dot_net_(dot_net, [this] { RequestArrangement(services::Busy::kContinuous); }) {
+      dot_net_(dot_net, [this] { RequestArrangement(services::Busy::kContinuous); }),
+      signatures_(signatures),
+      files_(files, [this](bool packed_changed) { OnFiles(packed_changed); }) {
   FollowDotNet();
+  FollowFiles();
 }
 
 ProcessesController::~ProcessesController() {
@@ -173,6 +178,7 @@ void ProcessesController::Stop() {
   queued_ = false;
   queued_busy_.Release();
   dot_net_.Stop();
+  files_.Stop();
   if (started_) {
     service_.StopWatching();
   }
@@ -255,7 +261,10 @@ void ProcessesController::Select(std::optional<ProcessKey> key) {
 
 void ProcessesController::ShowOnScreen(std::vector<ProcessKey> processes) {
   if (!stopped()) {
+    on_screen_ = processes;
     dot_net_.Show(shown_, std::move(processes));
+    FollowFiles();
+    Publish();
   }
 }
 
@@ -269,6 +278,7 @@ void ProcessesController::SetVisible(bool visible) {
   }
   visible_ = visible;
   FollowDotNet();
+  FollowFiles();
   if (visible_ && stale_) {
     // What joined or left while the tab was hidden did so more than one update ago.
     shown_.reset();
@@ -277,6 +287,7 @@ void ProcessesController::SetVisible(bool visible) {
     static_cast<void>(NextGeneration(KindOf(Operation::kArrange)));
     RequestArrangement(services::Busy::kContinuous);
   }
+  Publish();  // A hidden tab reads no file.
 }
 
 void ProcessesController::OnAmbient(std::uint64_t generation, const history::Latest& latest) {
@@ -353,6 +364,8 @@ void ProcessesController::StartArrangement(services::BusyGuard busy) {
        .highlights = choice_.highlights,
        .own_sid = own_sid_,
        .dot_net = dot_net_.results(),
+       .files = files_.facts(),
+       .sort_files = SortFiles(),
        .heatmap = choice_.heatmap,
        .physical_bytes =
            pair_.system && pair_.system->memory ? pair_.system->memory->physical_total : 0},
@@ -428,6 +441,11 @@ void ProcessesController::Publish() {
     state.cpu = CpuOf(*pair_.system);
     state.commit = CommitOf(*pair_.system);
   }
+  state.files = files_.facts();
+  state.files_left = files_.left();
+  state.files_stopped = files_.stopped();
+  state.checks_signatures = files_.checks_signatures();
+  state.verify_signatures = signature_options_.verify;
   state.busy_count = inputs.busy;
   for (const Rule& rule : kRules) {
     state.enablement.Set(rule.command, rule.enabled(inputs));

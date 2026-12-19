@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 
 #include "enricher_fakes.h"
 #include "qi/common/error.h"
@@ -71,10 +72,26 @@ TEST(FactsCacheTest, KeepsTheVersionBesideAVerdictThatIsNotKept) {
   EXPECT_FALSE(cache.Find(FileOf(1), kOnline).version) << "not asked for";
 }
 
+// The packer sign is kept, and so is that there is none.
+TEST(FactsCacheTest, KeepsThePackerSignAndItsAbsence) {
+  constexpr Wanted kPacked{.packed = true};
+  FactsCache cache(2);
+  FileFacts facts;
+  facts.packed = std::optional(PackedSign{.section = L"UPX0"});
+  cache.Keep(FileOf(1), facts);
+  facts.packed = std::optional<PackedSign>();
+  cache.Keep(FileOf(2), facts);
+  using Sign = std::optional<PackedSign>;
+  EXPECT_EQ(cache.Find(FileOf(1), kPacked).packed, Result<Sign>(PackedSign{.section = L"UPX0"}));
+  EXPECT_EQ(cache.Find(FileOf(2), kPacked).packed, Result<Sign>(Sign()));
+  EXPECT_FALSE(cache.Find(FileOf(1), kOnline).packed) << "not asked for";
+}
+
 TEST(FactsCacheTest, KeepsNoFailure) {
   FactsCache cache(1);
   FileFacts facts = FactsOf(Verdict::kUnreadable, RevocationMode::kCacheOnly);
   facts.version = std::unexpected(Error::Win32(1, L"mock read"));
+  facts.packed = std::unexpected(Error::Win32(1, L"mock read"));
   cache.Keep(FileOf(1), facts);
   EXPECT_EQ(cache.size(), 0U);
 }

@@ -4,3 +4,5 @@
 
 // The About string table ShellServicesTest reads.
 #include "../../../apps/about_strings.rc"
+// The verdict words VerdictTextTest reads.
+#include "../../../apps/verdict_strings.rc"

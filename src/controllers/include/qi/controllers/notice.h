@@ -20,6 +20,13 @@ enum class NoticeKind : std::uint8_t {
   kRestartDeclined,     // The administrator prompt was declined.
   kRestartFailed,       // detail: the error.
   kSymbolServerSet,     // The first symbol server set: requests now go to it. detail: its URL.
+  kSignaturesOnline,    // Verify Signatures is on, and certificate servers are asked.
+  kSignature,           // A Verify Signature. detail: the file, the signer and the verdict.
+  kSignatureFailed,     // The check could not be made. detail: the error.
+  // The process list is sorted by a column of the files: each one is read, or its signature
+  // checked. detail: how many are left.
+  kSortReadsFiles,
+  kSortChecksSignatures,
 };
 
 // Unsolicited information: shown in the status bar's notice area, never in a modal. A later

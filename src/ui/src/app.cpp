@@ -14,6 +14,7 @@
 #include "qi/ui/accessible_names.h"
 #include "qi/ui/icons.h"
 #include "qi/ui/metrics.h"
+#include "qi/ui/process_cells.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/ui_resource_ids.h"
 #include "qi/ui_native/dark_mode.h"
@@ -65,16 +66,18 @@ App::App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool, services::S
       log_(*shell_services_.log, window_, shell_),
       about_(*shell_services_.about, window_, shell_),
       symbols_(*shell_services_.symbols, window_.symbols(), shell_),
-      processes_(*services_.processes, *services_.dot_net, *shell_services_.settings, shell_,
-                 window_.processes_page(),
+      signatures_(*services_.files, *shell_services_.settings, shell_, window_, LoadVerdicts()),
+      processes_(*services_.processes, *services_.dot_net, *services_.files,
+                 *shell_services_.settings, signatures_, shell_, window_.processes_page(),
                  {.idle = Text(IDS_PSEUDO_IDLE), .interrupts = Text(IDS_PSEUDO_INTERRUPTS)},
                  std::move(facts.own_sid)),
       handles_(*services_.handles, window_.handles_page()),
       process_handles_(*services_.handles, window_.handles_pane()),
       modules_(*services_.modules, window_.modules_page(),
                services::ModuleQuery{
-                   .pattern = {}, .pid = std::nullopt, .process = {}, .failed_processes = true}),
-      process_modules_(*services_.modules, window_.modules_pane()) {}
+                   .pattern = {}, .pid = std::nullopt, .process = {}, .failed_processes = true},
+               &signatures_),
+      process_modules_(*services_.modules, *services_.files, signatures_, window_.modules_pane()) {}
 
 App::~App() { Stop(); }
 
@@ -88,7 +91,7 @@ bool App::Open(int show_command) {
     return false;
   }
   window_.Attach(shell_, log_, about_, processes_, handles_, process_handles_, modules_,
-                 process_modules_);
+                 process_modules_, signatures_);
   window_.AttachSymbols(symbols_);
   shell_.Start();
   log_.Start();
@@ -99,6 +102,11 @@ bool App::Open(int show_command) {
   process_handles_.Start();
   modules_.Start();
   process_modules_.Start();
+  signatures_.Start([this](const services::SignatureOptions& options) {
+    processes_.SetSignatures(options);
+    modules_.SetSignatures(options);
+    process_modules_.SetSignatures(options);
+  });
   busy_.Hold(kLaunchHold);
   window_.Show(show_command);
   return true;
@@ -118,6 +126,7 @@ void App::Stop() {
   process_handles_.Stop();
   modules_.Stop();
   process_modules_.Stop();
+  signatures_.Stop();
 }
 
 }  // namespace qi::ui

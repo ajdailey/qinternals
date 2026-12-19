@@ -16,9 +16,13 @@
 
 #include "check_queue.h"
 #include "facts_cache.h"
+#include "process_file_check.h"
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
+#include "qi/common/process_key.h"
 #include "qi/enrich/verdict.h"
+#include "qi/native/files.h"
+#include "qi/native/text.h"
 #include "qi/native/threads.h"
 #include "qi/paths/share.h"
 
@@ -26,6 +30,7 @@ namespace qi::enrich {
 namespace {
 
 using detail::Check;
+using detail::ProcessFileCheck;
 using detail::Waiter;
 using detail::Wanted;
 
@@ -33,9 +38,10 @@ constexpr std::uint32_t kErrorNotSupported = 50;   // ERROR_NOT_SUPPORTED
 constexpr std::uint32_t kErrorFileInvalid = 1006;  // ERROR_FILE_INVALID: altered meanwhile.
 constexpr std::uint32_t kErrorInternal = 1359;     // ERROR_INTERNAL_ERROR
 
-// The wanted facts when there is no answer: `verdict`, with `error` for the version.
+// The wanted facts when there is no answer: `verdict`, with `error` for the others.
 [[nodiscard]] FileFacts NoFacts(const Wanted& wanted, Verdict verdict, const Error& error) {
   FileFacts facts;
+  facts.file = std::unexpected(error);
   if (wanted.signature) {
     facts.signature = Signature{.verdict = verdict, .mode = wanted.mode};
     if (verdict == Verdict::kUnreadable) {
@@ -44,6 +50,9 @@ constexpr std::uint32_t kErrorInternal = 1359;     // ERROR_INTERNAL_ERROR
   }
   if (wanted.version) {
     facts.version = std::unexpected(error);
+  }
+  if (wanted.packed) {
+    facts.packed = std::unexpected(error);
   }
   return facts;
 }
@@ -87,27 +96,10 @@ template <typename Read>
   return read();
 }
 
-struct OpenedFile {
-  std::unique_ptr<SourceFile> file;
-  paths::FileIdentity identity;
-};
-
-[[nodiscard]] Result<OpenedFile> Open(FileSource& files, const std::wstring& path) {
-  Result<std::unique_ptr<SourceFile>> file = files.Open(path);
-  if (!file) {
-    return std::unexpected(file.error());
-  }
-  const Result<paths::FileIdentity> identity = (*file)->Identity();
-  if (!identity) {
-    return std::unexpected(identity.error());
-  }
-  return OpenedFile{.file = *std::move(file), .identity = *identity};
-}
-
 // `facts` with the wanted ones it lacks, read from `opened`. A file written since its identity was
 // read gives no facts.
-[[nodiscard]] FileFacts ReadMissing(const OpenedFile& opened, const Wanted& wanted,
-                                    FileFacts facts) {
+[[nodiscard]] FileFacts ReadMissing(const ProcessFileCheck::OpenedFile& opened,
+                                    const Wanted& wanted, FileFacts facts) {
   SourceFile& file = *opened.file;
   if (wanted.signature && !facts.signature) {
     const Result<native::SignatureFacts> signature = file.Signature(wanted.mode);
@@ -117,6 +109,9 @@ struct OpenedFile {
   }
   if (wanted.version && !facts.version) {
     facts.version = file.Version();
+  }
+  if (wanted.packed && !facts.packed) {
+    facts.packed = file.Packed();
   }
   const Result<paths::FileIdentity> after = file.Identity();
   if (!after) {
@@ -138,7 +133,7 @@ class Enricher::State {
   State(workers::Workers& workers, std::shared_ptr<FileSource> files, std::size_t cached_files)
       : workers_(&workers),
         files_(std::move(files)),
-        queue_(kMostLazyChecks),
+        queue_({.lazy = kMostLazyChecks, .lazy_signatures = kMostLazySignatures}),
         cache_(cached_files) {}
 
   // The new request's id, and whether another thread should start for it.
@@ -154,8 +149,11 @@ class Enricher::State {
         return added;  // `done` goes with the caller's parameter, uncalled.
       }
       added.id = next_id_++;
-      queue_.Add(request.path,
-                 {.signature = request.signature, .version = request.version, .mode = request.mode},
+      queue_.Add(request.file,
+                 {.signature = request.signature,
+                  .version = request.version,
+                  .mode = request.mode,
+                  .packed = request.packed},
                  request.priority == workers::Priority::kLazy,
                  {.id = added.id, .done = std::move(done)});
       if (queue_.waiting() > idle_ && threads_ < kMostChecks) {
@@ -198,9 +196,11 @@ class Enricher::State {
   // The loop of one thread.
   void Run(const std::stop_token& stop) {
     while (const std::shared_ptr<Check> check = Next(stop)) {
-      Perform(check);
+      Perform(check, stop);
     }
   }
+
+  [[nodiscard]] FileSource& files() const noexcept { return *files_; }
 
  private:
   // Waits for a check to run; null once closed.
@@ -214,10 +214,10 @@ class Enricher::State {
 
   // Reads the facts and answers. Nothing leaves it: out of memory, the waiters are destroyed
   // uncalled.
-  void Perform(const std::shared_ptr<Check>& check) noexcept {
+  void Perform(const std::shared_ptr<Check>& check, const std::stop_token& stop) noexcept {
     std::shared_ptr<const FileFacts> facts;
     try {
-      std::optional<FileFacts> read = Read(*check);
+      std::optional<FileFacts> read = Read(*check, stop);
       if (read) {
         facts = std::make_shared<const FileFacts>(*std::move(read));
       }
@@ -272,23 +272,69 @@ class Enricher::State {
 
   // The facts, through one open of the file; nullopt when another check of the file answers the
   // waiters.
-  [[nodiscard]] std::optional<FileFacts> Read(Check& check) {
+  [[nodiscard]] std::optional<FileFacts> Read(Check& check, const std::stop_token& stop) {
     const Wanted& wanted = check.wanted;
-    if (check.lazy && paths::OnShare(check.path)) {
+    const FileTarget& target = check.target;
+    const Result<std::wstring> path =
+        target.process ? InModeOf(check.lazy, [this, &target] { return process_.Locate(target); })
+                       : Result<std::wstring>(target.path);
+    if (!path) {
+      return NoFacts(wanted, Verdict::kUnreadable, path.error());
+    }
+    // A base that maps another file than the row's, compared exactly: a folder can tell names
+    // apart by case.
+    if (target.base && *path != target.path) {
+      return NoFacts(wanted, Verdict::kChanged,
+                     Error::Win32(kErrorFileInvalid, L"another file is mapped at the base"));
+    }
+    if ((check.target.stated && !native::OnLocalDrive(*path)) ||
+        (check.lazy && paths::OnShare(*path))) {
       return NoFacts(wanted, Verdict::kNotChecked,
                      Error::Win32(kErrorNotSupported, L"not read: on a share"));
     }
-    const Result<OpenedFile> opened =
-        InModeOf(check.lazy, [this, &check] { return Open(*files_, check.path); });
+    Result<ProcessFileCheck::OpenedFile> opened =
+        InModeOf(check.lazy, [this, &path] { return process_.Open(*path); });
     if (!opened) {
       return NoFacts(wanted, Verdict::kUnreadable, opened.error());
     }
+    // Before an answer from the cache or from another check of the file, in normal mode: the lock
+    // keeps others from renaming the file while it is held. A mapped data file changes under any
+    // check, so it takes no lock. The check goes on through the opened file, so a rename after this
+    // changes nothing.
+    if (target.process && !target.data) {
+      if (const std::optional<Error> error = process_.NotItsFile(target, *path, *opened)) {
+        return NoFacts(wanted, Verdict::kChanged, *error);
+      }
+    }
+    // A process's image: compared with the file for this process alone, given to this check's
+    // waiters, which can still join another check of the file or take the cache's facts.
+    if (target.process && (!target.base || target.main_image) && wanted.signature) {
+      const ProcessFileCheck::ImageFinding finding = InModeOf(check.lazy, [&] {
+        return process_.CompareImages(*opened, *target.process, *path, stop);
+      });
+      const std::scoped_lock lock(mutex_);
+      for (Waiter& waiter : check.waiters) {
+        waiter.done = ProcessFileCheck::WithFinding(std::move(waiter.done), finding);
+      }
+    }
+    // On FAT and exFAT another file can take the identity (SourceFile::EntryPlaceIds): such a file
+    // is read by each check, never answered from the cache or another check. Unknown counts as FAT.
+    if (InModeOf(check.lazy, [&opened] { return opened->file->EntryPlaceIds(); }).value_or(true)) {
+      FileFacts own;
+      own.file = opened->identity;
+      own.entry_place_ids = true;
+      return InModeOf(check.lazy, [&opened, &wanted, &own] {
+        return ReadMissing(*opened, wanted, std::move(own));
+      });
+    }
     FileFacts facts;
+    bool known = false;
     {
       const std::scoped_lock lock(mutex_);
       facts = cache_.Find(opened->identity, wanted);
-      const bool known =
-          (facts.signature || !wanted.signature) && (facts.version || !wanted.version);
+      facts.file = opened->identity;
+      known = (facts.signature || !wanted.signature) && (facts.version || !wanted.version) &&
+              (facts.packed || !wanted.packed);
       if (known) {
         return facts;
       }
@@ -296,17 +342,20 @@ class Enricher::State {
         return std::nullopt;
       }
     }
-    facts = InModeOf(check.lazy, [&opened, &wanted, &facts] {
-      return ReadMissing(*opened, wanted, std::move(facts));
-    });
-    const std::scoped_lock lock(mutex_);
-    cache_.Keep(opened->identity, facts);
+    if (!known) {
+      facts = InModeOf(check.lazy, [&opened, &wanted, &facts] {
+        return ReadMissing(*opened, wanted, std::move(facts));
+      });
+      const std::scoped_lock lock(mutex_);
+      cache_.Keep(opened->identity, facts);
+    }
     return facts;
   }
 
   std::mutex workers_mutex_;  // Guards workers_, held across its Submit.
   workers::Workers* workers_;
   const std::shared_ptr<FileSource> files_;
+  const ProcessFileCheck process_{*files_};
 
   std::mutex mutex_;  // Guards the members below.
   std::condition_variable_any queued_;
@@ -350,5 +399,9 @@ std::uint64_t Enricher::Request(const FileRequest& request, FileFactsDone done) 
 }
 
 void Enricher::Drop(std::uint64_t request) { state_->Drop(request); }
+
+Result<void> Enricher::WhileLocked(const std::wstring& path, const FileSource::Held& held) {
+  return detail::WhileLockedRetried(state_->files(), path, held);
+}
 
 }  // namespace qi::enrich

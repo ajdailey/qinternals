@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -11,14 +12,21 @@
 
 namespace qi::native {
 
-// A file open for reading that others can still read, write, replace and delete. Its identity, its
+// A file open for reading that others can still read, write, replace and delete, unless opened with
+// Sharing::kRead. Its identity, its
 // bytes and its signature (signatures.h) are read through the one handle, so a file replaced
 // meanwhile cannot mix two answers; a writer can still change the content between two reads, which
 // a second Identity shows. One call at a time: the reads move the handle's file position.
 class OpenFile {
  public:
+  // What others may do with the file while it is open.
+  enum class Sharing : std::uint8_t {
+    kAll,   // Read, write, rename and delete.
+    kRead,  // Read alone: fails with ERROR_SHARING_VIOLATION while a handle may write or delete it.
+  };
   // Follows links. A folder fails with ERROR_ACCESS_DENIED.
-  [[nodiscard]] static Result<OpenFile> Open(const std::wstring& path);
+  [[nodiscard]] static Result<OpenFile> Open(const std::wstring& path,
+                                             Sharing sharing = Sharing::kAll);
 
   OpenFile(OpenFile&& other) noexcept;
   OpenFile& operator=(OpenFile&& other) noexcept;
@@ -27,6 +35,12 @@ class OpenFile {
   ~OpenFile();
 
   [[nodiscard]] Result<FileIdentityFields> Identity() const;
+  // The file's name on its volume as the handle reached it (FileNameInfo): "\\x\\a.exe", no
+  // volume. Another name of the file, a hard link, gives another one.
+  [[nodiscard]] Result<std::wstring> VolumeName() const;
+  // Whether the file's volume identifies a file by the place of its directory entry, which another
+  // file can take: FAT and exFAT (GetVolumeInformationByHandleW's file system name).
+  [[nodiscard]] Result<bool> EntryPlaceIds() const;
   // The bytes of `range`, fewer at the end of the file, none past it.
   [[nodiscard]] Result<std::vector<std::byte>> Read(ByteRange range) const;
 

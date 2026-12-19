@@ -1,6 +1,7 @@
-// PE file parser: any input parses or is refused, with the parser's documented error code,
-// without a read outside it; a version resource found in an image lies inside the input, a packed
-// sign names a section of the image, and the CodeView reader asks for ranges inside the input.
+// PE file parser, base relocations and function overrides included: any input parses or is
+// refused, with the parser's documented error code, without a read outside it; a version resource
+// found in an image lies inside the input, a packed sign names a section of the image, and the
+// CodeView reader asks for ranges inside the input.
 
 #include <algorithm>
 #include <bit>
@@ -59,6 +60,32 @@ int HeadersOneInput(const std::uint8_t* data, std::size_t size) {
       !pdb && pdb.error().code() != kErrorBadExeFormat && pdb.error().code() != kErrorNotFound) {
     std::abort();
   }
+  // The base relocations: parsed or refused with the parser's code.
+  if (const std::optional<FileRange> range = FileRangeOf(*headers, headers->base_relocations);
+      range && range->offset <= image.size()) {
+    const std::span<const std::byte> rest = image.subspan(static_cast<std::size_t>(range->offset));
+    const std::span<const std::byte> block =
+        rest.first(static_cast<std::size_t>(std::min<std::uint64_t>(rest.size(), range->size)));
+    if (const Result<std::vector<Relocation>> relocations = ParseRelocations(block);
+        !relocations && relocations.error().code() != kErrorBadExeFormat) {
+      std::abort();
+    }
+  }
+  // The function overrides of the dynamic value relocation table the load configuration names.
+  if (const std::optional<FileRange> range = FileRangeOf(*headers, headers->load_config);
+      range && range->offset <= image.size()) {
+    const std::span<const std::byte> rest = image.subspan(static_cast<std::size_t>(range->offset));
+    const std::span<const std::byte> config =
+        rest.first(static_cast<std::size_t>(std::min<std::uint64_t>(rest.size(), range->size)));
+    if (const std::optional<std::uint64_t> table = DynamicRelocationsOffset(*headers, config);
+        table && *table <= image.size()) {
+      if (const Result<std::vector<Relocation>> overrides = FunctionOverrideRelocations(
+              image.subspan(static_cast<std::size_t>(*table)), headers->pe32_plus);
+          !overrides && overrides.error().code() != kErrorBadExeFormat) {
+        std::abort();
+      }
+    }
+  }
   const Result<std::span<const std::byte>> version = FindVersionResource(image, *headers);
   if (!version) {
     if (version.error().code() != kErrorBadExeFormat &&
@@ -83,7 +110,7 @@ int HeadersOneInput(const std::uint8_t* data, std::size_t size) {
 }  // namespace qi::pe::fuzz
 
 // The unit test compiles this file with QI_FUZZ_REPLAY and calls HeadersOneInput, since it links
-// both pe harnesses.
+// the pe harnesses.
 #ifndef QI_FUZZ_REPLAY
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
   return qi::pe::fuzz::HeadersOneInput(data, size);

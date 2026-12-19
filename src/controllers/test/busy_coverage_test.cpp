@@ -62,6 +62,8 @@ const Table& CoverageTable() {
       {"open symbol cache", Busy::kBusy},          // SymbolService::OpenCache.
       {"verify-{}", Busy::kContinuous},            // Enricher's qi-verify-<n> threads.
       {"file facts", Busy::kContinuous},           // Enricher: the answers of one check.
+      {"file facts updates", Busy::kContinuous},   // FileFactsService's feeds: rows on screen.
+      {"verify signature", Busy::kBusy},           // FileFactsService::Verify: one row's file.
       {"qi log", Busy::kContinuous},               // The log writer thread.
       {"qi startup", Busy::kContinuous},           // qi --version: Start and the About facts.
       {"qi handles startup", Busy::kContinuous},   // qi handles: Start, probes, the service.

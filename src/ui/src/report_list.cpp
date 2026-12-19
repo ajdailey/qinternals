@@ -171,7 +171,8 @@ void ShowContextMenu(Win32Dispatcher& dispatcher, HWND owner, POINT screen,
   UINT id = 0;
   for (const ContextItem& item : items) {
     static_cast<void>(AppendMenuW(menu.get(), MF_STRING | (item.enabled ? MF_ENABLED : MF_GRAYED),
-                                  ++id, Text(item.text).c_str()));
+                                  ++id,
+                                  (item.label.empty() ? Text(item.text) : item.label).c_str()));
   }
   const int chosen = TrackPopupMenuEx(menu.get(), TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x,
                                       screen.y, owner, nullptr);

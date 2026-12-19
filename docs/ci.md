@@ -77,7 +77,8 @@ the same path.
 `native-access` and `online` lanes under OpenCppCoverage, which covers the test executables ctest starts. Lines
 count from sources under `src` and `apps`, except paths containing `\test\` or `\testing\` (the
 test sources and `src\workers\testing`); `third_party`, `test` and `fuzz` are outside the scope.
-The badge shows covered over instrumented lines, rounded down to one decimal.
+The badge shows covered over instrumented lines, rounded down to one decimal. The script sets
+`QI_UNDER_COVERAGE` for `qi_modules`, so `qi.exe`'s own row may read `image in memory differs`.
 
 ## Rerunning
 

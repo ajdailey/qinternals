@@ -26,13 +26,11 @@ namespace qi::ui {
 using services::FoundHandle;
 using services::HandleColumn;
 
-HandlesPane::HandlesPane(const DialogContext& context, ProcessLookup processes,
-                         std::function<void(const controllers::ProcessHandlesState&)> state_changed)
+HandlesPane::HandlesPane(const DialogContext& context, ProcessLookup processes)
     : LowerPane(context, std::move(processes),
                 {.list_name = IDS_LOWER_LIST_NAME,
                  .title = IDS_LOWER_TITLE,
                  .reading = IDS_LOWER_SEARCHING}),
-      state_changed_(std::move(state_changed)),
       words_(HandleCellWords::Load()) {}
 
 void HandlesPane::SetTypeImages(HIMAGELIST images) {
@@ -55,9 +53,6 @@ void HandlesPane::ShowState(const controllers::ProcessHandlesState& state) {
   const bool paths_changed = state.nt_paths != state_.nt_paths;
   state_ = state;
   Render(paths_changed);
-  if (state_changed_) {
-    state_changed_(state_);
-  }
 }
 
 LowerPane::TitleShown HandlesPane::Titled() const {

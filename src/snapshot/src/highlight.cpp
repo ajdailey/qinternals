@@ -26,6 +26,7 @@ constexpr std::array<Defaults, kHighlightCategories.size()> kDefaults{{
     {.category = HighlightCategory::kNew, .on = true, .light = 0xA8E6A1, .dark = 0x2C5E2E},
     {.category = HighlightCategory::kSuspended, .on = true, .light = 0xC4C4C4, .dark = 0x585858},
     {.category = HighlightCategory::kProtected, .on = true, .light = 0xDDB8FF, .dark = 0x5B3A78},
+    {.category = HighlightCategory::kPacked, .on = true, .light = 0xFFB03B, .dark = 0x8C4A00},
     {.category = HighlightCategory::kPackaged, .on = true, .light = 0x8FE0E0, .dark = 0x1F5C5C},
     {.category = HighlightCategory::kJob, .on = true, .light = 0xDDBB92, .dark = 0x6B4A23},
     {.category = HighlightCategory::kService, .on = true, .light = 0xFFC4DE, .dark = 0x74385A},
@@ -79,6 +80,8 @@ template <typename T>
       return Holds(row.protection, [](native::ProtectionLevel level) {
         return level != native::ProtectionLevel::kNone;
       });
+    case HighlightCategory::kPacked:
+      return PackedSignIn(inputs.file) != nullptr;
     case HighlightCategory::kPackaged:
       return Holds(row.package, [](const std::wstring& name) { return !name.empty(); });
     case HighlightCategory::kJob:
@@ -150,6 +153,14 @@ ColumnSet HighlightPalette::Requested() const {
   return columns;
 }
 
+const enrich::PackedSign* PackedSignIn(const enrich::FileFacts* file) {
+  if (file == nullptr || !file->packed || !*file->packed) {
+    return nullptr;
+  }
+  const std::optional<enrich::PackedSign>& sign = **file->packed;
+  return sign ? &*sign : nullptr;
+}
+
 HighlightCategory Classify(const ProcessRow& row, const HighlightInputs& inputs,
                            const HighlightPalette& palette) {
   const auto found = std::ranges::find_if(kHighlightCategories, [&](HighlightCategory category) {
@@ -159,10 +170,15 @@ HighlightCategory Classify(const ProcessRow& row, const HighlightInputs& inputs,
 }
 
 const Error* ClassifyError(const ProcessRow& row, const HighlightPalette& palette,
-                           const Result<bool>* dot_net) {
+                           const Result<bool>* dot_net, const enrich::FileFacts* file) {
   const ColumnSet read = palette.Requested();
   if (const Error* error = ErrorOf(row.protection); read.Has(Column::kProtection) && error) {
     return error;
+  }
+  if (palette.on(HighlightCategory::kPacked) && file != nullptr) {
+    if (const Error* error = ErrorOf(file->packed)) {
+      return error;
+    }
   }
   if (const Error* error = ErrorOf(row.package); read.Has(Column::kPackage) && error) {
     return error;

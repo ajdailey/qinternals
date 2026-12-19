@@ -20,6 +20,8 @@
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
+#include "qi/enrich/enricher.h"
+#include "qi/enrich/file_source.h"
 #include "qi/enrich/symbol_engine.h"
 #include "qi/log/command_line.h"
 #include "qi/log/log.h"
@@ -183,6 +185,7 @@ struct HandlesRun {
 struct ModulesRun {
   std::optional<qi::native::ScopedPrivilege> debug_privilege;
   qi::native::ProbeReport report;
+  std::unique_ptr<qi::enrich::Enricher> enricher;  // Before `service`, which uses it.
   std::unique_ptr<qi::services::ModuleService> service;
   std::optional<qi::cli::ModulesCommand> command;
 };
@@ -214,8 +217,14 @@ struct ModulesRun {
         }
         run.debug_privilege = qi::startup::EnableDebugPrivilege(log, kComponent);
         run.report = qi::native::RunProbes();
-        std::unique_ptr<qi::services::ModuleService> service = qi::services::MakeModuleService(
-            {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &run.report});
+        run.enricher = std::make_unique<qi::enrich::Enricher>(
+            workers, std::make_shared<qi::enrich::SystemFiles>());
+        std::unique_ptr<qi::services::ModuleService> service =
+            qi::services::MakeModuleService({.workers = &workers,
+                                             .dispatcher = &dispatcher,
+                                             .log = &log,
+                                             .report = &run.report,
+                                             .enricher = run.enricher.get()});
         dispatcher.Post(
             L"modules start", [&command_line, &dispatcher, &run, service = std::move(service),
                                words = *std::move(texts)]() mutable {

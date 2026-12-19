@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -18,12 +20,17 @@
 
 #include "module_filter.h"
 #include "qi/common/expected.h"
+#include "qi/enrich/enricher.h"
+#include "qi/enrich/file_source.h"
 #include "qi/native/probes.h"
+#include "qi/native/testing/module_fixtures.h"
 #include "qi/native/text.h"
 #include "qi/query/regex.h"
 #include "qi/services/busy.h"
+#include "qi/services/checked_file.h"
 #include "qi/test_support/manual_dispatcher.h"
 #include "qi/test_support/recording_log_sink.h"
+#include "qi/test_support/scoped_temp_dir.h"
 #include "qi/workers/workers.h"
 
 namespace qi::services {
@@ -45,8 +52,11 @@ class ModuleServiceTest : public ::testing::Test {
  protected:
   void SetUp() override {
     report_ = native::RunProbes();
-    service_ = MakeModuleService(
-        {.workers = &workers_, .dispatcher = &dispatcher_, .log = &log_, .report = &report_});
+    service_ = MakeModuleService({.workers = &workers_,
+                                  .dispatcher = &dispatcher_,
+                                  .log = &log_,
+                                  .report = &report_,
+                                  .enricher = &enricher_});
   }
   void TearDown() override { workers_.Shutdown(workers::Trigger::kRunEnd); }
 
@@ -58,6 +68,10 @@ class ModuleServiceTest : public ::testing::Test {
     auto completed = std::make_shared<bool>(false);
     const Ticket ticket = service_->Search(
         query, order, kGeneration, ActivityCounts::Enter(counts_, 0, Busy::kBusy),
+        [this](std::uint64_t generation, const ModuleCheckProgress& progress) {
+          EXPECT_EQ(generation, kGeneration);
+          progress_ = progress;
+        },
         [result, completed](std::uint64_t generation, Result<ModuleSearchResult> done) {
           EXPECT_EQ(generation, kGeneration);
           *result = std::move(done);
@@ -99,10 +113,13 @@ class ModuleServiceTest : public ::testing::Test {
 
   [[nodiscard]] std::size_t busy() const { return counts_->busy(); }
   [[nodiscard]] ModuleService& service() { return *service_; }
+  [[nodiscard]] const ModuleCheckProgress& progress() const noexcept { return progress_; }
 
  private:
   RecordingLogSink log_;
   workers::Workers workers_{{}, log_};
+  enrich::Enricher enricher_{workers_, std::make_shared<enrich::SystemFiles>()};
+  ModuleCheckProgress progress_;  // The last one reported.
   ManualDispatcher dispatcher_;
   native::ProbeReport report_;
   std::unique_ptr<ModuleService> service_;
@@ -181,6 +198,46 @@ TEST_F(ModuleServiceTest, AWow64ProcessShowsEachNtdllsOwnFile) {
 #endif
 }
 
+// Cache only, so no server is asked.
+TEST_F(ModuleServiceTest, ASearchWithACheckReportsItsProgress) {
+  ModuleQuery query{.pattern = {}, .pid = GetCurrentProcessId(), .process = {}};
+  query.check = ModuleCheck{.revocation = native::RevocationMode::kCacheOnly};
+  const Result<ModuleSearchResult> result = Search(query);
+  ASSERT_TRUE(result) << result.error().ToString();
+  EXPECT_GT(progress().files, 0U);
+  EXPECT_LT(progress().checked, progress().files) << "reported while it ran";
+  for (const FoundModule& module : *result->rows) {
+    EXPECT_EQ(module.facts == nullptr, FileOf(module).empty()) << module.path;
+    EXPECT_EQ(module.mapped_file, L"")
+        << module.path << ": every loaded module states its own file";
+  }
+}
+
+// A loaded DLL is renamed and another file takes its name: the loader list still states the old
+// path, so the row names the file that is mapped.
+TEST_F(ModuleServiceTest, ARowNamesTheMappedFileWhenThePathIsAnotherOne) {
+  const test_support::ScopedTempDir folder;
+  const std::filesystem::path stated = folder.path() / L"mockstated.dll";
+  const std::filesystem::path moved = folder.path() / L"mockmoved.dll";
+  std::wstring system(MAX_PATH, L'\0');
+  system.resize(GetSystemDirectoryW(system.data(), MAX_PATH));
+  std::filesystem::copy_file(std::filesystem::path(system) / L"version.dll", stated);
+  {
+    const Result<native::testing::LoadedModule> module =
+        native::testing::LoadedModule::Load(stated.wstring(), native::testing::LoadAs::kModule);
+    ASSERT_TRUE(module) << module.error().ToString();
+    std::filesystem::rename(stated, moved);
+    std::filesystem::copy_file(moved, stated);
+    const Result<ModuleSearchResult> result =
+        Search(ModuleQuery{.pattern = L"mockstated", .pid = GetCurrentProcessId(), .process = {}});
+    ASSERT_TRUE(result) << result.error().ToString();
+    ASSERT_EQ(result->rows->size(), 1U);
+    const FoundModule& row = result->rows->front();
+    EXPECT_TRUE(native::EqualsIgnoringCase(row.path, stated.wstring())) << row.path;
+    EXPECT_TRUE(native::EqualsIgnoringCase(row.mapped_file, moved.wstring())) << row.mapped_file;
+  }
+}
+
 // The order asked for comes with the rows, and Sort gives the same one.
 TEST_F(ModuleServiceTest, ASearchArrivesSorted) {
   const ModuleOrder by_size{.column = ModuleColumn::kSize, .descending = true, .nt_paths = false};
@@ -193,6 +250,7 @@ TEST_F(ModuleServiceTest, ASearchArrivesSorted) {
                          [&result](std::uint32_t row) { return result->rows->at(row).row.size; });
   EXPECT_TRUE(std::ranges::is_sorted(sizes, std::ranges::greater{}));
   EXPECT_EQ(Sorted(result->rows, by_size), result->order);
+  EXPECT_EQ(result->by_base, IndexByBase(*result->rows));
 }
 
 // The Auto-refresh timer ticks on the controller thread until its ticket cancels it.
@@ -372,6 +430,27 @@ TEST(SortModulesTest, EachColumnOrdersByItsValue) {
       SortModules(rows, {.column = ModuleColumn::kPid, .descending = true, .nt_paths = false}),
       kept)
       << "stable";
+}
+
+// The index orders by process, then base, and finds every row at a base in row order.
+TEST(IndexByBaseTest, FindsTheRowsAtABase) {
+  std::vector<FoundModule> rows(4);
+  const ProcessKey later{.pid = 1, .create_time = 2};
+  const ProcessKey earlier{.pid = 1, .create_time = 1};
+  rows.at(0).row.process = later;
+  rows.at(0).row.base = 1;
+  rows.at(1).row.process = earlier;
+  rows.at(1).row.base = 2;
+  rows.at(2).row.process = later;
+  rows.at(2).row.base = 1;
+  rows.at(3).row.process = earlier;
+  rows.at(3).row.base = 1;
+  const std::vector<std::uint32_t> by_base = IndexByBase(rows);
+  EXPECT_EQ(by_base, (std::vector<std::uint32_t>{3, 1, 0, 2}));
+  const std::span<const std::uint32_t> at = RowsAt(rows, by_base, later, 1);
+  EXPECT_EQ(std::vector(at.begin(), at.end()), (std::vector<std::uint32_t>{0, 2}));
+  EXPECT_TRUE(RowsAt(rows, by_base, later, 2).empty());
+  EXPECT_TRUE(RowsAt({}, {}, later, 1).empty());
 }
 
 // One filter matches many rows with one compiled pattern and one workspace.

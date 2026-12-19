@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -12,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/history/ambient_refresh.h"
 #include "qi/snapshot/dotnet_detector.h"
@@ -63,6 +65,14 @@ class MockSystem {
 };
 
 // An ambient refresh over `system`, its timer not started.
+// The image path of each process of `system` as a file check opens it; nullopt for none.
+[[nodiscard]] std::function<std::optional<std::wstring>(const ProcessKey& process)> MockImages(
+    std::shared_ptr<MockSystem> system);
+
+// The file mapped at `base` of a process of this system, as a file check opens it: the module
+// searches of the GUI tests read this system's processes.
+[[nodiscard]] Result<std::wstring> SystemMappedPath(const ProcessKey& process, std::uint64_t base);
+
 [[nodiscard]] std::unique_ptr<history::AmbientRefresh> MockAmbient(
     workers::Workers& workers, LogSink& log, const std::shared_ptr<MockSystem>& system);
 
@@ -77,6 +87,8 @@ class MockSystem {
 
 // The PID of OnePerCategory's first process; the others follow in steps of 4.
 inline constexpr std::uint32_t kCategoryPid = 1000;
+// The image path of OnePerCategory's mockpacked.exe, whose file a test gives a packer sign.
+inline constexpr std::wstring_view kPackedPath = L"C:\\mock\\packed.exe";
 // One process per category a snapshot can show at once, named after it (mockservice.exe), and
 // mockplain.exe.
 [[nodiscard]] std::vector<MockProcess> OnePerCategory();

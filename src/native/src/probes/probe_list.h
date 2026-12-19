@@ -21,6 +21,7 @@ struct Context {
 [[nodiscard]] Outcome ProbeKeyNameInformation(const Context& context);
 [[nodiscard]] Outcome ProbeVolumeNameInformation(const Context& context);
 [[nodiscard]] Outcome ProbeProcessCommandLine(const Context& context);
+[[nodiscard]] Outcome ProbeSecureProcessFlag(const Context& context);
 [[nodiscard]] Outcome ProbeMappedFileName(const Context& context);
 [[nodiscard]] Outcome ProbeImageInformation(const Context& context);
 [[nodiscard]] Outcome ProbeThreadStartAddress(const Context& context);

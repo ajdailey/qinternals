@@ -22,6 +22,7 @@
 #include "layouts/wow64_check.h"
 #include "nt/ntdll.h"
 #include "process_info.h"
+#include "qi/native/process_image.h"
 #include "qi/native/windows_build.h"
 #include "remote_memory.h"
 
@@ -116,6 +117,15 @@ constexpr std::size_t kInitialDrivers = 512;
 
 }  // namespace
 
+Result<std::wstring> QueryMappedFileName(void* process, std::uint64_t base) {
+  std::wstring name = MappedFileName(static_cast<HANDLE>(process), base);
+  if (name.empty()) {
+    return std::unexpected(Error::Win32(
+        ERROR_FILE_NOT_FOUND, std::format(L"GetMappedFileNameW(0x{:X}): no file mapped", base)));
+  }
+  return name;
+}
+
 LoaderLists ReadLoaderLists(const ProcessHandle& process, const std::stop_token& stop) {
   auto* const handle = static_cast<HANDLE>(process.get());
   LoaderLists lists;
@@ -127,6 +137,9 @@ LoaderLists ReadLoaderLists(const ProcessHandle& process, const std::stop_token&
   const auto* row = layouts::FindRow(layouts::PebLoaderRows(), build->build, ProcessWidth::k64);
   lists.native = row != nullptr ? ReadList(handle, row->offsets, ProcessWidth::k64)
                                 : Result<LoaderModuleList>(std::unexpected(NoRow(build->build)));
+  if (const Result<std::uint64_t> base = QueryImageBase(handle)) {
+    lists.image_base = *base;
+  }
   const Result<std::uint64_t> peb32 = QueryPebAddress(handle, ProcessWidth::kWow64);
   if (peb32 && *peb32 == 0) {
     return lists;

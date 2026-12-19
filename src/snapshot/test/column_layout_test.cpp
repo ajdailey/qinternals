@@ -42,6 +42,18 @@ TEST(ColumnLayoutTest, HiddenColumnsAreNotRequested) {
   EXPECT_TRUE(none.WithShown(cpu).Requested().empty()) << "the process list has it";
 }
 
+// The columns of a process's file need no snapshot column, and only a shown one needs the file.
+TEST(ColumnLayoutTest, TheFileColumnsSayWhatTheyNeed) {
+  EXPECT_EQ(ColumnLayout().Files(), FileNeeds{.version = true}) << "Description shows by default";
+  const ColumnLayout none = ColumnLayout().WithShown({});
+  EXPECT_EQ(none.Files(), FileNeeds{});
+  const std::array<ProcessColumn, 1> signer{ProcessColumn::kSigner};
+  EXPECT_EQ(none.WithShown(signer).Files(), FileNeeds{.signature = true});
+  const std::array<ProcessColumn, 2> version{ProcessColumn::kCompany, ProcessColumn::kVersion};
+  EXPECT_EQ(none.WithShown(version).Files(), FileNeeds{.version = true});
+  EXPECT_TRUE(none.WithShown(version).Requested().empty());
+}
+
 TEST(ColumnLayoutTest, ShownColumnsKeepTheirPlacesAndWidths) {
   constexpr int kWidth = 77;
   const std::array<ShownColumn, 4> given{{{.column = ProcessColumn::kCpu, .width = kWidth},
