@@ -369,10 +369,10 @@ Scopes in one token must end in reverse order: each restores the state it found,
 that ends first disables the privilege under an inner one. The process token has one scope per
 privilege, held by the program's entry point for the process life (`SeDebugPrivilege`).
 `qinternals.exe` enables `SeDebugPrivilege` in its start-up task, and `qi.exe` in the start-up of
-`qi handles` and `qi modules` (not `--version`), so an elevated run opens processes whose security
-descriptor does not admit Administrators and reads the kernel drivers' bases. An unelevated token
-does not hold it: `qi modules` then lists what `PROCESS_QUERY_LIMITED_INFORMATION` and
-`PROCESS_VM_READ` reach. A narrower
+`qi handles`, `qi modules` and `qi network` (not `--version`), so an elevated run opens processes
+whose security descriptor does not admit Administrators and reads the kernel drivers' bases. An
+unelevated token does not hold it: `qi modules` then lists what `PROCESS_QUERY_LIMITED_INFORMATION`
+and `PROCESS_VM_READ` reach. A narrower
 scope runs inside a `ScopedImpersonation` on its own thread.
 
 `ScopedImpersonation::Self` gives the calling thread a copy of the process token

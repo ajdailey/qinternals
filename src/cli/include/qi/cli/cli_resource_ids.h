@@ -74,9 +74,8 @@
 #define IDS_FACTS_LINE 385
 #define IDS_FACTS_CSV_HEADER 386  // The columns after those of IDS_MODULES_CSV_HEADER.
 // qi network.
-#define IDS_NETWORK_LINE \
-  420  // {0} process, {1} PID, {2} protocol, {3} local, {4} remote,
-       // {5} state, {6} service.
+// {0} process, {1} PID, {2} protocol, {3} local, {4} remote, {5} state, {6} service.
+#define IDS_NETWORK_LINE 420
 #define IDS_NETWORK_CSV_HEADER 421
 #define IDS_NETWORK_FAILED 422        // {}: the error.
 #define IDS_NETWORK_TABLE_FAILED 423  // {0} the table, {1} the error.

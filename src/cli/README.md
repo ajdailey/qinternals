@@ -80,13 +80,16 @@ quote or line break.
 | `NetworkCommandTest` | Over a fake service: the `-p` filter, rows printed once every name has its answer, `-n` with no lookup, an abandoned lookup printing the address, a failed snapshot, a failed arrangement, a table that could not be read, a stop before the snapshot; in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 | `HandlesCommandTest` | The arguments reaching the query, the exit codes, a failed write canceling the search, and, in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 
-`cmake/QiCheckHandles.cmake` (ctest `qi_handles`) runs `qi.exe` itself: its own handles as CSV, a
-refused pattern and an option without its value. `cmake/QiCheckModules.cmake` (ctest `qi_modules`):
-its own modules as CSV, `ntdll.dll` among them from the loader list, the same with `-s -c`, where
-`ntdll.dll` is verified and `qi.exe` unsigned, and a refused pattern. `qi.exe` may read `image in
-memory differs` instead under `scripts\coverage.ps1`, which sets `QI_UNDER_COVERAGE` (the coverage
-tool writes breakpoints into its code), and in the `asan` build (the ASan runtime patches the
-statically linked CRT functions it intercepts).
-`cmake/QiCheckNetwork.cmake` (ctest `qi_network`): `qi network -n -v -p <PID>` run by a PowerShell
-child lists that child's loopback listener after the header line, and `-p` without its value is
-refused.
+Three ctest scripts run `qi.exe` itself:
+
+- `cmake/QiCheckHandles.cmake` (`qi_handles`): its own handles as CSV, a refused pattern and an
+  option without its value.
+- `cmake/QiCheckModules.cmake` (`qi_modules`): its own modules as CSV, `ntdll.dll` among them from
+  the loader list, the same with `-s -c`, where `ntdll.dll` is verified and `qi.exe` unsigned, and a
+  refused pattern. `qi.exe` may read `image in memory differs` instead under
+  `scripts\coverage.ps1`, which sets `QI_UNDER_COVERAGE` (the coverage tool writes breakpoints into
+  its code), and in the `asan` build (the ASan runtime patches the statically linked CRT functions
+  it intercepts).
+- `cmake/QiCheckNetwork.cmake` (`qi_network`): `qi network -n -v -p <PID>` run by a PowerShell child
+  lists that child's loopback listener after the header line, and `-p` without its value is
+  refused.

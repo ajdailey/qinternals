@@ -1,7 +1,8 @@
 // Endpoint snapshots of this process's own loopback sockets through their lifecycle: a connection
-// is new once connected, changed once half closed, and closed once both ends close; a UDP socket is
-// new, then closed. Ephemeral ports only; no administrator rights. A state another thread or the
-// TCP/IP driver produces is polled for, within a bound.
+// is new once connected, changed once half closed, and once both ends close, the client's row
+// changed to TIME_WAIT and the server's closed; a UDP socket is new, then closed. Ephemeral ports
+// only; no administrator rights. A state another thread or the TCP/IP driver produces is polled
+// for, within a bound.
 
 #include <gtest/gtest.h>
 #include <windows.h>
@@ -133,9 +134,14 @@ void RunTcpLifecycle(LoopbackSocket listener) {
     return !client_now && !server_now;
   });
   ASSERT_NE(closed, nullptr);
+  // The client sent the first FIN: its row stays in TIME_WAIT, with PID 0, under its key.
   const EndpointDiff ended = Diff(*half_closed, *closed);
-  EXPECT_TRUE(Contains(ended.closed, KeyOf(client_row)));
+  EXPECT_TRUE(Contains(ended.changed, KeyOf(client_row)));
+  EXPECT_FALSE(Contains(ended.closed, KeyOf(client_row)));
   EXPECT_TRUE(Contains(ended.closed, KeyOf(server_row)));
+  const auto time_wait = std::ranges::find(closed->rows, KeyOf(client_row), &KeyOf);
+  ASSERT_NE(time_wait, closed->rows.end());
+  EXPECT_EQ(time_wait->state, TcpState::kTimeWait);
 }
 
 TEST(EndpointLifecycleTest, AnIpv4ConnectionIsNewThenChangedThenClosed) {

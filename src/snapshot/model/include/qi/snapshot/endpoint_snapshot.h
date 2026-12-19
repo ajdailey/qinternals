@@ -95,21 +95,24 @@ struct EndpointKey {
 };
 
 // The key that identifies an endpoint across snapshots: protocol, local and remote address and
-// port, and PID. The state is not in it, so a TCP state change is a changed row. Every comparison
-// of endpoints across snapshots goes through KeyOf and SameSocket, so a change of the rule is a
-// change here alone.
+// port, and the PID of a listener or a UDP socket. A TCP connection's key has PID 0: its TIME_WAIT
+// row reads PID 0 (Observed), and the four-tuple alone tells connections apart, since Windows
+// refuses a connection on a four-tuple in TIME_WAIT (10048, Observed). The state is not in the key,
+// so a TCP state change, TIME_WAIT included, is a changed row. Every comparison of endpoints across
+// snapshots goes through KeyOf and SameSocket, so a change of the rule is a change here alone.
 [[nodiscard]] inline EndpointKey KeyOf(const EndpointRow& row) noexcept {
+  const bool connection = row.protocol == Protocol::kTcp && row.state != TcpState::kListen;
   return {.protocol = row.protocol,
           .local_address = row.local_address,
           .local_port = row.local_port,
           .remote_address = row.remote_address,
           .remote_port = row.remote_port,
-          .pid = row.pid};
+          .pid = connection ? 0U : row.pid};
 }
 
 // Whether two rows of one key are one socket: not when both creation times are known and differ, as
 // when a process that reused the PID opened the same addresses. The earlier is then closed and the
-// later new.
+// later new. A TIME_WAIT row's creation time reads 0 (unknown), so it pairs with its connection.
 [[nodiscard]] inline bool SameSocket(const EndpointRow& prev, const EndpointRow& next) noexcept {
   return prev.created == 0 || next.created == 0 || prev.created == next.created;
 }

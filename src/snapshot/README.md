@@ -5,7 +5,7 @@ parents and deltas, the requested per-process columns through one cached handle 
 system counters, the system handle table joined with the process list, each process's images and
 mapped views, and the TCP and UDP endpoints with their processes. A core library over `native`,
 `workers`, `paths` and `pe`. It starts no thread; its callers run it on `Workers` (the ambient task
-in `history`, the handle and module searches in `services`).
+in `history`, the handle and module searches and `NetworkService` in `services`).
 
 The `snapshot_model` library (`model/include`) holds the snapshot values (`process_snapshot.h`,
 `system_snapshot.h`, `module_snapshot.h`, `endpoint_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`,
@@ -231,9 +231,8 @@ only when `stop` is requested.
 
 - Owner: each row's PID joins one process list read per snapshot (`ProcessList`, as the probe report
   chooses it): of that PID's processes, the newest created at or before the socket. None is
-  `owner_exited`: the socket outlived its process, whose PID is free or reused (assumed:
-  `liCreateTimestamp` is the socket's creation time). PID 0 has no owner. A failed list leaves every
-  owner empty and sets `owners_failure`.
+  `owner_exited`: the socket outlived its process, whose PID is free or reused. PID 0 has no owner.
+  A failed list leaves every owner empty and sets `owners_failure`.
 - Service: the owner module's name, looked up once for a socket (`IdOf`) absent from the snapshot
   before and kept while the socket stays. A failed lookup, such as another account's process
   without administrator rights, leaves it empty and is not repeated while the socket stays.
@@ -246,12 +245,17 @@ controllers follow it.
 ### Diff key
 
 `KeyOf` and `SameSocket` are the one place that decides which rows of two snapshots are one
-endpoint; both rules are provisional until the table rows are measured through each TCP state.
+endpoint.
 
 | Rule | Function | Effect |
 |---|---|---|
-| Key: protocol, local and remote address and port, PID | `KeyOf` | A TCP state change is a changed row. A connection whose row turns PID 0 in `TIME_WAIT` (assumed) is closed, and its `TIME_WAIT` row new |
+| Key: protocol, local and remote address and port; the PID for a listener and a UDP socket only | `KeyOf` | A TCP state change is a changed row. A connection's `TIME_WAIT` row reads PID 0 and creation time 0 (Observed) and is its connection changed. Two processes' connections never share a key: a connection on a four-tuple in `TIME_WAIT` is refused (10048) |
 | Both creation times known and different | `SameSocket` | Another socket under the key: closed, then new |
+
+The creation time is the row's `liCreateTimestamp` (Observed):
+
+- TCP: the socket's creation time to 0.1 ms, constant across states; 0 in `TIME_WAIT`.
+- UDP: sockets created in one clock tick share one value, so one key can hold equal creation times.
 
 `Diff(prev, next)` merges the two sorted lists into added, closed and changed rows (`EndpointId`).
 One key can hold several sockets at once, such as UDP sockets sharing a port with `SO_REUSEADDR`:
@@ -404,7 +408,7 @@ every group.
 | `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked; a loader path that can lead to a server or a pipe never, and a device name or a last dot read as named |
 | `ModuleJoinTest` | The join on made-up regions and lists: the main image by the kernel's image path, not the loader list, and none after a rename during the walk, away and back, or with one read failing, the read's file found by identity, a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
 | `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; a module mapped raises the process's virtual size; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
-| `EndpointDiffTest`, `EndpointJoinTest`, `EndpointAddressTest` | The key rule, a state change, another creation time under a key, two sockets under one key in either order and one of them closing, UDP rows never changed, a failed table; the owner join (an exited owner, PID 0, a reused PID); `AddressText` in the RFC 5952 form and the addresses never looked up |
+| `EndpointDiffTest`, `EndpointJoinTest`, `EndpointAddressTest` | The key rule (no PID for a connection), an active close to `TIME_WAIT` over IPv4 and IPv6 as one changed row, a state change, another creation time under a key, two sockets under one key in either order and one of them closing, UDP rows never changed, a failed table; the owner join (an exited owner, PID 0, a reused PID); `AddressText` in the RFC 5952 form and the addresses never looked up |
 | `EndpointSnapshotterTest` | Over a fake source: two sockets under one key in creation order whichever order the table gives, an owner lookup per socket, kept while it stays |
-| `EndpointLifecycleTest` | On this process's loopback sockets, no administrator rights: a TCP connection new once connected, changed once half closed, closed once both ends close, over IPv4 and IPv6 (skipped with the reason where `::1` cannot be bound); a UDP socket new, then closed |
+| `EndpointLifecycleTest` | On this process's loopback sockets, no administrator rights: a TCP connection new once connected, changed once half closed, and once both ends close the client's row changed to `TIME_WAIT` and the server's closed, over IPv4 and IPv6 (skipped with the reason where `::1` cannot be bound); a UDP socket new, then closed |
 | `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads. With `SeDebugPrivilege` enabled, `ntoskrnl.exe` has a base, a size and a relocation, and `csrss.exe` (protected) lists region rows marked `kProtected` |

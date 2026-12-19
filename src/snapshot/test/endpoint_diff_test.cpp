@@ -1,6 +1,6 @@
-// Endpoint snapshots without the system: the diff key, state changes, a socket replaced under its
-// key, two sockets under one key, UDP rows, failed tables, the owner join, and the address text and
-// lookup rules.
+// Endpoint snapshots without the system: the diff key, an active close, state changes, a socket
+// replaced under its key, two sockets under one key, UDP rows, failed tables, the owner join, and
+// the address text and lookup rules.
 
 #include <gtest/gtest.h>
 
@@ -25,6 +25,7 @@ namespace {
 constexpr std::uint32_t kMockPid = 4242;
 constexpr std::uint32_t kOtherPid = 4244;
 constexpr std::uint16_t kLocalPort = 50000;
+constexpr std::uint16_t kOtherLocalPort = 50001;
 constexpr std::uint16_t kRemotePort = 443;
 constexpr std::uint64_t kCreated = 1000;
 constexpr std::uint64_t kLater = 2000;
@@ -57,6 +58,7 @@ constexpr IpAddress kLoopback = V4({127, 0, 0, 1});
 constexpr IpAddress kTestNet = V4({192, 0, 2, 1});
 constexpr IpAddress kAny = V4({0, 0, 0, 0});
 constexpr IpAddress kLoopback6 = V6({0, 0, 0, 0, 0, 0, 0, 1});
+constexpr IpAddress kTestNet6 = V6({0x2001, 0xDB8, 0, 0, 0, 0, 0, 1});  // 2001:db8::/32.
 
 [[nodiscard]] ProcessRow Process(std::uint32_t pid, std::uint64_t created, std::wstring name) {
   ProcessRow process;
@@ -107,22 +109,61 @@ constexpr IpAddress kLoopback6 = V6({0, 0, 0, 0, 0, 0, 0, 1});
   return snapshot;
 }
 
-TEST(EndpointDiffTest, TheKeyHoldsAddressesPortsProtocolAndPid) {
+TEST(EndpointDiffTest, TheKeyHoldsAddressesPortsAndProtocol) {
   const EndpointRow row = Tcp(TcpState::kEstablished);
-  EndpointRow other_pid = row;
-  other_pid.pid = kOtherPid;
   EndpointRow other_state = row;
   other_state.state = TcpState::kCloseWait;
   EndpointRow other_port = row;
   other_port.remote_port = kLocalPort;
-  EXPECT_NE(KeyOf(row), KeyOf(other_pid));
+  EndpointRow other_protocol = row;
+  other_protocol.protocol = Protocol::kUdp;
   EXPECT_EQ(KeyOf(row), KeyOf(other_state));
   EXPECT_NE(KeyOf(row), KeyOf(other_port));
+  EXPECT_NE(KeyOf(row), KeyOf(other_protocol));
+}
 
-  const EndpointDiff diff = Diff(SnapshotOf({row}), SnapshotOf({other_pid}));
-  EXPECT_EQ(diff.added, std::vector<EndpointId>{IdOf(other_pid)});
-  EXPECT_EQ(diff.closed, std::vector<EndpointId>{IdOf(row)});
+// Two processes can listen on, or bind UDP to, one address and port.
+TEST(EndpointDiffTest, AListenerAndAUdpSocketKeepTheirPidInTheKey) {
+  const EndpointRow listener = Tcp(TcpState::kListen);
+  const EndpointRow other_listener = WithPid(listener, kOtherPid);
+  EXPECT_NE(KeyOf(listener), KeyOf(other_listener));
+  EXPECT_NE(KeyOf(Udp(kLocalPort)), KeyOf(WithPid(Udp(kLocalPort), kOtherPid)));
+
+  const EndpointDiff diff = Diff(SnapshotOf({listener}), SnapshotOf({other_listener}));
+  EXPECT_EQ(diff.added, std::vector<EndpointId>{IdOf(other_listener)});
+  EXPECT_EQ(diff.closed, std::vector<EndpointId>{IdOf(listener)});
   EXPECT_TRUE(diff.changed.empty());
+}
+
+// A connection's TIME_WAIT row reads PID 0 and creation time 0. Windows refuses a connection on a
+// four-tuple in TIME_WAIT, so connections of two processes always differ in their addresses.
+TEST(EndpointDiffTest, AConnectionsKeyHasNoPid) {
+  const EndpointRow row = Tcp(TcpState::kEstablished);
+  EXPECT_EQ(KeyOf(row), KeyOf(WithPid(row, kOtherPid)));
+  EXPECT_EQ(KeyOf(row).pid, 0U);
+  EndpointRow other_process = WithPid(row, kOtherPid);
+  other_process.local_port = kOtherLocalPort;
+  const EndpointDiff both = Diff(SnapshotOf({row}), SnapshotOf({row, other_process}));
+  EXPECT_EQ(both.added, std::vector<EndpointId>{IdOf(other_process)});
+  EXPECT_TRUE(both.closed.empty());
+  EXPECT_TRUE(both.changed.empty());
+}
+
+void ExpectActiveCloseChanged(const EndpointRow& established) {
+  EndpointRow closing = CreatedAt(WithPid(established, 0), 0);
+  closing.state = TcpState::kTimeWait;
+  const EndpointDiff diff = Diff(SnapshotOf({established}), SnapshotOf({closing}));
+  EXPECT_EQ(diff.changed, std::vector<EndpointId>{IdOf(closing)});
+  EXPECT_TRUE(diff.added.empty());
+  EXPECT_TRUE(diff.closed.empty());
+}
+
+TEST(EndpointDiffTest, AnActiveCloseIsOneChangedRow) {
+  ExpectActiveCloseChanged(Tcp(TcpState::kEstablished));
+  EndpointRow v6 = Tcp(TcpState::kEstablished);
+  v6.local_address = kLoopback6;
+  v6.remote_address = kTestNet6;
+  ExpectActiveCloseChanged(v6);
 }
 
 TEST(EndpointDiffTest, ATcpStateChangeIsAChangedRow) {

@@ -1,4 +1,5 @@
-# The facts of a file (file_facts.h) are a model library of their own.
+# The facts of a file (file_facts.h) and an address's name (address_name.h) are a model library of
+# their own.
 qi_add_model_library(enrich_model)
 target_link_libraries(qi_enrich_model INTERFACE qi::common qi::native qi::paths)
 

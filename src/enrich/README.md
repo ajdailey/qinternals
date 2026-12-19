@@ -260,8 +260,9 @@ has an `AddressName`. No other entry point exists.
   A failed lookup is kept too, so an address is looked up once per run.
 - One lookup per address: a call joins the queued or running lookup of an address another call
   asked for.
-- `kNameWaitBound` is provisional until a lookup against a DNS server that does not answer is
-  measured, and is set in that one place.
+- `kNameWaitBound` is set in that one place. A lookup of an address with no name takes 4.50 to
+  4.57 s (`WSAHOST_NOT_FOUND`), of which DNS answers in about 2 ms (Observed; the rest's cause
+  unverified).
 - `stop` ends the wait as the bound does: a canceled call drops the lookups queued for it alone.
 
 ### Lookup threads and shutdown
