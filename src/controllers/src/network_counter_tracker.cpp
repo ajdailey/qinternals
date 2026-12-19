@@ -99,8 +99,10 @@ void NetworkCounterTracker::OnUpdate(std::uint64_t generation,
   const bool state_changed = next != state_;
   state_ = std::move(next);
   newest_ = update.table;
-  // Paused, the table shown stays, but the first one of a session is shown.
-  const bool table_changed = (!paused_ || !shown_) && shown_ != newest_;
+  // Paused, the table shown stays, but the first one of a session is shown. A session that is
+  // not counting shows no table, paused or not.
+  const bool counting = state_.status == services::CounterStatus::kCounting;
+  const bool table_changed = (!counting || !paused_ || !shown_) && shown_ != newest_;
   if (table_changed) {
     shown_ = newest_;
   }

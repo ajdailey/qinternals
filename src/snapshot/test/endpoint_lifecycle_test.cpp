@@ -58,6 +58,13 @@ class NoProcesses final : public ProcessList {
   return row != snapshot.rows.end() ? std::optional(*row) : std::nullopt;
 }
 
+// The row of any PID under `key` in `snapshot`.
+[[nodiscard]] std::optional<EndpointRow> RowOf(const EndpointSnapshot& snapshot,
+                                               const EndpointKey& key) {
+  const auto row = std::ranges::find(snapshot.rows, key, &KeyOf);
+  return row != snapshot.rows.end() ? std::optional(*row) : std::nullopt;
+}
+
 // Snapshots until `done` holds of one, or kBound passes; the last snapshot.
 [[nodiscard]] Snapshot TakeUntil(EndpointSnapshotter& snapshotter,
                                  const std::function<bool(const EndpointSnapshot&)>& done) {
@@ -129,19 +136,21 @@ void RunTcpLifecycle(LoopbackSocket listener) {
 
   server.Close();
   client.Close();
+  // The client sent the first FIN: its row stays in TIME_WAIT, with PID 0, under its key. The
+  // server's row passes through LAST_ACK, of whatever PID, before it goes.
+  const EndpointKey client_key = KeyOf(client_row);
+  const EndpointKey server_key = KeyOf(server_row);
   const Snapshot closed = TakeUntil(snapshotter, [&](const EndpointSnapshot& snapshot) {
-    const auto [client_now, server_now] = rows(snapshot);
-    return !client_now && !server_now;
+    return RowOf(snapshot, client_key).value_or(EndpointRow{}).state == TcpState::kTimeWait &&
+           !RowOf(snapshot, server_key);
   });
   ASSERT_NE(closed, nullptr);
-  // The client sent the first FIN: its row stays in TIME_WAIT, with PID 0, under its key.
+  EXPECT_EQ(RowOf(*closed, client_key).value_or(EndpointRow{}).state, TcpState::kTimeWait);
+  EXPECT_FALSE(RowOf(*closed, server_key).has_value());
   const EndpointDiff ended = Diff(*half_closed, *closed);
-  EXPECT_TRUE(Contains(ended.changed, KeyOf(client_row)));
-  EXPECT_FALSE(Contains(ended.closed, KeyOf(client_row)));
-  EXPECT_TRUE(Contains(ended.closed, KeyOf(server_row)));
-  const auto time_wait = std::ranges::find(closed->rows, KeyOf(client_row), &KeyOf);
-  ASSERT_NE(time_wait, closed->rows.end());
-  EXPECT_EQ(time_wait->state, TcpState::kTimeWait);
+  EXPECT_TRUE(Contains(ended.changed, client_key));
+  EXPECT_FALSE(Contains(ended.closed, client_key));
+  EXPECT_TRUE(Contains(ended.closed, server_key));
 }
 
 TEST(EndpointLifecycleTest, AnIpv4ConnectionIsNewThenChangedThenClosed) {

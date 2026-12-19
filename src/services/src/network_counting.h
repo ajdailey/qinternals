@@ -58,14 +58,18 @@ class CounterSource {
   // Starts the session and its consumer. Blocks briefly: called on a worker.
   [[nodiscard]] virtual Result<std::unique_ptr<CounterRun>> Start(CounterSink sink,
                                                                   CounterEnded ended) = 0;
+  // Stops this process's session by its name, outside any run: shutdown's way out when a worker
+  // has not returned from a session call.
+  [[nodiscard]] virtual Result<void> StopByName() = 0;
 };
 
 [[nodiscard]] std::unique_ptr<CounterSource> MakeSystemCounterSource(workers::Workers& workers);
 
 // NetworkService::Count and StopCounting over a CounterSource. Count and Stop run on the
 // controller thread and touch no lock a worker holds across a call: the start, the update and the
-// stop run on the I/O pool, one attempt at a time under the attempt's lock, which shutdown step 4
-// also takes to stop a session left running.
+// stop run on the I/O pool, one attempt at a time under the attempt's lock. Shutdown step 4 takes
+// that lock within 1 s to stop a session left running, or stops the session by its name. A task
+// delivers nothing once a Stop has come after the Count that submitted it.
 class NetworkCounting {
  public:
   NetworkCounting(workers::Workers& workers, workers::Dispatcher& dispatcher, LogSink& log,

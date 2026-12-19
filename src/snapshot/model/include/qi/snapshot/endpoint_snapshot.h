@@ -61,7 +61,7 @@ struct EndpointRow {
   IpAddress remote_address{};  // Unspecified, port 0, for UDP and a listener.
   std::uint16_t remote_port = 0;
   TcpState state = TcpState::kNone;
-  std::uint32_t pid = 0;      // 0 for a TCP connection in TIME_WAIT.
+  std::uint32_t pid = 0;      // 0 for a TIME_WAIT row with no earlier row (EndpointSnapshotter).
   std::uint64_t created = 0;  // The socket's creation time, FILETIME units; 0 when unknown.
   // The process of `pid`; nullopt for PID 0, for an exited owner and when the process list failed.
   std::optional<ProcessKey> owner{};
@@ -96,7 +96,7 @@ struct EndpointKey {
 
 // The key that identifies an endpoint across snapshots: protocol, local and remote address and
 // port, and the PID of a listener or a UDP socket. A TCP connection's key has PID 0: its TIME_WAIT
-// row reads PID 0 (Observed), and the four-tuple alone tells connections apart, since Windows
+// row reads PID 0 (Observed), and two connections never hold one four-tuple at once, since Windows
 // refuses a connection on a four-tuple in TIME_WAIT (10048, Observed). The state is not in the key,
 // so a TCP state change, TIME_WAIT included, is a changed row. Every comparison of endpoints across
 // snapshots goes through KeyOf and SameSocket, so a change of the rule is a change here alone.
@@ -111,9 +111,15 @@ struct EndpointKey {
 }
 
 // Whether two rows of one key are one socket: not when both creation times are known and differ, as
-// when a process that reused the PID opened the same addresses. The earlier is then closed and the
-// later new. A TIME_WAIT row's creation time reads 0 (unknown), so it pairs with its connection.
+// when a process that reused the PID opened the same addresses, and not when `prev` is a TCP row in
+// TIME_WAIT and `next` is in another state: no socket leaves TIME_WAIT for a live state, so `next`
+// is a new connection on the four-tuple. The earlier is then closed and the later new. A TIME_WAIT
+// row's creation time reads 0 (unknown), so it pairs with the connection it follows.
 [[nodiscard]] inline bool SameSocket(const EndpointRow& prev, const EndpointRow& next) noexcept {
+  if (prev.protocol == Protocol::kTcp && prev.state == TcpState::kTimeWait &&
+      next.state != TcpState::kTimeWait) {
+    return false;
+  }
   return prev.created == 0 || next.created == 0 || prev.created == next.created;
 }
 

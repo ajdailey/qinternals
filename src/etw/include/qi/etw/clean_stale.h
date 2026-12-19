@@ -26,8 +26,8 @@ class SessionControl {
 
   [[nodiscard]] virtual Result<std::vector<std::wstring>> List() = 0;
   [[nodiscard]] virtual Result<void> Stop(const std::wstring& name) = 0;
-  // False only when no process has `owner`'s PID and create time; a process this token cannot
-  // open counts as running.
+  // False only when no running process has `owner`'s PID and create time; a process this token
+  // cannot open counts as running.
   [[nodiscard]] virtual bool Exists(const ProcessKey& owner) = 0;
 };
 

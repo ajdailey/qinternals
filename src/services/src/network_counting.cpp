@@ -27,6 +27,8 @@ namespace {
 
 constexpr std::wstring_view kComponent = L"services";
 constexpr std::uint32_t kErrorOutOfMemory = 14;  // ERROR_OUTOFMEMORY: an exception's stand-in.
+// How long shutdown step 4 waits for a session call to return before it stops the session by name.
+constexpr std::chrono::seconds kStopLockBound{1};
 
 // The first failure of one attempt's session, set on the consumer thread.
 class FailureSlot {
@@ -134,8 +136,17 @@ struct NetworkCounting::State {
     }
   }
 
+  // Shutdown step 4 and the destructor. A worker still inside a session call past
+  // kStopLockBound keeps the lock: the session is then stopped by its name instead.
   void StopAll() {
-    const std::scoped_lock lock(mutex);
+    std::unique_lock lock(mutex, std::defer_lock);
+    if (!lock.try_lock_for(kStopLockBound)) {
+      const Result<void> stopped = source->StopByName();
+      log->Write(LogLevel::kWarn, kComponent,
+                 L"network counters: a session call has not returned; stop by name: " +
+                     (stopped ? std::wstring(L"done") : stopped.error().ToString()));
+      return;
+    }
     attempt.reset();
   }
 
@@ -160,7 +171,9 @@ struct NetworkCounting::State {
   LogSink* log;
   std::unique_ptr<CounterSource> source;
   std::atomic<std::uint64_t> wanted{0};  // The token of the Count in force; 0 after Stop.
-  std::mutex mutex;  // Guards `attempt`; held across the session calls, never by the controller.
+  // Guards `attempt`. The start, the update and the stop hold it across their session calls, so
+  // one session call runs at a time; the controller never takes it; StopAll waits kStopLockBound.
+  std::timed_mutex mutex;
   std::optional<Attempt> attempt;
 };
 
@@ -180,7 +193,7 @@ NetworkCounting::~NetworkCounting() {
     state_->wanted.store(0);
     state_->StopAll();
   } catch (...) {
-    return;  // A lock that cannot be taken: shutdown step 4 stops the session.
+    return;  // Out of memory in the log line or the stop by name: shutdown step 4 stops it.
   }
 }
 
@@ -188,24 +201,27 @@ void NetworkCounting::Count(std::chrono::milliseconds interval, std::uint64_t ge
                             Updates<CounterUpdate> updates) {
   timer_.Cancel();
   watch_.Watch(generation, std::move(updates));
+  // A task offers nothing once a Stop comes after this Count, so a later show never receives it.
+  const std::uint64_t epoch = watch_.Epoch();
   if (!counting_) {
     counting_ = true;
     const std::uint64_t token = ++attempts_;
     state_->wanted.store(token);
-    static_cast<void>(
-        workers_->Submit(workers::Pool::kIo, L"network counters start",
-                         [state = state_, watch = watch_, token](const std::stop_token& /*stop*/) {
-                           if (std::optional<CounterUpdate> update = state->Start(token)) {
-                             watch.Offer(*std::move(update));
-                           }
-                         }));
+    static_cast<void>(workers_->Submit(
+        workers::Pool::kIo, L"network counters start",
+        [state = state_, watch = watch_, token, epoch](const std::stop_token& /*stop*/) {
+          if (std::optional<CounterUpdate> update = state->Start(token)) {
+            watch.OfferFrom(epoch, *std::move(update));
+          }
+        }));
   }
-  timer_ = workers_->Every(interval, workers::Pool::kIo, L"network counters",
-                           [state = state_, watch = watch_](const std::stop_token& /*stop*/) {
-                             if (std::optional<CounterUpdate> update = state->Tick()) {
-                               watch.Offer(*std::move(update));
-                             }
-                           });
+  timer_ =
+      workers_->Every(interval, workers::Pool::kIo, L"network counters",
+                      [state = state_, watch = watch_, epoch](const std::stop_token& /*stop*/) {
+                        if (std::optional<CounterUpdate> update = state->Tick()) {
+                          watch.OfferFrom(epoch, *std::move(update));
+                        }
+                      });
 }
 
 void NetworkCounting::Stop() {

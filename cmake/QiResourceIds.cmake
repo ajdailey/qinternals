@@ -2,9 +2,11 @@
 # Configure fails when two string table ids (#define IDS_<name> <number>) in the src/*/include
 # headers named *resource_ids.h share a number: a program's .rc can include several of them, and
 # rc.exe refuses a reused string id (RC2151) only in the build. It also fails on a #define IDS_ line
-# without its number, such as a define clang-format splits over a continuation.
+# without its number, such as a define clang-format splits over a continuation. An edited or added
+# header reruns the configure, so an incremental build checks it too.
 function(qi_check_resource_ids)
-  file(GLOB_RECURSE headers "${PROJECT_SOURCE_DIR}/src/*resource_ids.h")
+  file(GLOB_RECURSE headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/*resource_ids.h")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${headers})
   set(clashes "")
   set(unread "")
   foreach(header IN LISTS headers)

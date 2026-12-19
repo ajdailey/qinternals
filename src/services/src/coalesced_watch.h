@@ -15,7 +15,9 @@ namespace qi::services::detail {
 // posts one delivery at a time through the Dispatcher, as a task named `name`; the delivery runs
 // the controller's Updates with the newest value and the watch's generation. Copies share one
 // state, so a listener that outlives the service keeps it alive. Watch and Stop run on the
-// controller thread. The Dispatcher outlives every copy.
+// controller thread. A task that must not deliver past a Stop takes Epoch when it is submitted and
+// offers through OfferFrom, which drops the value once a Stop has come since. The Dispatcher
+// outlives every copy.
 template <typename T>
 class CoalescedWatch {
  public:
@@ -36,14 +38,27 @@ class CoalescedWatch {
       const std::scoped_lock lock(state_->mutex);
       state_->watching = false;
       state_->pending.reset();
+      ++state_->epoch;
     }
     state_->updates.reset();
   }
 
-  void Offer(T value) const {
+  // The number of Stop calls so far.
+  [[nodiscard]] std::uint64_t Epoch() const {
+    const std::scoped_lock lock(state_->mutex);
+    return state_->epoch;
+  }
+
+  void Offer(T value) const { OfferIf(std::nullopt, std::move(value)); }
+
+  // Offer, unless a Stop came after Epoch returned `epoch`.
+  void OfferFrom(std::uint64_t epoch, T value) const { OfferIf(epoch, std::move(value)); }
+
+ private:
+  void OfferIf(std::optional<std::uint64_t> epoch, T value) const {
     {
       const std::scoped_lock lock(state_->mutex);
-      if (!state_->watching) {
+      if (!state_->watching || (epoch && *epoch != state_->epoch)) {
         return;
       }
       state_->pending = std::move(value);
@@ -60,7 +75,6 @@ class CoalescedWatch {
     }
   }
 
- private:
   struct State {
     State(workers::Dispatcher& sink, workers::TaskName task) : dispatcher(&sink), name(task) {}
 
@@ -69,6 +83,7 @@ class CoalescedWatch {
     std::mutex mutex;  // Guards the members below; held for no call.
     bool watching = false;
     std::uint64_t generation = 0;
+    std::uint64_t epoch = 0;   // Stop calls so far.
     std::optional<T> pending;  // The newest value not yet delivered.
     bool posted = false;       // A delivery is queued on the Dispatcher.
     // The controller's callback, touched on the controller thread only; shared so a delivery

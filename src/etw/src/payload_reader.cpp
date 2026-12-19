@@ -227,6 +227,9 @@ Result<std::size_t> PayloadReader::ElementSize(const native::EtwField& field,
       }
       return bounded(*length);
     case in::kUnicodeString:
+      if (length && *length > left / sizeof(char16_t)) {
+        return std::unexpected(Failure(kErrorInvalidData, field, L"past the payload"));
+      }
       return length ? bounded(*length * sizeof(char16_t)) : terminated(sizeof(char16_t));
     case in::kAnsiString:
       return length ? bounded(*length) : terminated(1);

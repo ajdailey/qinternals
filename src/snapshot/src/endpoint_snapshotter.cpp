@@ -120,6 +120,24 @@ Result<std::shared_ptr<const EndpointSnapshot>> EndpointSnapshotter::Take(
     snapshot->rows.at(i).service = owner ? owner->name : std::wstring();
   }
 
+  // A TIME_WAIT row reads PID 0: it takes the owner of the connection row it follows.
+  {
+    const std::scoped_lock lock(mutex_);
+    for (EndpointRow& row : snapshot->rows) {
+      if (row.protocol != Protocol::kTcp || row.state != TcpState::kTimeWait || row.pid != 0) {
+        continue;
+      }
+      const auto earlier = connections_.find(KeyOf(row));
+      if (earlier != connections_.end() && SameSocket(earlier->second, row)) {
+        row.pid = earlier->second.pid;
+        row.owner = earlier->second.owner;
+        row.process_name = earlier->second.process_name;
+        row.owner_exited = earlier->second.owner_exited;
+        row.service = earlier->second.service;
+      }
+    }
+  }
+
   // Port names: each port looked up once.
   std::set<PortKey> ports;
   for (const EndpointRow& row : snapshot->rows) {
@@ -155,6 +173,13 @@ Result<std::shared_ptr<const EndpointSnapshot>> EndpointSnapshotter::Take(
     services.emplace(IdOf(row), row.service);
   }
   services_ = std::move(services);
+  std::map<EndpointKey, EndpointRow> connections;
+  for (const EndpointRow& row : snapshot->rows) {
+    if (row.protocol == Protocol::kTcp && row.state != TcpState::kListen) {
+      connections.emplace(KeyOf(row), row);
+    }
+  }
+  connections_ = std::move(connections);
   snapshot->sequence = ++sequence_;
   return std::shared_ptr<const EndpointSnapshot>(std::move(snapshot));
 }

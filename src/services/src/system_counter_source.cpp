@@ -14,6 +14,7 @@
 #include "qi/etw/kernel_network.h"
 #include "qi/etw/schema_cache.h"
 #include "qi/etw/session.h"
+#include "qi/etw/session_name.h"
 #include "qi/native/elevation.h"
 #include "qi/native/etw_calls.h"
 #include "qi/workers/workers.h"
@@ -111,6 +112,14 @@ class SystemCounterSource final : public CounterSource {
       return std::unexpected(enabled.error());
     }
     return std::make_unique<SystemRun>(*std::move(session), *std::move(consumer));
+  }
+
+  Result<void> StopByName() override {
+    const Result<ProcessKey> owner = etw::ThisProcessKey();
+    if (!owner) {
+      return std::unexpected(owner.error());
+    }
+    return native::StopSessionByName(etw::SessionName(etw::KernelNetworkSession().kind, *owner));
   }
 
  private:

@@ -174,6 +174,21 @@ TEST(NetworkArrangeTest, TheFilterAppliesToClosedRowsToo) {
   EXPECT_EQ(Arranged(next, previous, {.process = L"app"}).rows.size(), 0U);
 }
 
+// The snapshotter gives a TIME_WAIT row the owner of the connection it follows.
+TEST(NetworkArrangeTest, AnActiveCloseStaysUnderAPidOrProcessFilter) {
+  EndpointRow closing = Connection();
+  closing.state = TcpState::kTimeWait;
+  closing.created = 0;
+  const auto previous = SnapshotOf({Connection(), Udp()});
+  const auto next = SnapshotOf({closing, Udp()});
+  for (const NetworkFilter& filter :
+       {NetworkFilter{.pid = kMockPid}, NetworkFilter{.process = L"mockapp"}}) {
+    const NetworkRows rows = Arranged(next, previous, filter);
+    EXPECT_EQ(Marks(rows), std::vector<EndpointMark>{EndpointMark::kChanged});
+    EXPECT_EQ(rows.closed, 0U);
+  }
+}
+
 TEST(NetworkArrangeTest, TheProtocolAndListeningSwitches) {
   const auto snapshot = SnapshotOf({Listener(), Connection(), Udp()});
   EXPECT_EQ(Arranged(snapshot, nullptr, {.tcp = false}).rows.size(), 1U);

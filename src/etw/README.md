@@ -41,16 +41,17 @@ so the first buffers have a reader. The `Session` stops the session when destroy
 Nothing waits for the thread; shutdown step 3 joins it. `RealTimeSource::Close` takes the trace
 under its lock and calls `CloseTrace` outside it, so a `Close` from another thread never waits on
 `ProcessTrace`. The session's owner stops the session at step 4: `NetworkCounting` registers
-`Phase::kStopSessions`.
+`Phase::kStopSessions`. A worker still inside a session call 1 s into that step leaves the
+session to be stopped by its name.
 
 ## Stale sessions
 
 A process that ends without its shutdown leaves its real-time sessions running. `CleanStale` lists
 the sessions (`QueryAllTracesW`) and stops each one `ParseSessionName` reads whose owner no longer
-exists: no process has that PID, or the process with it was created at another time. A running
-second instance keeps its sessions, and a process that cannot be opened counts as running. Other
-names stay: `QInternals-Boot`, the native tests' `QInternals-Test-...` sessions, other programs'
-sessions.
+exists: no process has that PID, the process with it was created at another time, or it has an exit
+time (another handle keeps an exited process open). A running second instance keeps its sessions,
+and a process that cannot be opened counts as running. Other names stay: `QInternals-Boot`, the
+native tests' `QInternals-Test-...` sessions, other programs' sessions.
 
 `CleanStale(LogSink&)` logs each stopped session at INFO and each failure at WARN. Unelevated it
 lists nothing, since a standard user can neither start such a session nor stop one. `qinternals.exe`

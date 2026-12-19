@@ -411,13 +411,14 @@ It drives `qi network`, whose list never shows. The list starts hidden.
   `LookupScope::kOnScreen`) or of every row shown (`kAllRows`, `qi network`) that have no answer or
   only an abandoned one, one `Resolve` at a time; a changed set cancels the one in flight, which
   drops its queued lookups. Turning it off cancels the lookup.
-- The counts come from `NetworkCounterTracker` over `NetworkService::Count`, continuous. The
-  session runs only while the list is visible: a hide stops it, and each show starts a new one, so
-  counts run from that show (`CounterState::since`); an update of an earlier show is dropped.
-  Paused, the session runs on, the lost count follows it, and the table shown stays until the
-  resume. An unavailable session sends one `kCountersUnavailable` notice per show, its error in the
-  state; the next show tries again. Unelevated the state is `kAdministrator` and no session is
-  attempted (the service decides). `SetInterval` keeps a running session.
+- The counts come from `NetworkCounterTracker` over `NetworkService::Count`, continuous. The session
+  runs only while the list is visible: a hide stops it, and each show starts a new one, so counts
+  run from that show (`CounterState::since`); an update of an earlier show is dropped. Paused, the
+  session runs on, the lost count follows it, and the table shown stays until the resume or until
+  the session stops counting, which shows no table. An unavailable session sends one
+  `kCountersUnavailable` notice per show, its error in the state; the next show tries again.
+  Unelevated the state is `kAdministrator` and no session is attempted (the service decides).
+  `SetInterval` keeps a running session.
 
 | Command | Enabled when |
 |---|---|
@@ -443,7 +444,7 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | `ModulesChecksTest` | Verify and Not verified only, the revocation option before and during a search, the progress, what an Auto-refresh asks, a verdict by hand kept by file, through an Auto-refresh, and after a late check |
 | `SignaturesControllerTest`, `RunningTasksTest` | The options, their notice, a check and its ends, a check started again without the servers but not a canceled one; each task from its state and number |
 | `NetworkControllerTest` | The `NetworkController` contract above: live snapshots marked against the one shown, the pause and the resume, hidden and shown again, a filter change after shown again, live and paused, a list started hidden, a failed arrangement, a stale arrangement, a filter keeping the marks, Refresh Now and its cancel, the lookups of the rows on screen and of every row, `Stop` |
-| `NetworkCountersControllerTest` | The counters: the session while visible, a new one per show with the last one's update dropped, one notice per show and a retry, the unelevated state, the pause freezing the table, the lost count, an interval change, a hidden list never counting, `Stop`. The fakes are in `test/network_fakes.h` |
+| `NetworkCountersControllerTest` | The counters: the session while visible, a new one per show with the last one's update dropped, one notice per show and a retry, the unelevated state, the pause freezing the table and showing none once the session fails, the lost count, an interval change, a hidden list never counting, `Stop`. The fakes are in `test/network_fakes.h` |
 | `ProcessHandlesControllerTest` | The `ProcessHandlesController` and `SelectionQuery` contracts above: a query per selection while visible, the handle-count condition and the rest as long as the query, a hidden pane querying the newest selection when shown, a process change canceling with the stale batch and result dropped by generation alone, a PID reuse left out, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |
 | `ShellControllerTest` | The elevated restart: nothing starts before the settings are written, and the window closes only once the new instance shows |

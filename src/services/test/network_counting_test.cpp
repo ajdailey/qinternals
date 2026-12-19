@@ -1,7 +1,8 @@
 // NetworkCounting on Workers with a ManualDispatcher and a fake CounterSource: unelevated, no
 // start is attempted; a failed start is unavailable with one WARN and tried again after a stop; a
 // running session's events reach the table; a consumer that ends stops the session at the next
-// update; StopCounting and shutdown step 4 stop it; a second Count keeps it.
+// update; StopCounting and shutdown step 4 stop it; a second Count keeps it; a start of an earlier
+// show delivers nothing to the next; a start that hangs leaves the stop to go by name.
 
 #include "network_counting.h"
 
@@ -9,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -49,10 +51,15 @@ constexpr std::uint64_t kLost = 3;
 // What the fake source and its runs record; shared with the test.
 struct Record {
   std::mutex mutex;
+  std::condition_variable changed;
   bool elevated = true;
-  std::optional<Error> start_error;
+  std::optional<Error> start_error;  // For every start.
+  std::optional<Error> first_error;  // For the first start only.
+  bool hold_starts = false;          // Each start waits, at most kBound, for `released` to pass it.
+  int released = 0;                  // Starts let through while held.
   int starts = 0;
   int runs_alive = 0;
+  int stops_by_name = 0;
   CounterSink sink;
   CounterEnded ended;
 };
@@ -87,15 +94,28 @@ class FakeSource final : public CounterSource {
   }
   Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
     {
-      const std::scoped_lock lock(record_->mutex);
-      ++record_->starts;
+      std::unique_lock lock(record_->mutex);
+      const int start = ++record_->starts;
+      record_->changed.notify_all();
+      if (record_->hold_starts) {
+        static_cast<void>(record_->changed.wait_for(
+            lock, kBound, [this, start] { return record_->released >= start; }));
+      }
       if (record_->start_error) {
         return std::unexpected(*record_->start_error);
+      }
+      if (start == 1 && record_->first_error) {
+        return std::unexpected(*record_->first_error);
       }
       record_->sink = std::move(sink);
       record_->ended = std::move(ended);
     }
     return std::make_unique<FakeRun>(record_);
+  }
+  Result<void> StopByName() override {
+    const std::scoped_lock lock(record_->mutex);
+    ++record_->stops_by_name;
+    return {};
   }
 
  private:
@@ -138,6 +158,17 @@ class NetworkCountingTest : public ::testing::Test {
   [[nodiscard]] int Starts() {
     const std::scoped_lock lock(record_->mutex);
     return record_->starts;
+  }
+  // Waits, at most kBound, for the fake's `count`th start to begin.
+  [[nodiscard]] bool StartBegun(int count) {
+    std::unique_lock lock(record_->mutex);
+    return record_->changed.wait_for(lock, kBound,
+                                     [this, count] { return record_->starts >= count; });
+  }
+  void Release(int count) {
+    const std::scoped_lock lock(record_->mutex);
+    record_->released = count;
+    record_->changed.notify_all();
   }
 
   test_support::RecordingLogSink log_;
@@ -257,6 +288,48 @@ TEST_F(NetworkCountingTest, ASecondCountKeepsTheSession) {
   }));
   EXPECT_EQ(Starts(), 1);
   EXPECT_EQ(RunsAlive(), 1);
+}
+
+// A start that returns after a hide and the next show delivers nothing to that show.
+TEST_F(NetworkCountingTest, AStartOfAnEarlierShowDeliversNothingToTheNext) {
+  record_->hold_starts = true;
+  record_->first_error = Error::Win32(kErrorAccessDenied, L"StartTraceW");
+  const auto counting = Make();
+  std::vector<std::pair<std::uint64_t, CounterStatus>> seen;
+  const auto record = [&seen](std::uint64_t generation, const CounterUpdate& update) {
+    seen.emplace_back(generation, update.status);
+  };
+  counting->Count(kInterval, kGeneration, record);
+  ASSERT_TRUE(StartBegun(1));
+  counting->Stop();
+  counting->Count(kInterval, kGeneration + 1, record);
+  Release(1);
+  // The first start returns and offers while the second waits inside the fake.
+  ASSERT_TRUE(StartBegun(2));
+  std::this_thread::sleep_for(kQuietWait);
+  static_cast<void>(dispatcher_.Drain());
+  EXPECT_TRUE(seen.empty());
+  Release(2);
+  ASSERT_TRUE(DrainUntil([&seen] { return !seen.empty(); }));
+  EXPECT_EQ(seen.front(), std::pair(kGeneration + 1, CounterStatus::kCounting));
+}
+
+// A worker that does not return from a session call leaves the lock held: the stop goes by name
+// within the bound instead of waiting for it.
+TEST_F(NetworkCountingTest, AStopWhileAStartHangsStopsTheSessionByName) {
+  record_->hold_starts = true;
+  auto counting = Make();
+  Count(*counting);
+  ASSERT_TRUE(StartBegun(1));
+  const auto before = std::chrono::steady_clock::now();
+  counting.reset();
+  EXPECT_LT(std::chrono::steady_clock::now() - before, kBound / 2);
+  {
+    const std::scoped_lock lock(record_->mutex);
+    EXPECT_EQ(record_->stops_by_name, 1);
+  }
+  EXPECT_EQ(log_.Count(L"WARN"), 1U);
+  Release(1);
 }
 
 }  // namespace

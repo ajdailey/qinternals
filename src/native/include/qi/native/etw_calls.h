@@ -106,14 +106,14 @@ inline constexpr std::uint16_t kWbemSid = 310;
 
 // One top-level property of an event's schema (TdhGetEventInformation).
 struct EtwField {
-  std::wstring name;
+  std::wstring name{};
   std::uint16_t in_type = 0;
   std::uint16_t out_type = 0;
-  bool is_struct = false;                  // Its members are not described here.
-  std::uint16_t length = 0;                // Fixed length in bytes; 0 when the type sets it.
-  std::optional<std::size_t> length_from;  // The property holding the length instead.
-  std::uint16_t count = 1;                 // Fixed element count.
-  std::optional<std::size_t> count_from;   // The property holding the count instead.
+  bool is_struct = false;                    // Its members are not described here.
+  std::uint16_t length = 0;                  // Fixed length in bytes; 0 when the type sets it.
+  std::optional<std::size_t> length_from{};  // The property holding the length instead.
+  std::uint16_t count = 1;                   // Fixed element count.
+  std::optional<std::size_t> count_from{};   // The property holding the count instead.
 
   friend bool operator==(const EtwField&, const EtwField&) = default;
 };

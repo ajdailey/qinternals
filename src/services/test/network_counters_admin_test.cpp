@@ -1,7 +1,7 @@
 // Admin lane: needs an elevated token. NetworkCounting over this system's Kernel-Network session:
 // the bytes of a known loopback transfer, TCP over IPv4 and IPv6 and UDP over both, equal what was
 // sent and received; no session of this process is left after StopCounting, Workers' shutdown or a
-// consumer that failed, nor a qi-etw-network thread after the shutdown.
+// consumer that failed, nor a qi-etw-network thread after StopCounting and the shutdown.
 
 #include <gtest/gtest.h>
 
@@ -58,6 +58,7 @@ class FailingConsumerSource final : public CounterSource {
       : system_(MakeSystemCounterSource(workers)) {}
 
   bool Elevated() override { return system_->Elevated(); }
+  Result<void> StopByName() override { return system_->StopByName(); }
   Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
     Result<std::unique_ptr<CounterRun>> run = system_->Start(std::move(sink), ended);
     if (run) {
@@ -114,6 +115,26 @@ class NetworkCountersAdminTest : public ::testing::Test {
       std::this_thread::sleep_for(kPoll);
     }
     return !SessionListed();
+  }
+  // Polls until no qi-etw-network thread runs, or the bound passes. The pool and timer threads
+  // run until Workers shuts down.
+  [[nodiscard]] static bool ConsumerThreadGone() {
+    const auto running = [] {
+      return std::ranges::contains(test_support::QiThreadNames(), std::wstring(L"qi-etw-network"));
+    };
+    const auto deadline = std::chrono::steady_clock::now() + kBound;
+    while (running() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(kPoll);
+    }
+    return !running();
+  }
+  // Counts with the system source until the session runs.
+  void StartCounting(NetworkCounting& counting) {
+    Count(counting);
+    ASSERT_TRUE(DrainUntil([this] { return latest_.has_value(); }));
+    ASSERT_TRUE(Is(CounterStatus::kCounting))
+        << (latest_ && latest_->error ? latest_->error->ToString() : std::wstring());
+    EXPECT_TRUE(SessionListed());
   }
   // Waits for the counts of `row` to reach `bytes` each way; they must not pass it.
   void ExpectBytes(const snapshot::EndpointRow& row, std::uint64_t bytes) {
@@ -203,18 +224,19 @@ void UdpTransfer(NetworkCountersAdminTest& test, bool ipv6) {
   test.ExpectBytes(UdpRow(*second), kDatagram * kDatagrams);
 }
 
-TEST_F(NetworkCountersAdminTest, BytesEqualAKnownLoopbackTransfer) {
+TEST_F(NetworkCountersAdminTest, Ipv4BytesEqualAKnownLoopbackTransfer) {
   NetworkCounting counting(workers_, dispatcher_, log_, MakeSystemCounterSource(workers_));
-  Count(counting);
-  ASSERT_TRUE(DrainUntil([this] { return latest_.has_value(); }));
-  ASSERT_TRUE(Is(CounterStatus::kCounting))
-      << (latest_ && latest_->error ? latest_->error->ToString() : std::wstring());
-  EXPECT_TRUE(SessionListed());
-  for (const bool ipv6 : {false, true}) {
-    SCOPED_TRACE(ipv6 ? "IPv6" : "IPv4");
-    TcpTransfer(*this, ipv6);
-    UdpTransfer(*this, ipv6);
-  }
+  StartCounting(counting);
+  TcpTransfer(*this, false);
+  UdpTransfer(*this, false);
+  EXPECT_EQ(latest_.value_or(CounterUpdate{}).events_lost, 0U);
+}
+
+TEST_F(NetworkCountersAdminTest, Ipv6BytesEqualAKnownLoopbackTransfer) {
+  NetworkCounting counting(workers_, dispatcher_, log_, MakeSystemCounterSource(workers_));
+  StartCounting(counting);
+  TcpTransfer(*this, true);
+  UdpTransfer(*this, true);
   EXPECT_EQ(latest_.value_or(CounterUpdate{}).events_lost, 0U);
 }
 
@@ -224,7 +246,7 @@ TEST_F(NetworkCountersAdminTest, StopCountingLeavesNoSession) {
   ASSERT_TRUE(DrainUntil([this] { return Is(CounterStatus::kCounting); }));
   counting.Stop();
   EXPECT_TRUE(SessionGone());
-  EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+  EXPECT_TRUE(ConsumerThreadGone());
 }
 
 TEST_F(NetworkCountersAdminTest, TheShutdownLeavesNoSessionAndNoConsumerThread) {

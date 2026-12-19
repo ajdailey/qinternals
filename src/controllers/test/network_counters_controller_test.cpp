@@ -1,8 +1,9 @@
 // NetworkController's counters (NetworkCounterTracker) on a ManualDispatcher with the fake service
 // and view: the session runs only while the list is visible and each show starts a new one; an
 // update of an earlier show is dropped; unavailable sends one notice per show and is tried again
-// at the next; unelevated shows the reason; paused freezes the table while the session runs; the
-// lost count; an interval change keeps the session; a hidden list never counts; Stop.
+// at the next; unelevated shows the reason; paused freezes the table while the session runs and
+// shows none once it fails; the lost count; an interval change keeps the session; a hidden list
+// never counts; Stop.
 
 #include <gtest/gtest.h>
 
@@ -142,6 +143,15 @@ TEST_F(NetworkCountersControllerTest, PausedFreezesTheTableWhileTheSessionRuns) 
   EXPECT_EQ(controller->state().counters.events_lost, kLost);
   controller->TogglePause();
   EXPECT_EQ(view_.counters().back(), during);
+}
+
+TEST_F(NetworkCountersControllerTest, PausedASessionThatFailsShowsNoTable) {
+  const auto controller = Make();
+  Deliver(Counting(Table()));
+  controller->TogglePause();
+  Deliver(Unavailable());
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kUnavailable);
+  EXPECT_EQ(view_.counters().back(), nullptr);
 }
 
 TEST_F(NetworkCountersControllerTest, AnIntervalChangeKeepsTheSession) {

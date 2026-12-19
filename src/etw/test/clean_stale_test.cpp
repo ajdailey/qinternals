@@ -23,10 +23,10 @@ constexpr ProcessKey kRunning{.pid = 100, .create_time = 7000};
 
 // What a FakeControl answers, and the stops it was asked for.
 struct Script {
-  std::vector<std::wstring> names;
+  std::vector<std::wstring> names{};
   bool list_fails = false;
-  std::set<std::wstring> refused;
-  std::vector<std::wstring> stops;
+  std::set<std::wstring> refused{};
+  std::vector<std::wstring> stops{};
 };
 
 class FakeControl final : public SessionControl {

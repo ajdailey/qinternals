@@ -128,8 +128,9 @@ TEST(FuzzCorpusTest, ReplaysTheEtwPayloadCorpus) {
     const std::optional<fuzz::PayloadInput> input =
         fuzz::ReadPayloadInput(std::as_bytes(std::span(seed)));
     ASSERT_TRUE(input.has_value()) << entry.path();
+    const fuzz::PayloadInput& read = *input;
     const Result<std::optional<NetworkEvent>> decoded =
-        KernelNetworkDecoder::Decode(input->id, input->layout, input->payload, input->pointer_size);
+        KernelNetworkDecoder::Decode(read.id, read.layout, read.payload, read.pointer_size);
     ASSERT_TRUE(decoded.has_value()) << entry.path() << ": " << decoded.error().ToString();
     ASSERT_TRUE(decoded->has_value()) << entry.path();
     const NetworkEvent& event = **decoded;

@@ -105,6 +105,17 @@ TEST(PayloadReaderTest, AHugeCountEndsAtThePayloadsEnd) {
   EXPECT_EQ(extent.error().code(), kErrorInvalidData);
 }
 
+// A length whose byte count overflows 64 bits.
+TEST(PayloadReaderTest, AHugeStringLengthEndsAtThePayloadsEnd) {
+  native::EtwField text = Field(L"text", in::kUnicodeString);
+  text.length_from = 0;
+  const native::EtwLayout layout{{Field(L"length", in::kUInt64), text}};
+  const std::vector<std::byte> payload = Bytes({1, 0, 0, 0, 0, 0, 0, 0x80, 1, 2, 3, 4});
+  const Result<FieldExtent> extent = PayloadReader(layout, payload, kPointer64).Extent(L"text");
+  ASSERT_FALSE(extent.has_value());
+  EXPECT_EQ(extent.error().code(), kErrorInvalidData);
+}
+
 TEST(PayloadReaderTest, ATerminatedStringEndsAfterItsTerminator) {
   const native::EtwLayout layout{{Field(L"name", in::kUnicodeString), Field(L"n", in::kUInt8),
                                   Field(L"ansi", in::kAnsiString), Field(L"m", in::kUInt8)}};

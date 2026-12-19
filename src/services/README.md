@@ -254,7 +254,10 @@ counters session ([Network counters](#network-counters)).
 
 `NetworkFilter` matches its text without case against the process name, both address texts and the
 decimal ports, and has the PID, the process-name prefix and the TCP, UDP and Listening switches;
-Listening covers TCP rows in the LISTEN state. Marks are per row: of two sockets under one key, one
+Listening covers TCP rows in the LISTEN state. A `TIME_WAIT` row carries the owner of the
+connection row it follows ([`snapshot`](../snapshot/README.md#endpoint-snapshot)), so a PID or
+process filter keeps an active close as a changed row; one with no earlier row has PID 0. Marks are
+per row: of two sockets under one key, one
 can show closed while the other stays unmarked, equal creation times included (each
 `snapshot::EndpointId` marks as many rows as `Diff` lists it). A row of a table that
 failed in either snapshot is neither new nor closed.
@@ -278,9 +281,13 @@ after the workers' join and before the `Workers` object: its destructor cancels 
 | The consumer ends or an event fails to decode | `kUnavailable` at the next update, one WARN | Stopped by that update |
 | Running | `kCounting`, `since` the start, the lost count | Runs until `StopCounting` or shutdown step 4 |
 
-The start, each update and the stop run on the I/O pool under the attempt's lock, which is held
-across the session calls; `Count` and `StopCounting` touch only an atomic token, so the controller
-thread never waits on it. Shutdown step 4 (`Phase::kStopSessions`) stops a session still running.
+The start, each update and the stop run on the I/O pool under the attempt's lock
+(`std::timed_mutex`), which is held across the session calls so one runs at a time; `Count` and
+`StopCounting` touch only an atomic token, so the controller thread never waits on it. A task's
+update is dropped once a `StopCounting` comes after the `Count` that submitted it, so a show never
+receives an earlier show's state. Shutdown step 4 (`Phase::kStopSessions`) stops a session still
+running; when a worker has not returned from a session call within 1 s, it logs WARN and stops the
+session by its name.
 The lost count is `EventsLost` plus `RealTimeBuffersLost`, read at each update.
 
 `NetworkCounters` sums the decoded events per `CounterKey`:
@@ -526,9 +533,9 @@ states none: a component's own timer or thread holds no busy guard.
 | `TokenAccountsTest` | A shutdown while an account lookup blocks ends inside the join bound with no WARN, and the waiting search gets no name |
 | `ProcessServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: coalesced publications, the busy count back to 0 on every outcome, and ERROR_CANCELLED for a refresh canceled while queued |
 | `EndpointTableReportTest` | The watch logging a table's failure at WARN and its recovery at INFO, once each; a one-shot snapshot's failure at DEBUG only, leaving the watch's state alone |
-| `NetworkArrangeTest` | Over built snapshots: no marks without a previous snapshot; new, changed and closed rows; one of two sockets under one key closing, with distinct and with equal creation times; the filter on closed rows too; the protocol and Listening switches; a failed table showing no closed rows |
+| `NetworkArrangeTest` | Over built snapshots: no marks without a previous snapshot; new, changed and closed rows; one of two sockets under one key closing, with distinct and with equal creation times; the filter on closed rows too; an active close kept under a PID and a process filter; the protocol and Listening switches; a failed table showing no closed rows |
 | `NetworkServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's loopback listener with its owner, busy, with the busy count back to 0; the watch until stopped; `Arrange`; a loopback address answered without a lookup |
 | `NetworkCountersTest` | Over Kernel-Network payloads built and decoded as the consumer decodes them, 100,000 events: sums per key, packets without the zero-size events, one connection's counts under its ESTABLISHED and TIME_WAIT rows, a UDP socket on any address, an IPv4-mapped row, the rates, the key limit |
-| `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; `StopCounting` and step 4 stop it; a second `Count` keeps it |
+| `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; `StopCounting` and step 4 stop it; a second `Count` keeps it; a start of an earlier show delivers nothing to the next; a start that hangs leaves the stop to go by name within the bound |
 | `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way; no session of this process after `StopCounting`, the shutdown or a failed consumer, and no `qi-etw-network` thread |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default; the default layout writes no key |

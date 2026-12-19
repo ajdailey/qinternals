@@ -159,11 +159,28 @@ void ExpectActiveCloseChanged(const EndpointRow& established) {
 }
 
 TEST(EndpointDiffTest, AnActiveCloseIsOneChangedRow) {
-  ExpectActiveCloseChanged(Tcp(TcpState::kEstablished));
+  {
+    SCOPED_TRACE("IPv4");
+    ExpectActiveCloseChanged(Tcp(TcpState::kEstablished));
+  }
   EndpointRow v6 = Tcp(TcpState::kEstablished);
   v6.local_address = kLoopback6;
   v6.remote_address = kTestNet6;
+  SCOPED_TRACE("IPv6");
   ExpectActiveCloseChanged(v6);
+}
+
+// A diff across more than TIME_WAIT's two minutes, such as a resume after a long pause.
+TEST(EndpointDiffTest, ANewConnectionAfterTimeWaitIsClosedPlusNew) {
+  const EndpointRow closing = CreatedAt(WithPid(Tcp(TcpState::kTimeWait), 0), 0);
+  const EndpointRow reconnected = CreatedAt(Tcp(TcpState::kEstablished), kLater);
+  EXPECT_EQ(KeyOf(closing), KeyOf(reconnected));
+  const EndpointDiff diff = Diff(SnapshotOf({closing}), SnapshotOf({reconnected}));
+  EXPECT_EQ(diff.closed, std::vector<EndpointId>{IdOf(closing)});
+  EXPECT_EQ(diff.added, std::vector<EndpointId>{IdOf(reconnected)});
+  EXPECT_TRUE(diff.changed.empty());
+  // A TIME_WAIT row stays one socket while it stays in TIME_WAIT.
+  EXPECT_TRUE(Diff(SnapshotOf({closing}), SnapshotOf({closing})).added.empty());
 }
 
 TEST(EndpointDiffTest, ATcpStateChangeIsAChangedRow) {

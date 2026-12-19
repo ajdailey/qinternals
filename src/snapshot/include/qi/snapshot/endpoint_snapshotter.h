@@ -54,8 +54,10 @@ class SystemEndpointSource final : public EndpointSource {
 // EndpointSnapshot::failures with its rows left out; each row's owner joined by PID to one process
 // list read per snapshot; the owner module of a socket (EndpointId) absent from the previous
 // snapshot looked up once and kept while the socket stays, a failed lookup as an empty name; the
-// service names of the ports, each looked up once for the snapshotter's life. Rows are sorted by
-// IdOf. Take may run on several threads at once.
+// service names of the ports, each looked up once for the snapshotter's life. A TIME_WAIT row
+// (PID 0) that SameSocket pairs with a connection row of the previous snapshot takes that row's
+// PID, owner, process name and service, so it stays under its process; one with no earlier row
+// keeps PID 0. Rows are sorted by IdOf. Take may run on several threads at once.
 class EndpointSnapshotter {
  public:
   EndpointSnapshotter(std::unique_ptr<EndpointSource> source,
@@ -71,7 +73,8 @@ class EndpointSnapshotter {
   ProcessHandleCache handles_;
   std::mutex mutex_;  // Guards the members below; held for no call.
   std::uint64_t sequence_ = 0;
-  std::map<EndpointId, std::wstring> services_;  // Each socket of the last snapshot taken.
+  std::map<EndpointId, std::wstring> services_;     // Each socket of the last snapshot taken.
+  std::map<EndpointKey, EndpointRow> connections_;  // Each TCP connection of the last snapshot.
   // Every port looked up: its name, or empty when it has none or the lookup failed.
   std::map<std::pair<Protocol, std::uint16_t>, std::wstring> port_names_;
 };

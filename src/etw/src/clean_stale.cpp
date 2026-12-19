@@ -32,8 +32,9 @@ class SystemSessionControl final : public SessionControl {
     if (!process) {
       return process.error().code() != kErrorInvalidParameter;
     }
+    // A process another handle keeps open after its exit has an exit time: it is gone.
     const Result<native::ProcessTimes> times = process->Times();
-    return !times || times->create == owner.create_time;
+    return !times || (times->create == owner.create_time && times->exit == 0);
   }
 };
 

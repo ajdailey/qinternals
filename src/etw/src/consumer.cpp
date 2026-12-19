@@ -24,8 +24,9 @@ namespace {
 constexpr std::uint32_t kErrorCancelled = 1223;        // ERROR_CANCELLED
 constexpr std::uint32_t kErrorOperationAborted = 995;  // ERROR_OPERATION_ABORTED
 
-// A real-time trace. Process reads the handle under the lock and calls ProcessTrace outside it;
-// a Close in between leaves ProcessTrace a closed handle, which it refuses at once.
+// A real-time trace. Process reads the handle under the lock and calls ProcessTrace outside it.
+// A Close in between leaves ProcessTrace a closed handle, which it refuses at once (Assumed, not
+// measured; the window is a few instructions).
 class RealTimeSource final : public TraceSource {
  public:
   RealTimeSource(native::EtwTrace trace, std::shared_ptr<native::EtwEventSink> sink)
