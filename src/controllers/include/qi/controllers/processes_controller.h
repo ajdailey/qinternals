@@ -259,6 +259,9 @@ class ProcessesController final : public ControllerBase {
   void FollowTraffic();
   // The traffic shown; null unless counting.
   [[nodiscard]] std::shared_ptr<const snapshot::ProcessTraffic> TrafficShown() const;
+  // The tracker's change: arranges when the traffic shown goes from null to a table, since the
+  // rows carry the traffic of their arrangement, then publishes.
+  void OnTraffic();
   // The columns the snapshots read for `choice`.
   [[nodiscard]] static snapshot::ColumnSet Requested(const services::ProcessesViewChoice& choice);
   // Arranges pair_ with the current choices: now, after the arrangement in flight, or when the tab
@@ -307,6 +310,7 @@ class ProcessesController final : public ControllerBase {
   bool queued_ = false;              // Another starts when it ends.
   services::BusyGuard queued_busy_;  // Held for a queued user change.
   ProcessesState published_;
+  bool traffic_shown_ = false;     // TrafficShown() was not null at the last OnTraffic.
   NetworkCounterTracker traffic_;  // Last: its callback reaches the members above.
 };
 

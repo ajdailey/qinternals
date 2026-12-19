@@ -398,11 +398,16 @@ TEST_F(NetworkCountingTest, AHandOverBeforeTheDrainKeepsTheSession) {
                     updates_.push_back(update);
                   });
   ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
-  EXPECT_EQ(Starts(), 1);
-  EXPECT_EQ(RunsAlive(), 1);
   ASSERT_NE(updates_.front().table, nullptr);
   EXPECT_EQ(updates_.front().table->Find(UdpRow()).value_or(EndpointCounts{}).bytes_received, kSize)
       << "the counts carry over";
+  // The posted stop has run. Had it ended the session, this Count starts a new one, whose start
+  // the fake records before the update reaches other_; kept, it joins.
+  const std::size_t other_seen = other_.size();
+  CountOther(*counting);
+  ASSERT_TRUE(DrainUntil([this, other_seen] { return other_.size() > other_seen; }));
+  EXPECT_EQ(Starts(), 1);
+  EXPECT_EQ(RunsAlive(), 1);
 }
 
 // After shutdown step 1 the Dispatcher drops the posted stop: step 4 stops the session.

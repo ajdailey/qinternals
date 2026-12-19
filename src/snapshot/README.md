@@ -339,7 +339,7 @@ far as its fill needs for that contrast.
 | CPU | Every processor busy; Idle's row is not shaded, since idle time is not load |
 | Private bytes, working set, Memory % | Physical memory |
 | I/O | The largest rate among the rows shown |
-| Network | The largest send plus receive rate among the rows shown; an uncounted row is not shaded |
+| Network | The largest send plus receive rate among the rows shown; an uncounted row, Idle and Interrupts included, is not shaded |
 
 ## Arranged rows
 
@@ -359,8 +359,8 @@ is left out while its category is off. Pseudo rows are neither new nor exiting.
 A sort by a column of the files reads `ArrangeRequest::sort_files`, which the caller can keep older than
 the facts it shows, so that no answer alone moves a row. By Verified Signer, files without a trusted
 signature come before the signers, by verdict. Memory % sorts as the private working set; Network by
-send plus receive rate, a process without counts, or every process without `traffic`, without a
-value. The sort values are in `sort_values.cpp`.
+send plus receive rate, a process without counts, the Idle and Interrupts rows, or every process
+without `traffic`, without a value. The sort values are in `sort_values.cpp`.
 
 The filter is a case-insensitive substring of the shown name, the decimal PID, the shown user (the
 SID while the account name is pending or when its lookup failed) and the image path.
@@ -411,7 +411,7 @@ every group.
 
 | Test | Guards |
 |---|---|
-| `ProcessArrangementTest` | The order, filter and marking rules of `Arrange`, with a 10,000-deep chain and a parent cycle; Network and Memory % both ways, uncounted last |
+| `ProcessArrangementTest` | The order, filter and marking rules of `Arrange`, with a 10,000-deep chain and a parent cycle; Network and Memory % both ways, uncounted last, traffic on PID 0 leaving the Idle row uncounted |
 | `HeatmapTest` | Each scale, Memory % and Network's included, and unknown or too large values |
 | `ProcessHighlightTest` | Category precedence, and which columns the switched-on categories read |
 | `DotNetDetectorTest`, `FileImageExportsTest` | Through fakes: each module and export that is evidence, the 32-bit list, a refused, incomplete or reused process, one read per image until the file changes, an image path not read, with its error; on this system, a system library's exports and this process |

@@ -302,7 +302,9 @@ its state at once (`network counters join`) and keeps its counts. The last `Stop
 through the Dispatcher, and a `Count` before that task runs keeps the session: a tab switch hides
 one list before it shows the other in one dispatch, and an immediate stop would restart the session
 and zero its counts at every switch. After shutdown step 1 the Dispatcher drops the task and step 4
-stops the session. A start after the session stopped is a new attempt, counting from zero:
+stops the session. A failed session is tried again only after both subscribers stop and
+the posted stop runs; a switch between the two tabs keeps the `kUnavailable` attempt. A start after
+the session stopped is a new attempt, counting from zero:
 
 | Condition | `CounterStatus` | Session |
 |---|---|---|
@@ -575,5 +577,5 @@ states none: a component's own timer or thread holds no busy guard.
 | `NetworkCountersTest` | Over Kernel-Network payloads built and decoded as the consumer decodes them, 100,000 events: sums per key, packets without the zero-size events, one connection's counts under its ESTABLISHED and TIME_WAIT rows, a UDP socket on any address, an IPv4-mapped row, the rates, the key limit; the sums and rates per PID, TCP and UDP, loopback and other traffic, the PID limit |
 | `NetworkOrderTest`, `NetworkTextTest`, `NetworkViewSettingTest` | The arrangement's sort either way with equal rows in key order and a counter column from the request's counts; the shared endpoint text and each counter status's cell; the `network.` keys read back, the defaults written as no key, an unknown column and a bad sort left out |
 | `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; the last `Stop` after its task and step 4 stop it; a second `Count` keeps it; a start of an earlier show delivers nothing to the next; a start that hangs leaves the stop to go by name within the bound; two subscribers on one session, a hide of one keeping it; a hand-over before the drain keeping it and its counts; a `Stop` after the Dispatcher closed leaving the stop to step 4 |
-| `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way per connection and in this process's traffic; one session, started once, across a hand-over; no session of this process after the last `Stop`'s task, the shutdown, a shutdown during the start or a failed consumer, and no `qi-etw-network` thread |
+| `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way per connection and in this process's traffic; one session, started once, across a hand-over; no session of this process after the last `Stop`'s task, the shutdown, a failed consumer, and no `qi-etw-network` thread; a shutdown during the start, in a child process with a 500 ms join bound: the survivor WARN, one stop by name with its WARN, and no session after |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default; the default layout writes no key and reads back with Memory % and Network; both saved by name |

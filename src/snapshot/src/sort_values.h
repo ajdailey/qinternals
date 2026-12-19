@@ -2,6 +2,7 @@
 
 #include <compare>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <variant>
 
@@ -28,6 +29,13 @@ struct SortInputs {
 // The Idle and Interrupts rows, which have no process behind them.
 [[nodiscard]] inline bool IsPseudo(const ProcessRow& row) noexcept {
   return row.kind == RowKind::kIdle || row.kind == RowKind::kInterrupts;
+}
+
+// `row`'s send plus receive rate; nullopt for a pseudo row, whose cell is blank, and for a process
+// the session did not count.
+[[nodiscard]] inline std::optional<std::uint64_t> NetworkRateOf(const ProcessRow& row,
+                                                                const ProcessTraffic* traffic) {
+  return traffic != nullptr && !IsPseudo(row) ? traffic->RateOf(row.key.pid) : std::nullopt;
 }
 
 // `row`'s value in `column`. kMemoryPercent sorts as the private working set, kNetwork by send

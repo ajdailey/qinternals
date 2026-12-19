@@ -1,4 +1,5 @@
 // The Network and Memory % columns: their sort, an uncounted process last, and their shade.
+// The Idle row counts as uncounted.
 
 #include <gtest/gtest.h>
 
@@ -22,14 +23,19 @@ namespace {
 constexpr ProcessKey kSmall{.pid = 800, .create_time = 1};
 constexpr ProcessKey kLarge{.pid = 100, .create_time = 2};
 constexpr ProcessKey kUncounted{.pid = 700, .create_time = 3};
+constexpr ProcessKey kIdle{.pid = 0, .create_time = 0};
+constexpr std::uint64_t kSmallRate = 3;
+constexpr std::uint64_t kLargeRate = 7;
 
-// A flat request by `column` over a process per key in `working_sets`, by its private working set.
+// A flat request by `column` over a process per key in `working_sets`, by its private working set;
+// PID 0 is the Idle row.
 [[nodiscard]] ArrangeRequest Request(
     ProcessColumn column, const std::vector<std::pair<ProcessKey, std::uint64_t>>& working_sets) {
   auto processes = std::make_shared<ProcessSnapshot>();
   for (const auto& [key, bytes] : working_sets) {
     ProcessRow row;
     row.key = key;
+    row.kind = key.pid == kIdle.pid ? RowKind::kIdle : RowKind::kProcess;
     row.name = L"mock.exe";
     row.private_working_set = bytes;
     processes->rows.push_back(row);
@@ -67,7 +73,7 @@ TEST(ProcessArrangementTest, NetworkAndMemoryPercentSortUncountedLast) {
   const std::vector<std::pair<ProcessKey, std::uint64_t>> rows{
       {kSmall, 1}, {kLarge, 3}, {kUncounted, 2}};
   ArrangeRequest request = Request(ProcessColumn::kNetwork, rows);
-  request.traffic = TrafficOf({{kSmall.pid, 3}, {kLarge.pid, 7}});
+  request.traffic = TrafficOf({{kSmall.pid, kSmallRate}, {kLarge.pid, kLargeRate}});
   EXPECT_EQ(Pids(request), (std::vector{kSmall.pid, kLarge.pid, kUncounted.pid}));
   request.order.direction = SortDirection::kDescending;
   EXPECT_EQ(Pids(request), (std::vector{kLarge.pid, kSmall.pid, kUncounted.pid}));
@@ -104,6 +110,23 @@ TEST(HeatmapTest, MemoryPercentAndNetworkFollowTheirScales) {
   EXPECT_EQ(heat(kUncounted.pid), HeatFractions{}) << "uncounted";
   request.traffic = nullptr;
   EXPECT_EQ(heat(kLarge.pid).network, 0.0F) << "no table";
+}
+
+// Traffic credited to PID 0 neither sorts, shades nor scales the Idle row, whose cell is blank.
+TEST(ProcessArrangementTest, TheIdleRowIsUncounted) {
+  constexpr std::uint64_t kMost = 40;
+  ArrangeRequest request = Request(ProcessColumn::kNetwork, {{kIdle, 0}, {kSmall, 0}, {kLarge, 0}});
+  request.traffic =
+      TrafficOf({{kIdle.pid, kMost * 2}, {kSmall.pid, kMost / 4}, {kLarge.pid, kMost}});
+  EXPECT_EQ(Pids(request), (std::vector{kSmall.pid, kLarge.pid, kIdle.pid}));
+  request.order.direction = SortDirection::kDescending;
+  EXPECT_EQ(Pids(request), (std::vector{kLarge.pid, kSmall.pid, kIdle.pid}));
+  request.heatmap = true;
+  const ArrangedRows arranged = Arrange(request);
+  for (const ArrangedRow& row : arranged.rows) {
+    const std::uint32_t pid = arranged.Process(row).key.pid;
+    EXPECT_EQ(row.heat.network, pid == kIdle.pid ? 0.0F : pid == kLarge.pid ? 1.0F : 0.25F) << pid;
+  }
 }
 
 }  // namespace

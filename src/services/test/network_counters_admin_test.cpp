@@ -2,8 +2,9 @@
 // the bytes of a known loopback transfer, TCP over IPv4 and IPv6 and UDP over both, equal what was
 // sent and received, per connection and in this process's traffic; one session across a hand-over
 // between the two subscribers; no session of this process is left after the last Stop's posted
-// stop, Workers' shutdown, a shutdown during the start or a consumer that failed, nor a
-// qi-etw-network thread after the last Stop and the shutdown.
+// stop, Workers' shutdown, a shutdown during the start (in a child process, which the shutdown
+// ends) or a consumer that failed, nor a qi-etw-network thread after the last Stop and the
+// shutdown.
 
 #include <gtest/gtest.h>
 
@@ -12,6 +13,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -33,6 +36,7 @@
 #include "qi/services/network_counters_service.h"
 #include "qi/snapshot/endpoint_snapshot.h"
 #include "qi/snapshot/process_traffic.h"
+#include "qi/test_support/child_process.h"
 #include "qi/test_support/manual_dispatcher.h"
 #include "qi/test_support/qi_threads.h"
 #include "qi/test_support/recording_log_sink.h"
@@ -55,19 +59,27 @@ constexpr std::size_t kDatagram = 1000;
 constexpr std::size_t kDatagrams = 100;
 constexpr std::uint32_t kErrorOperationAborted = 995;
 constexpr std::uint8_t kLoopbackNet = 127;
-// How long a holding CountingSource keeps a start: past shutdown step 4's 1 s bound, within the
-// join's.
-constexpr milliseconds kHold{2500};
+// The shutdown-during-the-start child: its join bound, and how long its CountingSource holds the
+// start, past that bound plus step 4's 1 s lock bound.
+constexpr milliseconds kChildJoinBound{500};
+constexpr milliseconds kHold{5000};
+constexpr milliseconds kChildBound{60000};
 
 // The system source, counting its starts; with `hold`, a start keeps the attempt's lock for kHold
-// after the session runs, as a slow StartTraceW does.
+// after the session runs, as a slow StartTraceW does. Each stop by name writes "stop by name <n>"
+// to stderr, for the parent of a child that the shutdown ends.
 class CountingSource final : public CounterSource {
  public:
   CountingSource(workers::Workers& workers, bool hold)
       : system_(MakeSystemCounterSource(workers)), hold_(hold) {}
 
   bool Elevated() override { return system_->Elevated(); }
-  Result<void> StopByName() override { return system_->StopByName(); }
+  Result<void> StopByName() override {
+    Result<void> stopped = system_->StopByName();
+    std::fputws(std::format(L"stop by name {}\n", stops_by_name_.fetch_add(1) + 1).c_str(), stderr);
+    std::fflush(stderr);
+    return stopped;
+  }
   Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
     Result<std::unique_ptr<CounterRun>> run = system_->Start(std::move(sink), std::move(ended));
     starts_.fetch_add(1);
@@ -82,6 +94,7 @@ class CountingSource final : public CounterSource {
   std::unique_ptr<CounterSource> system_;
   bool hold_;
   std::atomic<int> starts_{0};
+  std::atomic<int> stops_by_name_{0};
 };
 
 // The system source, whose consumer is reported failed as soon as the session runs.
@@ -322,20 +335,76 @@ TEST_F(NetworkCountersAdminTest, TheLastStopLeavesNoSessionOnceItsTaskRuns) {
   EXPECT_TRUE(ConsumerThreadGone());
 }
 
-// A quit while a start holds the attempt's lock: step 4 stops the session by name.
-TEST_F(NetworkCountersAdminTest, AShutdownDuringTheStartLeavesNoSession) {
-  NetworkCounting counting(workers_, dispatcher_, log_,
-                           std::make_unique<CountingSource>(workers_, true));
-  Count(counting);
+// Child: a quit while a start holds the attempt's lock past the 500 ms join. The shutdown reports
+// the start's thread, step 4 stops the session by name, and the process ends with
+// kShutdownIncompleteExitCode.
+TEST(ShutdownDuringTheStartChild, DISABLED_StopsByName) {
+  test_support::RecordingLogSink log(true);
+  workers::Workers workers({.join_bound = kChildJoinBound}, log);
+  test_support::ManualDispatcher dispatcher;
+  const Result<ProcessKey> self = etw::ThisProcessKey();
+  ASSERT_TRUE(self.has_value());
+  const std::wstring name = etw::SessionName(L"network", *self);
+  std::fputws(std::format(L"counted session {}\n", name).c_str(), stderr);
+  std::fflush(stderr);
+  NetworkCounting counting(workers, dispatcher, log,
+                           std::make_unique<CountingSource>(workers, true));
+  counting.Count(CounterSubscriber::kNetworkList, kInterval, kGeneration,
+                 [](std::uint64_t /*generation*/, const CounterUpdate& /*update*/) {});
+  const auto listed = [&name] {
+    const Result<std::vector<std::wstring>> names = native::ListSessionNames();
+    return names && std::ranges::contains(*names, name);
+  };
   const auto deadline = std::chrono::steady_clock::now() + kBound;
-  while (!SessionListed() && std::chrono::steady_clock::now() < deadline) {
+  while (!listed() && std::chrono::steady_clock::now() < deadline) {
     std::this_thread::sleep_for(kPoll);
   }
-  ASSERT_TRUE(SessionListed());
-  workers_.Shutdown(workers::Trigger::kWindowClose);
+  ASSERT_TRUE(listed());
+  workers.Shutdown(workers::Trigger::kWindowClose);
+  ADD_FAILURE() << "the shutdown returned";
+}
+
+// The text after `prefix` to the end of its line in `output`; empty when `prefix` is missing.
+[[nodiscard]] std::string ValueAfter(const std::string& output, const std::string& prefix) {
+  const std::size_t at = output.find(prefix);
+  if (at == std::string::npos) {
+    return {};
+  }
+  const std::size_t begin = at + prefix.size();
+  return output.substr(begin, output.find('\n', begin) - begin);
+}
+
+[[nodiscard]] std::size_t Occurrences(const std::string& output, const std::string& text) {
+  std::size_t count = 0;
+  for (std::size_t at = output.find(text); at != std::string::npos;
+       at = output.find(text, at + text.size())) {
+    ++count;
+  }
+  return count;
+}
+
+TEST_F(NetworkCountersAdminTest, AShutdownDuringTheStartLeavesNoSession) {
+  const Result<test_support::ChildOutcome> child = test_support::RunThisExecutable(
+      test_support::DisabledTestArguments(L"ShutdownDuringTheStartChild", L"StopsByName"),
+      kChildBound);
+  ASSERT_TRUE(child.has_value()) << ::testing::PrintToString(child.error().ToString());
+  const std::string& output = child->output;
+  EXPECT_EQ(child->exit_code, workers::kShutdownIncompleteExitCode) << output;
+  std::string name = ValueAfter(output, "counted session ");
+  if (name.ends_with('\r')) {
+    name.pop_back();
+  }
+  ASSERT_EQ(name.rfind("QInternals-network-", 0), 0U) << output;
+  session_name_.assign(name.begin(), name.end());  // ASCII.
+  // The start's thread, and any join task waiting on the attempt's lock.
+  EXPECT_GE(Occurrences(output, "WARN shutdown: qi-io-"), 1U) << output;
+  EXPECT_EQ(Occurrences(output, "stop by name "), 1U) << output;
+  EXPECT_EQ(Occurrences(output,
+                        "WARN network counters: a session call has not returned; stop by "
+                        "name: done"),
+            1U)
+      << output;
   EXPECT_TRUE(SessionGone());
-  EXPECT_EQ(log_.Count(L"WARN"), 1U) << "the stop by name";
-  EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
 }
 
 TEST_F(NetworkCountersAdminTest, TheShutdownLeavesNoSessionAndNoConsumerThread) {

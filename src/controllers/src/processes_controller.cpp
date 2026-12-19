@@ -138,7 +138,7 @@ ProcessesController::ProcessesController(
       signatures_(signatures),
       files_(files, [this](bool packed_changed) { OnFiles(packed_changed); }),
       traffic_(counters, services::CounterSubscriber::kProcessList, notices,
-               [this] { Publish(); }) {
+               [this] { OnTraffic(); }) {
   FollowDotNet();
   FollowFiles();
 }

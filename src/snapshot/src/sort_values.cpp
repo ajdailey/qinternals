@@ -57,10 +57,6 @@ template <typename T>
                                         : SortValue(static_cast<std::uint64_t>(signature.verdict));
 }
 
-[[nodiscard]] SortValue NetworkValue(const ProcessRow& row, const ProcessTraffic* traffic) {
-  return traffic != nullptr ? ValueOf(traffic->RateOf(row.key.pid)) : SortValue();
-}
-
 }  // namespace
 
 SortValue SortValueOf(const ProcessRow& row, ProcessColumn column, const SortInputs& inputs) {
@@ -156,7 +152,7 @@ SortValue SortValueOf(const ProcessRow& row, ProcessColumn column, const SortInp
     case ProcessColumn::kMemoryPercent:
       return ValueOf(row.private_working_set);
     case ProcessColumn::kNetwork:
-      return NetworkValue(row, inputs.traffic);
+      return ValueOf(NetworkRateOf(row, inputs.traffic));
   }
   return {};
 }

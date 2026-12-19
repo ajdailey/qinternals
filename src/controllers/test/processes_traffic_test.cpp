@@ -1,6 +1,7 @@
 // ProcessesController's share of the counters session (CounterSubscriber::kProcessList): it counts
 // while the tab shows, the window is not minimized and the Network column shows; an arrangement
-// reads the traffic shown, which a pause freezes; the session's status reaches the state without a
+// reads the traffic shown, which a pause freezes, and the first table after a show starts one; the
+// session's status reaches the state without a
 // notice when unelevated; the enablement table does not change; Stop stops the counting.
 
 #include <gtest/gtest.h>
@@ -110,6 +111,36 @@ TEST_F(ProcessesTrafficTest, ArrangementsReadTheTrafficShownWhichAPauseFreezes) 
   Deliver(third);
   ShowPair(Pair(2, {kMockProcess}));
   EXPECT_EQ(Arranged(), third.table->traffic);
+}
+
+// A show resets the traffic shown: its first table starts an arrangement, so the Network cells do
+// not wait for the next pair; a later table does not.
+TEST_F(ProcessesTrafficTest, TheFirstTableAfterAShowStartsAnArrangement) {
+  controller().Start();
+  Deliver(Counting(1));
+  ShowPair(Pair(1, {kMockProcess}));
+  controller().SetVisible(false);
+  service().Publish(Pair(2, {kMockProcess}));
+  dispatcher().Drain();
+  controller().SetVisible(true);
+  EXPECT_EQ(Arranged(), nullptr) << "the held-back pair, before any table";
+  ASSERT_TRUE(service().CompleteArrange());
+  dispatcher().Drain();
+  const std::size_t requested = service().requests().size();
+  const services::CounterUpdate second = Counting(2);
+  Deliver(second);
+  EXPECT_EQ(service().requests().size(), requested + 1);
+  EXPECT_EQ(Arranged(), second.table->traffic);
+  ASSERT_TRUE(service().CompleteArrange());
+  dispatcher().Drain();
+  Deliver(Counting(3));
+  EXPECT_EQ(service().requests().size(), requested + 1) << "not the first table";
+  controller().SetMinimized(true);
+  controller().SetMinimized(false);
+  const services::CounterUpdate fourth = Counting(4);
+  Deliver(fourth);
+  EXPECT_EQ(service().requests().size(), requested + 2) << "a restore";
+  EXPECT_EQ(Arranged(), fourth.table->traffic);
 }
 
 TEST_F(ProcessesTrafficTest, UnelevatedTheStatusShowsWithoutANotice) {

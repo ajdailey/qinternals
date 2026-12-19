@@ -253,7 +253,7 @@ void Mark(std::vector<ArrangedRow>& placed, const std::vector<Source>& sources,
           const ArrangeRequest& request) {
   const ProcessTraffic* traffic = request.traffic.get();
   const auto network_rate = [traffic](const ProcessRow& row) {
-    return traffic != nullptr ? traffic->RateOf(row.key.pid) : std::nullopt;
+    return NetworkRateOf(row, traffic);
   };
   HeatScale scale{.physical_bytes = request.physical_bytes};
   for (const ArrangedRow& row : placed) {
