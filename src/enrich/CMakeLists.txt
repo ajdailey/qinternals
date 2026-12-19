@@ -4,6 +4,7 @@ target_link_libraries(qi_enrich_model INTERFACE qi::common qi::native qi::paths)
 
 qi_add_core_library(
   enrich
+  src/address_names.cpp
   src/check_queue.cpp
   src/enricher.cpp
   src/facts_cache.cpp
@@ -20,12 +21,15 @@ qi_add_core_library(
   src/version_facts.cpp)
 target_link_libraries(qi_enrich PUBLIC qi::enrich_model qi::common qi::native qi::workers qi::paths
                                        qi::pe PRIVATE qi::wil)
+# AddressNames takes the endpoint snapshot's addresses.
+target_link_libraries(qi_enrich PUBLIC qi::snapshot_model)
 
 # The tests load the symbol DLLs from their own folder, and read their own PDB. qi_fixture_plain.dll
 # is the DLL they plant under another name. A loopback listener stands for a symbol server that
 # never answers (ws2_32).
 qi_add_test(
   enrich
+  test/address_names_test.cpp
   test/check_queue_test.cpp
   test/enricher_process_test.cpp
   test/enricher_test.cpp

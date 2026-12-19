@@ -1,8 +1,8 @@
 #pragma once
 
-// String table ids of qi handles' and qi modules' output, which qi.rc defines. rc.exe reads this
-// header and understands only preprocessor defines. String ids are unique across every
-// *resource_ids.h (cmake/QiResourceIds.cmake). NOLINTBEGIN(cppcoreguidelines-macro-to-enum)
+// String table ids of the output of qi handles, qi modules and qi network, which qi.rc defines.
+// rc.exe reads this header and understands only preprocessor defines. String ids are unique across
+// every *resource_ids.h (cmake/QiResourceIds.cmake). NOLINTBEGIN(cppcoreguidelines-macro-to-enum)
 // NOLINTBEGIN(modernize-macro-to-enum)
 // NOLINTBEGIN(cppcoreguidelines-macro-usage)
 #define IDS_HANDLES_LINE 300  // {0} process, {1} PID, {2} type, {3} handle, {4} name.
@@ -73,6 +73,35 @@
 // version.
 #define IDS_FACTS_LINE 385
 #define IDS_FACTS_CSV_HEADER 386  // The columns after those of IDS_MODULES_CSV_HEADER.
+// qi network.
+#define IDS_NETWORK_LINE \
+  420  // {0} process, {1} PID, {2} protocol, {3} local, {4} remote,
+       // {5} state, {6} service.
+#define IDS_NETWORK_CSV_HEADER 421
+#define IDS_NETWORK_FAILED 422        // {}: the error.
+#define IDS_NETWORK_TABLE_FAILED 423  // {0} the table, {1} the error.
+#define IDS_NETWORK_NO_PROCESS 424    // PID 0.
+#define IDS_NETWORK_EXITED 425        // A socket whose process has exited.
+#define IDS_NETWORK_ANY 426           // A UDP row's remote end.
+// In snapshot::EndpointFamily order: the protocol column, and the table in
+// IDS_NETWORK_TABLE_FAILED.
+#define IDS_PROTOCOL_TCP 430
+#define IDS_PROTOCOL_TCP6 431
+#define IDS_PROTOCOL_UDP 432
+#define IDS_PROTOCOL_UDP6 433
+// In snapshot::TcpState order from kClosed.
+#define IDS_TCP_CLOSED 440
+#define IDS_TCP_LISTEN 441
+#define IDS_TCP_SYN_SENT 442
+#define IDS_TCP_SYN_RECEIVED 443
+#define IDS_TCP_ESTABLISHED 444
+#define IDS_TCP_FIN_WAIT1 445
+#define IDS_TCP_FIN_WAIT2 446
+#define IDS_TCP_CLOSE_WAIT 447
+#define IDS_TCP_CLOSING 448
+#define IDS_TCP_LAST_ACK 449
+#define IDS_TCP_TIME_WAIT 450
+#define IDS_TCP_DELETE_TCB 451
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

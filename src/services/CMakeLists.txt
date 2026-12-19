@@ -5,6 +5,7 @@ qi_add_core_library(
   src/ambient_process_service.cpp
   src/busy.cpp
   src/dotnet_service.cpp
+  src/endpoint_table_report.cpp
   src/file_answers.cpp
   src/file_facts_service.cpp
   src/handle_filter.cpp
@@ -16,6 +17,8 @@ qi_add_core_library(
   src/module_order.cpp
   src/module_search.cpp
   src/module_service.cpp
+  src/network_arrange.cpp
+  src/network_service.cpp
   src/processes_view_setting.cpp
   src/restart.cpp
   src/shared_settings.cpp
@@ -47,12 +50,15 @@ qi_add_test(
   test/busy_test.cpp
   test/delivery_test.cpp
   test/dotnet_service_test.cpp
+  test/endpoint_table_report_test.cpp
   test/file_facts_service_test.cpp
   test/handle_service_test.cpp
   test/mapped_name_test.cpp
   test/module_checks_test.cpp
   test/module_search_test.cpp
   test/module_service_test.cpp
+  test/network_arrange_test.cpp
+  test/network_service_test.cpp
   test/process_file_test.cpp
   test/process_service_test.cpp
   test/processes_view_setting_test.cpp

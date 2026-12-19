@@ -5,6 +5,8 @@ qi_add_core_library(
   src/console_output.cpp
   src/devices.cpp
   src/elevation.cpp
+  src/endpoint_decoders.cpp
+  src/endpoints.cpp
   src/etw_owners.cpp
   src/files.cpp
   src/folder_security.cpp
@@ -20,6 +22,7 @@ qi_add_core_library(
   src/layouts/wow64_check.cpp
   src/loader_rules.cpp
   src/modules.cpp
+  src/network_names.cpp
   src/nt/ntdll.cpp
   src/nt/query_buffer.cpp
   src/open_file.cpp
@@ -57,19 +60,24 @@ target_include_directories(qi_native PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/ge
 set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
 target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 winhttp
                                          wintrust)
+# The endpoint tables and owner lookups (iphlpapi), and the name lookups (ws2_32).
+target_link_libraries(qi_native PRIVATE iphlpapi ws2_32)
 
-# Module fixtures for the module tests (testing/include): loads, the unlink routine, a cycle in a
-# child's loader list. Its sources are here because they resolve ntdll exports and load modules.
-qi_add_core_library(native_testing src/testing/load_observer.cpp src/testing/module_fixtures.cpp
-                     src/testing/unlinked_module.cpp)
+# Test fixtures (testing/include): loads, the unlink routine and a cycle in a child's loader list
+# for the module tests; loopback sockets for the endpoint tests. Its sources are here because they
+# resolve ntdll exports, load modules and cast socket addresses.
+qi_add_core_library(native_testing src/testing/load_observer.cpp src/testing/loopback_sockets.cpp
+                     src/testing/module_fixtures.cpp src/testing/unlinked_module.cpp)
 target_include_directories(qi_native_testing PUBLIC testing/include PRIVATE src)
-target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi::wil)
+target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi::wil ws2_32)
 
 # Default lane; string_table_test.rc gives the executable a string table.
 qi_add_test(
   native
   test/catalog_search_test.cpp
   test/elevation_test.cpp
+  test/endpoint_decoders_test.cpp
+  test/endpoints_test.cpp
   test/files_test.cpp
   test/folders_test.cpp
   test/fuzz_corpus_test.cpp
@@ -124,6 +132,8 @@ target_include_directories(qi_native_test PRIVATE "${PROJECT_SOURCE_DIR}/src/pe/
 foreach(test qi_native_test qi_native_online_test)
   target_link_libraries(${test} PRIVATE crypt32)
 endforeach()
+# The endpoint decoder tests build replies from the iphlpapi rows.
+target_link_libraries(qi_native_test PRIVATE ws2_32)
 
 # The tests reach the private headers: NT declarations, layout tables, ETW handle adoption, the
 # privilege seam.

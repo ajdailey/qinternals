@@ -1,0 +1,184 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "qi/common/expected.h"
+#include "qi/controllers/controller_base.h"
+#include "qi/controllers/processes_controller.h"
+#include "qi/services/busy.h"
+#include "qi/services/network_service.h"
+#include "qi/services/operation.h"
+#include "qi/snapshot/endpoint_snapshot.h"
+
+namespace qi::controllers {
+
+// Every command of the network list, in its enablement table (network_controller.cpp).
+enum class NetworkCommand : std::uint8_t {
+  kRefreshNow,    // Refresh Now.
+  kPauseUpdates,  // Pause Updates (Space).
+  kCancel,        // Stops a Refresh Now in flight.
+  kFilter,        // The filter box and the TCP, UDP and Listening boxes.
+  kResolve,       // Resolve Addresses.
+};
+inline constexpr std::size_t kNetworkCommandCount = 5;
+
+using NetworkEnablement = Enablement<NetworkCommand, kNetworkCommandCount>;
+
+// Whose remote addresses are looked up.
+enum class LookupScope : std::uint8_t {
+  kOnScreen,  // The addresses ShowOnScreen passes: the rows on screen.
+  kAllRows,   // Every row shown: qi network.
+};
+
+// The network list's model state, which the view renders.
+struct NetworkState {
+  services::NetworkFilter filter{};
+  bool resolve = true;
+  UpdateMode updates = UpdateMode::kLive;
+  bool visible = false;
+  std::uint64_t snapshot = 0;  // The sequence of the snapshot shown; 0 before the first.
+  std::size_t endpoints = 0;   // The rows' counts (services::NetworkRows).
+  std::size_t added = 0;
+  std::size_t changed = 0;
+  std::size_t closed = 0;
+  std::vector<snapshot::FamilyFailure> failures{};  // The shown snapshot's unread tables.
+  std::wstring owners_failure{};  // Its process list failure: the rows have no owners.
+  std::wstring failure{};         // The last Refresh Now or arrangement that failed.
+  bool resolving = false;         // A lookup of the rows' addresses in flight.
+  std::size_t busy_count = 0;
+  NetworkEnablement enablement{};
+
+  friend bool operator==(const NetworkState&, const NetworkState&) = default;
+};
+
+// The network list as its controller drives it. Called on the controller thread only.
+class NetworkView {
+ public:
+  NetworkView() = default;
+  NetworkView(const NetworkView&) = delete;
+  NetworkView& operator=(const NetworkView&) = delete;
+  NetworkView(NetworkView&&) = delete;
+  NetworkView& operator=(NetworkView&&) = delete;
+  virtual ~NetworkView() = default;
+
+  // The rows to show: immutable, shared.
+  virtual void ShowRows(const std::shared_ptr<const services::NetworkRows>& rows) = 0;
+  // Every name looked up so far in the run; an address absent or kAbandoned shows as numbers.
+  virtual void ShowNames(const std::shared_ptr<const services::AddressNameMap>& names) = 0;
+  // Called when any field of the state changes.
+  virtual void ShowState(const NetworkState& state) = 0;
+};
+
+// The network list's controller. While updates are live and the list is visible, it watches the
+// endpoint tables at the update interval (NetworkService::Watch) and has each snapshot arranged
+// against the snapshot shown before it (NetworkService::Arrange), so new, changed and closed rows
+// are marked until the next snapshot shows. Paused, it keeps the newest snapshot and shows none; a
+// resume shows the newest, marked against the rows shown before the pause. Hidden, nothing reads
+// the tables; shown again, the first snapshot marks nothing. The filter and the TCP, UDP and
+// Listening switches are its state, applied off the controller thread. Refresh Now takes one
+// snapshot, busy; the watch, the arrangements of new snapshots and the lookups are not busy.
+//
+// With Resolve Addresses on, the remote addresses of LookupScope's rows that have no final answer
+// are looked up (NetworkService::Resolve), one request at a time; a changed set of addresses
+// cancels the request in flight, which drops its queued lookups.
+//
+// Confined to the controller thread; the service and `view` outlive it.
+class NetworkController final : public ControllerBase {
+ public:
+  NetworkController(services::NetworkService& service, NetworkView& view,
+                    std::chrono::milliseconds interval, bool resolve,
+                    LookupScope scope = LookupScope::kOnScreen);
+  NetworkController(const NetworkController&) = delete;
+  NetworkController& operator=(const NetworkController&) = delete;
+  NetworkController(NetworkController&&) = delete;
+  NetworkController& operator=(NetworkController&&) = delete;
+  ~NetworkController();
+
+  // Shows the initial state, and watches once visible.
+  void Start();
+  // Shutdown step 1: every command disabled, the operations canceled, and no result applied from
+  // here on. Idempotent.
+  void Stop();
+
+  // Commands; each does nothing while its enablement is off.
+  void RefreshNow();
+  void TogglePause();
+  void Cancel();
+  void SetFilter(services::NetworkFilter filter);
+  void SetResolve(bool resolve);
+
+  // The update interval; a running watch restarts at it.
+  void SetInterval(std::chrono::milliseconds interval);
+  // View input: whether the list shows. The list starts hidden.
+  void SetVisible(bool visible);
+  // View input: the remote addresses of the rows on screen, looked up under kOnScreen.
+  void ShowOnScreen(std::vector<snapshot::IpAddress> addresses);
+
+  [[nodiscard]] const NetworkState& state() const noexcept { return published_; }
+
+  // What the enablement rules (network_controller.cpp) read.
+  struct EnablementInputs {
+    bool stopped = false;
+    bool refreshing = false;  // A Refresh Now in flight.
+  };
+
+ private:
+  using Snapshot = std::shared_ptr<const snapshot::EndpointSnapshot>;
+
+  void StartWatch();
+  void StopWatch();
+  void OnWatched(std::uint64_t generation, const Snapshot& snapshot);
+  void OnTaken(std::uint64_t generation, Result<Snapshot> result);
+  // Keeps `snapshot` when it is the newest; live or with `force`, arranges the newest.
+  void Offer(const Snapshot& snapshot, bool force);
+  // Arranges pair_: now, or after the arrangement in flight. Busy for a user change, which
+  // supersedes the one in flight.
+  void RequestArrangement(services::Busy busy);
+  void StartArrangement(services::BusyGuard busy);
+  void OnArranged(std::uint64_t generation,
+                  Result<std::shared_ptr<const services::NetworkRows>> result);
+  // Looks up the scope's addresses that have no final answer.
+  void RequestNames();
+  void CancelNames();
+  void OnResolved(std::uint64_t generation,
+                  Result<std::shared_ptr<const services::AddressNameMap>> result);
+  [[nodiscard]] bool Enabled(NetworkCommand command) const;
+  [[nodiscard]] EnablementInputs CurrentInputs() const;
+  void Publish();
+
+  services::NetworkService& service_;
+  NetworkView& view_;
+  std::chrono::milliseconds interval_;
+  bool resolve_;
+  LookupScope scope_;
+  bool started_ = false;
+  bool visible_ = false;
+  UpdateMode updates_ = UpdateMode::kLive;
+  services::NetworkFilter filter_;
+  Snapshot newest_;  // The newest snapshot received since the list was last shown.
+  Snapshot pair_;    // The snapshot the list shows or is about to; frozen while paused.
+  // The snapshot of the rows shown, and the one they were marked against.
+  Snapshot shown_;
+  Snapshot marked_against_;
+  std::shared_ptr<const services::NetworkRows> rows_;
+  services::Ticket refresh_;
+  std::optional<std::uint64_t> arranging_;  // The generation of the arrangement in flight.
+  services::Ticket arrange_;
+  bool queued_ = false;              // Another arrangement starts when it ends.
+  services::BusyGuard queued_busy_;  // Held for a queued user change.
+  std::vector<snapshot::IpAddress> on_screen_;
+  std::shared_ptr<const services::AddressNameMap> names_;
+  std::optional<std::uint64_t> resolving_;  // The generation of the lookup in flight.
+  std::vector<snapshot::IpAddress> asked_;  // Its addresses.
+  services::Ticket resolve_ticket_;
+  std::wstring failure_;
+  NetworkState published_;
+};
+
+}  // namespace qi::controllers

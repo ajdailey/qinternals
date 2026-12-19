@@ -5,7 +5,8 @@ call on the right `Workers` pool and delivers the result to the controller threa
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
 restart](#elevated-restart)), `qi-file-location` ([Open File Location](#open-file-location)),
 `qi-names` and `qi-token-sid` ([HandleService](#handleservice)). The program's `Enricher`, which the
-services are given, starts `qi-verify-<n>` for a check of a file.
+services are given, starts `qi-verify-<n>` for a check of a file, and the `AddressNames` of
+[NetworkService](#networkservice) starts `qi-dns-<n>`.
 
 ## Dependencies
 
@@ -28,6 +29,7 @@ headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futur
 | `checked_file.h`, `verdict_text.h` | `CheckedFile`, the file of a row; the words of a verdict and of a module's path ([Verdict words](#verdict-words)) |
 | `dotnet_service.h` | `DotNetService`, `MakeDotNetService` |
 | `file_facts_service.h` | `FileFactsService`, `FileFactsFeed`, `FileWants`, `FileAnswer`, `MakeFileFactsService` |
+| `network_service.h` | `NetworkService`, `NetworkFilter`, `NetworkArrangeRequest`, `NetworkRows`, `ShownEndpoint`, `EndpointMark`, `AddressNameMap`, `MakeNetworkService` |
 | `log_service.h`, `about_service.h`, `settings_service.h`, `file_service.h` | `LogService`, `AboutService`, `SettingsService`, `FileService`: the shell's services |
 | `restart_service.h` | `RestartService`: File > Restart as Administrator |
 | `shell_services.h` | `ShellContext`, `ShellServices`, `MakeShellServices`; component types are only forward-declared |
@@ -70,6 +72,7 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `file facts answers` | A `FileFactsFeed`: the answers since the last delivery |
 | `module check progress` | `ModuleService::Search` with a check: the files checked so far |
 | `handle auto-refresh tick`, `module auto-refresh tick` | `HandleService::RunEvery`, `ModuleService::RunEvery` |
+| `network watch` | `NetworkService::Watch` |
 
 ## ProcessService
 
@@ -229,6 +232,31 @@ so. `FileAnswer::lasting` is false for an answer another check can change: a fai
 meanwhile, and a verdict a server can change (`enrich::CanKeep`). On a share it is true. `SameFile`
 tells a list whether facts read from one identity hold for the identity a later answer gives; never
 for a file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`).
+
+## NetworkService
+
+`MakeNetworkService` builds the service over `snapshot::EndpointSnapshotter` (the endpoint tables
+and the process list the probe report allows) and an `enrich::AddressNames` of its own.
+
+| Method | Pool | Busy | Delivers |
+|---|---|---|---|
+| `Take` | I/O | Busy | One endpoint snapshot: Refresh Now, `qi network` |
+| `Watch` | I/O, now and every interval (`Workers::Every`) | Continuous | Each snapshot, coalesced: one delivery queued at a time, carrying the newest |
+| `StopWatching` | The caller's thread | - | Nothing: cancels the timer; nothing reads the tables until the next `Watch` |
+| `Arrange` | CPU | Busy or continuous, as the guard passed | `NetworkRows`: the snapshot's rows that pass the filter, marked against the previous snapshot (`snapshot::Diff`), with the previous snapshot's closed rows that pass it, in key order |
+| `Resolve` | I/O, background mode | Continuous | One map of the addresses' names (`AddressNames::Resolve`), once each has its answer or 5 s after the task starts its lookups; `ERROR_CANCELLED` after Cancel |
+
+`NetworkFilter` matches its text without case against the process name, both address texts and the
+decimal ports, and has the PID, the process-name prefix and the TCP, UDP and Listening switches;
+Listening covers TCP rows in the LISTEN state. Marks are per row: of two sockets under one key, one
+can show closed while the other stays unmarked, equal creation times included (each
+`snapshot::EndpointId` marks as many rows as `Diff` lists it). A row of a table that
+failed in either snapshot is neither new nor closed.
+
+A table the watch finds failing is logged at WARN, and one that reads again at INFO: one line per
+change, never one per snapshot. `Take` logs a failed table at DEBUG only: its caller reports it
+(`qi network` on stderr after the rows), and `qi.exe` writes WARN to stderr. Destroy the service
+after the workers' join and before the `Workers` object: its destructor cancels the timer.
 
 ## DotNetService
 
@@ -419,6 +447,14 @@ states none: a component's own timer or thread holds no busy guard.
 | `elevate` | Continuous | The `qi-elevate` thread of `RestartService::Restart`, held by the administrator prompt |
 | `qinternals restart event` | Continuous | An instance started by a restart sets its event |
 | `watchdog` | Continuous | `workers::DispatchWatchdog`'s `qi-watchdog` thread (`-d debug` or finer) |
+| `endpoint snapshot` | Busy | `NetworkService::Take`: Refresh Now, `qi network` |
+| `endpoint watch start` | Continuous | `NetworkService::Watch`: the first snapshot |
+| `endpoint watch` | Continuous | `NetworkService::Watch`: the interval |
+| `arrange endpoints` | Busy | `NetworkService::Arrange` with a busy guard: a filter or switch change |
+| `arrange endpoint snapshot` | Continuous | `NetworkService::Arrange` without one: a new snapshot |
+| `address names` | Continuous | `NetworkService::Resolve`: the addresses of the rows shown |
+| `dns-{}` | Continuous | `enrich::AddressNames`' `qi-dns-<n>` threads: one lookup at a time |
+| `qi network startup` | Continuous | `qi network`: `startup::Start`, the probes and `MakeNetworkService` |
 
 ## Testing
 
@@ -445,4 +481,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `DotNetServiceTest` | A result per process, delivered once; a cancel between two processes |
 | `TokenAccountsTest` | A shutdown while an account lookup blocks ends inside the join bound with no WARN, and the waiting search gets no name |
 | `ProcessServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: coalesced publications, the busy count back to 0 on every outcome, and ERROR_CANCELLED for a refresh canceled while queued |
+| `EndpointTableReportTest` | The watch logging a table's failure at WARN and its recovery at INFO, once each; a one-shot snapshot's failure at DEBUG only, leaving the watch's state alone |
+| `NetworkArrangeTest` | Over built snapshots: no marks without a previous snapshot; new, changed and closed rows; one of two sockets under one key closing, with distinct and with equal creation times; the filter on closed rows too; the protocol and Listening switches; a failed table showing no closed rows |
+| `NetworkServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's loopback listener with its owner, busy, with the busy count back to 0; the watch until stopped; `Arrange`; a loopback address answered without a lookup |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default; the default layout writes no key |
