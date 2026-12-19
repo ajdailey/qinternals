@@ -27,6 +27,11 @@ enum class NoticeKind : std::uint8_t {
   // checked. detail: how many are left.
   kSortReadsFiles,
   kSortChecksSignatures,
+  // The network list's counters session did not start, or its consumer ended. detail: the error.
+  kCountersUnavailable,
+  // A table of the network list's snapshot could not be read: its rows are missing. detail: the
+  // error.
+  kNetworkTableFailed,
 };
 
 // Unsolicited information: shown in the status bar's notice area, never in a modal. A later

@@ -67,7 +67,8 @@ bool MainWindow::CreateMenus() {
   wil::unique_hmenu interval =
       popup({CommandId::kInterval1, CommandId::kInterval2, CommandId::kInterval3,
              CommandId::kInterval4, CommandId::kInterval5});
-  wil::unique_hmenu options = popup({CommandId::kVerifySignatures, CommandId::kCheckOnline});
+  wil::unique_hmenu options =
+      popup({CommandId::kVerifySignatures, CommandId::kCheckOnline, CommandId::kResolveAddresses});
   wil::unique_hmenu help = popup({CommandId::kShowLog, CommandId::kDebugLogFile,
                                   CommandId::kOpenLogFolder, CommandId::kSaveDiagnostics});
   if (!bar || !file || !theme || !view || !sets || !interval || !options || !help) {

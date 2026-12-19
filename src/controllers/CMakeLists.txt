@@ -10,6 +10,9 @@ qi_add_controller_library(
   src/log_controller.cpp
   src/modules_checks.cpp
   src/modules_controller.cpp
+  src/network_choices.cpp
+  src/network_controller.cpp
+  src/network_counter_tracker.cpp
   src/process_handles_controller.cpp
   src/process_modules_controller.cpp
   src/processes_choices.cpp
@@ -31,6 +34,9 @@ qi_add_test(
   test/handles_controller_test.cpp
   test/modules_checks_test.cpp
   test/modules_controller_test.cpp
+  test/network_choices_test.cpp
+  test/network_controller_test.cpp
+  test/network_counters_controller_test.cpp
   test/process_handles_controller_test.cpp
   test/process_modules_controller_test.cpp
   test/processes_arrangement_test.cpp

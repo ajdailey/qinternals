@@ -2,9 +2,12 @@
 
 #include <windows.h>
 
+#include <array>
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "qi/controllers/processes_controller.h"
 #include "qi/snapshot/column_layout.h"
@@ -12,16 +15,53 @@
 
 namespace qi::ui {
 
-// View > Columns, modal: every column the Processes tab offers, each with a check box. The Process
-// column's stays checked. OK hands the layout on: the columns shown before keep their places.
+// One column a Columns dialog offers: its header, and whether the list shows it.
+struct ColumnChoice {
+  int title = 0;  // String id.
+  bool shown = false;
+};
+
+// The choices of `heads`, a list's column table (each entry has `column` and `title`), for
+// `layout`.
+template <typename Layout, typename Head, std::size_t N>
+[[nodiscard]] std::vector<ColumnChoice> ChoicesOf(const Layout& layout,
+                                                  const std::array<Head, N>& heads) {
+  std::vector<ColumnChoice> choices;
+  choices.reserve(N);
+  for (const Head& head : heads) {
+    choices.push_back({.title = head.title, .shown = layout.Shows(head.column)});
+  }
+  return choices;
+}
+
+// `layout` showing the columns of `heads` at the indexes `chosen`.
+template <typename Layout, typename Head, std::size_t N>
+[[nodiscard]] Layout ChosenLayout(const Layout& layout, const std::array<Head, N>& heads,
+                                  const std::vector<std::size_t>& chosen) {
+  std::vector<typename Layout::ColumnId> columns;
+  columns.reserve(chosen.size());
+  for (const std::size_t index : chosen) {
+    columns.push_back(heads.at(index).column);
+  }
+  return layout.WithShown(columns);
+}
+
+// View > Columns, modal: every column a list offers, each with a check box. The fixed column's
+// stays checked. OK hands on the indexes checked; the caller keeps the columns shown before in
+// their places.
 class ColumnsDialog final : public Dialog {
  public:
   struct Callbacks {
-    std::function<void(const snapshot::ColumnLayout&)> apply;
+    std::function<void(const std::vector<std::size_t>& chosen)> apply;
     std::function<void()> closed;  // OnClosed rules apply.
   };
-  ColumnsDialog(const DialogContext& context, snapshot::ColumnLayout layout, Callbacks callbacks)
-      : Dialog(context), layout_(std::move(layout)), callbacks_(std::move(callbacks)) {}
+  // `fixed` is the index of the column that stays.
+  ColumnsDialog(const DialogContext& context, std::vector<ColumnChoice> choices, std::size_t fixed,
+                Callbacks callbacks)
+      : Dialog(context),
+        choices_(std::move(choices)),
+        fixed_(fixed),
+        callbacks_(std::move(callbacks)) {}
 
   [[nodiscard]] HWND list() const noexcept { return list_; }
 
@@ -32,7 +72,8 @@ class ColumnsDialog final : public Dialog {
   LRESULT OnNotify(LPARAM lparam) override;
   void OnClosed() override;
 
-  snapshot::ColumnLayout layout_;
+  std::vector<ColumnChoice> choices_;
+  std::size_t fixed_;
   Callbacks callbacks_;
   HWND prompt_ = nullptr;
   HWND list_ = nullptr;

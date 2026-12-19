@@ -1,0 +1,132 @@
+#include "qi/etw/consumer.h"
+
+#include <atomic>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <memory>
+#include <mutex>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/native/etw_calls.h"
+#include "qi/native/etw_owners.h"
+#include "qi/workers/operation.h"
+#include "qi/workers/workers.h"
+
+namespace qi::etw {
+namespace {
+
+constexpr std::uint32_t kErrorCancelled = 1223;        // ERROR_CANCELLED
+constexpr std::uint32_t kErrorOperationAborted = 995;  // ERROR_OPERATION_ABORTED
+
+// A real-time trace. Process reads the handle under the lock and calls ProcessTrace outside it.
+// A Close in between leaves ProcessTrace a closed handle, which it refuses at once (Assumed, not
+// measured; the window is a few instructions).
+class RealTimeSource final : public TraceSource {
+ public:
+  RealTimeSource(native::EtwTrace trace, std::shared_ptr<native::EtwEventSink> sink)
+      : trace_(std::move(trace)), sink_(std::move(sink)) {}
+  RealTimeSource(const RealTimeSource&) = delete;
+  RealTimeSource& operator=(const RealTimeSource&) = delete;
+  RealTimeSource(RealTimeSource&&) = delete;
+  RealTimeSource& operator=(RealTimeSource&&) = delete;
+  ~RealTimeSource() override = default;
+
+  Result<void> Process() override {
+    std::uint64_t handle = native::EtwTrace::kInvalid;
+    {
+      const std::scoped_lock lock(mutex_);
+      if (!trace_.IsOpen()) {
+        return std::unexpected(Error::Win32(kErrorCancelled, L"ProcessTrace: trace closed"));
+      }
+      handle = trace_.handle();
+    }
+    return native::ProcessRealTimeTrace(handle);
+  }
+
+  void Close() noexcept override {
+    native::EtwTrace closing;
+    {
+      const std::scoped_lock lock(mutex_);
+      closing = std::move(trace_);
+    }
+    // `closing` calls CloseTrace here, outside the lock.
+  }
+
+ private:
+  std::mutex mutex_;  // Guards trace_; held for no call.
+  native::EtwTrace trace_;
+  std::shared_ptr<native::EtwEventSink> sink_;  // Outlives every ProcessTrace on trace_.
+};
+
+}  // namespace
+
+struct Consumer::State {
+  std::shared_ptr<TraceSource> source;
+  ConsumerEnded ended;
+  std::atomic<bool> closed{false};
+
+  void Close() noexcept {
+    closed.store(true);
+    source->Close();
+  }
+};
+
+Result<std::shared_ptr<TraceSource>> OpenRealTimeSource(
+    const std::wstring& session_name, std::shared_ptr<native::EtwEventSink> sink) {
+  Result<native::EtwTrace> trace = native::OpenRealTimeTrace(session_name, *sink);
+  if (!trace) {
+    return std::unexpected(trace.error());
+  }
+  return std::make_shared<RealTimeSource>(*std::move(trace), std::move(sink));
+}
+
+Consumer::Consumer(std::shared_ptr<State> state) noexcept : state_(std::move(state)) {}
+
+Consumer& Consumer::operator=(Consumer&& other) noexcept {
+  if (this != &other) {
+    Close();
+    state_ = std::move(other.state_);
+  }
+  return *this;
+}
+
+Consumer::~Consumer() { Close(); }
+
+Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view kind,
+                                 std::shared_ptr<TraceSource> source, ConsumerEnded ended) {
+  auto state = std::make_shared<State>();
+  state->source = std::move(source);
+  state->ended = std::move(ended);
+  const workers::OperationHandle thread =
+      workers.Dedicated(std::format(L"etw-{}", kind), [state](const std::stop_token& stop) {
+        // Shutdown step 2 stops the token: closing the source ends ProcessTrace.
+        const std::stop_callback on_stop(stop, [&state]() noexcept { state->Close(); });
+        const Result<void> processed = state->source->Process();
+        if (state->closed.load()) {
+          return;
+        }
+        state->ended(processed ? Error::Win32(kErrorOperationAborted,
+                                              L"ProcessTrace returned: the session stopped")
+                               : processed.error());
+      });
+  if (thread.status() == workers::OperationStatus::kRefused) {
+    state->Close();
+    return std::unexpected(
+        Error::Win32(kErrorCancelled, std::format(L"qi-etw-{}: shutdown has begun", kind)));
+  }
+  return Consumer(std::move(state));
+}
+
+void Consumer::Close() noexcept {
+  if (state_) {
+    state_->Close();
+  }
+}
+
+}  // namespace qi::etw

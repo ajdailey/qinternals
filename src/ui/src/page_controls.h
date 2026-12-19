@@ -1,7 +1,8 @@
 #pragma once
 
-// The search pages' control helpers.
+// The pages' control helpers.
 
+#include <wil/resource.h>
 #include <windows.h>
 
 #include <algorithm>
@@ -28,6 +29,20 @@ inline void SetText(HWND window, const std::wstring& text) {
   if (WindowText(window) != text) {
     static_cast<void>(SetWindowTextW(window, text.c_str()));
   }
+}
+
+// `control`'s text's width in its font.
+[[nodiscard]] inline int TextWidth(HWND control) {
+  const std::wstring text = WindowText(control);
+  SIZE size{};
+  const wil::unique_hdc_window dc = wil::GetDC(control);
+  if (dc) {
+    const auto font = std::bit_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
+    const auto selected = wil::SelectObject(dc.get(), font);
+    static_cast<void>(
+        GetTextExtentPoint32W(dc.get(), text.c_str(), static_cast<int>(text.size()), &size));
+  }
+  return size.cx;
 }
 
 [[nodiscard]] inline bool Checked(HWND button) {

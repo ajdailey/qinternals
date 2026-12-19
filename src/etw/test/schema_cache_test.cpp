@@ -1,0 +1,71 @@
+// SchemaCache over a counting lookup: one lookup per provider, id, version and opcode, a failure
+// kept like a layout.
+
+#include "qi/etw/schema_cache.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <expected>
+#include <memory>
+
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/native/etw_calls.h"
+
+namespace qi::etw {
+namespace {
+
+constexpr std::uint32_t kErrorNotFound = 1168;  // ERROR_NOT_FOUND: TDH has no schema.
+constexpr std::uint16_t kEventId = 10;
+constexpr std::uint16_t kOtherId = 11;
+
+TEST(SchemaCacheTest, EachKeyIsLookedUpOnce) {
+  int lookups = 0;
+  SchemaCache cache([&lookups](const native::EtwEvent& event) {
+    ++lookups;
+    native::EtwLayout layout;
+    layout.fields.push_back({.name = event.version == 0 ? L"v0" : L"v1"});
+    return Result<native::EtwLayout>(layout);
+  });
+  native::EtwEvent event;
+  event.id = kEventId;
+  const auto first = cache.Find(event);
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ((*first)->fields.at(0).name, L"v0");
+  const auto again = cache.Find(event);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ(*again, *first);
+  EXPECT_EQ(lookups, 1);
+
+  event.version = 1;
+  const auto next = cache.Find(event);
+  ASSERT_TRUE(next.has_value());
+  EXPECT_EQ((*next)->fields.at(0).name, L"v1");
+  event.opcode = 1;
+  EXPECT_TRUE(cache.Find(event).has_value());
+  event.id = kOtherId;
+  EXPECT_TRUE(cache.Find(event).has_value());
+  event.provider.data1 = 1;
+  EXPECT_TRUE(cache.Find(event).has_value());
+  EXPECT_EQ(lookups, 5);
+}
+
+TEST(SchemaCacheTest, AFailureIsKept) {
+  int lookups = 0;
+  SchemaCache cache([&lookups](const native::EtwEvent& /*event*/) {
+    ++lookups;
+    return Result<native::EtwLayout>(
+        std::unexpected(Error::Win32(kErrorNotFound, L"TdhGetEventInformation")));
+  });
+  const native::EtwEvent event;
+  for (int i = 0; i < 2; ++i) {
+    const auto found = cache.Find(event);
+    ASSERT_FALSE(found.has_value());
+    EXPECT_EQ(found.error().code(), kErrorNotFound);
+  }
+  EXPECT_EQ(lookups, 1);
+}
+
+}  // namespace
+}  // namespace qi::etw

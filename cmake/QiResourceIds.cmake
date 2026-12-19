@@ -1,13 +1,21 @@
 # qi_check_resource_ids()
 # Configure fails when two string table ids (#define IDS_<name> <number>) in the src/*/include
 # headers named *resource_ids.h share a number: a program's .rc can include several of them, and
-# rc.exe refuses a reused string id (RC2151) only in the build.
+# rc.exe refuses a reused string id (RC2151) only in the build. It also fails on a #define IDS_ line
+# without its number, such as a define clang-format splits over a continuation. An edited or added
+# header reruns the configure, so an incremental build checks it too.
 function(qi_check_resource_ids)
-  file(GLOB_RECURSE headers "${PROJECT_SOURCE_DIR}/src/*resource_ids.h")
+  file(GLOB_RECURSE headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/*resource_ids.h")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${headers})
   set(clashes "")
+  set(unread "")
   foreach(header IN LISTS headers)
-    file(STRINGS "${header}" lines REGEX "^#define IDS_[A-Z0-9_]+ +[0-9]+")
+    file(STRINGS "${header}" lines REGEX "^#define IDS_")
     foreach(line IN LISTS lines)
+      if(NOT line MATCHES "^#define IDS_[A-Z0-9_]+ +[0-9]+")
+        list(APPEND unread "${header}: ${line}")
+        continue()
+      endif()
       string(REGEX REPLACE "^#define (IDS_[A-Z0-9_]+) +([0-9]+).*" "\\1;\\2" pair "${line}")
       list(GET pair 0 name)
       list(GET pair 1 number)
@@ -18,6 +26,10 @@ function(qi_check_resource_ids)
       endif()
     endforeach()
   endforeach()
+  if(unread)
+    list(JOIN unread "\n  " text)
+    message(FATAL_ERROR "qi_check_resource_ids: no number on the #define line:\n  ${text}")
+  endif()
   if(clashes)
     list(JOIN clashes "\n  " text)
     message(FATAL_ERROR "qi_check_resource_ids: string ids used twice:\n  ${text}")

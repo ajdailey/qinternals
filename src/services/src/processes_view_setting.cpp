@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "column_setting.h"
 #include "qi/services/settings_service.h"
 #include "qi/settings/settings.h"
 #include "qi/snapshot/arranged_rows.h"
@@ -29,9 +29,6 @@ using snapshot::HighlightPalette;
 using snapshot::ProcessColumn;
 using snapshot::ShownColumn;
 using snapshot::SortDirection;
-
-template <typename Value>
-using Named = std::pair<std::wstring_view, Value>;
 
 // The names qinternals.conf holds: a changed one loses the choices saved under it.
 constexpr std::array<Named<ProcessColumn>, snapshot::kProcessColumnCount> kColumnNames{{
@@ -95,63 +92,16 @@ constexpr std::wstring_view kTrue = L"true";
 constexpr std::wstring_view kFalse = L"false";
 
 [[nodiscard]] std::optional<ProcessColumn> ColumnNamed(std::wstring_view name) {
-  const auto found = std::ranges::find(kColumnNames, name, &Named<ProcessColumn>::first);
-  return found == kColumnNames.end() ? std::nullopt : std::optional(found->second);
+  return ValueNamed(kColumnNames, name);
 }
 
-[[nodiscard]] std::wstring_view NameOf(ProcessColumn column) {
-  return std::ranges::find(kColumnNames, column, &Named<ProcessColumn>::second)->first;
-}
-
-// All of `text` as a number in `base`; nullopt for anything else in it.
-[[nodiscard]] std::optional<std::uint32_t> NumberOf(std::wstring_view text, int base) {
-  std::string digits;
-  for (const wchar_t c : text) {
-    if (c > L'z') {
-      return std::nullopt;
-    }
-    digits.push_back(static_cast<char>(c));
-  }
-  std::uint32_t number = 0;
-  const char* const end = std::to_address(digits.end());
-  const auto [stopped, error] = std::from_chars(std::to_address(digits.begin()), end, number, base);
-  return error == std::errc() && stopped == end ? std::optional(number) : std::nullopt;
-}
-
-// `text` cut at its first `separator`; the second part is empty without one.
-[[nodiscard]] std::pair<std::wstring_view, std::wstring_view> Cut(std::wstring_view text,
-                                                                  wchar_t separator) {
-  const std::size_t at = text.find(separator);
-  return at == std::wstring_view::npos ? std::pair(text, std::wstring_view())
-                                       : std::pair(text.substr(0, at), text.substr(at + 1));
-}
-
-// <column>:<width>, the columns in order, between commas.
 [[nodiscard]] std::wstring TextOf(const ColumnLayout& layout) {
-  std::wstring text;
-  for (const ShownColumn& shown : layout.columns()) {
-    text.append(text.empty() ? L"" : L",")
-        .append(std::format(L"{}:{}", NameOf(shown.column), shown.width));
-  }
-  return text;
+  return ColumnsText<ProcessColumn>(layout.columns(), kColumnNames);
 }
 
-// A column this version does not know is left out; nullopt when none is left.
+// Nullopt when no column is left.
 [[nodiscard]] std::optional<ColumnLayout> LayoutOf(std::wstring_view text) {
-  constexpr int kDecimal = 10;
-  std::vector<ShownColumn> columns;
-  while (!text.empty()) {
-    const auto [one, rest] = Cut(text, L',');
-    text = rest;
-    const auto [name, width] = Cut(one, L':');
-    const std::optional<ProcessColumn> column = ColumnNamed(name);
-    const std::optional<std::uint32_t> pixels = NumberOf(width, kDecimal);
-    if (column && pixels) {
-      columns.push_back({.column = *column,
-                         .width = static_cast<int>(std::min(
-                             *pixels, static_cast<std::uint32_t>(snapshot::kWidestColumn)))});
-    }
-  }
+  const std::vector<ShownColumn> columns = ColumnsOfText(text, kColumnNames);
   return columns.empty() ? std::nullopt : std::optional<ColumnLayout>(std::in_place, columns);
 }
 
@@ -171,7 +121,7 @@ constexpr std::wstring_view kFalse = L"false";
   if (order.layout == snapshot::ProcessLayout::kTree) {
     return std::wstring(kTree);
   }
-  return std::format(L"{}.{}", NameOf(order.column),
+  return std::format(L"{}.{}", NameOf(kColumnNames, order.column),
                      order.direction == SortDirection::kDescending ? kDescending : kAscending);
 }
 

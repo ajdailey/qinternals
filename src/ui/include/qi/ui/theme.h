@@ -25,6 +25,11 @@ struct Palette {
   COLORREF hot = 0;       // A menu bar or toolbar item under the pointer.
   COLORREF selected = 0;  // An open menu bar item, the selected tab.
   COLORREF heat = 0;      // A heatmap cell at the top of its scale.
+  // The Network tab's marks: a new, a changed and a closed row's fill. The first and last are the
+  // Highlight Colors defaults for a new and an exiting process.
+  COLORREF added = 0;
+  COLORREF changed = 0;
+  COLORREF closed = 0;
 };
 
 [[nodiscard]] Palette PaletteFor(bool dark);

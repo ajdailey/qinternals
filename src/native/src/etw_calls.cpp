@@ -1,0 +1,299 @@
+#include "qi/native/etw_calls.h"
+
+#include <windows.h>
+// evntrace.h, evntcons.h and tdh.h need windows.h first.
+#include <evntcons.h>
+#include <evntrace.h>
+#include <tdh.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <expected>
+#include <format>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "etw_owner_access.h"
+
+namespace qi::native {
+namespace {
+
+// The longest session or log file name ControlTraceW and QueryAllTracesW write back, in characters.
+constexpr std::size_t kNameChars = 1024;
+// QueryAllTracesW fills at most this many entries per call; ERROR_MORE_DATA doubles it.
+constexpr std::size_t kFirstSessionSlots = 64;
+constexpr std::size_t kMaxSessionSlots = 1024;
+constexpr std::size_t kPointer32 = 4;
+constexpr std::size_t kPointer64 = 8;
+
+// EVENT_TRACE_PROPERTIES with room for the session and log file names.
+struct Properties {
+  EVENT_TRACE_PROPERTIES properties;
+  std::array<wchar_t, kNameChars> session_name;
+  std::array<wchar_t, kNameChars> log_file_name;
+};
+
+// Properties for a query or a stop: both name offsets set, so neither call fails with
+// ERROR_MORE_DATA.
+[[nodiscard]] Properties ControlProperties() {
+  Properties control{};
+  control.properties.Wnode.BufferSize = sizeof(control);
+  control.properties.LoggerNameOffset = offsetof(Properties, session_name);
+  control.properties.LogFileNameOffset = offsetof(Properties, log_file_name);
+  return control;
+}
+
+[[nodiscard]] GUID ToGuid(const Guid& guid) {
+  GUID out{};
+  out.Data1 = guid.data1;
+  out.Data2 = guid.data2;
+  out.Data3 = guid.data3;
+  std::ranges::copy(guid.data4, std::begin(out.Data4));
+  return out;
+}
+
+[[nodiscard]] Guid FromGuid(const GUID& guid) {
+  Guid out;
+  out.data1 = guid.Data1;
+  out.data2 = guid.Data2;
+  out.data3 = guid.Data3;
+  std::ranges::copy(guid.Data4, out.data4.begin());
+  return out;
+}
+
+void WINAPI OnEventRecord(PEVENT_RECORD record) {
+  if (record == nullptr || record->UserContext == nullptr) {
+    return;
+  }
+  const EVENT_HEADER& header = record->EventHeader;
+  EtwEvent event;
+  event.provider = FromGuid(header.ProviderId);
+  event.id = header.EventDescriptor.Id;
+  event.version = header.EventDescriptor.Version;
+  event.opcode = header.EventDescriptor.Opcode;
+  event.pid = header.ProcessId;
+  event.tid = header.ThreadId;
+  event.timestamp = header.TimeStamp.QuadPart;
+  if ((header.Flags & EVENT_HEADER_FLAG_32_BIT_HEADER) != 0) {
+    event.pointer_size = kPointer32;
+  } else if ((header.Flags & EVENT_HEADER_FLAG_64_BIT_HEADER) != 0) {
+    event.pointer_size = kPointer64;
+  } else {
+    event.pointer_size = sizeof(void*);
+  }
+  if (record->UserData != nullptr) {
+    event.payload = std::span(static_cast<const std::byte*>(record->UserData),
+                              static_cast<std::size_t>(record->UserDataLength));
+  }
+  event.record = record;
+  static_cast<EtwEventSink*>(record->UserContext)->OnEvent(event);
+}
+
+// The T at `offset` of `bytes`, read without naming a union member; the caller checks the bounds.
+template <typename T>
+[[nodiscard]] T ReadAt(std::span<const std::byte> bytes, std::size_t offset) {
+  T value{};
+  std::memcpy(&value, bytes.subspan(offset, sizeof(T)).data(), sizeof(T));
+  return value;
+}
+
+// Writes `value` at `offset` of `object`: a member of an anonymous union.
+template <typename Object, typename T>
+void WriteAt(Object& object, std::size_t offset, const T& value) {
+  const std::span<std::byte> bytes = std::as_writable_bytes(std::span(&object, 1));
+  const std::span<const std::byte> source = std::as_bytes(std::span(&value, 1));
+  std::ranges::copy(source, bytes.subspan(offset, sizeof(T)).begin());
+}
+
+// The NUL-terminated name at `offset` of `buffer`; empty when it does not end inside it.
+[[nodiscard]] std::wstring NameAt(std::span<const std::byte> buffer, ULONG offset) {
+  if (offset == 0 || offset >= buffer.size()) {
+    return {};
+  }
+  const std::span<const std::byte> rest = buffer.subspan(offset);
+  std::wstring name;
+  for (std::size_t i = 0; i + 1 < rest.size(); i += 2) {
+    const auto unit = ReadAt<wchar_t>(rest, i);
+    if (unit == L'\0') {
+      return name;
+    }
+    name.push_back(unit);
+  }
+  return {};
+}
+
+}  // namespace
+
+Result<EtwSession> StartRealTimeSession(const std::wstring& name) {
+  if (name.empty() || name.size() >= kNameChars) {
+    return std::unexpected(Error::Win32(ERROR_INVALID_PARAMETER, L"StartTraceW: session name"));
+  }
+  Properties start{};
+  start.properties.Wnode.BufferSize = sizeof(start);
+  start.properties.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+  start.properties.Wnode.ClientContext = 1;  // Query performance counter time stamps.
+  start.properties.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
+  start.properties.LoggerNameOffset = offsetof(Properties, session_name);
+  // A real-time session takes no log file name: the offset stays 0.
+  CONTROLTRACE_ID handle = 0;
+  const ULONG status = StartTraceW(&handle, name.c_str(), &start.properties);
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(Error::Win32(status, std::format(L"StartTraceW({})", name)));
+  }
+  return detail::EtwOwnerAccess::AdoptSession(handle, name);
+}
+
+Result<void> EnableProvider(const EtwSession& session, const EtwProvider& provider) {
+  const GUID id = ToGuid(provider.id);
+  const ULONG status = EnableTraceEx2(session.handle(), &id, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                                      provider.level, provider.keywords, 0, 0, nullptr);
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(
+        Error::Win32(status, std::format(L"EnableTraceEx2({})", session.name())));
+  }
+  return {};
+}
+
+Result<EtwLosses> QueryLosses(const EtwSession& session) {
+  Properties query = ControlProperties();
+  const ULONG status =
+      ControlTraceW(session.handle(), nullptr, &query.properties, EVENT_TRACE_CONTROL_QUERY);
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(
+        Error::Win32(status, std::format(L"ControlTraceW(query {})", session.name())));
+  }
+  return EtwLosses{.events_lost = query.properties.EventsLost,
+                   .real_time_buffers_lost = query.properties.RealTimeBuffersLost};
+}
+
+Result<std::vector<std::wstring>> ListSessionNames() {
+  for (std::size_t slots = kFirstSessionSlots; slots <= kMaxSessionSlots; slots *= 2) {
+    std::vector<Properties> entries(slots);
+    std::vector<EVENT_TRACE_PROPERTIES*> pointers(slots);
+    for (std::size_t i = 0; i < slots; ++i) {
+      entries.at(i) = ControlProperties();
+      pointers.at(i) = &entries.at(i).properties;
+    }
+    ULONG count = 0;
+    const ULONG status = QueryAllTracesW(pointers.data(), static_cast<ULONG>(slots), &count);
+    if (status == ERROR_MORE_DATA) {
+      continue;
+    }
+    if (status != ERROR_SUCCESS) {
+      return std::unexpected(Error::Win32(status, L"QueryAllTracesW"));
+    }
+    std::vector<std::wstring> names;
+    for (std::size_t i = 0; i < std::min<std::size_t>(count, slots); ++i) {
+      const std::array<wchar_t, kNameChars>& name = entries.at(i).session_name;
+      const auto length = static_cast<std::size_t>(std::ranges::find(name, L'\0') - name.begin());
+      names.emplace_back(name.data(), length);
+    }
+    return names;
+  }
+  return std::unexpected(Error::Win32(ERROR_MORE_DATA, L"QueryAllTracesW"));
+}
+
+Result<void> StopSessionByName(const std::wstring& name) {
+  Properties stop = ControlProperties();
+  const ULONG status = ControlTraceW(0, name.c_str(), &stop.properties, EVENT_TRACE_CONTROL_STOP);
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(Error::Win32(status, std::format(L"ControlTraceW(stop {})", name)));
+  }
+  return {};
+}
+
+Result<EtwTrace> OpenRealTimeTrace(const std::wstring& session_name, EtwEventSink& sink) {
+  std::wstring name = session_name;  // OpenTraceW takes a writable string.
+  EVENT_TRACE_LOGFILEW logfile{};
+  logfile.LoggerName = name.data();
+  // ProcessTraceMode and EventRecordCallback are members of anonymous unions.
+  const ULONG mode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+  WriteAt(logfile, offsetof(EVENT_TRACE_LOGFILEW, ProcessTraceMode), mode);
+  const PEVENT_RECORD_CALLBACK callback = OnEventRecord;
+  WriteAt(logfile, offsetof(EVENT_TRACE_LOGFILEW, EventRecordCallback), callback);
+  logfile.Context = &sink;
+  const PROCESSTRACE_HANDLE handle = OpenTraceW(&logfile);
+  if (handle == INVALID_PROCESSTRACE_HANDLE) {
+    return std::unexpected(
+        Error::Win32(GetLastError(), std::format(L"OpenTraceW({})", session_name)));
+  }
+  return detail::EtwOwnerAccess::AdoptTrace(handle);
+}
+
+Result<void> ProcessRealTimeTrace(std::uint64_t trace) {
+  PROCESSTRACE_HANDLE handle = trace;
+  const ULONG status = ProcessTrace(&handle, 1, nullptr, nullptr);
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(Error::Win32(status, L"ProcessTrace"));
+  }
+  return {};
+}
+
+Result<EtwLayout> QueryEventLayout(const EtwEvent& event) {
+  auto* record = static_cast<PEVENT_RECORD>(event.record);
+  if (record == nullptr) {
+    return std::unexpected(Error::Win32(ERROR_INVALID_PARAMETER, L"TdhGetEventInformation"));
+  }
+  ULONG size = 0;
+  ULONG status = TdhGetEventInformation(record, 0, nullptr, nullptr, &size);
+  std::vector<std::byte> buffer;
+  // The schema can be loaded between the two calls; one more round takes the new size.
+  for (int attempt = 0; attempt < 2 && status == ERROR_INSUFFICIENT_BUFFER; ++attempt) {
+    buffer.assign(size, std::byte{0});
+    status = TdhGetEventInformation(record, 0, nullptr,
+                                    reinterpret_cast<PTRACE_EVENT_INFO>(buffer.data()), &size);
+  }
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(
+        Error::Win32(status, std::format(L"TdhGetEventInformation(event {} version {})", event.id,
+                                         static_cast<unsigned>(event.version))));
+  }
+  if (buffer.size() < sizeof(TRACE_EVENT_INFO)) {
+    return std::unexpected(Error::Win32(ERROR_INVALID_DATA, L"TdhGetEventInformation"));
+  }
+  const auto top_level = ReadAt<ULONG>(buffer, offsetof(TRACE_EVENT_INFO, TopLevelPropertyCount));
+  const auto count = ReadAt<ULONG>(buffer, offsetof(TRACE_EVENT_INFO, PropertyCount));
+  const std::size_t array_offset = offsetof(TRACE_EVENT_INFO, EventPropertyInfoArray);
+  if (top_level > count ||
+      array_offset + (std::size_t{count} * sizeof(EVENT_PROPERTY_INFO)) > buffer.size()) {
+    return std::unexpected(Error::Win32(ERROR_INVALID_DATA, L"TdhGetEventInformation"));
+  }
+  EtwLayout layout;
+  for (std::size_t i = 0; i < top_level; ++i) {
+    const std::span<const std::byte> property = std::span<const std::byte>(buffer).subspan(
+        array_offset + (i * sizeof(EVENT_PROPERTY_INFO)), sizeof(EVENT_PROPERTY_INFO));
+    const auto flags = ReadAt<ULONG>(property, offsetof(EVENT_PROPERTY_INFO, Flags));
+    EtwField field;
+    field.name = NameAt(buffer, ReadAt<ULONG>(property, offsetof(EVENT_PROPERTY_INFO, NameOffset)));
+    field.is_struct = (flags & PropertyStruct) != 0;
+    if (!field.is_struct) {
+      // nonStructType: InType, then OutType.
+      const std::size_t types = offsetof(EVENT_PROPERTY_INFO, nonStructType);
+      field.in_type = ReadAt<USHORT>(property, types);
+      field.out_type = ReadAt<USHORT>(property, types + sizeof(USHORT));
+    }
+    // count and countPropertyIndex share their place, as length and lengthPropertyIndex do.
+    const auto length = ReadAt<USHORT>(property, offsetof(EVENT_PROPERTY_INFO, length));
+    if ((flags & PropertyParamLength) != 0) {
+      field.length_from = length;
+    } else {
+      field.length = length;
+    }
+    const auto elements = ReadAt<USHORT>(property, offsetof(EVENT_PROPERTY_INFO, count));
+    if ((flags & PropertyParamCount) != 0) {
+      field.count_from = elements;
+    } else {
+      field.count = elements;
+    }
+    layout.fields.push_back(std::move(field));
+  }
+  return layout;
+}
+
+}  // namespace qi::native

@@ -22,6 +22,7 @@ zeros.
 | `elevation.h`, `windows_build.h`, `system_info.h` | Elevation, build, edition, architecture, app mode, local time, environment and executable path. `FolderOf` keeps a volume root's separator |
 | `scoped_privilege.h`, `scoped_impersonation.h` | Token state ([below](#scoped-token-state)) |
 | `etw_owners.h` | ETW session and trace owners ([below](#owner-types)) |
+| `etw_calls.h` | ETW controller and consumer calls, and an event's TDH schema ([below](#etw-calls)) |
 | `probes.h` | The probe report ([below](#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
 | `threads.h` | Thread names, listing, start modules, waits and termination, kernel events. Only `src/workers` starts threads |
@@ -45,6 +46,7 @@ zeros.
 | `process_image.h` | A process's main image base (`PEB.ImageBaseAddress`), reads of its memory, the region at an address (`VirtualQueryEx`) and its secure and ending flags (`QueryProcessFlags`), for the image comparison. `QueryProcessFlags` fails on a short reply or one whose process ID is not the handle's |
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
 | `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
+| `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 
 ## Stack capture
 
@@ -281,6 +283,38 @@ The call cannot be interrupted. Online it can wait 40 s or more for servers that
 it runs on an abandonable thread. The process can end during it. Each check asks for a catalog
 context of its own, which takes about 0.1 ms.
 
+## Endpoint tables
+
+`ReadEndpointTable` reads one of four tables: `GetExtendedTcpTable` with `TCP_TABLE_OWNER_MODULE_ALL`
+or `GetExtendedUdpTable` with `UDP_TABLE_OWNER_MODULE`, for IPv4 or IPv6. These calls, the owner
+lookups and `GetNameInfoW` are documented: static imports, no probe.
+
+- The buffer is a `std::vector<std::byte>`, whose allocation meets the rows' alignment
+  (`static_assert`). On `ERROR_INSUFFICIENT_BUFFER` it grows to the size the call reports plus an
+  eighth, since the table can grow before the next call, up to 64 MiB. `EndpointTable::calls`
+  counts the calls.
+- The decoders (`src/endpoint_decoders.h`) copy each row out of the reply; a reply shorter than its
+  header, or whose row count passes its end, fails with `ERROR_INVALID_DATA`.
+- `ReadOwnerModule` rebuilds the row with its `OwningModuleInfo` and calls `GetOwnerModuleFrom*Entry`
+  (`TCPIP_OWNER_MODULE_INFO_BASIC`). The two names must end inside the buffer.
+- `LookUpHostName` (`NI_NAMEREQD`) can send a DNS request and cannot be canceled; `PortServiceName`
+  passes no host buffer, so it reads the local services database only (assumed: not measured). Both
+  need a started `Winsock`.
+
+## ETW calls
+
+`etw_calls.h` wraps the documented controller, consumer and TDH calls that
+[`etw`](../etw/README.md) builds on: static imports (`advapi32`, `tdh`), no probe.
+
+- `StartRealTimeSession` passes zero buffer sizes and counts, so the system chooses them, and asks
+  for query performance counter time stamps. Without administrator rights or Performance Log Users
+  membership it fails with `ERROR_ACCESS_DENIED`.
+- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its payload and its
+  system record are valid during the callback only, and `QueryEventLayout`
+  (`TdhGetEventInformation`) reads the record, so call it there.
+- `ProcessRealTimeTrace` blocks until its `EtwTrace` closes or the session stops.
+- `ListSessionNames` doubles its `QueryAllTracesW` array on `ERROR_MORE_DATA`, up to 1,024 sessions.
+
 ## Restart event
 
 `RestartEvent::Create` makes a manual-reset event, `Local\QInternals.Restart.<32 random hexadecimal
@@ -350,10 +384,10 @@ Scopes in one token must end in reverse order: each restores the state it found,
 that ends first disables the privilege under an inner one. The process token has one scope per
 privilege, held by the program's entry point for the process life (`SeDebugPrivilege`).
 `qinternals.exe` enables `SeDebugPrivilege` in its start-up task, and `qi.exe` in the start-up of
-`qi handles` and `qi modules` (not `--version`), so an elevated run opens processes whose security
-descriptor does not admit Administrators and reads the kernel drivers' bases. An unelevated token
-does not hold it: `qi modules` then lists what `PROCESS_QUERY_LIMITED_INFORMATION` and
-`PROCESS_VM_READ` reach. A narrower
+`qi handles`, `qi modules` and `qi network` (not `--version`), so an elevated run opens processes
+whose security descriptor does not admit Administrators and reads the kernel drivers' bases. An
+unelevated token does not hold it: `qi modules` then lists what `PROCESS_QUERY_LIMITED_INFORMATION`
+and `PROCESS_VM_READ` reach. A narrower
 scope runs inside a `ScopedImpersonation` on its own thread.
 
 `ScopedImpersonation::Self` gives the calling thread a copy of the process token
@@ -546,6 +580,8 @@ The executable is `qi_native_test` where the area names no other.
 | `LoaderWalkTest` | Over a buffer: whole 64-bit and WOW64 lists, an empty list, each `LoaderWalkEnd`, an unreadable PEB, buffer reads outside the bytes |
 | `FuzzCorpusTest` | The `loader_walk` and `process_params` seeds through their harnesses, each to its expected outcome |
 | `SystemInformationTest` | A cut reply, a name outside it, a parent PID past 32 bits, and a next-entry offset that is unaligned, past the end or inside the same entry are refused |
+| `EndpointDecodersTest` | Each family's row, no rows, a reply shorter than its header, a row count past the reply, bytes past the last row |
+| `EndpointsTest` | 1,000 loopback listeners of this process in one IPv4 TCP table read from a 64-byte first buffer; the owner module of a listener; a UDP socket; the service names of ports 80/TCP and 53/UDP |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `HandlesTest` | This process's handles in the table (grown from one byte) with their types; named and unnamed objects, a key, the devices of the pipe root and `NUL`, and process, thread and token targets read through duplicates; a closed handle value refused |
 | String table, text, threads, console, stack capture | Each helper's contract. `MakeStackCapture`'s choice reads the hang watchdog's thread, or under emulation fails with the unavailable text; `UnavailableStackCapture` is tested directly on every host |
@@ -557,11 +593,14 @@ The executable is `qi_native_test` where the area names no other.
 | `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list; the file mapped at a base, and none at 0 |
 | `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first; `FatVolumeTest`: on a FAT32 VHD that diskpart makes and detaches, a file's ID is the same through its path and an open handle, and is its file index where `FileIdInfo` fails there (skipped where it reads) |
 
-`qi_native_testing` (`testing/include`, sources in `src/testing`) holds the module fixtures the
-module tests link: a module loaded as a module, without references or as an image resource; the
-unlink routine, which takes one entry out of this process's load-order list under the loader lock
-and relinks it; and a write that links a child's last loader entry back to its second. The tests
-load the fixture DLLs `qi_add_test_dll` builds (`test/support/modules`).
+`qi_native_testing` (`testing/include`, sources in `src/testing`) holds the test fixtures:
+
+- `LoopbackSocket`: the listeners, connected pairs and UDP sockets on a loopback address with an
+  ephemeral port that the endpoint tests open.
+- The module fixtures the module tests link: a module loaded as a module, without references or as
+  an image resource; the unlink routine, which takes one entry out of this process's load-order list
+  under the loader lock and relinks it; and a write that links a child's last loader entry back to
+  its second. The tests load the fixture DLLs `qi_add_test_dll` builds (`test/support/modules`).
 
 A row test skips on a build outside its range, and the WOW64 tests skip where WOW64 is not
 installed. Each handle-count assertion follows a first run of the same calls, which opens handles

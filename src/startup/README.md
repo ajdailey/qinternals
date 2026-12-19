@@ -28,17 +28,19 @@ step 5.
 I/O-pool task and prints the lines on the main thread through its `ConsoleDispatcher`. `qi.exe
 handles` runs `Start`, the enabling of `SeDebugPrivilege`, `native::RunProbes` and
 `services::MakeHandleService` in one I/O-pool task, then the search on the main thread ([cli
-README](../cli/README.md)); `qi.exe modules` does the same with `services::MakeModuleService`.
+README](../cli/README.md)); `qi.exe modules` does the same with `services::MakeModuleService`, and
+`qi.exe network` with `services::MakeNetworkService`. Each command runs `etw::CleanStale` after
+`Start` ([etw README](../etw/README.md#stale-sessions)).
 
 `EnableDebugPrivilege` enables `SeDebugPrivilege` for the life of the scope it returns; a token that
 does not hold it (every run that is not elevated) is logged at DEBUG, another failure at WARN.
 
 `qinternals.exe` runs these in one I/O-pool task: the enabling of `SeDebugPrivilege`, `Start`,
-the symbol downloader over Options > Symbols' choice, with the leftover partial downloads of its
+`etw::CleanStale`, the symbol downloader over Options > Symbols' choice, with the leftover partial downloads of its
 cache folder deleted, `enrich::MakeProgramSymbolEngine` over it ([enrich README](../enrich/README.md)), `native::RunProbes`, the
 GUI's probe and loads (`ui::ProbeUi`: the UI and window icons, the fonts and `oleacc.dll`), the
-reads of its user and elevation, `services::MakeHandleService` over a copy of the probe report, and
-the construction of its `AmbientRefresh`. It then opens its window on the UI thread through its
+reads of its user and elevation, `services::MakeHandleService` and `MakeModuleService` over a copy
+of the probe report, `MakeNetworkService` over another, and the construction of its `AmbientRefresh`. It then opens its window on the UI thread through its
 `Win32Dispatcher` ([ui README](../ui/README.md)). A failed start-up ends the message loop: the
 process exits with 1 and writes the reason to stderr when its parent redirected one.
 

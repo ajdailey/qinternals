@@ -107,6 +107,27 @@ namespace {
   return true;
 }
 
+// One argument after "network" at `it`, as ParseHandlesArgument. The command takes no pattern.
+[[nodiscard]] std::expected<bool, UsageError> ParseNetworkArgument(
+    std::span<const std::wstring_view>::iterator& it,
+    std::span<const std::wstring_view>::iterator end, NetworkArguments& network) {
+  const std::wstring_view argument = *it;
+  if (argument == L"-n") {
+    network.numeric = true;
+  } else if (argument == L"-v") {
+    network.csv = true;
+  } else if (argument == L"-p") {
+    if (std::next(it) == end) {
+      return std::unexpected(
+          UsageError{.problem = UsageProblem::kMissingValue, .argument = std::wstring(argument)});
+    }
+    network.process = *++it;
+  } else {
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 std::expected<CommandLine, UsageError> ParseCommandLine(
@@ -144,12 +165,23 @@ std::expected<CommandLine, UsageError> ParseCommandLine(
       if (!*parsed) {
         return std::unexpected(Unknown(argument));
       }
+    } else if (line.network) {
+      const std::expected<bool, UsageError> parsed =
+          ParseNetworkArgument(it, arguments.end(), *line.network);
+      if (!parsed) {
+        return std::unexpected(parsed.error());
+      }
+      if (!*parsed) {
+        return std::unexpected(Unknown(argument));
+      }
     } else if (argument == L"--version" && program == Program::kQi) {
       line.version = true;
     } else if (argument == L"handles" && program == Program::kQi && !line.version) {
       line.handles.emplace();
     } else if (argument == L"modules" && program == Program::kQi && !line.version) {
       line.modules.emplace();
+    } else if (argument == L"network" && program == Program::kQi && !line.version) {
+      line.network.emplace();
     } else if (argument == kRestartEventOption && program == Program::kQinternals &&
                std::next(it) != arguments.end()) {
       line.restart_event = *++it;

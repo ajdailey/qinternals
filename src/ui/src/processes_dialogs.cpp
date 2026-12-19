@@ -2,13 +2,20 @@
 
 #include <windows.h>
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "qi/controllers/network_controller.h"
+#include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/network_columns.h"
 #include "qi/ui/column_dialogs.h"
 #include "qi/ui/highlight_dialog.h"
+#include "qi/ui/network_cells.h"
+#include "qi/ui/process_cells.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/ui_resource_ids.h"
 #include "qi/ui/win32_dispatcher.h"
@@ -56,11 +63,32 @@ void ProcessesDialogs::OpenColumns() {
   if (controller_ == nullptr || open() != nullptr) {
     return;
   }
+  // Shared: the callback moves without a copy that could throw.
+  const auto layout = std::make_shared<const snapshot::ColumnLayout>(controller_->state().columns);
   Open(std::make_unique<ColumnsDialog>(
-           context_, controller_->state().columns,
+           context_, ChoicesOf(*layout, kProcessColumns),
+           static_cast<std::size_t>(snapshot::ColumnLayout::kFixed),
            ColumnsDialog::Callbacks{.apply =
-                                        [this](const snapshot::ColumnLayout& columns) {
-                                          controller_->SetColumns(columns);
+                                        [this, layout](const std::vector<std::size_t>& chosen) {
+                                          controller_->SetColumns(
+                                              ChosenLayout(*layout, kProcessColumns, chosen));
+                                        },
+                                    .closed = Release()}),
+       IDS_COLUMNS_TITLE, kColumnsSize, true);
+}
+
+void ProcessesDialogs::OpenNetworkColumns(controllers::NetworkController& network) {
+  if (open() != nullptr) {
+    return;
+  }
+  const auto layout = std::make_shared<const snapshot::NetworkLayout>(network.state().columns);
+  Open(std::make_unique<ColumnsDialog>(
+           context_, ChoicesOf(*layout, kNetworkColumns),
+           static_cast<std::size_t>(snapshot::NetworkLayout::kFixed),
+           ColumnsDialog::Callbacks{.apply =
+                                        [&network, layout](const std::vector<std::size_t>& chosen) {
+                                          network.SetColumns(
+                                              ChosenLayout(*layout, kNetworkColumns, chosen));
                                         },
                                     .closed = Release()}),
        IDS_COLUMNS_TITLE, kColumnsSize, true);

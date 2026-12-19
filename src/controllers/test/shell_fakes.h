@@ -103,6 +103,17 @@ class FakeSettingsService final : public services::SettingsService {
     }
     signatures_ = options;
   }
+  [[nodiscard]] services::NetworkViewChoice network_view() const override { return network_; }
+  void SaveResolve(bool resolve) override {
+    check_->Check("SaveResolve");
+    network_.resolve = resolve;
+  }
+  void SaveNetworkColumns(const snapshot::NetworkLayout& columns,
+                          const std::optional<services::NetworkOrder>& order) override {
+    check_->Check("SaveNetworkColumns");
+    network_.columns = columns;
+    network_.order = order;
+  }
   void set_signature_options(const services::SignatureOptions& options) { signatures_ = options; }
   void set_processes_view(const services::ProcessesViewChoice& choice) { view_ = choice; }
   // How often SaveProcessesView saved; processes_view() is the last choice.
@@ -130,6 +141,7 @@ class FakeSettingsService final : public services::SettingsService {
   ThreadCheck* check_;
   services::ThemeChoice theme_;
   std::vector<services::ThemeChoice> saved_;
+  services::NetworkViewChoice network_;
   services::SignatureOptions signatures_;
   services::ProcessesViewChoice view_;
   int view_saves_ = 0;

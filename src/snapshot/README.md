@@ -1,14 +1,14 @@
 # snapshot
 
-Process, system, handle and module snapshots: the process list with its pseudo rows, parents and
-deltas, the requested per-process columns through one cached handle per process, the system
-counters, the system handle table joined with the process list, and each process's images and
-mapped views. A core library over `native`, `workers`, `paths` and `pe`. It starts no thread; its
-callers run it on `Workers` (the ambient task in `history`, the handle and module searches in
-`services`).
+Process, system, handle, module and endpoint snapshots: the process list with its pseudo rows,
+parents and deltas, the requested per-process columns through one cached handle per process, the
+system counters, the system handle table joined with the process list, each process's images and
+mapped views, and the TCP and UDP endpoints with their processes. A core library over `native`,
+`workers`, `paths` and `pe`. It starts no thread; its callers run it on `Workers` (the ambient task
+in `history`, the handle and module searches and `NetworkService` in `services`).
 
 The `snapshot_model` library (`model/include`) holds the snapshot values (`process_snapshot.h`,
-`system_snapshot.h`, `module_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `highlight.h`,
+`system_snapshot.h`, `module_snapshot.h`, `endpoint_snapshot.h`), the arranged rows (`arranged_rows.h`, with `column_layout.h`, `network_columns.h`, `column_choice.h`, `highlight.h`,
 `dotnet.h`, `file_facts_map.h` and `heatmap.h`) and the `GuiResources` seam (`gui_resources.h`). Controllers and `ui` reach it
 through `services`; of `native` it includes only the value-only `qi/native/values.h`. The
 snapshotters and sources are in `include`, which `services`, lower layers and the `qinternals`
@@ -221,6 +221,60 @@ rights every base is 0 (242 of 242 under a UAC limited token, measured on 26300)
 failure and `drivers_withheld`. A single base of 0 among others gives a row without a path or a
 relocation.
 
+## Endpoint snapshot
+
+`EndpointSnapshotter::Take(stop)` reads the four tables through `EndpointSource`
+(`SystemEndpointSource`: [native](../native/README.md#endpoint-tables)). A table that fails is
+recorded in `EndpointSnapshot::failures` and its rows are absent; the other tables still show. Rows
+are sorted by `IdOf` (key, then creation time). `Take` may run on several threads at once, and fails
+only when `stop` is requested.
+
+- Owner: each row's PID joins one process list read per snapshot (`ProcessList`, as the probe report
+  chooses it): of that PID's processes, the newest created at or before the socket. None is
+  `owner_exited`: the socket outlived its process, whose PID is free or reused. PID 0 has no owner.
+  A failed list leaves every owner empty and sets `owners_failure`.
+- `TIME_WAIT` owner: a `TIME_WAIT` row reads PID 0. When `SameSocket` pairs it with a connection
+  row of the snapshotter's previous snapshot and that row's owner is in this snapshot's process
+  list, it takes that row's PID, owner, process name and service, so a PID or process filter keeps
+  an active close. It keeps PID 0 with no earlier row (the first snapshot, a one-shot `Take`, the
+  first after `ForgetConnections`, which a watch calls when it starts and stops) and when the owner
+  has exited, so a reused PID never shows it under another process. A `Take` running across
+  `ForgetConnections` keeps none of its connection rows. A table that fails keeps its connection
+  rows of the snapshot before for the next one.
+- Service: the owner module's name, looked up once for a socket (`IdOf`) absent from the snapshot
+  before and kept while the socket stays. A failed lookup, such as another account's process
+  without administrator rights, leaves it empty and is not repeated while the socket stays.
+- Port names: each port's service name looked up once for the snapshotter's life, in `port_names`.
+
+`endpoint_snapshot.h` also holds `AddressText` (the RFC 5952 form, without brackets) and
+`IsLookedUp`, which refuses every unspecified and loopback address: the lookups in `enrich` and the
+controllers follow it.
+
+### Diff key
+
+`KeyOf` and `SameSocket` are the one place that decides which rows of two snapshots are one
+endpoint.
+
+| Rule | Function | Effect |
+|---|---|---|
+| Key: protocol, local and remote address and port; the PID for a listener and a UDP socket only | `KeyOf` | A TCP state change is a changed row. A connection's `TIME_WAIT` row reads PID 0 and creation time 0 (Observed) and pairs with its connection's row as changed. Two connections never hold one four-tuple at once: a connection on a four-tuple in `TIME_WAIT` is refused (10048) |
+| Both creation times known and different, or a `TIME_WAIT` row followed by a row in another state | `SameSocket`, in both of `Diff`'s pairing passes | Another socket under the key: closed, then new |
+
+The creation time is the row's `liCreateTimestamp` (Observed):
+
+- TCP: the socket's creation time (within 0.1 ms for the client sockets measured), constant across
+  states; 0 in `TIME_WAIT`.
+- UDP: two sockets created under 1 ms apart read one value, so one key can hold equal creation
+  times.
+
+`Diff(prev, next)` merges the two sorted lists into added, closed and changed rows (`EndpointId`).
+One key can hold several sockets at once, such as UDP sockets sharing a port with `SO_REUSEADDR`:
+the rows of a key pair by equal creation time first, then a row of unknown time with the first
+unpaired row on the other side. Two sockets of one key with equal times share an `EndpointId`, which
+a list then holds once per row. Changed means a TCP state change; a UDP row is never changed. A row
+of a table that failed in either snapshot is in no list, so a table that stops reading shows no
+closed rows.
+
 ## .NET check
 
 `DotNetDetector::Detect` says whether a process runs .NET, from two pieces of evidence:
@@ -254,7 +308,9 @@ Values a controller holds and `Arrange` reads, with no query of their own.
 always shown. `Requested` gives the snapshot columns the shown ones read, so a hidden column's query
 stops at the next snapshot. `ColumnSets` are named layouts, at most 20, whose names hold at most 60
 characters and compare without case; `SaveRefusal` and `RenameRefusal` name why a set is not saved
-or renamed.
+or renamed. `NetworkLayout` is the Network tab's layout of `NetworkColumn`s, the Process column
+always shown; both layouts keep their columns through `column_choice.h` (`HeldColumns`,
+`ChosenColumns`), so the rules for repeats, widths and a column chosen in the dialog are one.
 
 `Files` and `FileNeedsOf` name the columns that show a process's file: Description, Company and Version
 its version resource, Verified Signer its signature. No snapshot reads them: what
@@ -351,7 +407,7 @@ every group.
 | `ProcessHighlightTest` | Category precedence, and which columns the switched-on categories read |
 | `DotNetDetectorTest`, `FileImageExportsTest` | Through fakes: each module and export that is evidence, the 32-bit list, a refused, incomplete or reused process, one read per image until the file changes, an image path not read, with its error; on this system, a system library's exports and this process |
 | `HighlightPaletteTest` | The text contrast of the default colors, and of dimmed text on any fill, in both themes |
-| `ColumnLayoutTest` | The requested columns, what the file columns need, and the rules for layouts, sets and set names |
+| `ColumnLayoutTest`, `NetworkLayoutTest` | The requested columns, what the file columns need, and the rules for layouts, sets and set names; the Network tab's defaults, a chosen column at the end and the Process column kept, repeats and widths |
 | `HandleCacheTest` | A reused PID never read through the old key; one open per failure; a handle in use outlives `Clear` |
 | `AccountNamesTest` | A lookup that throws does not end the lookups |
 | `SnapshotterTest` | Through fakes: how often each column is read, the deltas, the parent links and the diff |
@@ -364,4 +420,7 @@ every group.
 | `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked; a loader path that can lead to a server or a pipe never, and a device name or a last dot read as named |
 | `ModuleJoinTest` | The join on made-up regions and lists: the main image by the kernel's image path, not the loader list, and none after a rename during the walk, away and back, or with one read failing, the read's file found by identity, a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
 | `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; a module mapped raises the process's virtual size; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
+| `EndpointDiffTest`, `EndpointJoinTest`, `EndpointAddressTest` | The key rule (no PID for a connection), an active close to `TIME_WAIT` over IPv4 and IPv6 as one changed row, a new connection after `TIME_WAIT` as closed plus new, its creation time known or not, a state change, another creation time under a key, two sockets under one key in either order and one of them closing, UDP rows never changed, a failed table; the owner join (an exited owner, PID 0, a reused PID); `AddressText` in the RFC 5952 form and the addresses never looked up |
+| `EndpointSnapshotterTest` | Over a fake source: two sockets under one key in creation order whichever order the table gives, an owner lookup per socket, kept while it stays; a `TIME_WAIT` row with the owner of the connection it follows, and PID 0 with no earlier row, after `ForgetConnections`, after a `Take` across it and with its owner gone; a failed table keeping its connections |
+| `EndpointLifecycleTest` | On this process's loopback sockets, no administrator rights: a TCP connection new once connected, changed once half closed, and once both ends close the client's row changed to `TIME_WAIT` under this process, every process list read and no row on the server's four-tuple, of any PID, over IPv4 and IPv6 (skipped with the reason where `::1` cannot be bound); a UDP socket new, then closed |
 | `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads. With `SeDebugPrivilege` enabled, `ntoskrnl.exe` has a base, a size and a relocation, and `csrss.exe` (protected) lists region rows marked `kProtected` |

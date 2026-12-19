@@ -9,18 +9,16 @@
 #include <bit>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qi/snapshot/column_layout.h"
 #include "qi/ui/check_list.h"
-#include "qi/ui/process_cells.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/ui_resource_ids.h"
 
 namespace qi::ui {
 namespace {
-
-using snapshot::ProcessColumn;
 
 constexpr int kListId = 400;
 constexpr int kNameId = 401;
@@ -85,10 +83,9 @@ void ColumnsDialog::OnCreate() {
   cancel_ = AddControl(L"BUTTON", Text(IDS_BUTTON_CANCEL), WS_TABSTOP | BS_PUSHBUTTON, IDCANCEL);
   PrepareChoiceList(list_, true);
   AddChoiceColumn(list_, 0);
-  for (const ProcessListColumn& column : kProcessColumns) {
-    AddChoice(list_, Text(column.title));
-    ListView_SetCheckState(list_, static_cast<int>(column.column),
-                           layout_.Shows(column.column) ? TRUE : FALSE);
+  for (std::size_t i = 0; i < choices_.size(); ++i) {
+    AddChoice(list_, Text(choices_.at(i).title));
+    ListView_SetCheckState(list_, static_cast<int>(i), choices_.at(i).shown ? TRUE : FALSE);
   }
   filled_ = true;
   ListView_SetItemState(list_, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
@@ -108,13 +105,13 @@ void ColumnsDialog::Layout(const RECT& client) {
 
 bool ColumnsDialog::OnCommand(int id, int /*code*/) {
   if (id == IDOK && callbacks_.apply) {
-    std::vector<ProcessColumn> chosen;
-    for (const ProcessListColumn& column : kProcessColumns) {
-      if (ListView_GetCheckState(list_, static_cast<int>(column.column)) != FALSE) {
-        chosen.push_back(column.column);
+    std::vector<std::size_t> chosen;
+    for (std::size_t i = 0; i < choices_.size(); ++i) {
+      if (ListView_GetCheckState(list_, static_cast<int>(i)) != FALSE) {
+        chosen.push_back(i);
       }
     }
-    callbacks_.apply(layout_.WithShown(chosen));
+    callbacks_.apply(chosen);
   }
   return false;  // OK and Cancel close the dialog.
 }
@@ -125,8 +122,8 @@ LRESULT ColumnsDialog::OnNotify(LPARAM lparam) {
     const auto& change = *std::bit_cast<const NMLISTVIEW*>(lparam);
     const bool check = (change.uChanged & LVIF_STATE) != 0 &&
                        ((change.uNewState ^ change.uOldState) & LVIS_STATEIMAGEMASK) != 0;
-    if (check && change.iItem == static_cast<int>(ProcessColumn::kName)) {
-      return TRUE;  // The Process column stays.
+    if (check && std::cmp_equal(change.iItem, fixed_)) {
+      return TRUE;  // The fixed column stays.
     }
   }
   return 0;

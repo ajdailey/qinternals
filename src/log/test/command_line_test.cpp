@@ -187,6 +187,39 @@ TEST(CommandLineTest, RefusesWhatTheModulesCommandDoesNotTake) {
             (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"modules"}));
 }
 
+TEST(CommandLineTest, ParsesTheNetworkCommand) {
+  const auto parsed = ParseCommandLine(
+      Arguments{L"network", L"-p", L"mock.exe", L"-n", L"-v", L"-d", L"info"}, Program::kQi);
+  ASSERT_TRUE(parsed);
+  EXPECT_FALSE(parsed->handles.has_value());
+  EXPECT_FALSE(parsed->modules.has_value());
+  EXPECT_EQ(parsed->debug_level, LogLevel::kInfo);
+  EXPECT_EQ(parsed->network,
+            (NetworkArguments{.process = L"mock.exe", .numeric = true, .csv = true}));
+  const auto bare = ParseCommandLine(Arguments{L"network"}, Program::kQi);
+  ASSERT_TRUE(bare);
+  EXPECT_EQ(bare->network, NetworkArguments{});
+}
+
+TEST(CommandLineTest, RefusesWhatTheNetworkCommandDoesNotTake) {
+  const auto refused = [](Arguments arguments, Program program) {
+    const auto parsed = ParseCommandLine(arguments, program);
+    return parsed ? UsageError{} : parsed.error();
+  };
+  EXPECT_EQ(refused({L"network", L"-p"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kMissingValue, .argument = L"-p"}));
+  EXPECT_EQ(refused({L"network", L"mock"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"mock"}));
+  EXPECT_EQ(refused({L"network", L"-r"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"-r"}));
+  EXPECT_EQ(refused({L"network", L"modules"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"modules"}));
+  EXPECT_EQ(refused({L"--version", L"network"}, Program::kQi),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"network"}));
+  EXPECT_EQ(refused({L"network"}, Program::kQinternals),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"network"}));
+}
+
 // Each seed of the cmdline fuzz target, run through the harness, and its outcome for qi.exe.
 TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
   using Outcome = std::optional<UsageProblem>;  // nullopt: parses.
@@ -200,6 +233,10 @@ TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
       {L"modules.bin", std::nullopt},
       {L"modules_missing_value.bin", UsageProblem::kMissingValue},
       {L"modules_signatures.bin", std::nullopt},
+      {L"network.bin", std::nullopt},
+      {L"network_csv.bin", std::nullopt},
+      {L"network_missing_value.bin", UsageProblem::kMissingValue},
+      {L"network_numeric.bin", std::nullopt},
       {L"unknown.bin", UsageProblem::kUnknownArgument},
       {L"unknown_level.bin", UsageProblem::kUnknownLevel},
       {L"version.bin", std::nullopt},

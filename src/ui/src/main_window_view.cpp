@@ -79,6 +79,10 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
       return IDS_NOTICE_SORT_READS;
     case NoticeKind::kSortChecksSignatures:
       return IDS_NOTICE_SORT_CHECKS;
+    case NoticeKind::kCountersUnavailable:
+      return IDS_NOTICE_COUNTERS_UNAVAILABLE;
+    case NoticeKind::kNetworkTableFailed:
+      return IDS_NOTICE_NETWORK_TABLE;
   }
   return IDS_NOTICE_ABOUT_FAILED;
 }
@@ -259,10 +263,10 @@ void MainWindow::ShowNotice(const std::optional<controllers::Notice>& notice) {
 }
 
 void MainWindow::UpdateCounts() {
-  context_.dialogs.busy->SetCount(shell_state_.busy_count + log_state_.busy_count +
-                                  about_state_.busy_count + processes_state_.busy_count +
-                                  handles_state_.busy_count + modules_state_.busy_count +
-                                  signatures_state_.busy_count + symbols_.busy_count());
+  context_.dialogs.busy->SetCount(
+      shell_state_.busy_count + log_state_.busy_count + about_state_.busy_count +
+      processes_state_.busy_count + handles_state_.busy_count + modules_state_.busy_count +
+      network_state_.busy_count + signatures_state_.busy_count + symbols_.busy_count());
   ShowTaskCount();
 }
 

@@ -2,13 +2,14 @@
 
 Facts looked up about files and addresses: `Enricher` reads the signature, the version and the packer
 sign of a file, `SymbolEngine` names addresses through the `dbghelp.dll` and `msdia140.dll` shipped
-beside the programs, and `SymbolDownloader` fetches PDBs from a symbol server into a cache. A core
-library over `native`, `workers`, `paths` and `pe`. The trust, catalog, DbgHelp and WinHTTP calls are
-in `native` ([Signatures](../native/README.md#signatures), [Symbol
+beside the programs, `SymbolDownloader` fetches PDBs from a symbol server into a cache, and
+`AddressNames` looks up the host names of IP addresses. A core library over `native`, `workers`,
+`paths`, `pe` and the `snapshot_model` values. The trust, catalog, DbgHelp and WinHTTP calls are in
+`native` ([Signatures](../native/README.md#signatures), [Symbol
 session](../native/README.md#symbol-session), [HTTPS GET](../native/README.md#https-get)).
 
-`file_facts.h`, the values a controller may use (`FileFacts`, `Signature`, `Verdict`,
-`VersionFacts`, `PackedSign`), is the model library `enrich_model`.
+`file_facts.h` and `address_name.h`, the values a controller may use (`FileFacts`, `Signature`,
+`Verdict`, `VersionFacts`, `PackedSign`, `AddressName`), are the model library `enrich_model`.
 
 ## Signature verdicts
 
@@ -244,6 +245,39 @@ more. A file of 383 MB took 1.1 to 1.9 s, and a slow disk takes longer. Either c
   README](../workers/README.md#abandonable-threads)).
 - A `qi-verify` thread uses only what it shares, never the `LogSink`, and `Workers` only until step 2.
 
+## Address names
+
+`AddressNames::Resolve(addresses, stop)` blocks its caller, a worker, until each distinct address
+has an `AddressName`. No other entry point exists.
+
+| Outcome | When |
+|---|---|
+| `kNotLookedUp` | `snapshot::IsLookedUp` refuses the address: unspecified or loopback. No request |
+| `kNamed`, `kNoName` | A lookup answered, now or in an earlier call. `kNoName` also for a failed lookup |
+| `kAbandoned` | No answer within `kNameWaitBound` (5 s) of the call; at once when an earlier call abandoned the address and its lookup still runs. Its queued lookup is dropped when no other call waits for it; a running one goes on, and its answer is kept |
+
+- Answers are kept for the object's life, at most 8,192 addresses, the first kept leaving first.
+  A failed lookup is kept too, so an address is looked up once per run.
+- One lookup per address: a call joins the queued or running lookup of an address another call
+  asked for.
+- `kNameWaitBound` is set in that one place. On the test host, a lookup of an address with no
+  name takes 4.50 to 4.57 s (`WSAHOST_NOT_FOUND`), of which DNS answers in about 2 ms (Observed;
+  the rest's cause unverified).
+- `stop` ends the wait as the bound does: a canceled call drops the lookups queued for it alone.
+
+### Lookup threads and shutdown
+
+Every lookup runs `NameLookup::HostName` (`SystemNameLookup`: `native::LookUpHostName` with Winsock
+started for its life) on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`), at most 4, which
+take the queued addresses in order. `GetNameInfoW` cannot be canceled, and a DNS server that does
+not answer can hold it past the join bound.
+
+- Shutdown step 2 drops every queued lookup and ends the idle threads. A lookup still running is
+  left to end with the process: INFO, no join-expiry WARN, exit code unchanged ([workers
+  README](../workers/README.md#abandonable-threads)).
+- A thread uses only what it shares: the queue, the cache and the waiting calls' answers, all by
+  `shared_ptr`. It never uses `Workers` or the `LogSink`.
+
 ## Symbol engine
 
 `MakeProgramSymbolEngine(early, workers, log)` runs once per process, on a worker, and returns one
@@ -325,7 +359,8 @@ Destroy the downloader after the workers' shutdown and after the engine that use
 
 `SymbolEngineTest`, `SymbolFeedbackTest` and `SymbolDownloaderTest` run on the shipped DLLs, copied
 beside the test executable. No test here uses the network: the downloads go through a fake
-transport, or to a loopback listener that never answers. The online checks are
+transport, or to a loopback listener that never answers, and the address names through a fake
+lookup. The online checks are
 [`SignaturesOnlineTest`](../native/README.md#tests) and `SymbolServerOnlineTest`.
 
 | Test | Guards |
@@ -353,4 +388,5 @@ transport, or to a loopback listener that never answers. The online checks are
 | `SymbolServerTest` | Each URL and cache folder problem, the key text, the file names refused, reserved device names, the host, the request URL |
 | `SymbolDownloaderTest` | Over a fake transport: the checked PDB kept owner-only and read from the cache after; no request without a server; another PDB, no PDB, a 404 and a failure leave nothing; Cancel and the shutdown during a transfer that never ends; a joined request and one transfer at a time; another PDB in the cache replaced; while the hold of a download, a cache hit or `Cached()` lives, the PDB refuses a rename and a delete and its folders a rename, and once it is released each renames; leftovers, a foreign `.partial` file kept, and Clear Cache. Through WinHTTP, to a listener that never answers: Cancel and the shutdown end the wait; an `http://` URL is refused. The engine fetches the PDB of a copy of the test program and reads the cache on the next lookup; a request made while failures are answered waits (`ARequestMadeWhileFailuresAreAnsweredWaits`) |
 | `SymbolServerOnlineTest` (`online`) | `ntdll.pdb` of this system's `ntdll.dll` from Microsoft's server, checked, kept, and named in a lookup |
+| `AddressNamesTest` | Over a fake lookup: answers kept for the run, a failed lookup and a loopback address, at most 4 lookups at once, the bound abandoning an address whose answer is kept when it comes, a canceled call dropping its queued lookups (a later address takes the freed thread), and a shutdown with a blocked lookup leaving `qi-dns-1` behind with no WARN |
 | `HandlesAndModulesReturnToTheirStart` | After the engine is destroyed: no symbol DLL loaded without a lookup, `msdia140.dll` alone after one; handle and module counts unchanged by a second engine |

@@ -1,0 +1,246 @@
+// NetworkCounters over Kernel-Network payloads built and decoded as the session's consumer
+// decodes them: per-key sums over more events than the session's buffers hold, packets that
+// leave out zero-size events, one TCP connection's counts under its ESTABLISHED and TIME_WAIT rows,
+// a UDP socket bound to any address, an IPv4-mapped row, rates over the last interval, and the
+// key limit.
+
+#include "network_counters.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "kernel_network_payloads.h"
+#include "qi/common/expected.h"
+#include "qi/etw/kernel_network.h"
+#include "qi/services/network_counters.h"
+#include "qi/snapshot/endpoint_snapshot.h"
+
+namespace qi::services {
+namespace {
+
+namespace payloads = etw::test_payloads;
+using detail::NetworkCounters;
+
+constexpr std::uint32_t kClientPid = 4100;
+constexpr std::uint32_t kServerPid = 4200;
+constexpr std::uint16_t kClientPort = 50001;
+constexpr std::uint16_t kServerPort = 50002;
+constexpr std::uint8_t kLoopbackNet = 127;
+// More events than 38 buffers of 64 KB hold at the 36-byte IPv4 payload.
+constexpr std::size_t kEvents = 100'000;
+constexpr std::uint32_t kChunk = 1460;
+constexpr std::size_t kZeroEvery = 16;  // Every 16th receive carries 0 bytes.
+constexpr std::array<std::uint8_t, etw::kNetworkAddressBytes> kBroadcast{0xFF, 0xFF, 0xFF, 0xFF};
+constexpr std::uint8_t kMappedMarker = 0xFF;
+constexpr std::uint32_t kZone = 3;
+
+[[nodiscard]] std::array<std::uint8_t, etw::kNetworkAddressBytes> Loopback(bool ipv6) {
+  std::array<std::uint8_t, etw::kNetworkAddressBytes> address{};
+  if (ipv6) {
+    address.back() = 1;
+  } else {
+    address = {kLoopbackNet, 0, 0, 1};
+  }
+  return address;
+}
+
+[[nodiscard]] snapshot::IpAddress LoopbackAddress(bool ipv6) {
+  snapshot::IpAddress address;
+  address.ipv6 = ipv6;
+  address.bytes = Loopback(ipv6);
+  return address;
+}
+
+// Builds event `id`'s payload with `wire` and decodes it as the consumer does.
+[[nodiscard]] etw::NetworkEvent Decoded(std::uint16_t id, const payloads::WireFields& wire) {
+  const std::vector<std::byte> payload = payloads::Payload(id, wire);
+  const Result<std::optional<etw::NetworkEvent>> decoded = etw::KernelNetworkDecoder::Decode(
+      id, payloads::ManifestLayout(id), payload, payloads::kPointerBytes);
+  EXPECT_TRUE(decoded.has_value() && decoded->has_value());
+  return decoded && *decoded ? **decoded : etw::NetworkEvent{};
+}
+
+// A TCP event of the client (its own end first in the payload, as TCP events carry it).
+[[nodiscard]] etw::NetworkEvent ClientTcp(std::uint16_t id, std::uint32_t size) {
+  const bool ipv6 = payloads::IsIpv6(id);
+  return Decoded(id, {.pid = kClientPid,
+                      .size = size,
+                      .daddr = Loopback(ipv6),
+                      .saddr = Loopback(ipv6),
+                      .dport = kServerPort,
+                      .sport = kClientPort});
+}
+
+// The counts of `row` in `table`; all zero when it has none.
+[[nodiscard]] EndpointCounts CountsOf(const NetworkCounterTable& table,
+                                      const snapshot::EndpointRow& row) {
+  return table.Find(row).value_or(EndpointCounts{});
+}
+
+[[nodiscard]] snapshot::EndpointRow TcpRow(bool ipv6, snapshot::TcpState state, std::uint32_t pid) {
+  snapshot::EndpointRow row;
+  row.protocol = snapshot::Protocol::kTcp;
+  row.local_address = LoopbackAddress(ipv6);
+  row.local_port = kClientPort;
+  row.remote_address = LoopbackAddress(ipv6);
+  row.remote_port = kServerPort;
+  row.state = state;
+  row.pid = pid;
+  return row;
+}
+
+struct UdpSocket {
+  bool ipv6 = false;
+  std::uint16_t port = 0;
+  std::uint32_t pid = 0;
+};
+
+// The row of a UDP socket bound to any address.
+[[nodiscard]] snapshot::EndpointRow UdpRow(const UdpSocket& socket) {
+  snapshot::EndpointRow row;
+  row.protocol = snapshot::Protocol::kUdp;
+  row.local_address.ipv6 = socket.ipv6;
+  row.local_port = socket.port;
+  row.pid = socket.pid;
+  return row;
+}
+
+TEST(NetworkCountersTest, ManyEventsSumPerKeyAndPacketsLeaveOutZeroSizes) {
+  const auto start = std::chrono::steady_clock::now();
+  NetworkCounters counters(start);
+  std::uint64_t sent = 0;
+  std::uint64_t received = 0;
+  std::uint64_t received_packets = 0;
+  for (std::size_t i = 0; i < kEvents; ++i) {
+    const bool ipv6 = i % 2 == 1;
+    if (i % 4 < 2) {
+      counters.Add(ClientTcp(ipv6 ? payloads::kTcpSend6 : payloads::kTcpSend4, kChunk));
+      sent += ipv6 ? 0 : kChunk;
+    } else {
+      const std::uint32_t size = i % kZeroEvery == 2 ? 0 : kChunk;
+      counters.Add(ClientTcp(ipv6 ? payloads::kTcpReceive6 : payloads::kTcpReceive4, size));
+      if (!ipv6) {
+        received += size;
+        received_packets += size != 0 ? 1 : 0;
+      }
+    }
+  }
+  const auto table = counters.Publish(start + std::chrono::seconds{1});
+  const EndpointCounts v4 =
+      CountsOf(*table, TcpRow(false, snapshot::TcpState::kEstablished, kClientPid));
+  EXPECT_EQ(v4.bytes_sent, sent);
+  EXPECT_EQ(v4.packets_sent, kEvents / 4);
+  EXPECT_EQ(v4.bytes_received, received);
+  EXPECT_EQ(v4.packets_received, received_packets);
+  EXPECT_LT(v4.packets_received, kEvents / 4);
+  const EndpointCounts v6 =
+      CountsOf(*table, TcpRow(true, snapshot::TcpState::kEstablished, kClientPid));
+  EXPECT_EQ(v6.packets_sent, kEvents / 4);
+  EXPECT_EQ(table->counts.size(), 2U);
+}
+
+TEST(NetworkCountersTest, AConnectionKeepsItsCountsInTimeWait) {
+  NetworkCounters counters(std::chrono::steady_clock::now());
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
+  const auto table = counters.Publish(std::chrono::steady_clock::now());
+  const auto established = table->Find(TcpRow(false, snapshot::TcpState::kEstablished, kClientPid));
+  const auto time_wait = table->Find(TcpRow(false, snapshot::TcpState::kTimeWait, 0));
+  EXPECT_TRUE(established.has_value());
+  EXPECT_EQ(established, time_wait);
+  snapshot::EndpointRow listener = TcpRow(false, snapshot::TcpState::kListen, kClientPid);
+  EXPECT_FALSE(table->Find(listener).has_value());
+}
+
+TEST(NetworkCountersTest, AUdpSocketCountsUnderItsPortAndPid) {
+  NetworkCounters counters(std::chrono::steady_clock::now());
+  // The server receives on 127.0.0.1:50002 from the client: its end is daddr.
+  counters.Add(Decoded(payloads::kUdpReceive4, {.pid = kServerPid,
+                                                .size = kChunk,
+                                                .daddr = Loopback(false),
+                                                .saddr = Loopback(false),
+                                                .dport = kServerPort,
+                                                .sport = kClientPort}));
+  // And on the broadcast address, still its port.
+  counters.Add(Decoded(payloads::kUdpReceive4, {.pid = kServerPid,
+                                                .size = kChunk,
+                                                .daddr = kBroadcast,
+                                                .saddr = Loopback(false),
+                                                .dport = kServerPort,
+                                                .sport = kClientPort}));
+  // It answers from its port.
+  counters.Add(Decoded(payloads::kUdpSend4, {.pid = kServerPid,
+                                             .size = kChunk,
+                                             .daddr = Loopback(false),
+                                             .saddr = Loopback(false),
+                                             .dport = kClientPort,
+                                             .sport = kServerPort}));
+  const auto table = counters.Publish(std::chrono::steady_clock::now());
+  const EndpointCounts server =
+      CountsOf(*table, UdpRow({.ipv6 = false, .port = kServerPort, .pid = kServerPid}));
+  EXPECT_EQ(server.bytes_received, 2 * kChunk);
+  EXPECT_EQ(server.bytes_sent, kChunk);
+  EXPECT_FALSE(
+      table->Find(UdpRow({.ipv6 = false, .port = kClientPort, .pid = kServerPid})).has_value());
+  EXPECT_FALSE(
+      table->Find(UdpRow({.ipv6 = false, .port = kServerPort, .pid = kClientPid})).has_value());
+  EXPECT_FALSE(
+      table->Find(UdpRow({.ipv6 = true, .port = kServerPort, .pid = kServerPid})).has_value());
+}
+
+TEST(NetworkCountersTest, AnIpv4MappedRowFindsTheIpv4Counts) {
+  constexpr std::size_t kMarker = 10;
+  NetworkCounters counters(std::chrono::steady_clock::now());
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
+  const auto table = counters.Publish(std::chrono::steady_clock::now());
+  snapshot::EndpointRow row = TcpRow(true, snapshot::TcpState::kEstablished, kClientPid);
+  for (snapshot::IpAddress* address : {&row.local_address, &row.remote_address}) {
+    address->bytes = {};
+    address->bytes.at(kMarker) = kMappedMarker;
+    address->bytes.at(kMarker + 1) = kMappedMarker;
+    address->bytes.at(kMarker + 2) = kLoopbackNet;
+    address->bytes.back() = 1;
+    address->scope_id = kZone;
+  }
+  EXPECT_EQ(CountsOf(*table, row).bytes_sent, kChunk);
+}
+
+TEST(NetworkCountersTest, RatesCoverTheLastInterval) {
+  const auto start = std::chrono::steady_clock::now();
+  NetworkCounters counters(start);
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
+  counters.Add(ClientTcp(payloads::kTcpReceive4, 2 * kChunk));
+  const auto first = counters.Publish(start + std::chrono::milliseconds{500});
+  const auto row = TcpRow(false, snapshot::TcpState::kEstablished, kClientPid);
+  EXPECT_EQ(CountsOf(*first, row).send_rate, 2 * kChunk);
+  EXPECT_EQ(CountsOf(*first, row).receive_rate, 4 * kChunk);
+  const auto second = counters.Publish(start + std::chrono::milliseconds{1500});
+  EXPECT_EQ(CountsOf(*second, row).send_rate, 0U);
+  EXPECT_EQ(CountsOf(*second, row).bytes_sent, kChunk);
+}
+
+TEST(NetworkCountersTest, PastTheKeyLimitTheLeastRecentKeysGo) {
+  constexpr std::size_t kExtra = 10;
+  NetworkCounters counters(std::chrono::steady_clock::now());
+  etw::NetworkEvent event;
+  event.protocol = etw::NetworkProtocol::kUdp;
+  event.size = 1;
+  for (std::size_t i = 0; i < detail::kMaxCounterKeys + kExtra; ++i) {
+    event.pid = static_cast<std::uint32_t>(i);
+    counters.Add(event);
+  }
+  const auto table = counters.Publish(std::chrono::steady_clock::now());
+  EXPECT_EQ(table->counts.size(), detail::kMaxCounterKeys);
+  EXPECT_FALSE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = 0})).has_value());
+  EXPECT_FALSE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = kExtra - 1})).has_value());
+  EXPECT_TRUE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = kExtra})).has_value());
+}
+
+}  // namespace
+}  // namespace qi::services

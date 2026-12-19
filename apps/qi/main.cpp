@@ -17,12 +17,15 @@
 #include "qi/cli/handles_output.h"
 #include "qi/cli/modules_command.h"
 #include "qi/cli/modules_output.h"
+#include "qi/cli/network_command.h"
+#include "qi/cli/network_output.h"
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
 #include "qi/enrich/enricher.h"
 #include "qi/enrich/file_source.h"
 #include "qi/enrich/symbol_engine.h"
+#include "qi/etw/clean_stale.h"
 #include "qi/log/command_line.h"
 #include "qi/log/log.h"
 #include "qi/native/console_control.h"
@@ -32,6 +35,7 @@
 #include "qi/native/scoped_privilege.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
+#include "qi/services/network_service.h"
 #include "qi/startup/about.h"
 #include "qi/startup/startup.h"
 #include "qi/startup/usage.h"
@@ -96,6 +100,7 @@ using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
         });
         const qi::startup::Started started =
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore);
+        qi::etw::CleanStale(log);
         const std::unique_ptr<qi::enrich::SymbolEngine> symbols =
             qi::enrich::MakeProgramSymbolEngine(std::move(session), workers, log);
         dispatcher.Post(L"about", [&about, text = ReadAbout(started, symbols->info())]() mutable {
@@ -149,6 +154,7 @@ struct HandlesRun {
         });
         static_cast<void>(
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore));
+        qi::etw::CleanStale(log);
         qi::Result<qi::cli::HandleTexts> texts = qi::cli::LoadHandleTexts();
         if (!texts) {
           static_cast<void>(WriteLine(StandardStream::kError,
@@ -209,6 +215,7 @@ struct ModulesRun {
         });
         static_cast<void>(
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore));
+        qi::etw::CleanStale(log);
         qi::Result<qi::cli::ModuleTexts> texts = qi::cli::LoadModuleTexts();
         if (!texts) {
           static_cast<void>(WriteLine(StandardStream::kError,
@@ -246,6 +253,66 @@ struct ModulesRun {
   return run.command->exit_code();
 }
 
+// What qi network keeps until the workers' join, as HandlesRun.
+struct NetworkRun {
+  std::optional<qi::native::ScopedPrivilege> debug_privilege;
+  qi::native::ProbeReport report;
+  std::unique_ptr<qi::services::NetworkService> service;
+  std::optional<qi::cli::NetworkCommand> command;
+};
+
+// Runs qi network as Handles runs qi handles. SeDebugPrivilege lets the owner lookups and the
+// process list read other accounts' processes.
+[[nodiscard]] int Network(const qi::log::CommandLine& command_line, qi::log::Log& log,
+                          qi::workers::Workers& workers, qi::workers::ConsoleDispatcher& dispatcher,
+                          NetworkRun& run) {
+  static_cast<void>(workers.Submit(
+      qi::workers::Pool::kIo, L"network startup",
+      [&command_line, &log, &workers, &dispatcher, &run](const std::stop_token& /*stop*/) {
+        bool started = false;
+        const auto close = wil::scope_exit([&dispatcher, &started]() noexcept {
+          if (!started) {
+            try {
+              dispatcher.Post(L"close", [&dispatcher] { dispatcher.Close(); });
+            } catch (...) {
+              dispatcher.Close();
+            }
+          }
+        });
+        static_cast<void>(
+            qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore));
+        qi::etw::CleanStale(log);
+        qi::Result<qi::cli::NetworkTexts> texts = qi::cli::LoadNetworkTexts();
+        if (!texts) {
+          static_cast<void>(WriteLine(StandardStream::kError,
+                                      std::wstring(kStringMissing) + texts.error().ToString()));
+          return;
+        }
+        run.debug_privilege = qi::startup::EnableDebugPrivilege(log, kComponent);
+        run.report = qi::native::RunProbes();
+        std::unique_ptr<qi::services::NetworkService> service = qi::services::MakeNetworkService(
+            {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &run.report});
+        dispatcher.Post(
+            L"network start", [&command_line, &dispatcher, &run, service = std::move(service),
+                               words = *std::move(texts)]() mutable {
+              run.service = std::move(service);
+              const auto write = [](StandardStream stream) {
+                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
+              };
+              run.command.emplace(*command_line.network, std::move(words),
+                                  write(StandardStream::kOutput), write(StandardStream::kError));
+              run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
+            });
+        started = true;
+      }));
+  dispatcher.Run();
+  if (!run.command) {
+    return kExitFailure;
+  }
+  run.command->Finish();
+  return run.command->exit_code();
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -262,7 +329,8 @@ int wmain(int argc, wchar_t** argv) {
   if (!command_line) {
     return Usage(command_line.error());
   }
-  if (!command_line->version && !command_line->handles && !command_line->modules) {
+  if (!command_line->version && !command_line->handles && !command_line->modules &&
+      !command_line->network) {
     return Usage(std::nullopt);
   }
   // Before any thread starts, for the one command that makes a symbol engine. The others never use
@@ -294,10 +362,13 @@ int wmain(int argc, wchar_t** argv) {
   int exit_code = kExitFailure;
   HandlesRun handles;
   ModulesRun modules;
+  NetworkRun network;
   if (console && command_line->handles) {
     exit_code = Handles(*command_line, log, workers, dispatcher, handles);
   } else if (console && command_line->modules) {
     exit_code = Modules(*command_line, log, workers, dispatcher, modules);
+  } else if (console && command_line->network) {
+    exit_code = Network(*command_line, log, workers, dispatcher, network);
   } else if (console) {
     exit_code = Version(*command_line, log, workers, dispatcher, session);
   } else {

@@ -33,6 +33,10 @@ struct CellColors {
                                       snapshot::ProcessColumn column, const Palette& palette,
                                       const CellColors& row_colors);
 
+// A cell filled with `fill`: the palette's text, or black or white where that has a contrast under
+// snapshot::kTextContrast on it, as RowColors gives it.
+[[nodiscard]] CellColors ColorsOver(COLORREF fill, const Palette& palette) noexcept;
+
 // Fills `rect` with `color`. Makes no GDI object.
 void FillSolid(HDC dc, const RECT& rect, COLORREF color) noexcept;
 

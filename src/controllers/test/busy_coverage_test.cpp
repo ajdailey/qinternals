@@ -86,7 +86,19 @@ const Table& CoverageTable() {
       {"restart elevated", Busy::kBusy},     // RestartService::Restart.
       {"elevate", Busy::kContinuous},        // Its qi-elevate thread, held by the prompt.
       {"qinternals restart event", Busy::kContinuous},  // A restarted instance reports its window.
-      {"watchdog", Busy::kContinuous},  // DispatchWatchdog's qi-watchdog thread, -d debug.
+      {"watchdog", Busy::kContinuous},     // DispatchWatchdog's qi-watchdog thread, -d debug.
+      {"endpoint snapshot", Busy::kBusy},  // NetworkService::Take: Refresh Now, qi network.
+      {"endpoint watch start", Busy::kContinuous},       // NetworkService::Watch's first snapshot.
+      {"endpoint watch", Busy::kContinuous},             // NetworkService::Watch: the interval.
+      {"arrange endpoints", Busy::kBusy},                // NetworkService::Arrange: a user change.
+      {"arrange endpoint snapshot", Busy::kContinuous},  // NetworkService::Arrange: a snapshot.
+      {"address names", Busy::kContinuous},              // NetworkService::Resolve: rows shown.
+      {"dns-{}", Busy::kContinuous},                     // AddressNames' qi-dns-<n> threads.
+      {"qi network startup", Busy::kContinuous},         // qi network: Start, probes, the service.
+      {"network counters start", Busy::kContinuous},     // NetworkService::Count: the session.
+      {"network counters", Busy::kContinuous},           // NetworkService::Count: the interval.
+      {"network counters stop", Busy::kContinuous},      // NetworkService::StopCounting.
+      {"etw-{}", Busy::kContinuous},                     // etw::Consumer's qi-etw-<kind> thread.
   };
   return kTable;
 }

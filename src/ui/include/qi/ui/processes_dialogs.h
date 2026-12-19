@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 
+#include "qi/controllers/network_controller.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/ui/color_chooser.h"
 #include "qi/ui/dialog.h"
@@ -13,9 +14,9 @@ namespace qi::ui {
 
 class ColumnSetsDialog;
 
-// The Processes tab's dialogs: Columns, Save Column Set, Organize Column Sets and Highlight Colors.
-// Each is modal, so one is open at a time; it starts from the controller's state and gives what the
-// user accepts back to the controller. UI thread only.
+// The Processes tab's dialogs: Columns, Save Column Set, Organize Column Sets and Highlight Colors,
+// and the Network tab's Columns. Each is modal, so one is open at a time; it starts from its
+// controller's state and gives what the user accepts back to that controller. UI thread only.
 class ProcessesDialogs {
  public:
   // `chooser` outlives the dialogs.
@@ -38,6 +39,8 @@ class ProcessesDialogs {
   void OpenSaveColumnSet();
   void OpenColumnSets();
   void OpenHighlights();
+  // The Network tab's Columns; `network` outlives the dialog (Close).
+  void OpenNetworkColumns(controllers::NetworkController& network);
   // The state changed: an open dialog that lists a part of it follows.
   void ShowState(const controllers::ProcessesState& state);
   void ApplyTheme();

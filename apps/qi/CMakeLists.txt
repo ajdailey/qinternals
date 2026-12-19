@@ -1,6 +1,6 @@
 qi_add_executable(qi CORE main.cpp qi.rc)
 target_link_libraries(qi PRIVATE qi::common qi::native qi::workers qi::log qi::startup
-                                 qi::services qi::cli qi::enrich qi::wil)
+                                 qi::services qi::cli qi::etw qi::enrich qi::wil)
 qi_use_symbol_dlls(qi)
 add_dependencies(qi_startup_test qi)
 
@@ -14,4 +14,7 @@ if(NOT QI_SANITIZE STREQUAL "fuzzer")
   add_test(NAME qi_modules COMMAND "${CMAKE_COMMAND}" "-DQI=$<TARGET_FILE:qi>"
                                    "-DQI_SANITIZE=${QI_SANITIZE}" -P
                                    "${PROJECT_SOURCE_DIR}/cmake/QiCheckModules.cmake")
+  # qi network -n -v: a loopback listener of the script's PowerShell child.
+  add_test(NAME qi_network COMMAND "${CMAKE_COMMAND}" "-DQI=$<TARGET_FILE:qi>" -P
+                                   "${PROJECT_SOURCE_DIR}/cmake/QiCheckNetwork.cmake")
 endif()

@@ -20,6 +20,7 @@
 #include "qi/enrich/file_source.h"
 #include "qi/enrich/symbol_downloader.h"
 #include "qi/enrich/symbol_engine.h"
+#include "qi/etw/clean_stale.h"
 #include "qi/history/ambient_refresh.h"
 #include "qi/log/command_line.h"
 #include "qi/log/log.h"
@@ -34,6 +35,7 @@
 #include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
+#include "qi/services/network_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
 #include "qi/services/symbol_service.h"
@@ -76,6 +78,7 @@ struct StartedGui {
   std::unique_ptr<qi::services::ModuleService> modules;
   std::unique_ptr<qi::services::DotNetService> dot_net;
   std::unique_ptr<qi::services::FileFactsService> files;
+  std::unique_ptr<qi::services::NetworkService> network;
 
   // Makes `ambient` over the sources `report` allows; the process list chosen goes into it.
   void MakeAmbient(qi::native::ProbeReport& report, qi::workers::Workers& workers,
@@ -194,7 +197,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
                             .handles = std::move(gui->handles),
                             .modules = std::move(gui->modules),
                             .dot_net = std::move(gui->dot_net),
-                            .files = std::move(gui->files)},
+                            .files = std::move(gui->files),
+                            .network = std::move(gui->network)},
         colors, std::move(gui->ui), std::move(gui->facts),
         [&workers](qi::workers::Trigger trigger) { workers.Shutdown(trigger); });
     if (!app->Open(show)) {
@@ -236,6 +240,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     }
     started->started =
         qi::startup::Start(*command_line, log, L"qinternals", qi::startup::LogFileSetting::kFollow);
+    // Real-time sessions an instance that ended without its shutdown left running.
+    qi::etw::CleanStale(log);
     // Options > Symbols' choice; with no server, no symbol request leaves the computer.
     const qi::services::SymbolChoice symbols =
         qi::services::SymbolChoiceOf(started->started.settings, started->started.location.get());
@@ -266,6 +272,10 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
                                                         .report = &search_report,
                                                         .enricher = started->enricher.get()});
     started->files = qi::services::MakeFileFactsService(*started->enricher, workers, dispatcher);
+    // Its own copy: its process list choice notes its source in it once more.
+    qi::native::ProbeReport network_report = report;
+    started->network = qi::services::MakeNetworkService(
+        {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &network_report});
     started->dot_net = qi::services::MakeDotNetService(qi::snapshot::MakeDotNetDetector(report),
                                                        workers, dispatcher);
     started->MakeAmbient(report, workers, log);

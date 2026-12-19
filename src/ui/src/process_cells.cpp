@@ -2,16 +2,19 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <ratio>
 #include <string>
 #include <vector>
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/values.h"
+#include "qi/services/time_text.h"
 #include "qi/snapshot/gui_resources.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/ui_resource_ids.h"
@@ -141,21 +144,6 @@ template <typename T>
                      seconds / kSixty % kSixty, seconds % kSixty, ms % kThousand);
 }
 
-// A create time in local time, as 2026-12-05 08:14:02; blank when unknown.
-[[nodiscard]] std::wstring StartText(std::uint64_t create_time) {
-  constexpr unsigned kHighShift = 32;
-  const FILETIME file{.dwLowDateTime = static_cast<DWORD>(create_time & 0xFFFFFFFFU),
-                      .dwHighDateTime = static_cast<DWORD>(create_time >> kHighShift)};
-  SYSTEMTIME utc{};
-  SYSTEMTIME local{};
-  if (create_time == 0 || FileTimeToSystemTime(&file, &utc) == FALSE ||
-      SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local) == FALSE) {
-    return {};
-  }
-  return std::format(L"{:04}-{:02}-{:02} {:02}:{:02}:{:02}", local.wYear, local.wMonth, local.wDay,
-                     local.wHour, local.wMinute, local.wSecond);
-}
-
 // A requested column's value through `text`: blank until the next snapshot reads it, and the
 // reason when its query failed.
 template <typename T, typename ToText>
@@ -197,6 +185,26 @@ template <typename T, typename ToText>
 }
 
 }  // namespace
+
+std::wstring TimeOfDayText(std::chrono::system_clock::time_point time) {
+  // FILETIME counts 100 ns intervals from 1601-01-01; system_clock counts from 1970-01-01.
+  constexpr std::int64_t kFrom1601 = 116444736000000000;
+  constexpr unsigned kHighShift = 32;
+  constexpr std::uint64_t kLowMask = 0xFFFFFFFFU;
+  constexpr std::intmax_t kTicksPerSecond = 10'000'000;
+  using Ticks = std::chrono::duration<std::int64_t, std::ratio<1, kTicksPerSecond>>;
+  const auto ticks = static_cast<std::uint64_t>(
+      std::chrono::duration_cast<Ticks>(time.time_since_epoch()).count() + kFrom1601);
+  const FILETIME file{.dwLowDateTime = static_cast<DWORD>(ticks & kLowMask),
+                      .dwHighDateTime = static_cast<DWORD>(ticks >> kHighShift)};
+  SYSTEMTIME utc{};
+  SYSTEMTIME local{};
+  if (FileTimeToSystemTime(&file, &utc) == FALSE ||
+      SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local) == FALSE) {
+    return {};
+  }
+  return std::format(L"{:02}:{:02}:{:02}", local.wHour, local.wMinute, local.wSecond);
+}
 
 services::VerdictWords LoadVerdicts() {
   // A word that is missing shows as nothing; UiStringsTest loads every one.
@@ -283,7 +291,7 @@ std::wstring CellText(const ProcessRow& row, ProcessColumn column, const CellWor
     case ProcessColumn::kImagePath:
       return StateText(row, row.image_path, words, [](const std::wstring& path) { return path; });
     case ProcessColumn::kStartTime:
-      return StartText(row.key.create_time);
+      return services::LocalTimeText(row.key.create_time);
     case ProcessColumn::kParentPid:
       return row.kind == RowKind::kProcess ? std::to_wstring(row.parent_pid) : std::wstring();
     case ProcessColumn::kThreads:

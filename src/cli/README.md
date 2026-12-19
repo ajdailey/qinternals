@@ -42,7 +42,32 @@ reason (`Signature::chain_errors`). Without `-s` or `-u` the output has no trace
 A row whose path names another file than the mapped one has the mapped file after the path in text
 (`services::ModulePathText`), and in the last column of `-s` CSV, where the path stays alone.
 
-Both commands write CSV fields through `CsvField` (`csv.h`), which puts a `'` before a field that
+## qi network
+
+`NetworkCommand` runs `qi network` over a `controllers::NetworkController` that never shows, so it
+never watches and starts no counters session: it sets the filter from `-p` (as for `qi handles`), takes one snapshot (Refresh Now)
+and, unless `-n`, looks up the remote address of every row (`LookupScope::kAllRows`). The rows print
+once the lookup has answered (`NetworkState::resolving` false), at most `enrich::kNameWaitBound`
+(5 s) after it starts; an address without a name prints as its numbers
+(`services::NetworkAddressText`). Then
+each table that could not be read goes to stderr, once.
+
+| Outcome | Exit code | Output |
+|---|---|---|
+| Every table read | 0 | The rows |
+| A table could not be read | 1 | The rows, then the table and its error on stderr |
+| The snapshot or its arrangement fails, a write to stdout fails, or Ctrl+C | 1 | The failure on stderr, except after Ctrl+C and a failed write; no rows after Ctrl+C |
+
+A text row (`FormatNetworkRow`) shows each end as `address:port`, an IPv6 address in brackets
+and the local address as numbers (only remote addresses are looked up), and names the ports from
+the snapshot's `port_names` unless `-n`; a UDP row's remote end is `*:*`. The CSV row
+(`NetworkCsvRow`) has the ports in columns of their own, in decimal, and the creation time in UTC.
+The endpoint, process and creation-time text is `services` `network_text.h`, which the Network tab
+shares; `network_output.h` holds only the line and CSV forms. Its words are in the string table
+(`LoadNetworkTexts`): the row layout, the CSV header, the failure lines, the process words, the
+protocols and the TCP states.
+
+The commands write CSV fields through `CsvField` (`csv.h`), which puts a `'` before a field that
 starts with `=`, `+`, `-`, `@`, a tab or a carriage return, then quotes a field holding a comma,
 quote or line break.
 
@@ -54,12 +79,20 @@ quote or line break.
 | `HandlesOutputTest` | Text and CSV rows, an escaped formula name, reasons in the name column, the refusal and failure lines |
 | `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, a mapped file of another name, the failure lines |
 | `ModulesCommandTest` | The arguments reaching the query, the signature options among them, rows then process failures, the exit codes |
+| `NetworkOutputTest` | Text and CSV rows with names and port names and numeric under `-n`, the local address as numbers though it has a name, IPv6 in brackets, a UDP row, an escaped field, the creation time, the process column for PID 0 and an exited owner, the failure lines |
+| `NetworkCommandTest` | Over a fake service: the `-p` filter, no watch and no counters session, rows printed once every name has its answer, `-n` with no lookup, an abandoned lookup printing the address, a failed snapshot, a failed arrangement, a table that could not be read, a stop before the snapshot; in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 | `HandlesCommandTest` | The arguments reaching the query, the exit codes, a failed write canceling the search, and, in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 
-`cmake/QiCheckHandles.cmake` (ctest `qi_handles`) runs `qi.exe` itself: its own handles as CSV, a
-refused pattern and an option without its value. `cmake/QiCheckModules.cmake` (ctest `qi_modules`):
-its own modules as CSV, `ntdll.dll` among them from the loader list, the same with `-s -c`, where
-`ntdll.dll` is verified and `qi.exe` unsigned, and a refused pattern. `qi.exe` may read `image in
-memory differs` instead under `scripts\coverage.ps1`, which sets `QI_UNDER_COVERAGE` (the coverage
-tool writes breakpoints into its code), and in the `asan` build (the ASan runtime patches the
-statically linked CRT functions it intercepts).
+Three ctest scripts run `qi.exe` itself:
+
+- `cmake/QiCheckHandles.cmake` (`qi_handles`): its own handles as CSV, a refused pattern and an
+  option without its value.
+- `cmake/QiCheckModules.cmake` (`qi_modules`): its own modules as CSV, `ntdll.dll` among them from
+  the loader list, the same with `-s -c`, where `ntdll.dll` is verified and `qi.exe` unsigned, and a
+  refused pattern. `qi.exe` may read `image in memory differs` instead under
+  `scripts\coverage.ps1`, which sets `QI_UNDER_COVERAGE` (the coverage tool writes breakpoints into
+  its code), and in the `asan` build (the ASan runtime patches the statically linked CRT functions
+  it intercepts).
+- `cmake/QiCheckNetwork.cmake` (`qi_network`): `qi network -n -v -p <PID>` run by a PowerShell child
+  lists that child's loopback listener after the header line, and `-p` without its value is
+  refused.

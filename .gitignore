@@ -48,6 +48,7 @@ desktop.ini
 !/src/cli/README.md
 !/src/controllers/README.md
 !/src/enrich/README.md
+!/src/etw/README.md
 !/src/history/README.md
 !/src/log/README.md
 !/src/names/README.md
@@ -61,6 +62,7 @@ desktop.ini
 !/src/startup/README.md
 !/src/ui/README.md
 !/src/ui/docs/gdi-user-counts.md
+!/src/ui/docs/network-tab.md
 !/src/ui/docs/stall-check.md
 !/src/ui_native/README.md
 !/src/workers/README.md

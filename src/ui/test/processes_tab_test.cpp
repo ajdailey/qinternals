@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -268,6 +269,29 @@ TEST(CellTextTest, AFailedCountNamesItsReason) {
   row.open_error = Error::Win32(kInvalidParameter, L"OpenProcess(4)");
   row.gui_objects = std::unexpected(*row.open_error);
   EXPECT_EQ(CellText(row, ProcessColumn::kGdiObjects, words), L"process exited");
+}
+
+// Start Time: the create time in the current zone, as SystemTimeToTzSpecificLocalTime gives it,
+// a time before 1970 included; blank for 0.
+TEST(CellTextTest, TheStartTimeIsLocalAndBlankWhenUnknown) {
+  constexpr std::uint64_t kCreated = 134420628300000000;  // 2026-12-18T10:20:30Z.
+  constexpr std::uint64_t kSecondDay = 864000000000;      // 1601-01-02T00:00:00Z.
+  constexpr unsigned kHighShift = 32;
+  const CellWords words{};
+  snapshot::ProcessRow row;
+  EXPECT_EQ(CellText(row, ProcessColumn::kStartTime, words), L"");
+  for (const std::uint64_t created : {kCreated, kSecondDay}) {
+    const FILETIME file{.dwLowDateTime = static_cast<DWORD>(created & 0xFFFFFFFFU),
+                        .dwHighDateTime = static_cast<DWORD>(created >> kHighShift)};
+    SYSTEMTIME utc{};
+    SYSTEMTIME local{};
+    ASSERT_NE(FileTimeToSystemTime(&file, &utc), FALSE);
+    ASSERT_NE(SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local), FALSE);
+    row.key.create_time = created;
+    EXPECT_EQ(CellText(row, ProcessColumn::kStartTime, words),
+              std::format(L"{:04}-{:02}-{:02} {:02}:{:02}:{:02}", local.wYear, local.wMonth,
+                          local.wDay, local.wHour, local.wMinute, local.wSecond));
+  }
 }
 
 // Space belongs to the filter while it has the focus, and pauses elsewhere.

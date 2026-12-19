@@ -77,6 +77,16 @@ void MainWindow::LayoutStatusRow() {
     static_cast<void>(MoveWindow(paused_, right - paused, status_top, paused, metrics_.row, TRUE));
     right -= paused + gap;
   }
+  if (network_status_ != nullptr && shown(network_status_)) {
+    // As wide as its text, a step at a time, leaving the notice at least as much as the CPU and
+    // Commit part.
+    const int least_notice = metrics_.text * 11;
+    const int counts =
+        std::min(NetworkStatusWidth() + gap, std::max(0, right - ((3 * gap) + (2 * least_notice))));
+    static_cast<void>(
+        MoveWindow(network_status_, right - counts, status_top, counts, metrics_.row, TRUE));
+    right -= counts + gap;
+  }
   const int figures = metrics_.text * 11;
   static_cast<void>(MoveWindow(counters_, gap, status_top, figures, metrics_.row, TRUE));
   const int notice_left = (2 * gap) + figures;
@@ -102,6 +112,7 @@ void MainWindow::SelectTab(int index) {
   if (HWND& page = pages_.at(static_cast<std::size_t>(index)); page == nullptr) {
     page = index == kHandlesTab   ? CreateHandlesPage()
            : index == kModulesTab ? CreateModulesPage()
+           : index == kNetworkTab ? CreateNetworkPage()
                                   : nullptr;
     if (page == nullptr) {
       page = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT, 0, 0, 0, 0, hwnd(), nullptr,
@@ -129,6 +140,8 @@ void MainWindow::SelectTab(int index) {
   if (processes_ != nullptr) {
     processes_->SetVisible(index == kProcessesTab);
     ShowBoundViews();
+    ShowTabMenus();
+    ShowNetworkStatus();
   }
 }
 
@@ -153,6 +166,9 @@ void MainWindow::OnDpiChanged(UINT dpi, const RECT& suggested) {
     }
     if (modules_page_.hwnd() != nullptr) {
       modules_page_.SetMetrics(metrics_);
+    }
+    if (network_page_.hwnd() != nullptr) {
+      network_page_.SetMetrics(metrics_);
     }
     for (LowerPane* pane : std::initializer_list<LowerPane*>{&handles_pane_, &modules_pane_}) {
       if (pane->hwnd() != nullptr) {

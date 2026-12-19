@@ -86,6 +86,8 @@ MainWindow::MainWindow(MainWindowContext context)
             UpdateCounts();
           },
           FileLocation()),
+      network_page_(context_.dialogs, *context_.workers,
+                    [this](const controllers::NetworkState& state) { ShowNetworkState(state); }),
       banner_(context_.dialogs, {.restart =
                                      [this] {
                                        if (shell_ != nullptr) {
@@ -143,14 +145,12 @@ bool MainWindow::Create() {
   return true;
 }
 
-void MainWindow::Attach(controllers::ShellController& shell, controllers::LogController& log,
-                        controllers::AboutController& about,
-                        controllers::ProcessesController& processes,
-                        controllers::HandlesController& handles,
-                        controllers::ProcessHandlesController& process_handles,
-                        controllers::ModulesController& modules,
-                        controllers::ProcessModulesController& process_modules,
-                        controllers::SignaturesController& signatures) {
+void MainWindow::Attach(
+    controllers::ShellController& shell, controllers::LogController& log,
+    controllers::AboutController& about, controllers::ProcessesController& processes,
+    controllers::HandlesController& handles, controllers::ProcessHandlesController& process_handles,
+    controllers::ModulesController& modules, controllers::ProcessModulesController& process_modules,
+    controllers::NetworkController& network, controllers::SignaturesController& signatures) {
   shell_ = &shell;
   log_ = &log;
   about_controller_ = &about;
@@ -159,7 +159,9 @@ void MainWindow::Attach(controllers::ShellController& shell, controllers::LogCon
   process_handles_ = &process_handles;
   modules_ = &modules;
   process_modules_ = &process_modules;
+  network_ = &network;
   processes_page_.Attach(processes);
+  network_page_.Attach(network);
   handles_page_.Attach(handles);
   modules_page_.Attach(modules);
   modules_pane_.Attach(process_modules);
@@ -185,6 +187,7 @@ void MainWindow::Show(int show_command) {
     modules_page_.NameControls();
     handles_pane_.NameControls();
     modules_pane_.NameControls();
+    network_page_.NameControls();
     names_ = std::make_unique<AccessibleNames>();
     names_->Live(notice_);  // A result that shows nowhere else is read out.
   });
@@ -275,6 +278,7 @@ void MainWindow::Quit(workers::Trigger trigger) {
     process_handles_->Stop();
     modules_->Stop();
     process_modules_->Stop();
+    network_->Stop();
     signatures_->Stop();
   }
   if (symbols_controller_ != nullptr) {
@@ -285,6 +289,7 @@ void MainWindow::Quit(workers::Trigger trigger) {
   modules_page_.Close();
   handles_pane_.Close();
   modules_pane_.Close();
+  network_page_.Close();
   names_.reset();
   dialogs_.Close();
   symbols_.Close();
@@ -293,7 +298,7 @@ void MainWindow::Quit(workers::Trigger trigger) {
 }
 
 void MainWindow::OnCommand(CommandId id) {
-  if (shell_ == nullptr || OnProcessesCommand(id) || OnHandlesCommand(id) ||
+  if (shell_ == nullptr || OnNetworkCommand(id) || OnProcessesCommand(id) || OnHandlesCommand(id) ||
       OnSignaturesCommand(id) || OnSymbolsCommand(id)) {
     return;
   }

@@ -16,7 +16,7 @@
 STRINGTABLE
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 BEGIN
-    IDS_USAGE "usage: qi [-d error|warn|info|debug|trace] [-l] --version | handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [<pattern>] | modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [<pattern>]"
+    IDS_USAGE "usage: qi [-d error|warn|info|debug|trace] [-l] --version | handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [<pattern>] | modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [<pattern>] | network [-p <pid or name>] [-n] [-v]"
     IDS_UNKNOWN_ARGUMENT "qi: unknown argument {}"
     IDS_MISSING_LEVEL "qi: -d needs a level"
     IDS_UNKNOWN_LEVEL "qi: unknown level {}"
@@ -78,6 +78,29 @@ BEGIN
     IDS_LOAD_UNKNOWN "unknown"
     IDS_FACTS_LINE "{0} | {1} | {2} | {3} | {4} | {5}"
     IDS_FACTS_CSV_HEADER "Signature,Signer,Company,Description,File version,Mapped file"
+    IDS_NETWORK_LINE "{0:<24} pid: {1:<6} {2:<5} {3:<30} {4:<30} {5:<12} {6}"
+    IDS_NETWORK_CSV_HEADER "Process,PID,Protocol,Local address,Local port,Remote address,Remote port,State,Service,Created"
+    IDS_NETWORK_FAILED "qi: endpoint list failed: {}"
+    IDS_NETWORK_TABLE_FAILED "qi: the {0} table could not be read: {1}"
+    IDS_NETWORK_NO_PROCESS "(no process)"
+    IDS_NETWORK_EXITED "(exited)"
+    IDS_NETWORK_ANY "*:*"
+    IDS_PROTOCOL_TCP "TCP"
+    IDS_PROTOCOL_TCP6 "TCP6"
+    IDS_PROTOCOL_UDP "UDP"
+    IDS_PROTOCOL_UDP6 "UDP6"
+    IDS_TCP_CLOSED "CLOSED"
+    IDS_TCP_LISTEN "LISTENING"
+    IDS_TCP_SYN_SENT "SYN_SENT"
+    IDS_TCP_SYN_RECEIVED "SYN_RECEIVED"
+    IDS_TCP_ESTABLISHED "ESTABLISHED"
+    IDS_TCP_FIN_WAIT1 "FIN_WAIT_1"
+    IDS_TCP_FIN_WAIT2 "FIN_WAIT_2"
+    IDS_TCP_CLOSE_WAIT "CLOSE_WAIT"
+    IDS_TCP_CLOSING "CLOSING"
+    IDS_TCP_LAST_ACK "LAST_ACK"
+    IDS_TCP_TIME_WAIT "TIME_WAIT"
+    IDS_TCP_DELETE_TCB "DELETE_TCB"
 END
 
 #include "../about_strings.rc"

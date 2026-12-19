@@ -21,10 +21,14 @@ works: the process tree with a filter, highlights, columns and live counters,
 and a lower pane with the selected process's handles or modules. The Handles
 tab searches the open handles of every process by name and type, and the
 Modules tab the loaded modules and mapped files of every process by path;
-`qi.exe` (`qi handles`, `qi modules`) searches both also by process. Both
-programs show the version and check the signature of a file
-([Signature checks](#signature-checks)). Capture,
-the network list and file unlocking are not built yet.
+`qi.exe` (`qi handles`, `qi modules`) searches both also by process, and
+`qi network` lists every TCP and UDP endpoint. The Network tab lists them too,
+refreshed while it shows, with new, changed and closed rows marked and, run as
+administrator, each connection's bytes and rates. With Options > Resolve Addresses,
+on at first, the tab sends a DNS reverse lookup for each remote address on screen
+that the resolver has not cached. Both programs show the version and check the
+signature of a file ([Signature checks](#signature-checks)).
+Capture and file unlocking are not built yet.
 
 ## Signature checks
 
@@ -70,6 +74,7 @@ gate steps; [Continuous integration](docs/ci.md) covers what runs on hosted runn
 qi [-d error|warn|info|debug|trace] [-l] --version
 qi [-d ...] [-l] handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [[--] <pattern>]
 qi [-d ...] [-l] modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [[--] <pattern>]
+qi [-d ...] [-l] network [-p <pid or name>] [-n] [-v]
 ```
 
 `qi handles` lists the handles whose name contains `<pattern>`, compared without case, or every
@@ -171,6 +176,32 @@ loaded modules, and changes made after the check
 breakpoints into the code.
 The signer's name of a file that is not verified proves nothing.
 
+`qi network` lists every TCP and UDP endpoint, IPv4 and IPv6, with its process.
+
+| Option | Effect |
+|---|---|
+| `-p <pid or name>` | One process, as for `qi handles` |
+| `-n` | Numeric addresses and ports: no name lookup |
+| `-v` | CSV with a header line |
+
+A text row is the process, PID, protocol (`TCP`, `TCP6`, `UDP`, `UDP6`), local and remote end,
+state and service; an IPv6 address shows in brackets, and every port prints. The CSV gives each
+port a column of its own, in decimal, and adds the socket's creation time in UTC. The process column
+reads `(no process)` for PID 0, which a connection in `TIME_WAIT` has, and `(exited)` for a socket
+whose process has ended. The service is the owner module Windows names for the socket: for a
+service in a shared `svchost.exe`, the service name; for another process, its file name. Run elevated to read other users' processes.
+
+Without `-n`, each remote address resolves to a host name, which sends a DNS reverse lookup for an
+address the resolver has not cached; unspecified and loopback addresses are never looked up. Ports
+take their names from the local services file, which sends nothing. The rows print once every
+lookup has answered, or 5 s after the lookups start, however many addresses there are; an address
+without an answer by then prints as numbers, including one still queued behind the 4 lookups that
+run at once. The local address always prints as numbers. `qi network` reads the endpoint tables once
+and counts no bytes.
+
+The exit code is 0 when every table is read, 1 when a table cannot be read (reported on stderr after
+the rows), the list fails or Ctrl+C stops it, and 2 for a refused command line.
+
 A CSV field that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a
 leading `'`, so a spreadsheet does not run it as a formula.
 
@@ -225,14 +256,15 @@ each architecture:
 | [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers, and the signs of a packed image |
 | [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
 | [`src/paths/`](src/paths/README.md) | NT path translation, file identity and the paths on a share |
-| [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle and module snapshots, with the process handle cache |
+| [`src/etw/`](src/etw/README.md) | Real-time ETW sessions, their consumer threads, the event payload reader, the Kernel-Network decoder and the cleanup of stale sessions |
+| [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle, module and endpoint snapshots, with the process handle cache |
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
-| [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, and the symbol engine over the shipped `dbghelp.dll` |
+| [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, host names of addresses, and the symbol engine over the shipped `dbghelp.dll` |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |
-| [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, Processes, Handles and Modules tabs, theme, icons, dispatcher, modal dialogs |
+| [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, Processes, Handles, Modules and Network tabs, theme, icons, dispatcher, modal dialogs |
 | [`src/ui_native/`](src/ui_native/README.md) | The undocumented UI interfaces that dark mode and the row descriptions use |
 | `src/ui_thread_bans/` | A header force-included into UI and controller sources, where the blocking Win32 calls it lists fail to compile |
 | `cmake/` | Target helpers, the MVC dependency check, and compiler and linker flags |

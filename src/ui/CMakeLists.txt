@@ -31,6 +31,7 @@ qi_add_ui_library(
   src/main_window_layout.cpp
   src/main_window_menus.cpp
   src/main_window_modules.cpp
+  src/main_window_network.cpp
   src/main_window_processes.cpp
   src/main_window_signatures.cpp
   src/main_window_symbols.cpp
@@ -40,6 +41,9 @@ qi_add_ui_library(
   src/module_cells.cpp
   src/modules_page.cpp
   src/modules_pane.cpp
+  src/network_cells.cpp
+  src/network_page.cpp
+  src/network_page_rows.cpp
   src/process_cells.cpp
   src/processes_dialogs.cpp
   src/processes_page.cpp
@@ -88,6 +92,7 @@ qi_add_test(
   test/mock_processes.cpp
   test/modal_shells_test.cpp
   test/modules_tab_test.cpp
+  test/network_tab_test.cpp
   test/processes_choices_test.cpp
   test/processes_paint_test.cpp
   test/processes_tab_test.cpp
@@ -105,9 +110,10 @@ qi_add_test(
   test/win32_dispatcher_test.cpp
   test/window_focus_test.cpp
   test/window_moves_test.cpp)
-target_link_libraries(qi_ui_gui_test PRIVATE qi::test_support qi::test_support_ui qi::log qi::startup
-                                             qi::settings qi::history qi::snapshot qi::enrich qi::wil
-                                             comctl32 dwmapi gdi32 ole32 oleaut32 propsys user32)
+target_link_libraries(qi_ui_gui_test PRIVATE qi::test_support qi::test_support_ui qi::native_testing qi::log qi::startup
+                                             qi::settings qi::history qi::snapshot qi::enrich qi::etw
+                                             qi::wil comctl32 dwmapi gdi32 ole32 oleaut32 propsys
+                                             user32)
 qi_use_symbol_dlls(qi_ui_gui_test)
 # ProgramTest runs the program's RunProgram; enricher_fakes.h comes from the enrich tests.
 target_include_directories(qi_ui_gui_test PRIVATE "${PROJECT_SOURCE_DIR}/apps/qinternals"

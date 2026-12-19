@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "counting_network.h"
 #include "enricher_fakes.h"
 #include "gdi_settle.h"
 #include "mock_processes.h"
@@ -212,6 +213,12 @@ class GuiTest : public ::testing::Test {
   // signed by "Mock Signer" until a test says otherwise.
   [[nodiscard]] enrich::test::FakeFiles& files() { return *files_; }
   [[nodiscard]] FakeLauncher& launcher() { return *launcher_; }
+  // What qinternals.conf holds now, as the next run reads it.
+  [[nodiscard]] settings::Settings SavedSettings() {
+    return settings::SettingsStore(*location_, *log_).Load();
+  }
+  // The App's NetworkService: the real one, counted, with scripted counters.
+  [[nodiscard]] CountingNetwork& network() { return *network_; }
   [[nodiscard]] Win32Dispatcher& dispatcher() { return *dispatcher_; }
   [[nodiscard]] workers::Workers& workers() { return *workers_; }
   // The side of the icons the start-up load produced.
@@ -239,6 +246,8 @@ class GuiTest : public ::testing::Test {
   // As probe_; the App takes them.
   std::unique_ptr<services::HandleService> handles_;
   std::unique_ptr<services::ModuleService> modules_;
+  std::unique_ptr<services::NetworkService> network_service_;
+  CountingNetwork* network_ = nullptr;  // The App's, from Start.
   std::unique_ptr<App> app_;
   std::unique_ptr<ModalStackingCheck> stacking_;
   std::vector<workers::Trigger> end_sessions_;
