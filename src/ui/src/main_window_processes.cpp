@@ -167,6 +167,10 @@ void MainWindow::ShowProcessesState(const controllers::ProcessesState& state) {
     FollowSelection();
   }
   {
+    const UiSpan step(dispatcher, L"ShowProcessesState network updates");
+    ForwardUpdates();
+  }
+  {
     const UiSpan step(dispatcher, L"ShowProcessesState counters");
     ShowCounters();
   }
@@ -179,7 +183,6 @@ void MainWindow::ShowProcessesMenus(const controllers::ProcessesState& state,
   const bool paused = state.updates == controllers::UpdateMode::kPaused;
   using controllers::ProcessCommand;
   const auto& on = state.enablement;
-  SetMenuItem(CommandId::kRefreshNow, on.enabled(ProcessCommand::kRefreshNow), std::nullopt);
   SetMenuItem(CommandId::kPauseUpdates, on.enabled(ProcessCommand::kPauseUpdates), paused);
   SetMenuItem(CommandId::kProcessTree, on.enabled(ProcessCommand::kProcessTree),
               state.order.layout == snapshot::ProcessLayout::kTree);
@@ -188,7 +191,7 @@ void MainWindow::ShowProcessesMenus(const controllers::ProcessesState& state,
   SetTool(CommandId::kPauseUpdates, on.enabled(ProcessCommand::kPauseUpdates));
   static_cast<void>(SendMessageW(toolbar_, TB_CHECKBUTTON, Id(CommandId::kPauseUpdates),
                                  MakeLParam(paused ? TRUE : FALSE, 0)));
-  SetMenuItem(CommandId::kColumns, on.enabled(ProcessCommand::kColumns), std::nullopt);
+  ShowTabMenus();
   SetMenuItem(CommandId::kSaveColumnSet, on.enabled(ProcessCommand::kColumnSets), std::nullopt);
   SetMenuItem(CommandId::kOrganizeColumnSets, on.enabled(ProcessCommand::kColumnSets),
               std::nullopt);

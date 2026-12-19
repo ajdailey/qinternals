@@ -36,6 +36,11 @@ inline constexpr std::wstring_view kProcessesHeatmapKey = L"processes.heatmap";
 inline constexpr std::wstring_view kProcessesIntervalKey = L"processes.interval_ms";
 inline constexpr std::wstring_view kProcessesLowerPaneKey = L"processes.lower_pane";
 inline constexpr std::wstring_view kProcessesLowerViewKey = L"processes.lower_view";
+// The Network tab's: Options > Resolve Addresses, its columns and its sort; services reads and
+// writes their values (network_view_setting.h).
+inline constexpr std::wstring_view kNetworkResolveKey = L"network.resolve";
+inline constexpr std::wstring_view kNetworkColumnsKey = L"network.columns";
+inline constexpr std::wstring_view kNetworkOrderKey = L"network.order";
 
 // View > Theme: Light, Dark, or System, which follows Windows' app mode.
 enum class ThemeSetting : std::uint8_t { kLight, kDark, kSystem };

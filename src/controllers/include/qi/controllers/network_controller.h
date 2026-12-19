@@ -14,22 +14,25 @@
 #include "qi/controllers/notice.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/services/busy.h"
+#include "qi/services/network_choices.h"
 #include "qi/services/network_counters.h"
 #include "qi/services/network_service.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/endpoint_snapshot.h"
+#include "qi/snapshot/network_columns.h"
 
 namespace qi::controllers {
 
 // Every command of the network list, in its enablement table (network_controller.cpp).
 enum class NetworkCommand : std::uint8_t {
-  kRefreshNow,    // Refresh Now.
-  kPauseUpdates,  // Pause Updates (Space).
-  kCancel,        // Stops a Refresh Now in flight.
-  kFilter,        // The filter box and the TCP, UDP and Listening boxes.
-  kResolve,       // Resolve Addresses.
+  kRefreshNow,  // Refresh Now.
+  kCancel,      // Stops a Refresh Now in flight.
+  kFilter,      // The filter box and the TCP, UDP and Listening boxes.
+  kResolve,     // Resolve Addresses.
+  kColumns,     // View > Columns on the list.
+  kSort,        // A header click.
 };
-inline constexpr std::size_t kNetworkCommandCount = 5;
+inline constexpr std::size_t kNetworkCommandCount = 6;
 
 using NetworkEnablement = Enablement<NetworkCommand, kNetworkCommandCount>;
 
@@ -43,6 +46,8 @@ enum class LookupScope : std::uint8_t {
 struct NetworkState {
   services::NetworkFilter filter{};
   bool resolve = true;
+  snapshot::NetworkLayout columns{};
+  std::optional<services::NetworkOrder> order{};  // None: key order.
   UpdateMode updates = UpdateMode::kLive;
   bool visible = false;
   std::uint64_t snapshot = 0;  // The sequence of the snapshot shown; 0 before the first.
@@ -85,11 +90,16 @@ class NetworkView {
 // The network list's controller. While updates are live and the list is visible, it watches the
 // endpoint tables at the update interval (NetworkService::Watch) and has each snapshot arranged
 // against the snapshot shown before it (NetworkService::Arrange), so new, changed and closed rows
-// are marked until the next snapshot shows. Paused, it keeps the newest snapshot and shows none; a
-// resume shows the newest, marked against the rows shown before the pause. Hidden, nothing reads
-// the tables; shown again, the first snapshot marks nothing. The filter and the TCP, UDP and
-// Listening switches are its state, applied off the controller thread. Refresh Now takes one
-// snapshot, busy; the watch, the arrangements of new snapshots and the lookups are not busy.
+// are marked until the next snapshot shows. Paused (SetUpdates, which the view forwards from the
+// Processes tab's Pause Updates), it keeps the newest snapshot and shows none; a resume shows the
+// newest, marked against the rows shown before the pause. Hidden, nothing reads the tables; shown
+// again, the first snapshot marks nothing. The filter, the TCP, UDP and Listening switches and the
+// sort are its state, applied off the controller thread; a sort by a counter column reads the
+// counts shown when the arrangement starts. Refresh Now takes one snapshot, busy; the watch, the
+// arrangements of new snapshots and the lookups are not busy. Resolve Addresses, the columns and
+// the sort are saved through NetworkChoices before they take effect. When the tables a shown
+// snapshot could not read differ from the last snapshot's and some failed, one notice names the
+// error (kNetworkTableFailed).
 //
 // With Resolve Addresses on, the remote addresses of LookupScope's rows that have no final answer
 // are looked up (NetworkService::Resolve), one request at a time; a changed set of addresses
@@ -101,8 +111,10 @@ class NetworkView {
 // Confined to the controller thread; the service, `view` and `notices` outlive it.
 class NetworkController final : public ControllerBase {
  public:
+  // `choice` is the list's start: Resolve Addresses, the columns and the sort.
   NetworkController(services::NetworkService& service, NetworkView& view, Notices& notices,
-                    std::chrono::milliseconds interval, bool resolve,
+                    services::NetworkChoices& choices, std::chrono::milliseconds interval,
+                    const services::NetworkViewChoice& choice,
                     LookupScope scope = LookupScope::kOnScreen);
   NetworkController(const NetworkController&) = delete;
   NetworkController& operator=(const NetworkController&) = delete;
@@ -118,10 +130,15 @@ class NetworkController final : public ControllerBase {
 
   // Commands; each does nothing while its enablement is off.
   void RefreshNow();
-  void TogglePause();
   void Cancel();
   void SetFilter(services::NetworkFilter filter);
   void SetResolve(bool resolve);
+  void SetColumns(const snapshot::NetworkLayout& columns);
+  // Sorts by `column`, ascending; a second click on the same column reverses it.
+  void SortBy(snapshot::NetworkColumn column);
+
+  // View input: live or paused, as the Processes tab's Pause Updates is.
+  void SetUpdates(UpdateMode updates);
 
   // The update interval; a running watch restarts at it.
   void SetInterval(std::chrono::milliseconds interval);
@@ -160,15 +177,22 @@ class NetworkController final : public ControllerBase {
                   Result<std::shared_ptr<const services::AddressNameMap>> result);
   // The tracker's state or table changed.
   void OnCounters();
+  // The notice of a new set of failed tables in the shown snapshot (network_choices.cpp).
+  void NoteFailures();
   [[nodiscard]] bool Enabled(NetworkCommand command) const;
   [[nodiscard]] EnablementInputs CurrentInputs() const;
   void Publish();
 
   services::NetworkService& service_;
   NetworkView& view_;
+  Notices& notices_;
+  services::NetworkChoices& choices_;
   std::chrono::milliseconds interval_;
   bool resolve_;
+  snapshot::NetworkLayout columns_;
+  std::optional<services::NetworkOrder> order_;
   LookupScope scope_;
+  std::vector<snapshot::EndpointFamily> failed_;  // The tables the last notice was for.
   bool started_ = false;
   bool visible_ = false;
   UpdateMode updates_ = UpdateMode::kLive;

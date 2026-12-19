@@ -1,18 +1,21 @@
 // EndpointSnapshotter over a fake source: two sockets under one key come in creation order whatever
 // order the table gives, each socket has its own owner lookup, kept while the socket stays, and a
-// TIME_WAIT row takes the owner of the connection row it follows.
+// TIME_WAIT row takes the owner of the connection row it follows while that owner runs, until the
+// connections are forgotten; a failed table keeps its connections.
 
 #include "qi/snapshot/endpoint_snapshotter.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/endpoints.h"
 #include "qi/snapshot/endpoint_snapshot.h"
@@ -34,6 +37,7 @@ constexpr std::uint16_t kClientPort = 50000;
 constexpr std::uint16_t kServerPort = 443;
 constexpr std::uint32_t kStateEstablished = 5;  // MIB_TCP_STATE_ESTAB
 constexpr std::uint32_t kStateTimeWait = 11;    // MIB_TCP_STATE_TIME_WAIT
+constexpr std::uint32_t kMockFailure = 31;      // ERROR_GEN_FAILURE
 
 class NoProcesses final : public ProcessList {
  public:
@@ -42,17 +46,26 @@ class NoProcesses final : public ProcessList {
   }
 };
 
-// One process: kMockPid, mockapp.exe.
+// One process, kMockPid, mockapp.exe, created at `*created`; none while that is 0.
 class MockProcess final : public ProcessList {
  public:
+  explicit MockProcess(
+      std::shared_ptr<std::uint64_t> created = std::make_shared<std::uint64_t>(kProcessCreated))
+      : created_(std::move(created)) {}
+
   [[nodiscard]] Result<RawProcesses> Take(ProcessHandleCache& /*handles*/) override {
     RawProcesses processes;
-    ProcessRow row;
-    row.key = {.pid = kMockPid, .create_time = kProcessCreated};
-    row.name = L"mockapp.exe";
-    processes.rows.push_back(row);
+    if (*created_ != 0) {
+      ProcessRow row;
+      row.key = {.pid = kMockPid, .create_time = *created_};
+      row.name = L"mockapp.exe";
+      processes.rows.push_back(row);
+    }
     return processes;
   }
+
+ private:
+  std::shared_ptr<std::uint64_t> created_;
 };
 
 // Each table holds the entries of `entries` of its family. Counts the owner lookups.
@@ -61,8 +74,13 @@ class FakeSource final : public EndpointSource {
   explicit FakeSource(std::shared_ptr<std::vector<native::EndpointEntry>> entries,
                       std::shared_ptr<int> owners)
       : entries_(std::move(entries)), owners_(std::move(owners)) {}
+  // Every table read fails while `*failing` holds.
+  void FailWhile(std::shared_ptr<bool> failing) { failing_ = std::move(failing); }
 
   [[nodiscard]] Result<native::EndpointTable> Read(native::EndpointFamily family) override {
+    if (failing_ && *failing_) {
+      return std::unexpected(Error::Win32(kMockFailure, L"mock table"));
+    }
     native::EndpointTable table;
     for (const native::EndpointEntry& entry : *entries_) {
       if (entry.family == family) {
@@ -82,6 +100,7 @@ class FakeSource final : public EndpointSource {
  private:
   std::shared_ptr<std::vector<native::EndpointEntry>> entries_;
   std::shared_ptr<int> owners_;
+  std::shared_ptr<bool> failing_;
 };
 
 [[nodiscard]] native::EndpointEntry SharedPortEntry(std::uint64_t created) {
@@ -138,10 +157,15 @@ TEST(EndpointSnapshotterTest, SocketsUnderOneKeyComeInCreationOrder) {
   return entry;
 }
 
+// `failing` and `created` as FakeSource::FailWhile and MockProcess take them.
 [[nodiscard]] EndpointSnapshotter MockProcessSnapshotter(
-    std::shared_ptr<std::vector<native::EndpointEntry>> entries) {
-  return {std::make_unique<FakeSource>(std::move(entries), std::make_shared<int>(0)),
-          std::make_unique<MockProcess>(), std::make_unique<NativeProcessOpener>()};
+    std::shared_ptr<std::vector<native::EndpointEntry>> entries,
+    std::shared_ptr<bool> failing = std::make_shared<bool>(false),
+    std::shared_ptr<std::uint64_t> created = std::make_shared<std::uint64_t>(kProcessCreated)) {
+  auto source = std::make_unique<FakeSource>(std::move(entries), std::make_shared<int>(0));
+  source->FailWhile(std::move(failing));
+  return {std::move(source), std::make_unique<MockProcess>(std::move(created)),
+          std::make_unique<NativeProcessOpener>()};
 }
 
 [[nodiscard]] EndpointRow OnlyRow(EndpointSnapshotter& snapshotter) {
@@ -182,6 +206,55 @@ TEST(EndpointSnapshotterTest, ATimeWaitRowWithNoEarlierRowHasPidZero) {
   EXPECT_EQ(closing.pid, 0U);
   EXPECT_TRUE(closing.process_name.empty());
   EXPECT_TRUE(closing.service.empty());
+}
+
+// After ForgetConnections, which a stopped watch calls, no earlier row is paired.
+TEST(EndpointSnapshotterTest, AfterTheConnectionsAreForgottenATimeWaitRowHasPidZero) {
+  auto entries = std::make_shared<std::vector<native::EndpointEntry>>(
+      std::vector{ConnectionEntry(kStateEstablished)});
+  EndpointSnapshotter snapshotter = MockProcessSnapshotter(entries);
+  EXPECT_EQ(OnlyRow(snapshotter).pid, kMockPid);
+  snapshotter.ForgetConnections();
+  *entries = {ConnectionEntry(kStateTimeWait)};
+  const EndpointRow closing = OnlyRow(snapshotter);
+  EXPECT_EQ(closing.pid, 0U);
+  EXPECT_FALSE(closing.owner.has_value());
+}
+
+// The owner exited, or its PID went to another process: the TIME_WAIT row is not carried.
+TEST(EndpointSnapshotterTest, ATimeWaitRowWhoseOwnerIsGoneHasPidZero) {
+  for (const std::uint64_t later : {std::uint64_t{0}, kReused}) {
+    SCOPED_TRACE(later);
+    auto entries = std::make_shared<std::vector<native::EndpointEntry>>(
+        std::vector{ConnectionEntry(kStateEstablished)});
+    auto created = std::make_shared<std::uint64_t>(kProcessCreated);
+    EndpointSnapshotter snapshotter =
+        MockProcessSnapshotter(entries, std::make_shared<bool>(false), created);
+    EXPECT_EQ(OnlyRow(snapshotter).pid, kMockPid);
+    *created = later;
+    *entries = {ConnectionEntry(kStateTimeWait)};
+    const EndpointRow closing = OnlyRow(snapshotter);
+    EXPECT_EQ(closing.pid, 0U);
+    EXPECT_FALSE(closing.owner.has_value());
+    EXPECT_TRUE(closing.process_name.empty());
+  }
+}
+
+// A TCP table that fails keeps its connections for the snapshot after it.
+TEST(EndpointSnapshotterTest, AFailedTableKeepsItsConnectionsForTheNextSnapshot) {
+  auto entries = std::make_shared<std::vector<native::EndpointEntry>>(
+      std::vector{ConnectionEntry(kStateEstablished)});
+  auto failing = std::make_shared<bool>(false);
+  EndpointSnapshotter snapshotter = MockProcessSnapshotter(entries, failing);
+  EXPECT_EQ(OnlyRow(snapshotter).pid, kMockPid);
+  *failing = true;
+  const Result<std::shared_ptr<const EndpointSnapshot>> failed =
+      snapshotter.Take(std::stop_token());
+  ASSERT_TRUE(failed.has_value());
+  EXPECT_TRUE((*failed)->Failed(EndpointFamily::kTcp4));
+  *failing = false;
+  *entries = {ConnectionEntry(kStateTimeWait)};
+  EXPECT_EQ(OnlyRow(snapshotter).pid, kMockPid);
 }
 
 }  // namespace

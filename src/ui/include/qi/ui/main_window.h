@@ -20,6 +20,7 @@
 #include "qi/controllers/handles_controller.h"
 #include "qi/controllers/log_controller.h"
 #include "qi/controllers/modules_controller.h"
+#include "qi/controllers/network_controller.h"
 #include "qi/controllers/process_handles_controller.h"
 #include "qi/controllers/process_modules_controller.h"
 #include "qi/controllers/processes_controller.h"
@@ -43,6 +44,7 @@
 #include "qi/ui/module_cells.h"
 #include "qi/ui/modules_page.h"
 #include "qi/ui/modules_pane.h"
+#include "qi/ui/network_page.h"
 #include "qi/ui/processes_dialogs.h"
 #include "qi/ui/processes_page.h"
 #include "qi/ui/symbols_dialog.h"
@@ -108,6 +110,7 @@ enum class CommandId : WORD {
   kVerifySignatures,    // Options > Verify Signatures.
   kCheckOnline,         // Options > Check Revocation Online.
   kBackgroundTasks,     // The status row's count of running tasks.
+  kResolveAddresses,    // Options > Resolve Addresses.
   kColumnSet1 = 41000,  // View > Column Sets: the saved sets, at most snapshot::kMostColumnSets.
 };
 inline constexpr std::size_t kToolCount = 12;
@@ -115,6 +118,7 @@ inline constexpr std::size_t kTabCount = 5;
 inline constexpr int kProcessesTab = 0;  // Tab indexes.
 inline constexpr int kHandlesTab = 2;
 inline constexpr int kModulesTab = 3;
+inline constexpr int kNetworkTab = 4;
 // Pixels around a toolbar icon at 96 DPI: a button is as high as the icon side plus this, scaled.
 inline constexpr int kToolPadding = 6;
 // A notice stays this long unless a later one replaces it.
@@ -138,10 +142,11 @@ struct MainWindowContext {
 // The main window: the menu bar (drawn dark through chrome_paint), the toolbar (icon-only, a
 // tooltip with the shortcut and an accessible name per button), the tab strip over five pages (the
 // first a ProcessesPage with its lower pane, a HandlesPane or a ModulesPane, the third a
-// HandlesPage, the fourth a ModulesPage) with the banner of an unelevated run between, and the
-// status row (CPU and Commit, notice, Paused, the count of running tasks, a button that lists each
-// with Stop, the new-warnings marker). It renders the shell, processes, handles, modules, lower
-// pane, signatures, log and About controllers' state and
+// HandlesPage, the fourth a ModulesPage, the fifth a NetworkPage) with the banner of an unelevated
+// run between, and the status row (CPU and Commit, notice, the Network tab's counts while it is
+// selected, Paused, the count of running tasks, a button that lists each with Stop, the
+// new-warnings marker). It renders the shell, processes, handles, modules, lower pane, network,
+// signatures, log and About controllers' state and
 // forwards every command to them; it decides no enabled state. An icon cache for a new DPI
 // (start-up icons of another side, WM_DPICHANGED) is built and prepared on a CPU worker and swapped
 // in when it arrives; a result older than the latest request, or arriving after the window ended,
@@ -170,6 +175,7 @@ class MainWindow final : public Window,
               controllers::ProcessHandlesController& process_handles,
               controllers::ModulesController& modules,
               controllers::ProcessModulesController& process_modules,
+              controllers::NetworkController& network,
               controllers::SignaturesController& signatures);
   void Show(int show_command);
   // The message loop's hook, before TranslateMessage: the accelerators and the dialog keys of
@@ -206,6 +212,8 @@ class MainWindow final : public Window,
   [[nodiscard]] ModulesPage& modules_page() noexcept { return modules_page_; }
   // The lower pane's Modules view, the view of ProcessModulesController.
   [[nodiscard]] ModulesPane& modules_pane() noexcept { return modules_pane_; }
+  // The Network tab, the view of NetworkController.
+  [[nodiscard]] NetworkPage& network_page() noexcept { return network_page_; }
 
   // For the GUI tests.
   [[nodiscard]] HWND toolbar() const noexcept { return toolbar_; }
@@ -218,6 +226,8 @@ class MainWindow final : public Window,
   [[nodiscard]] Dialog* processes_dialog() const noexcept { return dialogs_.open(); }
   [[nodiscard]] HWND background() const noexcept { return background_; }
   [[nodiscard]] HWND paused() const noexcept { return paused_; }
+  [[nodiscard]] HWND network_status() const noexcept { return network_status_; }
+  [[nodiscard]] HWND network_status_tip() const noexcept { return network_status_tip_; }
   [[nodiscard]] HWND new_warnings() const noexcept { return new_warnings_; }
   [[nodiscard]] TextWindow* log_window() const noexcept { return log_window_.get(); }
   [[nodiscard]] AboutDialog* about() const noexcept { return about_.get(); }
@@ -309,6 +319,21 @@ class MainWindow final : public Window,
   void ShowModulesState(const controllers::ModulesState& state);
   // Open File Location for the Module context menus, through ShellController.
   [[nodiscard]] FileLocationAction FileLocation();
+  // The Network tab's part (main_window_network.cpp).
+  // The Network page, made when its tab is first selected; null on failure.
+  [[nodiscard]] HWND CreateNetworkPage();
+  // Runs `id` when it is the Network tab's: Options > Resolve Addresses, and View > Columns and
+  // Refresh Now while the tab is selected. False leaves it.
+  bool OnNetworkCommand(CommandId id);
+  void ShowNetworkState(const controllers::NetworkState& state);
+  // View > Columns and Refresh Now: enabled and run by the selected tab's controller, the Network
+  // tab's while it is selected, the Processes tab's otherwise.
+  void ShowTabMenus();
+  // The Network part of the status row: its counts, the counters' state and the lost count, shown
+  // while the tab is selected; its tooltip names each table that was not read.
+  void ShowNetworkStatus();
+  // The Processes tab's Pause Updates and Update Interval, on the network list too.
+  void ForwardUpdates();
   // The signature options, Verify Signature and the task list (main_window_signatures.cpp).
   // Gives the lists' menus the enablement of Verify Signature.
   void AttachSignatures(controllers::SignaturesController& signatures);
@@ -366,6 +391,7 @@ class MainWindow final : public Window,
   ModulesPage modules_page_;
   HandlesPane handles_pane_;
   ModulesPane modules_pane_;
+  NetworkPage network_page_;
   // processes_page_'s window; every other tab's page is made when its tab is first selected.
   std::array<HWND, kTabCount> pages_{};
   ElevationBanner banner_;
@@ -377,6 +403,8 @@ class MainWindow final : public Window,
   std::unique_ptr<AccessibleNames> names_;  // The notice as a live region.
   HWND background_ = nullptr;
   HWND paused_ = nullptr;
+  HWND network_status_ = nullptr;      // Made with the Network page.
+  HWND network_status_tip_ = nullptr;  // Owned by the window; made for the first unread table.
   HWND new_warnings_ = nullptr;
   std::unique_ptr<TextWindow> log_window_;
   std::unique_ptr<AboutDialog> about_;
@@ -391,6 +419,7 @@ class MainWindow final : public Window,
   controllers::ProcessHandlesController* process_handles_ = nullptr;
   controllers::ModulesController* modules_ = nullptr;
   controllers::ProcessModulesController* process_modules_ = nullptr;
+  controllers::NetworkController* network_ = nullptr;
   controllers::SignaturesController* signatures_ = nullptr;
   controllers::ShellState shell_state_;
   controllers::LogState log_state_;
@@ -399,6 +428,7 @@ class MainWindow final : public Window,
   controllers::HandlesState handles_state_;
   controllers::ModulesState modules_state_;
   controllers::ProcessModulesState process_modules_state_;
+  controllers::NetworkState network_state_;
   controllers::SignaturesState signatures_state_;
   std::size_t tasks_shown_ = 0;   // The count on the task button.
   int tab_ = 0;                   // The tab selected.

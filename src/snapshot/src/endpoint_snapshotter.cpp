@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stop_token>
 #include <string>
@@ -17,6 +18,8 @@
 #include <vector>
 
 #include "endpoint_join.h"
+#include "qi/common/process_key.h"
+#include "qi/snapshot/process_snapshot.h"
 
 namespace qi::snapshot {
 namespace {
@@ -120,15 +123,20 @@ Result<std::shared_ptr<const EndpointSnapshot>> EndpointSnapshotter::Take(
     snapshot->rows.at(i).service = owner ? owner->name : std::wstring();
   }
 
-  // A TIME_WAIT row reads PID 0: it takes the owner of the connection row it follows.
+  // A TIME_WAIT row reads PID 0: it takes the owner of the connection row it follows while that
+  // process is still in this snapshot's list, so a reused PID never shows it under another process.
   {
     const std::scoped_lock lock(mutex_);
+    const auto running = [&processes](const std::optional<ProcessKey>& owner) {
+      return owner && processes && std::ranges::contains(processes->rows, *owner, &ProcessRow::key);
+    };
     for (EndpointRow& row : snapshot->rows) {
       if (row.protocol != Protocol::kTcp || row.state != TcpState::kTimeWait || row.pid != 0) {
         continue;
       }
       const auto earlier = connections_.find(KeyOf(row));
-      if (earlier != connections_.end() && SameSocket(earlier->second, row)) {
+      if (earlier != connections_.end() && SameSocket(earlier->second, row) &&
+          running(earlier->second.owner)) {
         row.pid = earlier->second.pid;
         row.owner = earlier->second.owner;
         row.process_name = earlier->second.process_name;
@@ -173,15 +181,26 @@ Result<std::shared_ptr<const EndpointSnapshot>> EndpointSnapshotter::Take(
     services.emplace(IdOf(row), row.service);
   }
   services_ = std::move(services);
+  // A table that failed keeps its connections of the snapshot before, for its TIME_WAIT rows.
   std::map<EndpointKey, EndpointRow> connections;
+  for (const auto& [key, row] : connections_) {
+    if (snapshot->Failed(FamilyOf(row))) {
+      connections.emplace(key, row);
+    }
+  }
   for (const EndpointRow& row : snapshot->rows) {
     if (row.protocol == Protocol::kTcp && row.state != TcpState::kListen) {
-      connections.emplace(KeyOf(row), row);
+      connections.insert_or_assign(KeyOf(row), row);
     }
   }
   connections_ = std::move(connections);
   snapshot->sequence = ++sequence_;
   return std::shared_ptr<const EndpointSnapshot>(std::move(snapshot));
+}
+
+void EndpointSnapshotter::ForgetConnections() {
+  const std::scoped_lock lock(mutex_);
+  connections_.clear();
 }
 
 }  // namespace qi::snapshot

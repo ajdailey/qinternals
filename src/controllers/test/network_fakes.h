@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <new>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -13,10 +15,12 @@
 #include "qi/common/expected.h"
 #include "qi/controllers/network_controller.h"
 #include "qi/services/busy.h"
+#include "qi/services/network_choices.h"
 #include "qi/services/network_counters.h"
 #include "qi/services/network_service.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/endpoint_snapshot.h"
+#include "qi/snapshot/network_columns.h"
 #include "qi/test_support/manual_dispatcher.h"
 #include "shell_fakes.h"
 
@@ -164,6 +168,47 @@ class FakeNetworkService final : public services::NetworkService {
   bool counting_ = false;
   int count_stops_ = 0;
   std::vector<std::chrono::milliseconds> count_intervals_;
+};
+
+// Records each save; the next save throws std::bad_alloc after FailNextSave.
+class FakeNetworkChoices final : public services::NetworkChoices {
+ public:
+  explicit FakeNetworkChoices(ThreadCheck& check) : check_(&check) {}
+
+  void SaveResolve(bool resolve) override {
+    check_->Check("SaveResolve");
+    Fail();
+    resolves_.push_back(resolve);
+  }
+  void SaveNetworkColumns(const snapshot::NetworkLayout& columns,
+                          const std::optional<services::NetworkOrder>& order) override {
+    check_->Check("SaveNetworkColumns");
+    Fail();
+    columns_.push_back(columns);
+    orders_.push_back(order);
+  }
+  void FailNextSave() noexcept { fail_next_ = true; }
+
+  [[nodiscard]] const std::vector<bool>& resolves() const noexcept { return resolves_; }
+  [[nodiscard]] const std::vector<snapshot::NetworkLayout>& columns() const noexcept {
+    return columns_;
+  }
+  [[nodiscard]] const std::vector<std::optional<services::NetworkOrder>>& orders() const noexcept {
+    return orders_;
+  }
+
+ private:
+  void Fail() {
+    if (std::exchange(fail_next_, false)) {
+      throw std::bad_alloc();
+    }
+  }
+
+  ThreadCheck* check_;
+  bool fail_next_ = false;
+  std::vector<bool> resolves_;
+  std::vector<snapshot::NetworkLayout> columns_;
+  std::vector<std::optional<services::NetworkOrder>> orders_;
 };
 
 class FakeNetworkView final : public NetworkView {

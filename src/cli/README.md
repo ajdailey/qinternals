@@ -48,7 +48,8 @@ A row whose path names another file than the mapped one has the mapped file afte
 never watches and starts no counters session: it sets the filter from `-p` (as for `qi handles`), takes one snapshot (Refresh Now)
 and, unless `-n`, looks up the remote address of every row (`LookupScope::kAllRows`). The rows print
 once the lookup has answered (`NetworkState::resolving` false), at most `enrich::kNameWaitBound`
-(5 s) after it starts; an address without a name prints as its numbers (`NetworkAddressText`). Then
+(5 s) after it starts; an address without a name prints as its numbers
+(`services::NetworkAddressText`). Then
 each table that could not be read goes to stderr, once.
 
 | Outcome | Exit code | Output |
@@ -60,9 +61,11 @@ each table that could not be read goes to stderr, once.
 A text row (`FormatNetworkRow`) shows each end as `address:port`, an IPv6 address in brackets
 and the local address as numbers (only remote addresses are looked up), and names the ports from
 the snapshot's `port_names` unless `-n`; a UDP row's remote end is `*:*`. The CSV row
-(`NetworkCsvRow`) has the ports in columns of their own, in decimal, and the creation time in UTC
-(`CreatedText`). Its words are in the string table (`LoadNetworkTexts`): the row layout,
-the CSV header, the failure lines, the protocols and the TCP states.
+(`NetworkCsvRow`) has the ports in columns of their own, in decimal, and the creation time in UTC.
+The endpoint, process and creation-time text is `services` `network_text.h`, which the Network tab
+shares; `network_output.h` holds only the line and CSV forms. Its words are in the string table
+(`LoadNetworkTexts`): the row layout, the CSV header, the failure lines, the process words, the
+protocols and the TCP states.
 
 The commands write CSV fields through `CsvField` (`csv.h`), which puts a `'` before a field that
 starts with `=`, `+`, `-`, `@`, a tab or a carriage return, then quotes a field holding a comma,

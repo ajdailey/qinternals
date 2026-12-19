@@ -17,7 +17,9 @@
 #include <string>
 #include <string_view>
 
+#include "qi/snapshot/highlight.h"
 #include "qi/ui/chrome_paint.h"
+#include "qi/ui/row_colors.h"
 #include "qi/ui_native/dark_mode.h"
 
 namespace qi::ui {
@@ -34,6 +36,9 @@ constexpr COLORREF kDarkSelected = RGB(0x40, 0x40, 0x40);
 // Each gives its theme's text a contrast of at least 4.5.
 constexpr COLORREF kDarkHeat = RGB(0x8a, 0x3a, 0x1e);
 constexpr COLORREF kLightHeat = RGB(0xff, 0x9a, 0x5c);
+// A changed row of the Network tab: amber, apart from the new and exiting fills.
+constexpr COLORREF kDarkChanged = RGB(0x6e, 0x55, 0x12);
+constexpr COLORREF kLightChanged = RGB(0xff, 0xe0, 0x8a);
 constexpr std::size_t kClassNameLength = 64;
 
 enum class ControlTheme : std::uint8_t { kDefault, kExplorer, kFields };
@@ -59,6 +64,11 @@ class ClassName {
   return (GetWindowLongPtrW(window, GWL_STYLE) & style) != 0;
 }
 
+// The Highlight Colors default of `category` in the ink of `dark`.
+[[nodiscard]] COLORREF MarkFill(snapshot::HighlightCategory category, bool dark) {
+  return ToColorRef(snapshot::HighlightPalette::DefaultColor(category, dark));
+}
+
 void RedrawFrame(HWND window) noexcept {
   static_cast<void>(
       SetWindowPos(window, nullptr, 0, 0, 0, 0,
@@ -78,7 +88,10 @@ Palette PaletteFor(bool dark) {
             .line = kDarkLine,
             .hot = kDarkHot,
             .selected = kDarkSelected,
-            .heat = kDarkHeat};
+            .heat = kDarkHeat,
+            .added = MarkFill(snapshot::HighlightCategory::kNew, true),
+            .changed = kDarkChanged,
+            .closed = MarkFill(snapshot::HighlightCategory::kExiting, true)};
   }
   return {.dark = false,
           .window = GetSysColor(COLOR_BTNFACE),
@@ -89,7 +102,10 @@ Palette PaletteFor(bool dark) {
           .line = GetSysColor(COLOR_3DSHADOW),
           .hot = GetSysColor(COLOR_HIGHLIGHT),
           .selected = GetSysColor(COLOR_WINDOW),
-          .heat = kLightHeat};
+          .heat = kLightHeat,
+          .added = MarkFill(snapshot::HighlightCategory::kNew, false),
+          .changed = kLightChanged,
+          .closed = MarkFill(snapshot::HighlightCategory::kExiting, false)};
 }
 
 Theme::Theme(ui_native::DarkMode& dark_mode, Win32Dispatcher& dispatcher)

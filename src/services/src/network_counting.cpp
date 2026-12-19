@@ -95,6 +95,9 @@ struct NetworkCounting::State {
       started.counters = std::make_shared<NetworkCounters>(std::chrono::steady_clock::now());
       started.failure = std::make_shared<FailureSlot>();
       Result<std::unique_ptr<CounterRun>> run = StartRun(started);
+      if (wanted.load() != token) {
+        return std::nullopt;  // A Stop came during the start: the run stops here, unwanted.
+      }
       if (run) {
         started.run = *std::move(run);
         started.status = CounterStatus::kCounting;

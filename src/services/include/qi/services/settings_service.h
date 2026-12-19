@@ -6,6 +6,7 @@
 
 #include "qi/native/values.h"
 #include "qi/services/busy.h"
+#include "qi/services/network_choices.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
@@ -58,7 +59,7 @@ struct ProcessesViewChoice {
 };
 
 // The settings the controllers change, and Windows' app mode. Called on the controller thread.
-class SettingsService {
+class SettingsService : public NetworkChoices {
  public:
   SettingsService() = default;
   SettingsService(const SettingsService&) = delete;
@@ -80,6 +81,9 @@ class SettingsService {
   [[nodiscard]] virtual SignatureOptions signature_options() const = 0;
   // Continuous: saves `options` under the signatures. keys, as SaveTheme saves.
   virtual void SaveSignatureOptions(const SignatureOptions& options) = 0;
+  // The Network tab's choices qinternals.conf held at start. NetworkChoices saves them, as
+  // SaveTheme saves.
+  [[nodiscard]] virtual NetworkViewChoice network_view() const = 0;
   // Busy: writes the newest settings on the I/O pool, after a save in progress, when a choice is
   // not in the file yet, and completes with the write's result; otherwise writes nothing and
   // succeeds, as without a settings folder. While the store saves nothing (a folder that refuses

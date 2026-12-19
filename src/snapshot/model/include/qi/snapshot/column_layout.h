@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "qi/snapshot/column_choice.h"
 #include "qi/snapshot/process_snapshot.h"
 
 namespace qi::snapshot {
@@ -65,21 +66,16 @@ struct FileNeeds {
 // What `column` shows of a process's file.
 [[nodiscard]] FileNeeds FileNeedsOf(ProcessColumn column);
 
-// One shown column and its width in pixels at 96 DPI.
-struct ShownColumn {
-  ProcessColumn column = ProcessColumn::kName;
-  int width = 0;
-
-  friend bool operator==(const ShownColumn&, const ShownColumn&) = default;
-};
-inline constexpr int kNarrowestColumn = 20;
-inline constexpr int kWidestColumn = 4000;
+using ShownColumn = ShownColumnOf<ProcessColumn>;
 
 // The columns the Processes tab shows, left to right, with their widths. An immutable value: each
 // change gives another one. The Process column, which holds the tree's indent and the icons, is
 // always shown.
 class ColumnLayout {
  public:
+  using ColumnId = ProcessColumn;
+  static constexpr ProcessColumn kFixed = ProcessColumn::kName;  // Always shown.
+
   // The default columns at their default widths.
   ColumnLayout();
   // `columns` without its repeats, each width held between the narrowest and the widest; the

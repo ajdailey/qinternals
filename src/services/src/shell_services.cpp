@@ -17,6 +17,7 @@
 #include "coalesced_watch.h"
 #include "delivering_task.h"
 #include "delivery.h"
+#include "network_view_setting.h"
 #include "processes_view_setting.h"
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
@@ -151,6 +152,26 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
     shared_->Change([options](const settings::Settings& current) {
       return current.WithValue(settings::kSignaturesVerifyKey, options.verify ? L"true" : L"false")
           .WithValue(settings::kSignaturesOnlineKey, options.online ? L"true" : L"false");
+    });
+  }
+
+  [[nodiscard]] NetworkViewChoice network_view() const override {
+    return detail::NetworkViewOf(shared_->current());
+  }
+
+  void SaveResolve(bool resolve) override {
+    shared_->Change([resolve](const settings::Settings& current) {
+      return detail::WithResolve(current, resolve);
+    });
+  }
+
+  void SaveNetworkColumns(const snapshot::NetworkLayout& columns,
+                          const std::optional<NetworkOrder>& order) override {
+    // Shared: the closure moves without a copy that could throw.
+    const auto chosen = std::make_shared<const NetworkViewChoice>(
+        NetworkViewChoice{.resolve = true, .columns = columns, .order = order});
+    shared_->Change([chosen](const settings::Settings& current) {
+      return detail::WithNetworkColumns(current, chosen->columns, chosen->order);
     });
   }
 

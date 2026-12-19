@@ -70,6 +70,10 @@ Rgb ToRgb(COLORREF color) noexcept {
          Rgb{GetBValue(color)};
 }
 
+CellColors ColorsOver(COLORREF fill, const Palette& palette) noexcept {
+  return {.text = Readable({.text = palette.text, .fill = fill}), .fill = fill};
+}
+
 void FillSolid(HDC dc, const RECT& rect, COLORREF color) noexcept {
   const COLORREF before = SetDCBrushColor(dc, color);
   static_cast<void>(FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH))));

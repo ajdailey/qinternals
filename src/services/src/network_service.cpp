@@ -68,6 +68,8 @@ class SystemNetworkService final : public NetworkService {
   void Watch(std::chrono::milliseconds interval, std::uint64_t generation,
              Updates<Snapshot> updates) override {
     timer_.Cancel();
+    // The rows a TIME_WAIT row takes its owner from are those of this watch only.
+    snapshotter_->ForgetConnections();
     watch_.Watch(generation, std::move(updates));
     static_cast<void>(workers_->Submit(
         workers::Pool::kIo, L"endpoint watch start",
@@ -83,6 +85,7 @@ class SystemNetworkService final : public NetworkService {
     timer_.Cancel();
     timer_ = workers::TimerHandle();
     watch_.Stop();
+    snapshotter_->ForgetConnections();
   }
 
   // Two sites: a site states one busy kind.

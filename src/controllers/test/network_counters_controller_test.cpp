@@ -56,7 +56,8 @@ class NetworkCountersControllerTest : public ::testing::Test {
   // A started controller, visible unless `visible` is false.
   [[nodiscard]] std::unique_ptr<NetworkController> Make(bool visible = true) {
     auto controller =
-        std::make_unique<NetworkController>(service_, view_, notices_, kInterval, false);
+        std::make_unique<NetworkController>(service_, view_, notices_, choices_, kInterval,
+                                            services::NetworkViewChoice{.resolve = false});
     controller->Start();
     controller->SetVisible(visible);
     return controller;
@@ -71,6 +72,7 @@ class NetworkCountersControllerTest : public ::testing::Test {
   FakeNetworkService service_{check_, dispatcher_};
   FakeNetworkView view_{check_};
   FakeNotices notices_{check_};
+  FakeNetworkChoices choices_{check_};
 };
 
 TEST_F(NetworkCountersControllerTest, TheSessionRunsWhileVisibleAndAHideStopsIt) {
@@ -135,20 +137,20 @@ TEST_F(NetworkCountersControllerTest, PausedFreezesTheTableWhileTheSessionRuns) 
   const auto controller = Make();
   const Counters before = Table();
   Deliver(Counting(before));
-  controller->TogglePause();
+  controller->SetUpdates(UpdateMode::kPaused);
   const Counters during = Table();
   Deliver(Counting(during, kLost));
   EXPECT_TRUE(service_.counting());
   EXPECT_EQ(view_.counters().back(), before);
   EXPECT_EQ(controller->state().counters.events_lost, kLost);
-  controller->TogglePause();
+  controller->SetUpdates(UpdateMode::kLive);
   EXPECT_EQ(view_.counters().back(), during);
 }
 
 TEST_F(NetworkCountersControllerTest, PausedASessionThatFailsShowsNoTable) {
   const auto controller = Make();
   Deliver(Counting(Table()));
-  controller->TogglePause();
+  controller->SetUpdates(UpdateMode::kPaused);
   Deliver(Unavailable());
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kUnavailable);
   EXPECT_EQ(view_.counters().back(), nullptr);

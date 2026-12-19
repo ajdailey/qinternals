@@ -77,7 +77,10 @@ App::App(Win32Dispatcher& dispatcher, workers::Workers& worker_pool, services::S
                services::ModuleQuery{
                    .pattern = {}, .pid = std::nullopt, .process = {}, .failed_processes = true},
                &signatures_),
-      process_modules_(*services_.modules, *services_.files, signatures_, window_.modules_pane()) {}
+      process_modules_(*services_.modules, *services_.files, signatures_, window_.modules_pane()),
+      network_(*services_.network, window_.network_page(), shell_, *shell_services_.settings,
+               shell_services_.settings->processes_view().interval,
+               shell_services_.settings->network_view()) {}
 
 App::~App() { Stop(); }
 
@@ -91,7 +94,7 @@ bool App::Open(int show_command) {
     return false;
   }
   window_.Attach(shell_, log_, about_, processes_, handles_, process_handles_, modules_,
-                 process_modules_, signatures_);
+                 process_modules_, network_, signatures_);
   window_.AttachSymbols(symbols_);
   shell_.Start();
   log_.Start();
@@ -102,6 +105,7 @@ bool App::Open(int show_command) {
   process_handles_.Start();
   modules_.Start();
   process_modules_.Start();
+  network_.Start();
   signatures_.Start([this](const services::SignatureOptions& options) {
     processes_.SetSignatures(options);
     modules_.SetSignatures(options);
@@ -126,6 +130,7 @@ void App::Stop() {
   process_handles_.Stop();
   modules_.Stop();
   process_modules_.Stop();
+  network_.Stop();
   signatures_.Stop();
 }
 

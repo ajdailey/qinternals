@@ -18,7 +18,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ratio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +26,7 @@
 #include "qi/controllers/handles_controller.h"
 #include "qi/query/regex_error.h"
 #include "qi/ui/image_icons.h"
+#include "qi/ui/process_cells.h"
 #include "qi/ui/report_list.h"
 #include "qi/ui/search_page.h"
 #include "qi/ui/strings.h"
@@ -38,27 +38,6 @@ namespace {
 
 using detail::SetChecked;
 using detail::SetText;
-
-// `time` in local time as 08:14:02; blank when it cannot be converted.
-[[nodiscard]] std::wstring TimeOfDayText(std::chrono::system_clock::time_point time) {
-  // FILETIME counts 100 ns intervals from 1601-01-01; system_clock counts from 1970-01-01.
-  constexpr std::int64_t kFrom1601 = 116444736000000000;
-  constexpr unsigned kHighShift = 32;
-  constexpr std::uint64_t kLowMask = 0xFFFFFFFFU;
-  constexpr std::intmax_t kTicksPerSecond = 10'000'000;
-  using Ticks = std::chrono::duration<std::int64_t, std::ratio<1, kTicksPerSecond>>;
-  const auto ticks = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<Ticks>(time.time_since_epoch()).count() + kFrom1601);
-  const FILETIME file{.dwLowDateTime = static_cast<DWORD>(ticks & kLowMask),
-                      .dwHighDateTime = static_cast<DWORD>(ticks >> kHighShift)};
-  SYSTEMTIME utc{};
-  SYSTEMTIME local{};
-  if (FileTimeToSystemTime(&file, &utc) == FALSE ||
-      SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local) == FALSE) {
-    return {};
-  }
-  return std::format(L"{:02}:{:02}:{:02}", local.wHour, local.wMinute, local.wSecond);
-}
 
 // Why `error` refuses a pattern.
 [[nodiscard]] std::wstring PatternErrorText(const query::RegexError& error) {

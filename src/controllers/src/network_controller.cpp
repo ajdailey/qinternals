@@ -39,12 +39,12 @@ struct Rule {
 constexpr std::array<Rule, kNetworkCommandCount> kRules{{
     {.command = NetworkCommand::kRefreshNow,
      .enabled = [](const Inputs& in) { return !in.stopped && !in.refreshing; }},
-    {.command = NetworkCommand::kPauseUpdates,
-     .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = NetworkCommand::kCancel,
      .enabled = [](const Inputs& in) { return !in.stopped && in.refreshing; }},
     {.command = NetworkCommand::kFilter, .enabled = [](const Inputs& in) { return !in.stopped; }},
     {.command = NetworkCommand::kResolve, .enabled = [](const Inputs& in) { return !in.stopped; }},
+    {.command = NetworkCommand::kColumns, .enabled = [](const Inputs& in) { return !in.stopped; }},
+    {.command = NetworkCommand::kSort, .enabled = [](const Inputs& in) { return !in.stopped; }},
 }};
 
 [[nodiscard]] consteval bool RulesFollowTheCommands() {
@@ -60,13 +60,18 @@ static_assert(RulesFollowTheCommands(), "one rule per NetworkCommand, in order")
 }  // namespace
 
 NetworkController::NetworkController(services::NetworkService& service, NetworkView& view,
-                                     Notices& notices, std::chrono::milliseconds interval,
-                                     bool resolve, LookupScope scope)
+                                     Notices& notices, services::NetworkChoices& choices,
+                                     std::chrono::milliseconds interval,
+                                     const services::NetworkViewChoice& choice, LookupScope scope)
     : ControllerBase(kOperationCount),
       service_(service),
       view_(view),
+      notices_(notices),
+      choices_(choices),
       interval_(interval),
-      resolve_(resolve),
+      resolve_(choice.resolve),
+      columns_(choice.columns),
+      order_(choice.order),
       scope_(scope),
       counters_(service, notices, [this] { OnCounters(); }) {}
 
@@ -127,16 +132,6 @@ void NetworkController::RefreshNow() {
   Publish();
 }
 
-void NetworkController::TogglePause() {
-  if (!Enabled(NetworkCommand::kPauseUpdates)) {
-    return;
-  }
-  updates_ = updates_ == UpdateMode::kLive ? UpdateMode::kPaused : UpdateMode::kLive;
-  counters_.SetPaused(updates_ == UpdateMode::kPaused);
-  Offer(newest_, false);
-  Publish();
-}
-
 void NetworkController::Cancel() {
   if (!Enabled(NetworkCommand::kCancel)) {
     return;
@@ -158,19 +153,6 @@ void NetworkController::SetFilter(services::NetworkFilter filter) {
     pair_ = newest_;
   }
   RequestArrangement(services::Busy::kBusy);
-  Publish();
-}
-
-void NetworkController::SetResolve(bool resolve) {
-  if (!Enabled(NetworkCommand::kResolve) || resolve == resolve_) {
-    return;
-  }
-  resolve_ = resolve;
-  if (resolve_) {
-    RequestNames();
-  } else {
-    CancelNames();
-  }
   Publish();
 }
 
@@ -297,7 +279,11 @@ void NetworkController::StartArrangement(services::BusyGuard busy) {
   // A filter change on the rows shown keeps their marks.
   const bool same_snapshot = pair_ == shown_;
   arrange_ = service_.Arrange(
-      {.snapshot = pair_, .previous = same_snapshot ? marked_against_ : shown_, .filter = filter_},
+      {.snapshot = pair_,
+       .previous = same_snapshot ? marked_against_ : shown_,
+       .filter = filter_,
+       .order = order_,
+       .counters = counters_shown_},
       started, std::move(busy),
       WhileAlive([this](std::uint64_t generation,
                         Result<std::shared_ptr<const services::NetworkRows>> result) {
@@ -333,6 +319,7 @@ void NetworkController::OnArranged(std::uint64_t generation,
   }
   if (shows) {
     view_.ShowRows(rows_);
+    NoteFailures();
     RequestNames();
   }
   // The guard was released before this ran.
@@ -436,6 +423,8 @@ void NetworkController::Publish() {
   NetworkState state;
   state.filter = filter_;
   state.resolve = resolve_;
+  state.columns = columns_;
+  state.order = order_;
   state.updates = updates_;
   state.visible = visible_;
   if (shown_) {

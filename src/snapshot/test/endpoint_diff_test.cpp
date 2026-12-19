@@ -183,6 +183,17 @@ TEST(EndpointDiffTest, ANewConnectionAfterTimeWaitIsClosedPlusNew) {
   EXPECT_TRUE(Diff(SnapshotOf({closing}), SnapshotOf({closing})).added.empty());
 }
 
+// Both creation times unknown: the first pass, which pairs equal times, follows the TIME_WAIT rule
+// too.
+TEST(EndpointDiffTest, ANewConnectionWithAnUnknownTimeAfterTimeWaitIsClosedPlusNew) {
+  const EndpointRow closing = CreatedAt(WithPid(Tcp(TcpState::kTimeWait), 0), 0);
+  const EndpointRow reconnected = CreatedAt(Tcp(TcpState::kEstablished), 0);
+  const EndpointDiff diff = Diff(SnapshotOf({closing}), SnapshotOf({reconnected}));
+  EXPECT_EQ(diff.closed, std::vector<EndpointId>{IdOf(closing)});
+  EXPECT_EQ(diff.added, std::vector<EndpointId>{IdOf(reconnected)});
+  EXPECT_TRUE(diff.changed.empty());
+}
+
 TEST(EndpointDiffTest, ATcpStateChangeIsAChangedRow) {
   const EndpointRow before = Tcp(TcpState::kEstablished);
   const EndpointRow after = Tcp(TcpState::kFinWait2);

@@ -98,36 +98,22 @@ ColumnLayout::ColumnLayout() {
   }
 }
 
-ColumnLayout::ColumnLayout(std::span<const ShownColumn> columns) {
-  for (const ShownColumn& shown : columns) {
-    if (!Shows(shown.column)) {
-      columns_.push_back({.column = shown.column,
-                          .width = std::clamp(shown.width, kNarrowestColumn, kWidestColumn)});
-    }
-  }
-  if (!Shows(ProcessColumn::kName)) {
-    columns_.insert(columns_.begin(), {.column = ProcessColumn::kName,
-                                       .width = DefinitionOf(ProcessColumn::kName).width});
-  }
-}
+ColumnLayout::ColumnLayout(std::span<const ShownColumn> columns)
+    : columns_(
+          HeldColumns(columns, ProcessColumn::kName, DefinitionOf(ProcessColumn::kName).width)) {}
 
 bool ColumnLayout::Shows(ProcessColumn column) const {
   return std::ranges::contains(columns_, column, &ShownColumn::column);
 }
 
 ColumnLayout ColumnLayout::WithShown(std::span<const ProcessColumn> chosen) const {
-  std::vector<ShownColumn> columns;
-  for (const ShownColumn& shown : columns_) {
-    if (shown.column == ProcessColumn::kName || std::ranges::contains(chosen, shown.column)) {
-      columns.push_back(shown);
-    }
-  }
+  std::vector<ShownColumn> offered;
+  offered.reserve(kDefinitions.size());
   for (const Definition& definition : kDefinitions) {
-    if (!Shows(definition.column) && std::ranges::contains(chosen, definition.column)) {
-      columns.push_back({.column = definition.column, .width = definition.width});
-    }
+    offered.push_back({.column = definition.column, .width = definition.width});
   }
-  return ColumnLayout(columns);
+  return ColumnLayout(
+      ChosenColumns<ProcessColumn>(columns_, chosen, ProcessColumn::kName, offered));
 }
 
 FileNeeds ColumnLayout::Files() const {

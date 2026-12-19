@@ -20,11 +20,12 @@ every source. It is the one target allowed to link [`ui_native`](../ui_native/RE
 | `main_window.h` | `MainWindow`, `CommandId` |
 | `processes_page.h`, `process_cells.h` | `ProcessesPage`, the Processes tab; its columns and each cell's text |
 | `lower_pane.h`, `handles_pane.h`, `modules_pane.h` | `LowerPane`, the frame of the Processes tab's lower pane; its views `HandlesPane` and `ModulesPane` |
+| `network_page.h`, `network_cells.h` | `NetworkPage`, the Network tab; its columns, each cell's text, the mark colors and the copies ([Network tab](#network-tab)) |
 | `search_page.h`, `handles_page.h`, `modules_page.h` | `SearchPage`, the frame of the Handles and Modules tabs' pages `HandlesPage` and `ModulesPage` |
 | `report_list.h`, `handle_cells.h`, `module_cells.h` | What those lists share: columns, sort arrow, `ListAnchor`, context menus; each kind's columns, cell texts and context menu |
-| `list_columns.h`, `row_colors.h`, `redraw_pause.h` | The list's columns and colors; `RedrawPause` draws a change of several steps once |
+| `list_columns.h`, `row_colors.h`, `redraw_pause.h` | The columns of a list with a chooser (`ListColumnsOf`: the Processes and Network tabs) and the colors; `RedrawPause` draws a change of several steps once |
 | `window_moves.h` | `WindowMoves`: new places for several children in one step |
-| `processes_dialogs.h`, `column_dialogs.h`, `highlight_dialog.h`, `check_list.h`, `color_chooser.h` | The tab's dialogs; `ColorChooser`, a seam over `ChooseColorW` |
+| `processes_dialogs.h`, `column_dialogs.h`, `highlight_dialog.h`, `check_list.h`, `color_chooser.h` | The Processes tab's dialogs and the Network tab's Columns; `ColorChooser`, a seam over `ChooseColorW` |
 | `elevation_banner.h` | `ElevationBanner`: what an unelevated run lacks |
 | `image_icons.h` | `ImageIconCache`: the programs' own icons |
 | `accessible_names.h` | `AccessibleNames`: names and row descriptions for screen readers |
@@ -126,9 +127,9 @@ implemented.
 | Menu | Items |
 |---|---|
 | File | Restart as Administrator, Exit |
-| View | Show Lower Pane, Lower Pane (Handles, Modules; Threads disabled, the reason in its text), Process Tree, Show Pseudo Rows, Columns, Column Sets, Highlight Colors, Heatmap Shading, Show NT Paths, Refresh Now, Pause Updates, Update Interval, Theme |
+| View | Show Lower Pane, Lower Pane (Handles, Modules; Threads disabled, the reason in its text), Process Tree, Show Pseudo Rows, Columns, Column Sets, Highlight Colors, Heatmap Shading, Show NT Paths, Refresh Now, Pause Updates, Update Interval, Theme. Columns and Refresh Now act on the Network tab's list while it is selected, on the Processes tab's otherwise; Column Sets stay the Processes tab's |
 | Find | Find Handle or DLL: the Handles tab with the focus in Find |
-| Options | Verify Signatures, off at first; Check Revocation Online, on at first, whose text names the servers and the download it stops; Symbols ([Options > Symbols](#options--symbols)) |
+| Options | Verify Signatures, off at first; Check Revocation Online, on at first, whose text names the servers and the download it stops; Resolve Addresses, on at first; Symbols ([Options > Symbols](#options--symbols)) |
 | Help | Show Log, Debug Log File, Open Log Folder, Save Diagnostics, About |
 
 Show NT Paths sets the form of every handle and module view: `MainWindow` passes it to their four
@@ -197,8 +198,8 @@ comctl32's, icon side + 8 for every mixed button whatever the padding or button 
 An unelevated run shows `ElevationBanner` under the tab strip; Hide removes it for the run, and
 Restart as Administrator is also under File.
 
-The status row holds CPU and Commit, the notice, "Paused", the task button and the new-warnings marker, a
-button that opens Show Log. The task button shows while a task runs (`controllers::RunningTasks`) and
+The status row holds CPU and Commit, the notice, the Network tab's part while that tab is selected,
+"Paused", the task button and the new-warnings marker, a button that opens Show Log. The task button shows while a task runs (`controllers::RunningTasks`) and
 counts them; hidden, it leaves its room to the notice. Pressed, it opens a menu with each task and its
 figures; choosing one stops it, unless that task ended while the menu was open. The menu's loop is not
 a UI task, so `WM_COMMAND` handles the button before it starts one. CPU and Commit are those of the pair the list
@@ -261,7 +262,7 @@ path into an item ID list and passes that to `SHOpenFolderAndSelectItems`. Do no
 
 ### Columns
 
-`ListColumns` applies the state's `ColumnLayout`, changing only the columns that differ, under a
+`ListColumns` (`ListColumnsOf` over `ColumnLayout`; the Network tab's is `NetworkListColumns`) applies the state's layout, changing only the columns that differ, under a
 `RedrawPause`: a shown list scrolls and lays out its header after each step. A DPI change pauses the
 page the same way, and the search tabs' drop-down lists pause while they are filled. The Process
 column is always subitem 0, the only one that draws an indent and icons; the header's display order
@@ -520,6 +521,18 @@ close the dialogs. Close and Exit destroy the window, the message loop ends on `
 Strings are in `ui_strings.rc`, a fragment `qinternals.rc` includes with the About strings;
 `ui_resource_ids.h` holds the ids and is the one kind of header allowed `NOLINT`.
 
+## Network tab
+
+`NetworkPage` is the fifth tab's page, made when its tab is first selected, over
+`NetworkController`: the filter row (the edit, Clear, the TCP, UDP and Listening boxes, the row
+count) over an `LVS_OWNERDATA` list. It shows while the tab is selected and the window is not
+minimized (`ShowBoundViews`); hidden, nothing reads the tables and no counters session runs.
+Pause Updates and Update Interval are the Processes tab's, forwarded to the network list, so one
+"Paused" holds both. A new, changed or closed row is filled with the palette's mark (`added`,
+`changed`, `closed`) until the next rows show; its description names the mark, so color is never
+the only sign. Columns, cells, the status part and the context menu are in
+[Network tab](docs/network-tab.md).
+
 ## Testing
 
 `qi_ui_gui_test` (ctest label `gui`, presets `x64-debug-gui` and `x64-release-gui`) needs an
@@ -527,7 +540,9 @@ interactive desktop; the default presets leave it out.
 
 `GuiTest` builds an `App` over the real shell services in a temporary portable folder with a fake
 launcher, the real process service over mock processes (`MockSystem`, whose ambient timer a test
-starts when it needs one), and an `Enricher` over fake files (`FakeFiles`), so no test asks a
+starts when it needs one), the real network service with its counters scripted
+(`CountingNetwork`, which also counts the calls a hidden tab must not make), and an `Enricher` over
+fake files (`FakeFiles`), so no test asks a
 certificate server. It runs `ProbeUi` on an I/O worker and opens the window from a dispatched
 task, both as `RunProgram` does, and pumps until the controls have their accessible names and the
 window holds icons of its DPI's side.
@@ -574,6 +589,7 @@ is assumed, not measured.
 | `SearchTabOpenTest` | The first selection of the Handles or Modules tab lays the page out once, in the Processes page's place and the window's font, and moves no other part of the window; the focus in Find comes in a task of its own, and a tab switch, a disabled window or the end of the window drops it |
 | `WindowMovesTest` | Children placed in one step; a child that is gone is left out, without a USER object left behind |
 | `ModulesTabTest` | Over the real module service: a search finding this process's `ntdll.dll`, with its NT path; Cancel; the filters and a refused pattern; a theme switch with rows shown; GDI and USER counts over 50 tab switches with rows shown; two searches and an Auto-refresh over the whole system, sorted, with no UI task over 100 ms; the Handles tab's Modules button; Copy Path and Open File Location, and which is disabled without a file or for a process not read; a sorted list's top row and selection across a replacement; the page at the window's least size under the elevation banner; the reasons of processes not read; "pinned"; a row's description with its mapped file and why Verified is empty; the lower pane switched between Handles and Modules across selection changes, with only the view shown querying; Show Modules; a theme set before a view is made |
+| `NetworkTabTest` | Over the real endpoint tables: 1,000 loopback listeners all listed; a new and a closed row marked for one interval, by pixel, in Light and in Dark; no table read, session or rows applied while hidden, and the first rows after a show unmarked; a theme switch with a mark held by the pause; GDI and USER counts over 50 tab switches; population, updates, filter typing and the menu held open with no UI task over 100 ms; Copy and Copy Address; a row's description with its mark and counter reason; View > Columns adding and removing columns, saved for the next run, and a header click sorting |
 | `SignaturesTest` | Over fake files: the file columns shown, hidden and in both themes; the options, Verified Signer shown from the default layout, and the notice of the servers with its tooltip; an unknown revocation status; Verify Signature on a process and on a module; a sort by Description over more rows than a page; a search of the whole system with Verify, one file unsigned, and with Not verified only, with no UI task over 100 ms; Cancel of one whose checks do not answer; GDI and USER counts over 50 tab switches with verdicts shown; the lower pane's column and its kept widths; the notice in the room of a hidden task button; the task button, its menu and Stop |
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; an update sends `LVM_SETITEMCOUNT` only for a new row count; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |

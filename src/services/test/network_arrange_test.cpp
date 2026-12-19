@@ -11,13 +11,21 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <span>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/native/endpoints.h"
 #include "qi/services/network_service.h"
 #include "qi/snapshot/endpoint_snapshot.h"
+#include "qi/snapshot/endpoint_snapshotter.h"
+#include "qi/snapshot/process_handle_cache.h"
+#include "qi/snapshot/process_snapshot.h"
+#include "qi/snapshot/sources.h"
 
 namespace qi::services {
 namespace {
@@ -175,15 +183,77 @@ TEST(NetworkArrangeTest, TheFilterAppliesToClosedRowsToo) {
 }
 
 // The snapshotter gives a TIME_WAIT row the owner of the connection it follows.
+// One TCP IPv4 table of `entries`; the other tables are empty.
+class CarrySource final : public snapshot::EndpointSource {
+ public:
+  explicit CarrySource(std::shared_ptr<std::vector<native::EndpointEntry>> entries)
+      : entries_(std::move(entries)) {}
+
+  [[nodiscard]] Result<native::EndpointTable> Read(native::EndpointFamily family) override {
+    native::EndpointTable table;
+    if (family == native::EndpointFamily::kTcp4) {
+      table.rows = *entries_;
+    }
+    return table;
+  }
+  [[nodiscard]] Result<native::OwnerModule> Owner(const native::EndpointEntry& /*entry*/) override {
+    return native::OwnerModule{};
+  }
+  [[nodiscard]] Result<std::wstring> PortName(std::uint16_t /*port*/, bool /*udp*/) override {
+    return std::wstring();
+  }
+
+ private:
+  std::shared_ptr<std::vector<native::EndpointEntry>> entries_;
+};
+
+// kMockPid, mockapp.exe.
+class MockProcessList final : public snapshot::ProcessList {
+ public:
+  [[nodiscard]] Result<snapshot::RawProcesses> Take(
+      snapshot::ProcessHandleCache& /*handles*/) override {
+    snapshot::RawProcesses processes;
+    snapshot::ProcessRow row;
+    row.key = {.pid = kMockPid, .create_time = 1};
+    row.name = L"mockapp.exe";
+    processes.rows.push_back(row);
+    return processes;
+  }
+};
+
+// Connection() as its table gives it: in TIME_WAIT, PID 0 and creation time 0.
+[[nodiscard]] native::EndpointEntry ConnectionEntry(bool time_wait) {
+  constexpr std::uint32_t kEstablished = 5;  // MIB_TCP_STATE_ESTAB
+  constexpr std::uint32_t kTimeWait = 11;    // MIB_TCP_STATE_TIME_WAIT
+  native::EndpointEntry entry;
+  entry.family = native::EndpointFamily::kTcp4;
+  std::ranges::copy(std::span(kLocal.bytes).first(4), entry.local.address.begin());
+  entry.local.port = kClientPort;
+  std::ranges::copy(std::span(kRemote.bytes).first(4), entry.remote.address.begin());
+  entry.remote.port = kRemotePort;
+  entry.state = time_wait ? kTimeWait : kEstablished;
+  entry.pid = time_wait ? 0 : kMockPid;
+  entry.create_time = time_wait ? 0 : kCreated;
+  return entry;
+}
+
+// The TIME_WAIT row the snapshotter carries under its connection's process passes a PID or process
+// filter as one changed row.
 TEST(NetworkArrangeTest, AnActiveCloseStaysUnderAPidOrProcessFilter) {
-  EndpointRow closing = Connection();
-  closing.state = TcpState::kTimeWait;
-  closing.created = 0;
-  const auto previous = SnapshotOf({Connection(), Udp()});
-  const auto next = SnapshotOf({closing, Udp()});
+  auto entries =
+      std::make_shared<std::vector<native::EndpointEntry>>(std::vector{ConnectionEntry(false)});
+  snapshot::EndpointSnapshotter snapshotter(std::make_unique<CarrySource>(entries),
+                                            std::make_unique<MockProcessList>(),
+                                            std::make_unique<snapshot::NativeProcessOpener>());
+  const auto previous = snapshotter.Take(std::stop_token());
+  *entries = {ConnectionEntry(true)};
+  const auto next = snapshotter.Take(std::stop_token());
+  ASSERT_TRUE(previous.has_value() && next.has_value());
+  ASSERT_EQ((*next)->rows.size(), 1U);
+  EXPECT_EQ((*next)->rows.front().state, TcpState::kTimeWait);
   for (const NetworkFilter& filter :
        {NetworkFilter{.pid = kMockPid}, NetworkFilter{.process = L"mockapp"}}) {
-    const NetworkRows rows = Arranged(next, previous, filter);
+    const NetworkRows rows = Arranged(*next, *previous, filter);
     EXPECT_EQ(Marks(rows), std::vector<EndpointMark>{EndpointMark::kChanged});
     EXPECT_EQ(rows.closed, 0U);
   }

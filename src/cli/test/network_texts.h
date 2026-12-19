@@ -14,8 +14,7 @@ namespace qi::cli::test {
       L"Created";
   texts.failed = L"qi: endpoint list failed: {}";
   texts.table_failed = L"qi: the {0} table could not be read: {1}";
-  texts.no_process = L"(no process)";
-  texts.exited = L"(exited)";
+  texts.process = {.no_process = L"(no process)", .exited = L"(exited)"};
   texts.any = L"*:*";
   texts.protocols = {L"TCP", L"TCP6", L"UDP", L"UDP6"};
   texts.states = {

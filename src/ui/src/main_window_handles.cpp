@@ -167,6 +167,9 @@ void MainWindow::ApplyPageIcons(SearchPage& page, bool dark) {
 void MainWindow::ApplyListIcons(bool dark) {
   ApplyPageIcons(handles_page_, dark);
   ApplyPageIcons(modules_page_, dark);
+  if (network_page_.hwnd() != nullptr) {
+    network_page_.SetProgramIcon(icons_->Icon(UiIcon::kProgram, dark));
+  }
   if (handles_pane_.hwnd() != nullptr) {
     handles_pane_.SetTypeImages(icons_->HandleImages(dark));
   }
@@ -197,6 +200,7 @@ void MainWindow::ShowBoundViews() {
   processes_->SetMinimized(minimized_);
   handles_->SetVisible(!minimized_ && tab_ == kHandlesTab);
   modules_->SetVisible(!minimized_ && tab_ == kModulesTab);
+  network_->SetVisible(!minimized_ && tab_ == kNetworkTab);
   const bool pane = !minimized_ && tab_ == kProcessesTab && processes_state_.lower_pane;
   process_handles_->SetVisible(pane &&
                                processes_state_.lower_view == services::LowerView::kHandles);

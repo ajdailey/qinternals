@@ -11,6 +11,7 @@
 #include "qi/controllers/handles_controller.h"
 #include "qi/controllers/log_controller.h"
 #include "qi/controllers/modules_controller.h"
+#include "qi/controllers/network_controller.h"
 #include "qi/controllers/process_handles_controller.h"
 #include "qi/controllers/process_modules_controller.h"
 #include "qi/controllers/processes_controller.h"
@@ -23,6 +24,7 @@
 #include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
+#include "qi/services/network_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
 #include "qi/ui/accessible_names.h"
@@ -77,12 +79,15 @@ struct AppServices {
   std::unique_ptr<services::ModuleService> modules;
   std::unique_ptr<services::DotNetService> dot_net;
   std::unique_ptr<services::FileFactsService> files;
+  // MakeNetworkService's; it goes after Workers' join and before the Workers object, which the
+  // App's place in RunProgram gives it.
+  std::unique_ptr<services::NetworkService> network;
 };
 
 // The GUI of qinternals.exe: the theme, the modal register, the busy cursor, the main window and
-// the shell, processes, handles, modules, lower pane, signatures, log, About and Options > Symbols
-// controllers over their services. Created on the UI thread after start-up; destroyed after
-// Workers' shutdown, since queued tasks use the services. UI thread only.
+// the shell, processes, handles, modules, lower pane, network, signatures, log, About and
+// Options > Symbols controllers over their services. Created on the UI thread after start-up;
+// destroyed after Workers' shutdown, since queued tasks use the services. UI thread only.
 class App {
  public:
   // `dispatcher`, `worker_pool` and `colors` outlive the App; `end_session` runs the ordered
@@ -118,6 +123,7 @@ class App {
   [[nodiscard]] controllers::ProcessModulesController& process_modules() noexcept {
     return process_modules_;
   }
+  [[nodiscard]] controllers::NetworkController& network() noexcept { return network_; }
   [[nodiscard]] controllers::SignaturesController& signatures() noexcept { return signatures_; }
   [[nodiscard]] ModalShells& modals() noexcept { return modals_; }
   [[nodiscard]] BusyCursor& busy() noexcept { return busy_; }
@@ -143,6 +149,7 @@ class App {
   controllers::ProcessHandlesController process_handles_;
   controllers::ModulesController modules_;
   controllers::ProcessModulesController process_modules_;
+  controllers::NetworkController network_;
   bool stopped_ = false;
 };
 

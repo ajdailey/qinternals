@@ -56,8 +56,10 @@ class SystemEndpointSource final : public EndpointSource {
 // snapshot looked up once and kept while the socket stays, a failed lookup as an empty name; the
 // service names of the ports, each looked up once for the snapshotter's life. A TIME_WAIT row
 // (PID 0) that SameSocket pairs with a connection row of the previous snapshot takes that row's
-// PID, owner, process name and service, so it stays under its process; one with no earlier row
-// keeps PID 0. Rows are sorted by IdOf. Take may run on several threads at once.
+// PID, owner, process name and service while that owner is in this snapshot's process list, so it
+// stays under its process; one with no earlier row, or whose owner has exited, keeps PID 0. A table
+// that fails keeps its connection rows of the previous snapshot for the next one. Rows are sorted
+// by IdOf. Take may run on several threads at once.
 class EndpointSnapshotter {
  public:
   EndpointSnapshotter(std::unique_ptr<EndpointSource> source,
@@ -66,6 +68,10 @@ class EndpointSnapshotter {
 
   // Fails only with ERROR_CANCELLED when `stop` is requested.
   [[nodiscard]] Result<std::shared_ptr<const EndpointSnapshot>> Take(const std::stop_token& stop);
+  // Drops the connection rows kept for the next Take: a watch that stops calls it, so the first
+  // snapshot after a pause in the snapshots pairs no TIME_WAIT row with a connection seen before
+  // it.
+  void ForgetConnections();
 
  private:
   std::unique_ptr<EndpointSource> source_;

@@ -76,8 +76,9 @@ class NetworkControllerTest : public ::testing::Test {
 
   // A started controller.
   [[nodiscard]] std::unique_ptr<NetworkController> Make(const Options& options) {
-    auto controller = std::make_unique<NetworkController>(service_, view_, notices_, kInterval,
-                                                          options.resolve, options.scope);
+    auto controller = std::make_unique<NetworkController>(
+        service_, view_, notices_, choices_, kInterval,
+        services::NetworkViewChoice{.resolve = options.resolve}, options.scope);
     controller->Start();
     controller->SetVisible(options.visible);
     return controller;
@@ -95,6 +96,7 @@ class NetworkControllerTest : public ::testing::Test {
   FakeNetworkService service_{check_, dispatcher_};
   FakeNetworkView view_{check_};
   FakeNotices notices_{check_};
+  FakeNetworkChoices choices_{check_};
 };
 
 TEST_F(NetworkControllerTest, EachLiveSnapshotIsMarkedAgainstTheOneShown) {
@@ -124,14 +126,14 @@ TEST_F(NetworkControllerTest, PausedKeepsTheNewestAndAResumeMarksAgainstTheRowsS
   const auto controller = Make({});
   const Snapshot first = SnapshotOf(1);
   Show(first);
-  controller->TogglePause();
+  controller->SetUpdates(UpdateMode::kPaused);
   EXPECT_EQ(controller->state().updates, UpdateMode::kPaused);
   service_.Deliver(SnapshotOf(2));
   const Snapshot third = SnapshotOf(3);
   service_.Deliver(third);
   static_cast<void>(dispatcher_.Drain());
   EXPECT_EQ(service_.requests().size(), 1U);
-  controller->TogglePause();
+  controller->SetUpdates(UpdateMode::kLive);
   ASSERT_EQ(service_.requests().size(), 2U);
   EXPECT_EQ(service_.requests().at(1).snapshot, third);
   EXPECT_EQ(service_.requests().at(1).previous, first);
@@ -177,7 +179,7 @@ TEST_F(NetworkControllerTest, ShownAgainWhilePausedAFilterArrangesTheNewestUnmar
   const auto controller = Make({});
   const Snapshot first = SnapshotOf(1);
   Show(first);
-  controller->TogglePause();
+  controller->SetUpdates(UpdateMode::kPaused);
   controller->SetVisible(false);
   controller->SetVisible(true);
   const Snapshot second = SnapshotOf(2);

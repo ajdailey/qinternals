@@ -6,6 +6,7 @@
 // clang-format on
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -143,6 +144,9 @@ struct SizeWords {
 };
 // Bytes as whole KiB, rounded up so that only 0 reads 0, then MiB and GiB with one decimal.
 [[nodiscard]] std::wstring SizeText(std::uint64_t bytes, const SizeWords& words);
+
+// `time` in local time as 08:14:02; blank when it cannot be converted.
+[[nodiscard]] std::wstring TimeOfDayText(std::chrono::system_clock::time_point time);
 
 // services::LoadVerdictWords, with empty words when it fails.
 [[nodiscard]] services::VerdictWords LoadVerdicts();

@@ -1,6 +1,6 @@
 // qi network's rows as text and CSV: names and port names, numeric with -n, the local address as
-// numbers, IPv6 in brackets, the process column's words, an escaped field, the creation time, and
-// the failure lines.
+// numbers, a UDP row's remote end, an escaped field, the creation time, and the failure lines. The
+// address, endpoint and process text are services' (network_text_test.cpp).
 
 #include "qi/cli/network_output.h"
 
@@ -88,15 +88,6 @@ TEST(NetworkOutputTest, ATextRowHasNamesByDefaultAndNumbersWithN) {
             L"198.51.100.7:443               ESTABLISHED  ");
 }
 
-TEST(NetworkOutputTest, IpV6NumbersAreInBrackets) {
-  const services::AddressNameMap names = Names();
-  const snapshot::PortNames ports = Ports();
-  const NetworkNaming naming{.names = &names, .ports = &ports, .numeric = false};
-  EXPECT_EQ(NetworkEndpointText(Loopback6(), kEpmap, Protocol::kTcp, naming), L"[::1]:epmap");
-  EXPECT_EQ(NetworkEndpointText(Loopback6(), kLocalPort, Protocol::kUdp, naming), L"[::1]:50312");
-  EXPECT_EQ(NetworkEndpointText(kRemote, kHttps, Protocol::kUdp, naming), L"mock.test:443");
-}
-
 TEST(NetworkOutputTest, AUdpRowHasNoRemoteEnd) {
   const NetworkTexts texts = test::MockNetworkTexts();
   EndpointRow row;
@@ -127,18 +118,6 @@ TEST(NetworkOutputTest, ACsvRowHasSeparatePortsAndTheCreationTime) {
   EXPECT_EQ(NetworkCsvRow(row, numeric, texts),
             L"\"'=mock,app.exe\",7710,TCP,192.0.2.10,50312,198.51.100.7,443,ESTABLISHED,,"
             L"2026-12-18T10:20:30Z");
-  EXPECT_EQ(CreatedText(0), L"");
-}
-
-TEST(NetworkOutputTest, TheProcessColumnNamesPidZeroAndAnExitedOwner) {
-  const NetworkTexts texts = test::MockNetworkTexts();
-  EndpointRow row = Connection();
-  row.pid = 0;
-  EXPECT_EQ(NetworkProcessText(row, texts), L"(no process)");
-  row = Connection();
-  row.owner_exited = true;
-  row.process_name.clear();
-  EXPECT_EQ(NetworkProcessText(row, texts), L"(exited)");
 }
 
 TEST(NetworkOutputTest, FailureLines) {

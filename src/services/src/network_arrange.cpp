@@ -1,13 +1,19 @@
 #include "network_arrange.h"
 
 #include <algorithm>
+#include <compare>
 #include <cstddef>
+#include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "qi/native/text.h"
+#include "qi/services/network_counters.h"
+#include "qi/snapshot/network_columns.h"
 
 namespace qi::services::detail {
 namespace {
@@ -47,6 +53,63 @@ using IdCounts = std::map<EndpointId, std::size_t>;
   }
   --found->second;
   return true;
+}
+
+// The counts of `row` in `counters`; nullopt for none, which sorts first.
+[[nodiscard]] std::optional<EndpointCounts> CountsOf(const NetworkCounterTable* counters,
+                                                     const EndpointRow& row) {
+  return counters != nullptr ? counters->Find(row) : std::nullopt;
+}
+
+template <typename Field>
+[[nodiscard]] std::weak_ordering CompareCounts(const NetworkCounterTable* counters,
+                                               const EndpointRow& left, const EndpointRow& right,
+                                               Field field) {
+  const std::optional<EndpointCounts> a = CountsOf(counters, left);
+  const std::optional<EndpointCounts> b = CountsOf(counters, right);
+  if (!a || !b) {
+    return a.has_value() <=> b.has_value();
+  }
+  return std::invoke(field, *a) <=> std::invoke(field, *b);
+}
+
+[[nodiscard]] std::weak_ordering Compare(const EndpointRow& left, const EndpointRow& right,
+                                         snapshot::NetworkColumn column,
+                                         const NetworkCounterTable* counters) {
+  using snapshot::NetworkColumn;
+  switch (column) {
+    case NetworkColumn::kProcess:
+      return native::CompareIgnoringCase(left.process_name, right.process_name);
+    case NetworkColumn::kPid:
+      return left.pid <=> right.pid;
+    case NetworkColumn::kService:
+      return native::CompareIgnoringCase(left.service, right.service);
+    case NetworkColumn::kProtocol:
+      return snapshot::FamilyOf(left) <=> snapshot::FamilyOf(right);
+    case NetworkColumn::kLocal:
+      return std::tie(left.local_address, left.local_port) <=>
+             std::tie(right.local_address, right.local_port);
+    case NetworkColumn::kRemote:
+      return std::tie(left.remote_address, left.remote_port) <=>
+             std::tie(right.remote_address, right.remote_port);
+    case NetworkColumn::kState:
+      return left.state <=> right.state;
+    case NetworkColumn::kCreated:
+      return left.created <=> right.created;
+    case NetworkColumn::kSent:
+      return CompareCounts(counters, left, right, &EndpointCounts::bytes_sent);
+    case NetworkColumn::kReceived:
+      return CompareCounts(counters, left, right, &EndpointCounts::bytes_received);
+    case NetworkColumn::kSendRate:
+      return CompareCounts(counters, left, right, &EndpointCounts::send_rate);
+    case NetworkColumn::kReceiveRate:
+      return CompareCounts(counters, left, right, &EndpointCounts::receive_rate);
+    case NetworkColumn::kPacketsSent:
+      return CompareCounts(counters, left, right, &EndpointCounts::packets_sent);
+    case NetworkColumn::kPacketsReceived:
+      return CompareCounts(counters, left, right, &EndpointCounts::packets_received);
+  }
+  return std::weak_ordering::equivalent;
 }
 
 }  // namespace
@@ -115,6 +178,16 @@ NetworkRows ArrangeEndpoints(const NetworkArrangeRequest& request) {
         }
         return left.mark == EndpointMark::kClosed && right.mark != EndpointMark::kClosed;
       });
+  if (request.order) {
+    // Stable: rows equal in the column keep the key order, either direction.
+    const NetworkOrder order = *request.order;
+    const NetworkCounterTable* counters = request.counters.get();
+    std::ranges::stable_sort(
+        arranged.rows, [order, counters](const ShownEndpoint& left, const ShownEndpoint& right) {
+          const std::weak_ordering compared = Compare(left.row, right.row, order.column, counters);
+          return order.descending ? compared > 0 : compared < 0;
+        });
+  }
   return arranged;
 }
 

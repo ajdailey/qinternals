@@ -2,10 +2,12 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <ratio>
 #include <string>
 #include <vector>
 
@@ -197,6 +199,26 @@ template <typename T, typename ToText>
 }
 
 }  // namespace
+
+std::wstring TimeOfDayText(std::chrono::system_clock::time_point time) {
+  // FILETIME counts 100 ns intervals from 1601-01-01; system_clock counts from 1970-01-01.
+  constexpr std::int64_t kFrom1601 = 116444736000000000;
+  constexpr unsigned kHighShift = 32;
+  constexpr std::uint64_t kLowMask = 0xFFFFFFFFU;
+  constexpr std::intmax_t kTicksPerSecond = 10'000'000;
+  using Ticks = std::chrono::duration<std::int64_t, std::ratio<1, kTicksPerSecond>>;
+  const auto ticks = static_cast<std::uint64_t>(
+      std::chrono::duration_cast<Ticks>(time.time_since_epoch()).count() + kFrom1601);
+  const FILETIME file{.dwLowDateTime = static_cast<DWORD>(ticks & kLowMask),
+                      .dwHighDateTime = static_cast<DWORD>(ticks >> kHighShift)};
+  SYSTEMTIME utc{};
+  SYSTEMTIME local{};
+  if (FileTimeToSystemTime(&file, &utc) == FALSE ||
+      SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local) == FALSE) {
+    return {};
+  }
+  return std::format(L"{:02}:{:02}:{:02}", local.wHour, local.wMinute, local.wSecond);
+}
 
 services::VerdictWords LoadVerdicts() {
   // A word that is missing shows as nothing; UiStringsTest loads every one.

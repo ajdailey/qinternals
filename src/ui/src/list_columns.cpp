@@ -11,15 +11,15 @@
 #include <string>
 #include <vector>
 
+#include "qi/snapshot/column_choice.h"
+#include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/network_columns.h"
+#include "qi/ui/network_cells.h"
 #include "qi/ui/process_cells.h"
 #include "qi/ui/redraw_pause.h"
 #include "qi/ui/strings.h"
 
 namespace qi::ui {
-
-using snapshot::ColumnLayout;
-using snapshot::ProcessColumn;
-using snapshot::ShownColumn;
 
 namespace {
 
@@ -30,7 +30,8 @@ namespace {
 
 }  // namespace
 
-void ListColumns::Apply(HWND list, const ColumnLayout& layout, UINT dpi) {
+template <typename Layout>
+void ListColumnsOf<Layout>::Apply(HWND list, const Layout& layout, UINT dpi) {
   if (applied_ == layout && dpi_ == dpi) {
     return;
   }
@@ -39,16 +40,16 @@ void ListColumns::Apply(HWND list, const ColumnLayout& layout, UINT dpi) {
   const RedrawPause pause(list);
   applied_.reset();  // A throw leaves the next call to finish.
   DeleteHidden(list, layout);
-  // The Process column first: a new list's subitem 0.
-  for (const bool name : {true, false}) {
-    for (const ShownColumn& shown : layout.columns()) {
-      if ((shown.column == ProcessColumn::kName) == name) {
+  // The fixed column first: a new list's subitem 0.
+  for (const bool fixed : {true, false}) {
+    for (const auto& shown : layout.columns()) {
+      if ((shown.column == Layout::kFixed) == fixed) {
         Place(list, shown.column, Pixels(shown.width, dpi));
       }
     }
   }
   std::vector<int> order;
-  for (const ShownColumn& shown : layout.columns()) {
+  for (const auto& shown : layout.columns()) {
     order.push_back(IndexOf(shown.column));
   }
   if (order != Order(list)) {
@@ -58,7 +59,8 @@ void ListColumns::Apply(HWND list, const ColumnLayout& layout, UINT dpi) {
   dpi_ = dpi;
 }
 
-void ListColumns::DeleteHidden(HWND list, const ColumnLayout& layout) {
+template <typename Layout>
+void ListColumnsOf<Layout>::DeleteHidden(HWND list, const Layout& layout) {
   int moved = count();  // The first subitem with another index than before.
   for (int i = count() - 1; i >= 1; --i) {
     if (!layout.Shows(columns_.at(static_cast<std::size_t>(i)))) {
@@ -75,14 +77,15 @@ void ListColumns::DeleteHidden(HWND list, const ColumnLayout& layout) {
   }
 }
 
-void ListColumns::Place(HWND list, ProcessColumn column, int pixels) {
+template <typename Layout>
+void ListColumnsOf<Layout>::Place(HWND list, Column column, int pixels) {
   if (const int subitem = IndexOf(column); subitem >= 0) {
     if (ListView_GetColumnWidth(list, subitem) != pixels) {
       static_cast<void>(ListView_SetColumnWidth(list, subitem, pixels));
     }
     return;
   }
-  const ProcessListColumn& from = ListColumnOf(column);
+  const auto& from = ListColumnOf(column);
   std::wstring title = Text(from.title);
   LVCOLUMNW added{};
   added.mask = LVCF_FMT | LVCF_TEXT | LVCF_SUBITEM | LVCF_WIDTH;
@@ -95,16 +98,18 @@ void ListColumns::Place(HWND list, ProcessColumn column, int pixels) {
   columns_.push_back(column);
 }
 
-std::vector<int> ListColumns::Order(HWND list) const {
+template <typename Layout>
+std::vector<int> ListColumnsOf<Layout>::Order(HWND list) const {
   std::vector<int> order(columns_.size());
   static_cast<void>(ListView_GetColumnOrderArray(list, count(), order.data()));
   return order;
 }
 
-ColumnLayout ListColumns::Read(HWND list) {
-  std::vector<ShownColumn> shown;
+template <typename Layout>
+Layout ListColumnsOf<Layout>::Read(HWND list) {
+  std::vector<snapshot::ShownColumnOf<Column>> shown;
   for (const int subitem : Order(list)) {
-    if (const std::optional<ProcessColumn> column = At(subitem)) {
+    if (const std::optional<Column> column = At(subitem)) {
       const int width = MulDiv(ListView_GetColumnWidth(list, subitem), USER_DEFAULT_SCREEN_DPI,
                                static_cast<int>(dpi_));
       const int held = std::clamp(width, snapshot::kNarrowestColumn, snapshot::kWidestColumn);
@@ -114,21 +119,26 @@ ColumnLayout ListColumns::Read(HWND list) {
       shown.push_back({.column = *column, .width = held});
     }
   }
-  ColumnLayout layout(shown);
+  Layout layout(shown);
   // The list has these widths: scaled back they can differ by a pixel, so they are not set again.
   applied_ = layout;
   return layout;
 }
 
-std::optional<ProcessColumn> ListColumns::At(int subitem) const {
+template <typename Layout>
+std::optional<typename ListColumnsOf<Layout>::Column> ListColumnsOf<Layout>::At(int subitem) const {
   return subitem >= 0 && subitem < count()
              ? std::optional(columns_.at(static_cast<std::size_t>(subitem)))
              : std::nullopt;
 }
 
-int ListColumns::IndexOf(ProcessColumn column) const {
+template <typename Layout>
+int ListColumnsOf<Layout>::IndexOf(Column column) const {
   const auto found = std::ranges::find(columns_, column);
   return found == columns_.end() ? -1 : static_cast<int>(found - columns_.begin());
 }
+
+template class ListColumnsOf<snapshot::ColumnLayout>;
+template class ListColumnsOf<snapshot::NetworkLayout>;
 
 }  // namespace qi::ui

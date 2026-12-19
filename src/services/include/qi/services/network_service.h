@@ -14,6 +14,7 @@
 #include "qi/services/network_counters.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/endpoint_snapshot.h"
+#include "qi/snapshot/network_columns.h"
 
 namespace qi {
 class LogSink;
@@ -59,7 +60,7 @@ struct ShownEndpoint {
 };
 
 // A network list: one snapshot's rows that pass the filter, marked against the snapshot shown
-// before it, with that snapshot's closed rows that pass it, all in key order.
+// before it, with that snapshot's closed rows that pass it, in the request's order.
 struct NetworkRows {
   std::shared_ptr<const snapshot::EndpointSnapshot> snapshot;
   std::shared_ptr<const snapshot::EndpointSnapshot> previous;  // Null: nothing is marked.
@@ -70,10 +71,21 @@ struct NetworkRows {
   std::size_t closed = 0;
 };
 
+// A network list's sort, from a header click.
+struct NetworkOrder {
+  snapshot::NetworkColumn column = snapshot::NetworkColumn::kProcess;
+  bool descending = false;
+
+  friend bool operator==(const NetworkOrder&, const NetworkOrder&) = default;
+};
+
 struct NetworkArrangeRequest {
   std::shared_ptr<const snapshot::EndpointSnapshot> snapshot;
   std::shared_ptr<const snapshot::EndpointSnapshot> previous;  // Null: nothing is marked.
   NetworkFilter filter{};
+  std::optional<NetworkOrder> order{};  // None: key order.
+  // The counts a sort by a counter column reads; null sorts every row as uncounted.
+  std::shared_ptr<const NetworkCounterTable> counters{};
 };
 
 using AddressNameMap = std::map<snapshot::IpAddress, enrich::AddressName>;

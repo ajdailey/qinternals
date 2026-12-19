@@ -22,9 +22,11 @@ and a lower pane with the selected process's handles or modules. The Handles
 tab searches the open handles of every process by name and type, and the
 Modules tab the loaded modules and mapped files of every process by path;
 `qi.exe` (`qi handles`, `qi modules`) searches both also by process, and
-`qi network` lists every TCP and UDP endpoint. Both programs show the version
+`qi network` lists every TCP and UDP endpoint. The Network tab lists them too,
+refreshed while it shows, with new, changed and closed rows marked and, run as
+administrator, each connection's bytes and rates. Both programs show the version
 and check the signature of a file ([Signature checks](#signature-checks)).
-Capture, the Network tab and file unlocking are not built yet.
+Capture and file unlocking are not built yet.
 
 ## Signature checks
 
@@ -260,7 +262,7 @@ each architecture:
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |
-| [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, Processes, Handles and Modules tabs, theme, icons, dispatcher, modal dialogs |
+| [`src/ui/`](src/ui/README.md) | The Win32 views of `qinternals.exe`: main window, Processes, Handles, Modules and Network tabs, theme, icons, dispatcher, modal dialogs |
 | [`src/ui_native/`](src/ui_native/README.md) | The undocumented UI interfaces that dark mode and the row descriptions use |
 | `src/ui_thread_bans/` | A header force-included into UI and controller sources, where the blocking Win32 calls it lists fail to compile |
 | `cmake/` | Target helpers, the MVC dependency check, and compiler and linker flags |

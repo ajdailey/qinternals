@@ -136,8 +136,9 @@ void RunTcpLifecycle(LoopbackSocket listener) {
 
   server.Close();
   client.Close();
-  // The client sent the first FIN: its row stays in TIME_WAIT, with PID 0, under its key. The
-  // server's row passes through LAST_ACK, of whatever PID, before it goes.
+  // The client sent the first FIN: its row stays in TIME_WAIT under its key, carried under this
+  // process from the half-closed row of an earlier Take. The server's row passes through LAST_ACK,
+  // of whatever PID, before it goes.
   const EndpointKey client_key = KeyOf(client_row);
   const EndpointKey server_key = KeyOf(server_row);
   const Snapshot closed = TakeUntil(snapshotter, [&](const EndpointSnapshot& snapshot) {
@@ -146,6 +147,7 @@ void RunTcpLifecycle(LoopbackSocket listener) {
   });
   ASSERT_NE(closed, nullptr);
   EXPECT_EQ(RowOf(*closed, client_key).value_or(EndpointRow{}).state, TcpState::kTimeWait);
+  EXPECT_EQ(RowOf(*closed, client_key).value_or(EndpointRow{}).pid, GetCurrentProcessId());
   EXPECT_FALSE(RowOf(*closed, server_key).has_value());
   const EndpointDiff ended = Diff(*half_closed, *closed);
   EXPECT_TRUE(Contains(ended.changed, client_key));

@@ -54,6 +54,9 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 | Key | Values | Default |
 |---|---|---|
 | `log.file` | `true`, `false` (Help > Debug Log File) | `false` |
+| `network.columns` | As `processes.columns`, the Network tab's columns (View > Columns on that tab) | The default columns: Process through Received |
+| `network.order` | `<column>.asc` or `<column>.desc` (a header click on the Network tab); no key is the tables' key order | None |
+| `network.resolve` | `true`, `false` (Options > Resolve Addresses) | `true` |
 | `processes.column_sets.<n>` | `<columns> <name>`: a value as `processes.columns`, a space, the set's name (View > Column Sets); an unreadable set is left out, and so is a name past the 20th | None |
 | `processes.columns` | `<column>:<width>` in display order, separated by commas, the width at 96 DPI, held between 20 and 4000 (View > Columns); a column that is unknown or has no readable width is left out, and a value with none left reads as the default. The default layout writes no key | The default columns |
 | `processes.heatmap` | `true`, `false` (View > Heatmap Shading) | `false` |

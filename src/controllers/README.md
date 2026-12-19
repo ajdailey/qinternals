@@ -402,11 +402,19 @@ It drives `qi network`, whose list never shows. The list starts hidden.
   busy, against the snapshot they were marked against, and keeps their marks. One arrangement runs
   at a time, as in `ProcessesController`.
 - Paused, it keeps the newest snapshot and shows none; a resume shows the newest, marked against the
-  rows shown before the pause. Shown again after hidden, nothing is marked against the rows shown
+  rows shown before the pause. The pause is `ProcessesController`'s: the view forwards its
+  `UpdateMode` (`SetUpdates`) and its interval (`SetInterval`), so Pause Updates holds both lists. Shown again after hidden, nothing is marked against the rows shown
   before the hide: the first snapshot shown marks nothing, and a filter change while paused arranges
   the newest snapshot unmarked. Before any snapshot arrives, a filter change arranges nothing.
 - Refresh Now: one snapshot, busy, shown whatever the visibility and the pause. A failed Refresh Now
   or arrangement sets `NetworkState::failure` until the next Refresh Now.
+- A header click sorts (`SortBy`: ascending, the same column again reverses), busy, through the
+  arrangement (`NetworkArrangeRequest::order`); a counter column sorts by the counts shown when the
+  arrangement starts. Resolve Addresses (`SetResolve`), the columns (`SetColumns`) and the sort are
+  saved through `services::NetworkChoices` before they take effect, so a save that throws changes
+  nothing: `SettingsService` in `qinternals.exe`, nothing in `qi network`.
+- A shown snapshot whose set of unread tables differs from the last one's, with some unread, sends
+  one `kNetworkTableFailed` notice with the first error; the tables are in `NetworkState::failures`.
 - With Resolve Addresses on, it looks up the remote addresses of the rows on screen (`ShowOnScreen`,
   `LookupScope::kOnScreen`) or of every row shown (`kAllRows`, `qi network`) that have no answer or
   only an abandoned one, one `Resolve` at a time; a changed set cancels the one in flight, which
@@ -444,6 +452,7 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | `ModulesChecksTest` | Verify and Not verified only, the revocation option before and during a search, the progress, what an Auto-refresh asks, a verdict by hand kept by file, through an Auto-refresh, and after a late check |
 | `SignaturesControllerTest`, `RunningTasksTest` | The options, their notice, a check and its ends, a check started again without the servers but not a canceled one; each task from its state and number |
 | `NetworkControllerTest` | The `NetworkController` contract above: live snapshots marked against the one shown, the pause and the resume, hidden and shown again, a filter change after shown again, live and paused, a list started hidden, a failed arrangement, a stale arrangement, a filter keeping the marks, Refresh Now and its cancel, the lookups of the rows on screen and of every row, `Stop` |
+| `NetworkChoicesTest` | The start choice, the forwarded pause, the columns and the sort saved before they take effect, a sort arranged busy with the counts shown and reversed by a second click, Resolve Addresses saved first, one notice per new set of unread tables |
 | `NetworkCountersControllerTest` | The counters: the session while visible, a new one per show with the last one's update dropped, one notice per show and a retry, the unelevated state, the pause freezing the table and showing none once the session fails, the lost count, an interval change, a hidden list never counting, `Stop`. The fakes are in `test/network_fakes.h` |
 | `ProcessHandlesControllerTest` | The `ProcessHandlesController` and `SelectionQuery` contracts above: a query per selection while visible, the handle-count condition and the rest as long as the query, a hidden pane querying the newest selection when shown, a process change canceling with the stale batch and result dropped by generation alone, a PID reuse left out, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |

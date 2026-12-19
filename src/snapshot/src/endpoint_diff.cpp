@@ -41,7 +41,7 @@ void DiffKey(const KeyRun& old_rows, const KeyRun& new_rows, EndpointDiff& diff)
     }
   };
   pair_by([](const EndpointRow& prev, const EndpointRow& next) {
-    return prev.created == next.created;
+    return prev.created == next.created && SameSocket(prev, next);
   });
   pair_by(SameSocket);
   for (std::size_t o = 0; o < old_rows.size; ++o) {

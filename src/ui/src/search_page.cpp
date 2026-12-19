@@ -33,6 +33,7 @@ namespace {
 
 using detail::Checked;
 using detail::kPercent;
+using detail::TextWidth;
 using detail::WindowText;
 
 constexpr int kFindId = 200;
@@ -56,20 +57,6 @@ constexpr int kCheckBoxWidth = 2;  // A check box's box and margin beside its te
 constexpr int kDropRows = 12;      // A combo box's list, in rows.
 
 constexpr DWORD kLabel = SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE;
-
-// `control`'s text's width in its font.
-[[nodiscard]] int TextWidth(HWND control) {
-  const std::wstring text = WindowText(control);
-  SIZE size{};
-  const wil::unique_hdc_window dc = wil::GetDC(control);
-  if (dc) {
-    const auto font = std::bit_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
-    const auto selected = wil::SelectObject(dc.get(), font);
-    static_cast<void>(
-        GetTextExtentPoint32W(dc.get(), text.c_str(), static_cast<int>(text.size()), &size));
-  }
-  return size.cx;
-}
 
 }  // namespace
 

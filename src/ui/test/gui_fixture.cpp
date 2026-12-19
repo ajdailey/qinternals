@@ -25,6 +25,7 @@
 #include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
+#include "qi/services/network_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
 #include "qi/settings/location.h"
@@ -359,17 +360,26 @@ void GuiTest::Start(settings::ThemeSetting theme) {
                                          .log = log_.get(),
                                          .report = &report,
                                          .enricher = enricher_.get()});
-        dispatcher->Post(L"probed", [this, probe = std::move(probe), handles = std::move(handles),
-                                     modules = std::move(modules)]() mutable {
-          handles_ = std::move(handles);
-          modules_ = std::move(modules);
-          probe_ = probe;
-        });
+        std::unique_ptr<services::NetworkService> network =
+            services::MakeNetworkService({.workers = workers_.get(),
+                                          .dispatcher = dispatcher,
+                                          .log = log_.get(),
+                                          .report = &report});
+        dispatcher->Post(L"probed",
+                         [this, probe = std::move(probe), handles = std::move(handles),
+                          modules = std::move(modules), network = std::move(network)]() mutable {
+                           handles_ = std::move(handles);
+                           modules_ = std::move(modules);
+                           network_service_ = std::move(network);
+                           probe_ = probe;
+                         });
       }));
   ASSERT_TRUE(Pump([this] { return probe_ != nullptr; }));
   UiProbe probe = std::move(*probe_);
   start_icon_side_ = probe.icons ? probe.icons->side() : 0;
   ambient_ = MockAmbient(*workers_, *log_, mock_system_);
+  auto network = std::make_unique<CountingNetwork>(std::move(network_service_), *dispatcher_);
+  network_ = network.get();
   app_ = std::make_unique<App>(
       *dispatcher_, *workers_, services::MakeShellServices(context, initial),
       AppServices{
@@ -377,7 +387,8 @@ void GuiTest::Start(settings::ThemeSetting theme) {
           .handles = std::move(handles_),
           .modules = std::move(modules_),
           .dot_net = services::MakeDotNetService(MockDotNet(mock_system_), *workers_, *dispatcher_),
-          .files = services::MakeFileFactsService(*enricher_, *workers_, *dispatcher_)},
+          .files = services::MakeFileFactsService(*enricher_, *workers_, *dispatcher_),
+          .network = std::move(network)},
       colors_, std::move(probe),
       AppFacts{.own_sid = std::wstring(kMockOwnSid), .elevated = elevated_},
       [this](workers::Trigger trigger) {

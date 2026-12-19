@@ -21,6 +21,8 @@ qi_add_core_library(
   src/network_counters.cpp
   src/network_counting.cpp
   src/network_service.cpp
+  src/network_text.cpp
+  src/network_view_setting.cpp
   src/processes_view_setting.cpp
   src/restart.cpp
   src/shared_settings.cpp
@@ -64,7 +66,10 @@ qi_add_test(
   test/network_arrange_test.cpp
   test/network_counters_test.cpp
   test/network_counting_test.cpp
+  test/network_order_test.cpp
   test/network_service_test.cpp
+  test/network_text_test.cpp
+  test/network_view_setting_test.cpp
   test/process_file_test.cpp
   test/process_service_test.cpp
   test/processes_view_setting_test.cpp

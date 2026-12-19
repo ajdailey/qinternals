@@ -189,11 +189,11 @@ struct EndpointDiff {
   std::vector<EndpointId> changed{};  // One TCP socket in both, its state changed. UDP: never.
 };
 
-// Pairs the rows of each key: equal creation times first, then a row whose time is unknown with
-// the first unpaired row of the other side (SameSocket). Each list sorted, with an id once per
-// row: two sockets of one key with equal times give it twice. Two unknown times pair in the first
-// pass, so a key holding known and unknown times can report one socket closed and new. A row of a
-// table that failed in either snapshot is in no list.
+// Pairs the rows of each key that SameSocket allows: equal creation times first, then a row whose
+// time is unknown with the first unpaired row of the other side. Each list sorted, with an id once
+// per row: two sockets of one key with equal times give it twice. Two unknown times pair in the
+// first pass, so a key holding known and unknown times can report one socket closed and new. A row
+// of a table that failed in either snapshot is in no list.
 [[nodiscard]] EndpointDiff Diff(const EndpointSnapshot& prev, const EndpointSnapshot& next);
 
 namespace detail {
