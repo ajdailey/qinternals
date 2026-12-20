@@ -96,20 +96,15 @@ LRESULT CALLBACK OnRetrieved(int code, WPARAM wparam, LPARAM lparam) {
   return static_cast<std::int64_t>(GetGuiResources(GetCurrentProcess(), kind));
 }
 
-// EndedThreadsAccountFor with this executable as the test module; false when a count is unread.
-[[nodiscard]] bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi,
-                                              std::optional<std::int64_t> user,
-                                              std::span<const GuiThreadRecord> ended) {
+// GuiThreadsAccountFor with this executable as the test module; false when a count is unread.
+[[nodiscard]] bool UserChangeFromThreads(std::optional<std::int64_t> gdi,
+                                         std::optional<std::int64_t> user,
+                                         std::span<const GuiThreadRecord> ended,
+                                         std::span<const GuiThreadRecord> became,
+                                         std::span<const GuiThreadRecord> started) {
   return gdi && user &&
-         test_support::EndedThreadsAccountFor(*gdi, *user, ended, native::ExecutableFileName());
-}
-
-// BecameGuiThreadsAccountFor; false when a count is unread.
-[[nodiscard]] bool UserChangeFromBecameGui(std::optional<std::int64_t> gdi,
-                                           std::optional<std::int64_t> user,
-                                           std::span<const GuiThreadRecord> became,
-                                           std::span<const GuiThreadRecord> started) {
-  return gdi && user && test_support::BecameGuiThreadsAccountFor(*gdi, *user, became, started);
+         test_support::GuiThreadsAccountFor(*gdi, *user, ended, became, started,
+                                            native::ExecutableFileName());
 }
 
 // "GUI threads <n> -> <n>, EndedThreadsText, BecameGuiThreadsText, StartedGuiThreadsText"
@@ -311,13 +306,8 @@ void CountsGuard::ExpectFlat(const std::wstring& detail) const {
   // thread the system created, ended on an idle timeout. Observed: USER +1 while a qi-io worker
   // that ran before the guard became a GUI thread, or while the pool started one that was a GUI
   // thread at its first sighting.
-  EXPECT_TRUE(user == 0 || UserChangeFromEndedThreads(gdi, user, ended) ||
-              UserChangeFromBecameGui(gdi, user, became, started))
+  EXPECT_TRUE(user == 0 || UserChangeFromThreads(gdi, user, ended, became, started))
       << "USER " << user.value_or(0) << " | " << text;
-  // A GUI thread that ended released its USER object inside the window (Assumed: one each).
-  if (user && !ended.empty()) {
-    EXPECT_EQ(*user + static_cast<std::int64_t>(ended.size()), 0) << text;
-  }
 }
 
 }  // namespace qi::ui::test

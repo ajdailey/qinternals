@@ -28,9 +28,9 @@ class ListThemeTest : public ProcessesTabTest {
  protected:
   // The pixels 2 and 1 left of the right edge of each column that ends inside the list's client
   // area, in `name`'s row, in subitem order. Expects that to be at least the first kLeastColumns
-  // columns, or every column when there are fewer.
+  // columns, through Network in the default layout, or every column when there are fewer.
   [[nodiscard]] std::vector<COLORREF> EdgePixels(const std::wstring& name) {
-    constexpr int kLeastColumns = 5;
+    constexpr int kLeastColumns = 8;
     const CapturedWindow captured(list());
     EXPECT_TRUE(captured.ok());
     RECT row{};
@@ -125,6 +125,7 @@ TEST_F(ListThemeTest, DarkColumnLinesStayOnFilledRows) {
   const std::vector<COLORREF> start = EdgePixels(L"mockservice.exe");
   const std::vector<COLORREF> plain = EdgePixels(L"mockplain.exe");
   EXPECT_EQ(start, plain) << "the lines, not the fill";
+  ASSERT_FALSE(plain.empty());
   EXPECT_NE(plain.front(), app().theme().palette().field);
   ASSERT_NO_FATAL_FAILURE(SwitchTheme(false));
   ASSERT_NO_FATAL_FAILURE(SwitchTheme(true));

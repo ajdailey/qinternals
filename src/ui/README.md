@@ -589,7 +589,7 @@ is assumed, not measured.
 | Test | Guards |
 |---|---|
 | `Win32DispatcherTest` | Task order, the drain budget and `Close`; what counts as a stall, with planted 150 ms tasks (a posted task's name and its spans, longest first with `other`, in its stall record and WARN line; a span outside a task or directly inside a first show records nothing) and slow, nested and repeated first shows; a `Defer` on a full message queue, an `After` without a timer and a throwing window message |
-| `GuiThreadCalibrationTest` | A Workers I/O thread's first `PostMessageW` makes it a GUI thread with USER +1 and GDI 0, the cost `CountsGuard::ExpectFlat` excuses per thread that became or started as a GUI thread |
+| `GuiThreadCalibrationTest` | A Workers I/O thread's first `PostMessageW` makes it a GUI thread with USER +1 and GDI 0, the cost `CountsGuard::ExpectFlat` excuses per pool thread that became or started as a GUI thread |
 | `DialogTest` | A throw from `OnClosing` or `OnCreate` leaves no disabled owner, no registered modal and no GDI or USER object |
 | `ModalShellsTest` | The owner and the waits; `ModalStackingCheck` reports planted violations |
 | `ProgramTest` | A start-up that throws ends `RunProgram` with 1 and the reason on stderr; `SeDebugPrivilege` is enabled before it |
@@ -612,7 +612,7 @@ is assumed, not measured.
 | `HeaderTextTest` (default lane, `qi_ui_test`) | Each total's text over planted figures, the title alone while unknown or failed, "CPU 100%", "Network 0 Mbps" and the change to whole Mbps at 100 |
 | `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory % and Network in the default layout and the Columns dialog; "(administrator)" from an unelevated source; one session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory % |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
-| `ListThemeTest` | No unfilled column edge under Light after Dark, checked on the columns that end inside the list (at least the first five, or all); the column lines under Dark |
+| `ListThemeTest` | No unfilled column edge under Light after Dark, checked on the columns that end inside the list (at least the first eight, through Network, or all); the column lines under Dark |
 | `ListColumnsTest`, `RedrawPauseTest` | A layout change sends only the messages it needs and paints once |
 | `ImageIconCacheTest`, `LoadImageIconTest` | The load limit, the bound, a DPI change or destruction during a load; shares and mapped drives refused |
 | `RowColorsTest`, `CellTextTest` | Dimmed text's contrast on every fill; a failed query's reason, with `ERROR_INVALID_PARAMETER` read as an exited process only where the open gave it; Start Time in the current zone, a time before 1970 included, blank for 0 |
