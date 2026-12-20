@@ -121,7 +121,11 @@ is saved before it is taken; the filter is not saved.
   than the newest received is ignored. Paused, the pair is frozen and the newest is kept for
   resume. Ambient updates never count as busy.
 - The figures are those of the pair shown; while the tab is hidden and updates are live, those of
-  the newest pair.
+  the newest pair. `cpu` and `commit` feed the status row; `cpu`, `memory` (physical memory in use
+  over `physical_total`), `disk` (the disks' mean active time) and `network` (a `SystemRate`: the
+  hardware adapters' bytes per second) feed the column headers. Each is unknown with no error while
+  its delta or denominator is missing, and carries the read's error when the read failed
+  (`src/system_figures.h`).
 - The snapshots read what the shown columns and the switched-on highlights need, and always the
   user and the image path, which the filter matches and the icons load from.
 - Refresh Now is busy: its pair is shown even while paused, and a failure other than

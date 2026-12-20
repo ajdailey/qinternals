@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "qi/common/process_key.h"
+#include "qi/ui/header_totals.h"
 #include "qi/ui/report_list.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/theme.h"
@@ -60,6 +61,7 @@ ProcessesPage::ProcessesPage(const DialogContext& context, workers::Workers& wor
       context_(context),
       state_changed_(std::move(state_changed)),
       words_(CellWords::Load()),
+      header_words_(HeaderWords::Load()),
       icons_(workers, *context.dispatcher,
              [this] { static_cast<void>(InvalidateRect(list_, nullptr, FALSE)); }) {
   state_.columns = std::move(columns);
@@ -127,6 +129,7 @@ void ProcessesPage::CreateList() {
 void ProcessesPage::SetMetrics(const Metrics& metrics) {
   dpi_ = metrics.dpi;
   columns_.Apply(list_, state_.columns, dpi_);
+  ShowHeaderTotals(list_, columns_, state_, header_words_);
   text_ = metrics.text;
   gap_ = metrics.gap;
   row_ = metrics.row;
@@ -276,6 +279,10 @@ void ProcessesPage::ShowState(const controllers::ProcessesState& state) {
   if (order_changed || columns_changed) {
     const UiSpan step(dispatcher, L"ProcessesPage::ShowState sort arrow");
     ShowSortArrow();
+  }
+  {
+    const UiSpan step(dispatcher, L"ProcessesPage::ShowState header totals");
+    ShowHeaderTotals(list_, columns_, state_, header_words_);
   }
   if (selection_changed) {
     const UiSpan step(dispatcher, L"ProcessesPage::ShowState SyncSelection");

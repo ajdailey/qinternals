@@ -1,8 +1,8 @@
 // ProcessesController's share of the counters session (CounterSubscriber::kProcessList): it counts
 // while the tab shows, the window is not minimized and the Network column shows; an arrangement
 // reads the traffic shown, which a pause freezes, and the first table after a show starts one; the
-// session's status reaches the state without a
-// notice when unelevated; the enablement table does not change; Stop stops the counting.
+// session's status reaches the state without a notice when unelevated; the enablement table does
+// not change; Stop stops the counting.
 
 #include <gtest/gtest.h>
 

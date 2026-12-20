@@ -27,6 +27,8 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | `HandleTable` | `NtHandleTable` (`SystemExtendedHandleInformation`), `UnavailableHandleTable` | `kHandleTableProbe` |
 | `ProcessorSource` | `NtProcessorSource` (`SystemProcessorPerformanceInformation` and `SystemInterruptInformation`), `UnavailableProcessorSource` | `kProcessorCountersProbe` |
 | `SystemIoSource` | `NtSystemIoSource` (`SystemPerformanceInformation`), `UnavailableSystemIoSource` | `kSystemPerformanceProbe` |
+| `DiskSource` | `NativeDiskSource` (`native::DiskCounters`: `IOCTL_DISK_PERFORMANCE` per physical disk), `UnavailableDiskSource` | - (documented; the tests use the unavailable one) |
+| `AdapterSource` | `NativeAdapterSource` (`native::ReadAdapters`: `GetIfTable2`), `UnavailableAdapterSource` | - (documented; likewise) |
 | `ProcessOpener` | `NativeProcessOpener` (`OpenProcess`) | - |
 | `GuiResources` | `ui::Win32GuiResources` (`GetGuiResources`), `UnavailableGuiResources` (`ERROR_NOT_SUPPORTED`) | - (the program: the call is in `user32`, which no core library imports) |
 | `ServiceList` | `NativeServiceList` (`EnumServicesStatusExW`) | - |
@@ -35,6 +37,9 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | `HeaderReader` | `FileHeaderReader` (`pe::ParseHeaders` over the first 8 KiB) | - |
 | `KernelDriverList` | `NativeKernelDriverList` (`native::ReadKernelDrivers`) | - |
 | `ImageExports` | `FileImageExports` (the headers and export directory of a file on a local drive) | - |
+
+`NativeDiskSource` and `NativeAdapterSource` log a failed read at WARN and the next successful one
+at INFO, nothing per tick.
 
 `ChooseProcessList` takes `ToolhelpProcessList` when the probe of the `SystemProcessInformation`
 (class 5) layout is unavailable or absent, appends "; process list from Toolhelp32" to that probe's
@@ -246,9 +251,10 @@ only when `stop` is requested.
   without administrator rights, leaves it empty and is not repeated while the socket stays.
 - Port names: each port's service name looked up once for the snapshotter's life, in `port_names`.
 
-`endpoint_snapshot.h` also holds `AddressText` (the RFC 5952 form, without brackets) and
-`IsLookedUp`, which refuses every unspecified and loopback address: the lookups in `enrich` and the
-controllers follow it.
+`endpoint_snapshot.h` also holds `AddressText` (the RFC 5952 form, without brackets),
+`IsLookedUp`, which refuses every unspecified and loopback address (the lookups in `enrich` and the
+controllers follow it), and `IsLoopback` (127.0.0.0/8, `::1`, IPv4-mapped 127.0.0.0/8), which keeps
+loopback traffic out of a process's Network rate.
 
 ### Diff key
 
@@ -372,13 +378,24 @@ cycle of parent links becomes a root.
 ## System snapshot
 
 `SystemSnapshotter::Take` reads `GetSystemTimes`, the processor counters, `GetPerformanceInfo`
-(commit, physical memory, cache, pools, counts) and the system I/O counters; each field is a
-`Result`. Three figures are deltas against the previous snapshot, nullopt on the first:
+(commit, physical memory, cache, pools, counts), the system I/O counters, the disks and the network
+interfaces; each field is a `Result`. Five figures are deltas against the previous snapshot,
+nullopt on the first:
 
 - `cpu`: busy, kernel, and DPC plus interrupt percent.
 - `processor_usage`: the same per processor; a processor whose times did not advance has a nullopt
   entry.
 - `io_rates`.
+- `disk_active_percent` (`DiskActivePercent`): the mean active time over the disks in both
+  readings, matched by interface path, whose query time advanced: per disk 100 x (1 - idle delta /
+  query delta), clamped to 0-100. A disk whose idle time moved back is left out; nullopt with no
+  disk left. The mean, not the busiest disk, is Task Manager's Processes header (observed).
+- `network_bytes_per_second` (`NetworkBytesPerSecond`): the in plus out octets over the elapsed
+  time of the interfaces in both readings, matched by LUID, that are up, connected, a hardware
+  interface and not a filter layer. `GetIfTable2` lists a hardware adapter once more per filter
+  layer (138 rows on a test host), and these rules count it once and leave out virtual switch
+  adapters and the loopback interface. A row whose counter moved back is left out of that tick; 0
+  when no row is left.
 
 `cpu.interrupt_percent` is DPC and interrupt time over the processors' elapsed time (kernel with
 idle, plus user) as their own counters measure it: nullopt when those did not advance between the
@@ -424,12 +441,14 @@ every group.
 | `ProcessSnapshotTest` | On this system: both process lists against the documented calls and each other; no process handle leaked or kept after its process exits |
 | `ProcessStateTest` | The job, package and protection columns on this system; `csrss.exe` may refuse the open |
 | `ToolhelpListTest` | Through fakes: a PID reused between the listing and the open, refused opens, and the choice of list |
+| `SystemTotalsTest`, `DiskActivePercentTest`, `NetworkBytesPerSecondTest` | Over planted readings: the mean of two disks, a disk in one reading only, a query time not advanced, idle above the query time (0), idle moved back, no disk; a hardware adapter beside its filter rows counted once, a virtual, a loopback, a disconnected and a down row left out, a counter moved back, no qualifying row (0); both totals in the second snapshot, and an unavailable source's error with no total |
+| `SystemTotalsLiveTest` | On this system, unelevated: a disk's query time advances between two reads, and the disk handles close with the source; the interface table has a software loopback row (type 24), which the network total leaves out |
 | `SystemSnapshotTest` | The delta rules above. Every wait is for the times to pass the previous snapshot by more than two ticks per processor, so that a later read inside the tolerance still advanced. Not tested: the `logical_processors` count `FillDeltas` passes to `SystemCpuUsage`, checked by reading |
 | `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error |
 | `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked; a loader path that can lead to a server or a pipe never, and a device name or a last dot read as named |
 | `ModuleJoinTest` | The join on made-up regions and lists: the main image by the kernel's image path, not the loader list, and none after a rename during the walk, away and back, or with one read failing, the read's file found by identity, a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
 | `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; a module mapped raises the process's virtual size; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
-| `EndpointDiffTest`, `EndpointJoinTest`, `EndpointAddressTest` | The key rule (no PID for a connection), an active close to `TIME_WAIT` over IPv4 and IPv6 as one changed row, a new connection after `TIME_WAIT` as closed plus new, its creation time known or not, a state change, another creation time under a key, two sockets under one key in either order and one of them closing, UDP rows never changed, a failed table; the owner join (an exited owner, PID 0, a reused PID); `AddressText` in the RFC 5952 form and the addresses never looked up |
+| `EndpointDiffTest`, `EndpointJoinTest`, `EndpointAddressTest` | The key rule (no PID for a connection), an active close to `TIME_WAIT` over IPv4 and IPv6 as one changed row, a new connection after `TIME_WAIT` as closed plus new, its creation time known or not, a state change, another creation time under a key, two sockets under one key in either order and one of them closing, UDP rows never changed, a failed table; the owner join (an exited owner, PID 0, a reused PID); `AddressText` in the RFC 5952 form, the addresses never looked up, and `IsLoopback` |
 | `EndpointSnapshotterTest` | Over a fake source: two sockets under one key in creation order whichever order the table gives, an owner lookup per socket, kept while it stays; a `TIME_WAIT` row with the owner of the connection it follows, and PID 0 with no earlier row, after `ForgetConnections`, after a `Take` across it and with its owner gone; a failed table keeping its connections |
 | `EndpointLifecycleTest` | On this process's loopback sockets, no administrator rights: a TCP connection new once connected, changed once half closed, and once both ends close the client's row changed to `TIME_WAIT` under this process, every process list read and no row on the server's four-tuple, of any PID, over IPv4 and IPv6 (skipped with the reason where `::1` cannot be bound); a UDP socket new, then closed |
 | `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads. With `SeDebugPrivilege` enabled, `ntoskrnl.exe` has a base, a size and a relocation, and `csrss.exe` (protected) lists region rows marked `kProtected` |

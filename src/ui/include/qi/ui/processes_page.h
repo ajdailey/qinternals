@@ -19,6 +19,7 @@
 #include "qi/snapshot/column_layout.h"
 #include "qi/ui/accessible_names.h"
 #include "qi/ui/dialog.h"
+#include "qi/ui/header_text.h"
 #include "qi/ui/image_icons.h"
 #include "qi/ui/list_columns.h"
 #include "qi/ui/metrics.h"
@@ -134,6 +135,7 @@ class ProcessesPage final : public Window, public controllers::ProcessesView {
   std::function<void(const controllers::ProcessesState&)> state_changed_;
   std::function<bool()> verify_enabled_;
   CellWords words_;
+  HeaderWords header_words_;
   ListColumns columns_;
   ImageIconCache icons_;
   HICON program_icon_ = nullptr;  // The window's icon cache owns it.

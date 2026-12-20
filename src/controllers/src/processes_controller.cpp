@@ -21,6 +21,7 @@
 #include "qi/snapshot/highlight.h"
 #include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/system_snapshot.h"
+#include "system_figures.h"
 
 namespace qi::controllers {
 namespace {
@@ -94,29 +95,6 @@ static_assert(RulesFollowTheCommands(), "one rule per ProcessCommand, in order")
     return {};  // The Process header's third click: the tree.
   }
   return {.layout = ProcessLayout::kFlat, .column = column, .direction = SortDirection::kAscending};
-}
-
-constexpr double kPercent = 100.0;
-
-[[nodiscard]] SystemFigure CpuOf(const snapshot::SystemSnapshot& system) {
-  if (!system.times) {
-    return {.percent = std::nullopt, .error = system.times.error().ToString()};
-  }
-  return {.percent = system.cpu ? std::optional(system.cpu->total_percent) : std::nullopt,
-          .error = {}};
-}
-
-[[nodiscard]] SystemFigure CommitOf(const snapshot::SystemSnapshot& system) {
-  if (!system.memory) {
-    return {.percent = std::nullopt, .error = system.memory.error().ToString()};
-  }
-  const native::PerformanceCounters& memory = *system.memory;
-  if (memory.commit_limit == 0) {
-    return {};
-  }
-  return {.percent = kPercent * static_cast<double>(memory.commit_total) /
-                     static_cast<double>(memory.commit_limit),
-          .error = {}};
 }
 
 }  // namespace
@@ -443,8 +421,11 @@ void ProcessesController::Publish() {
   }
   state.updates = updates_;
   if (pair_.system) {
-    state.cpu = CpuOf(*pair_.system);
-    state.commit = CommitOf(*pair_.system);
+    state.cpu = detail::CpuOf(*pair_.system);
+    state.commit = detail::CommitOf(*pair_.system);
+    state.memory = detail::MemoryOf(*pair_.system);
+    state.disk = detail::DiskOf(*pair_.system);
+    state.network = detail::NetworkOf(*pair_.system);
   }
   state.traffic = traffic_.state();
   state.files = files_.facts();

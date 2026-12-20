@@ -48,6 +48,7 @@ qi_add_core_library(
   src/symbols.cpp
   src/system_info.cpp
   src/system_queries.cpp
+  src/system_totals.cpp
   src/text.cpp
   src/threads.cpp
   src/token_info.cpp
@@ -61,8 +62,9 @@ target_include_directories(qi_native PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/ge
 set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
 target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 tdh
                                          winhttp wintrust)
-# The endpoint tables and owner lookups (iphlpapi), and the name lookups (ws2_32).
-target_link_libraries(qi_native PRIVATE iphlpapi ws2_32)
+# The endpoint tables, owner lookups and interface counters (iphlpapi), the name lookups (ws2_32)
+# and the disk interfaces (cfgmgr32).
+target_link_libraries(qi_native PRIVATE cfgmgr32 iphlpapi ws2_32)
 
 # Test fixtures (testing/include): loads, the unlink routine and a cycle in a child's loader list
 # for the module tests; loopback sockets for the endpoint tests. Its sources are here because they

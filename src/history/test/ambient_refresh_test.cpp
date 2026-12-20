@@ -71,7 +71,9 @@ struct Snapshotters {
           std::make_unique<snapshot::NativeServiceList>()),
       .system = std::make_unique<snapshot::SystemSnapshotter>(
           std::make_unique<snapshot::NtProcessorSource>(),
-          std::make_unique<snapshot::NtSystemIoSource>()),
+          std::make_unique<snapshot::NtSystemIoSource>(),
+          std::make_unique<snapshot::UnavailableDiskSource>(L"mock"),
+          std::make_unique<snapshot::UnavailableAdapterSource>(L"mock")),
   };
 }
 
@@ -187,7 +189,9 @@ TEST(AmbientRefreshTest, ARestartDuringARunNeverOverlapsTwoRuns) {
             std::make_unique<snapshot::NativeServiceList>()),
         std::make_unique<snapshot::SystemSnapshotter>(
             std::make_unique<snapshot::NtProcessorSource>(),
-            std::make_unique<snapshot::NtSystemIoSource>()));
+            std::make_unique<snapshot::NtSystemIoSource>(),
+            std::make_unique<snapshot::UnavailableDiskSource>(L"mock"),
+            std::make_unique<snapshot::UnavailableAdapterSource>(L"mock")));
     ambient.Start(kFast);
     ASSERT_TRUE(WaitUntil([&list] { return list->calls.load() == 1; }));
     ambient.Start(kFast);
@@ -221,7 +225,9 @@ TEST(AmbientRefreshTest, RunNowWaitsForTheRunInProgressAndCallsTheListener) {
     AmbientRefresh ambient(workers, log, BlockingSnapshotter(list),
                            std::make_unique<snapshot::SystemSnapshotter>(
                                std::make_unique<snapshot::NtProcessorSource>(),
-                               std::make_unique<snapshot::NtSystemIoSource>()));
+                               std::make_unique<snapshot::NtSystemIoSource>(),
+                               std::make_unique<snapshot::UnavailableDiskSource>(L"mock"),
+                               std::make_unique<snapshot::UnavailableAdapterSource>(L"mock")));
     // Shared with the listener: a run that read it before its removal can still call it.
     struct Heard {
       std::mutex mutex;

@@ -249,6 +249,20 @@ inline constexpr unsigned kByteBits = 8;
   return !(zero_head && words.back() <= 1);  // :: and ::1.
 }
 
+// Whether `address` is loopback: 127.0.0.0/8, ::1, or IPv4-mapped 127.0.0.0/8.
+[[nodiscard]] inline bool IsLoopback(const IpAddress& address) {
+  if (!address.ipv6) {
+    return address.bytes.at(0) == detail::kLoopbackNet;
+  }
+  const std::array<std::uint16_t, detail::kIpv6Words> words = detail::WordsOf(address);
+  if (detail::IsMapped(words)) {
+    return address.bytes.at(detail::kMappedV4Offset) == detail::kLoopbackNet;
+  }
+  return std::ranges::all_of(std::span(words).first(detail::kIpv6Words - 1),
+                             [](std::uint16_t word) { return word == 0; }) &&
+         words.back() == 1;
+}
+
 // `address` as text, without brackets: dotted IPv4; IPv6 in the RFC 5952 form (lower case, the
 // longest run of two or more zero words as ::, the first of equal runs), an IPv4-mapped address
 // as ::ffff:a.b.c.d, and a zone as %<scope>.

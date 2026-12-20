@@ -4,11 +4,14 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <stop_token>
 #include <utility>
 #include <vector>
 
 #include "qi/native/processes.h"
+#include "qi/native/values.h"
+#include "qi/snapshot/sources.h"
 #include "qi/snapshot/system_snapshotter.h"
 
 namespace qi::snapshot {
@@ -144,6 +147,12 @@ void FillDeltas(SystemSnapshot& now, const SystemSnapshot& before) {
                              .other_bytes_per_second = rate(*other)};
     }
   }
+  if (now.disks && before.disks) {
+    now.disk_active_percent = DiskActivePercent(*before.disks, *now.disks);
+  }
+  if (now.adapters && before.adapters && seconds > 0) {
+    now.network_bytes_per_second = NetworkBytesPerSecond(*before.adapters, *now.adapters, seconds);
+  }
 }
 
 }  // namespace
@@ -159,9 +168,51 @@ std::optional<CpuUsage> SystemCpuUsage(const native::SystemTimes& before,
   return Usage(*idle, *kernel, *user, std::nullopt);
 }
 
+std::optional<double> DiskActivePercent(const std::vector<native::DiskReading>& before,
+                                        const std::vector<native::DiskReading>& now) {
+  double sum = 0;
+  std::size_t disks = 0;
+  // Every pair: the lists hold a few disks.
+  for (const auto& [earlier, disk] : std::views::cartesian_product(before, now)) {
+    if (disk.id != earlier.id || disk.query_time <= earlier.query_time ||
+        disk.idle_time < earlier.idle_time) {
+      continue;
+    }
+    const auto query = static_cast<double>(disk.query_time - earlier.query_time);
+    const auto idle = static_cast<double>(disk.idle_time - earlier.idle_time);
+    sum += std::clamp(kPercent * (1 - (idle / query)), 0.0, kPercent);
+    ++disks;
+  }
+  if (disks == 0) {
+    return std::nullopt;
+  }
+  return sum / static_cast<double>(disks);
+}
+
+std::uint64_t NetworkBytesPerSecond(const std::vector<native::AdapterReading>& before,
+                                    const std::vector<native::AdapterReading>& now,
+                                    double seconds) {
+  std::uint64_t octets = 0;
+  // Every pair: a table holds about a hundred rows.
+  for (const auto& [earlier, adapter] : std::views::cartesian_product(before, now)) {
+    if (adapter.luid != earlier.luid || !adapter.up || !adapter.connected || !adapter.hardware ||
+        adapter.filter || adapter.in_octets < earlier.in_octets ||
+        adapter.out_octets < earlier.out_octets) {
+      continue;
+    }
+    octets += (adapter.in_octets - earlier.in_octets) + (adapter.out_octets - earlier.out_octets);
+  }
+  return static_cast<std::uint64_t>(static_cast<double>(octets) / seconds);
+}
+
 SystemSnapshotter::SystemSnapshotter(std::unique_ptr<ProcessorSource> processors,
-                                     std::unique_ptr<SystemIoSource> io)
-    : processors_(std::move(processors)), io_(std::move(io)) {}
+                                     std::unique_ptr<SystemIoSource> io,
+                                     std::unique_ptr<DiskSource> disks,
+                                     std::unique_ptr<AdapterSource> adapters)
+    : processors_(std::move(processors)),
+      io_(std::move(io)),
+      disks_(std::move(disks)),
+      adapters_(std::move(adapters)) {}
 
 std::shared_ptr<const SystemSnapshot> SystemSnapshotter::Take(const std::stop_token& /*stop*/) {
   auto snapshot = std::make_shared<SystemSnapshot>();
@@ -169,6 +220,8 @@ std::shared_ptr<const SystemSnapshot> SystemSnapshotter::Take(const std::stop_to
   snapshot->processors = processors_->Counters();
   snapshot->memory = native::QueryPerformanceCounters();
   snapshot->io = io_->Io();
+  snapshot->disks = disks_->Disks();
+  snapshot->adapters = adapters_->Adapters();
   snapshot->taken = std::chrono::steady_clock::now();
   snapshot->logical_processors = native::LogicalProcessorCount();
   if (previous_) {

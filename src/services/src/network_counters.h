@@ -18,8 +18,9 @@ inline constexpr std::size_t kMaxCounterKeys = std::size_t{1} << 16U;
 
 // The key an event counts under (CounterKey).
 [[nodiscard]] CounterKey CounterKeyOfEvent(const etw::NetworkEvent& event);
-// Whether `event` adds to its process's traffic (snapshot::ProcessTraffic): every data event,
-// loopback (127.0.0.0/8, ::1) included.
+// Whether `event` adds to its process's traffic (snapshot::ProcessTraffic): every data event but
+// loopback, a remote address in 127.0.0.0/8, ::1 or IPv4-mapped 127.0.0.0/8. Traffic to this
+// computer's own non-loopback address counts.
 [[nodiscard]] bool CountsAsProcessTraffic(const etw::NetworkEvent& event);
 
 // Sums the events of one session per CounterKey, and per PID those CountsAsProcessTraffic takes.

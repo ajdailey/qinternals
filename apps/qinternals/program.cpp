@@ -94,8 +94,9 @@ struct StartedGui {
             qi::snapshot::NativeAccountLookup(), std::make_unique<qi::ui::Win32GuiResources>(),
             std::make_unique<qi::snapshot::NativeServiceList>()),
         std::make_unique<qi::snapshot::SystemSnapshotter>(
-            qi::snapshot::ChooseProcessorSource(report),
-            qi::snapshot::ChooseSystemIoSource(report)));
+            qi::snapshot::ChooseProcessorSource(report), qi::snapshot::ChooseSystemIoSource(report),
+            std::make_unique<qi::snapshot::NativeDiskSource>(log),
+            std::make_unique<qi::snapshot::NativeAdapterSource>(log)));
   }
 };
 

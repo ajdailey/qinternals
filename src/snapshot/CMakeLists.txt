@@ -49,6 +49,8 @@ qi_add_test(
   test/network_columns_test.cpp
   test/process_snapshot_test.cpp
   test/system_snapshot_test.cpp
+  test/system_totals_live_test.cpp
+  test/system_totals_test.cpp
   test/toolhelp_list_test.cpp)
 # header_cache_test.cpp, module_join_test.cpp and endpoint_diff_test.cpp reach src/header_cache.h,
 # src/module_join.h and src/endpoint_join.h.

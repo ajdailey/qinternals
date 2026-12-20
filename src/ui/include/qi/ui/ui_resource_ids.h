@@ -581,6 +581,12 @@
 #define IDS_COLUMN_NETWORK 2801
 #define IDS_CELL_MBPS 2802
 
+// The Processes tab's column headers with a system total; {} is a std::format field.
+#define IDS_HEADER_CPU 2810
+#define IDS_HEADER_MEMORY 2811
+#define IDS_HEADER_DISK 2812
+#define IDS_HEADER_NETWORK 2813
+
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

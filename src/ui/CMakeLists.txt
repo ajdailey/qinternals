@@ -21,6 +21,8 @@ qi_add_ui_library(
   src/handle_cells.cpp
   src/handles_page.cpp
   src/handles_pane.cpp
+  src/header_text.cpp
+  src/header_totals.cpp
   src/highlight_dialog.cpp
   src/icons.cpp
   src/image_icons.cpp
@@ -71,6 +73,9 @@ target_link_libraries(
   PRIVATE qi::ui_native qi::native comctl32 comdlg32 dwmapi gdi32 ole32 oleaut32 shell32 user32
           uxtheme)
 
+# Default lane: the header totals' text, without a window.
+qi_add_test(ui test/header_text_test.cpp)
+
 # ui_test.rc gives the executable the GUI's strings, icons, the About strings and the program's
 # manifest (Common Controls 6, per-monitor DPI), so the linker writes none.
 qi_add_test(
@@ -94,6 +99,7 @@ qi_add_test(
   test/modules_tab_test.cpp
   test/network_tab_test.cpp
   test/processes_choices_test.cpp
+  test/processes_header_gui_test.cpp
   test/processes_paint_test.cpp
   test/processes_tab_test.cpp
   test/processes_traffic_gui_test.cpp

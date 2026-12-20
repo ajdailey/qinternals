@@ -1,8 +1,8 @@
 // The accessible names Narrator reads: each toolbar button, each tab, the status row's notice and
-// new-warnings marker, the filter and the process list, each row's description, the Handles tab's
-// Find bar and list with a nameless row's reason, and the rows of the dialogs' lists with their
-// check state. A client in this process runs on a worker: one on the UI
-// thread would wait on its own windows.
+// new-warnings marker, the filter and the process list, each row's description, the header items
+// with their totals, the Handles tab's Find bar and list with a nameless row's reason, and the rows
+// of the dialogs' lists with their check state. A client in this process runs on a worker: one on
+// the UI thread would wait on its own windows.
 
 #include <gtest/gtest.h>
 #include <objbase.h>
@@ -12,6 +12,8 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <windows.h>
+// commctrl.h needs windows.h first.
+#include <commctrl.h>
 
 #include <algorithm>
 #include <bit>
@@ -195,6 +197,21 @@ TEST_F(UiaNamesTest, TheFilterAndTheListAreNamed) {
   const std::vector<std::wstring> list = ReadNames(workers(), page().list());
   ASSERT_FALSE(list.empty());
   EXPECT_EQ(list.front(), L"Processes");
+}
+
+// Each header item is named by its text, the column's total included.
+TEST_F(UiaNamesTest, TheHeaderItemsCarryTheirTotals) {
+  Start();
+  TakeSnapshot();
+  ASSERT_TRUE(Pump([this] {
+    TakeSnapshot();
+    return app().processes().state().disk.percent.has_value();
+  }));
+  Quiesce();
+  const std::vector<std::wstring> names = ReadNames(workers(), ListView_GetHeader(page().list()));
+  EXPECT_TRUE(std::ranges::contains(names, std::wstring(L"I/O - Disk 50%")))
+      << ::testing::PrintToString(names);
+  EXPECT_TRUE(std::ranges::contains(names, std::wstring(L"PID")));
 }
 
 // The Find bar's controls and both handle lists are named; a row whose name could not be read

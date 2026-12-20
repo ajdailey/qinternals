@@ -270,6 +270,14 @@ page the same way, and the search tabs' drop-down lists pause while they are fil
 column is always subitem 0, the only one that draws an indent and icons; the header's display order
 follows the layout.
 
+The CPU, Memory %, I/O and Network headers carry the totals of the pair the list shows
+(`HeaderTotalText`, `ShowHeaderTotals`), so they freeze while paused: "CPU 12%", "Memory 41%"
+(physical memory in use), "I/O - Disk 7%" (the disks' mean active time) and "Network 3.2 Mbps" (the
+hardware adapters, 10^6 bit/s). A total that is unknown or failed shows the title alone, and a
+hidden column none. An item is set only when its text differs, so an unchanged header does not
+repaint. The Columns dialog and the settings keep the plain titles, and the default widths fit the
+widest totals.
+
 A header drag, a width change or a double click on a divider sends the list's columns to the
 controller from a deferred task, since the header reports each before it is done. Widths are saved
 at 96 DPI, and a column dragged under 20 of those pixels goes back to 20: only the Columns dialog
@@ -539,17 +547,18 @@ the only sign. Columns, cells, the status part and the context menu are in
 ## Testing
 
 `qi_ui_gui_test` (ctest label `gui`, presets `x64-debug-gui` and `x64-release-gui`) needs an
-interactive desktop; the default presets leave it out.
+interactive desktop; the default presets leave it out. `qi_ui_test` (default lane) opens no window.
 
 `GuiTest` builds an `App` over the real shell services in a temporary portable folder with a fake
-launcher, the real process service over mock processes (`MockSystem`, whose ambient timer a test
-starts when it needs one), the real network service (`CountingNetwork`, which counts the calls a
-hidden tab must not make and, after `RecordArrangements`, keeps each arrangement's rows), the real
-counters service over a scripted source that starts no session (`CountingCounters`: elevated as
-`set_elevated` says, the starts and each list's `Count` calls counted), and an `Enricher` over fake
-files (`FakeFiles`), so no test asks a certificate server. It runs `ProbeUi` on an I/O worker and
-opens the window from a dispatched task, both as `RunProgram` does, and pumps until the controls
-have their accessible names and the window holds icons of its DPI's side.
+launcher, the real process service over mock processes (`MockSystem`, with one disk and one hardware
+adapter, whose ambient timer a test starts when it needs one), the real network service
+(`CountingNetwork`, which counts the calls a hidden tab must not make and, after
+`RecordArrangements`, keeps each arrangement's rows), the real counters service over a scripted
+source that starts no session (`CountingCounters`: elevated as `set_elevated` says, the starts and
+each list's `Count` calls counted), and an `Enricher` over fake files (`FakeFiles`), so no test asks
+a certificate server. It runs `ProbeUi` on an I/O worker and opens the window from a dispatched
+task, both as `RunProgram` does, and pumps until the controls have their accessible names and the
+window holds icons of its DPI's side.
 
 Every `GuiTest` test runs under `ModalStackingCheck`: a `WH_CALLWNDPROCRET` hook on the UI thread
 records, inside the show, a top-level window shown while a modal is visible and not owned by an
@@ -597,6 +606,8 @@ is assumed, not measured.
 | `SignaturesTest` | Over fake files: the file columns shown, hidden and in both themes; the options, Verified Signer shown from the default layout, and the notice of the servers with its tooltip; an unknown revocation status; Verify Signature on a process and on a module; a sort by Description over more rows than a page; a search of the whole system with Verify, one file unsigned, and with Not verified only, with no UI task over 100 ms; Cancel of one whose checks do not answer; GDI and USER counts over 50 tab switches with verdicts shown; the lower pane's column and its kept widths; the notice in the room of a hidden task button; the task button, its menu and Stop |
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; an update sends `LVM_SETITEMCOUNT` only for a new row count; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |
+| `ProcessesHeaderTest` | Each header's total (the mock disk at 50%), none on a hidden column with plain titles in the Columns dialog, the totals frozen while paused, the default widths fitting "CPU 100%" and the other widest totals, and a theme switch in both directions with GDI and USER counts flat |
+| `HeaderTextTest` (default lane, `qi_ui_test`) | Each total's text over planted figures, the title alone while unknown or failed, "CPU 100%", "Network 0 Mbps" and the change to whole Mbps at 100 |
 | `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory % and Network in the default layout and the Columns dialog; "(administrator)" from an unelevated source; one session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory % |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
 | `ListThemeTest` | No unfilled column edge under Light after Dark; the column lines under Dark |
@@ -605,7 +616,7 @@ is assumed, not measured.
 | `RowColorsTest`, `CellTextTest` | Dimmed text's contrast on every fill; a failed query's reason, with `ERROR_INVALID_PARAMETER` read as an exited process only where the open gave it; Start Time in the current zone, a time before 1970 included, blank for 0 |
 | `GuiResourcesTest` | The counts equal `GetGuiResources`; another session's process is refused before the call |
 | `ThemeTest` | The main window, About and Show Log follow a switch, also the owner a modal disabled; the app-mode read; GDI and USER counts and the icon cache over 50 switches |
-| `UiaNamesTest` | The names and row descriptions a UI Automation client reads, also past the sixteenth row, the Handles and Modules tabs' controls and the reasons of rows that lack data; a .NET and a packed row, and why Verified Signer is empty, the option off, the check running and the image path not read; a planted unnamed button reads empty |
+| `UiaNamesTest` | The names and row descriptions a UI Automation client reads, also past the sixteenth row, the Handles and Modules tabs' controls and the reasons of rows that lack data; a .NET and a packed row, and why Verified Signer is empty, the option off, the check running and the image path not read; the header items' names with their totals; a planted unnamed button reads empty |
 | `UiStringsTest` | Every `IDS_` id loads and is not empty |
 | `SymbolsDialogTest` | The menu opens the dialog with the choice in force; Microsoft's Server; OK refusing an `http://` URL and staying open, and saving a choice with the first server's notice; Test failing at once without a symbol engine and reporting in the dialog, the busy count back to 0; a field change clearing the result; Open with a server field the dialog would refuse; a refused cache folder running nothing; a theme switch with the dialog open. No test asks a server |
 | `IconSwapsTest` | Disabled, run by name: prints the GDI and USER counts after each of ten icon swaps |

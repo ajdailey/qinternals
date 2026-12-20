@@ -2,7 +2,7 @@
 // decodes them: per-key sums over more events than the session's buffers hold, packets that
 // leave out zero-size events, one TCP connection's counts under its ESTABLISHED and TIME_WAIT rows,
 // a UDP socket bound to any address, an IPv4-mapped row, rates over the last interval, the key
-// limit, and the per-PID sums of the Processes tab's Network column, loopback included.
+// limit, and the per-PID sums of the Processes tab's Network column, loopback left out.
 
 #include "network_counters.h"
 
@@ -52,6 +52,24 @@ constexpr std::uint32_t kZone = 3;
   return address;
 }
 
+// Another host: 192.0.2.1 or 2001:db8::1 (documentation ranges).
+[[nodiscard]] std::array<std::uint8_t, etw::kNetworkAddressBytes> Remote(bool ipv6) {
+  constexpr std::uint8_t kTestNet1 = 192;
+  constexpr std::uint8_t kTestNet2 = 2;
+  constexpr std::uint8_t kDocumentation1 = 0x20;
+  constexpr std::uint8_t kDocumentation2 = 0x01;
+  constexpr std::uint8_t kDocumentation3 = 0x0D;
+  constexpr std::uint8_t kDocumentation4 = 0xB8;
+  std::array<std::uint8_t, etw::kNetworkAddressBytes> address{};
+  if (ipv6) {
+    address = {kDocumentation1, kDocumentation2, kDocumentation3, kDocumentation4};
+    address.back() = 1;
+  } else {
+    address = {kTestNet1, 0, kTestNet2, 1};
+  }
+  return address;
+}
+
 [[nodiscard]] snapshot::IpAddress LoopbackAddress(bool ipv6) {
   snapshot::IpAddress address;
   address.ipv6 = ipv6;
@@ -68,13 +86,15 @@ constexpr std::uint32_t kZone = 3;
   return decoded && *decoded ? **decoded : etw::NetworkEvent{};
 }
 
-// A TCP event of the client (its own end first in the payload, as TCP events carry it).
-[[nodiscard]] etw::NetworkEvent ClientTcp(std::uint16_t id, std::uint32_t size) {
+// A TCP event of the client (its own end first in the payload, as TCP events carry it), on
+// loopback or with another host.
+[[nodiscard]] etw::NetworkEvent ClientTcp(std::uint16_t id, std::uint32_t size,
+                                          bool loopback = true) {
   const bool ipv6 = payloads::IsIpv6(id);
   return Decoded(id, {.pid = kClientPid,
                       .size = size,
-                      .daddr = Loopback(ipv6),
-                      .saddr = Loopback(ipv6),
+                      .daddr = loopback ? Loopback(ipv6) : Remote(ipv6),
+                      .saddr = loopback ? Loopback(ipv6) : Remote(ipv6),
                       .dport = kServerPort,
                       .sport = kClientPort});
 }
@@ -247,24 +267,24 @@ TEST(NetworkCountersTest, PastTheKeyLimitTheLeastRecentKeysGo) {
 }
 
 // Each PID sums its TCP connections, which count under PID 0 by key, and its UDP sockets, both
-// families; the loopback events of this test count.
+// families.
 TEST(NetworkCountersTest, EachPidSumsItsTcpAndUdpTrafficWithRates) {
   const auto start = std::chrono::steady_clock::now();
   NetworkCounters counters(start);
-  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
-  counters.Add(ClientTcp(payloads::kTcpSend6, kChunk));
-  counters.Add(ClientTcp(payloads::kTcpReceive4, 2 * kChunk));
-  counters.Add(ClientTcp(payloads::kTcpReceive6, 0));
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false));
+  counters.Add(ClientTcp(payloads::kTcpSend6, kChunk, false));
+  counters.Add(ClientTcp(payloads::kTcpReceive4, 2 * kChunk, false));
+  counters.Add(ClientTcp(payloads::kTcpReceive6, 0, false));
   counters.Add(Decoded(payloads::kUdpSend6, {.pid = kClientPid,
                                              .size = kChunk,
-                                             .daddr = Loopback(true),
-                                             .saddr = Loopback(true),
+                                             .daddr = Remote(true),
+                                             .saddr = Remote(true),
                                              .dport = kServerPort,
                                              .sport = kClientPort}));
   counters.Add(Decoded(payloads::kUdpReceive6, {.pid = kServerPid,
                                                 .size = kChunk,
-                                                .daddr = Loopback(true),
-                                                .saddr = Loopback(true),
+                                                .daddr = Remote(true),
+                                                .saddr = Remote(true),
                                                 .dport = kServerPort,
                                                 .sport = kClientPort}));
   const auto first = counters.Publish(start + std::chrono::milliseconds{500});
@@ -277,7 +297,7 @@ TEST(NetworkCountersTest, EachPidSumsItsTcpAndUdpTrafficWithRates) {
   EXPECT_EQ(client.receive_rate, 4 * kChunk);
   EXPECT_EQ(traffic.RateOf(kClientPid), 10 * kChunk);
   EXPECT_EQ(traffic.by_pid.at(kServerPid).bytes_received, kChunk);
-  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false));
   const auto second = counters.Publish(start + std::chrono::milliseconds{1500});
   EXPECT_EQ(second->traffic->by_pid.at(kClientPid).send_rate, kChunk) << "the last interval";
   EXPECT_EQ(second->traffic->RateOf(kServerPid), 0U) << "counted, no traffic since";
@@ -285,20 +305,48 @@ TEST(NetworkCountersTest, EachPidSumsItsTcpAndUdpTrafficWithRates) {
   EXPECT_EQ(first->traffic->by_pid.at(kClientPid).bytes_sent, 3 * kChunk) << "immutable";
 }
 
-// A transfer to another host counts as a loopback one does.
-TEST(NetworkCountersTest, LoopbackAndOtherTrafficBothCount) {
-  constexpr std::array<std::uint8_t, etw::kNetworkAddressBytes> kTestNet{192, 0, 2, 1};
+// Loopback traffic counts by key and not in its process's traffic: 127.0.0.0/8, ::1 and
+// IPv4-mapped 127.0.0.0/8. Another host's counts, IPv4 and IPv6.
+TEST(NetworkCountersTest, LoopbackCountsByKeyButNotInItsProcess) {
+  constexpr std::size_t kMarker = 10;
+  constexpr std::array<std::uint8_t, etw::kNetworkAddressBytes> kTop{kLoopbackNet, 255, 255, 254};
+  constexpr std::array<std::uint8_t, etw::kNetworkAddressBytes> kPrivate{10, 0, 0, 1};
+  std::array<std::uint8_t, etw::kNetworkAddressBytes> mapped{};
+  mapped.at(kMarker) = kMappedMarker;
+  mapped.at(kMarker + 1) = kMappedMarker;
+  mapped.at(kMarker + 2) = kLoopbackNet;
+  mapped.back() = 1;
+  const auto tcp = [](std::uint16_t id, std::uint32_t pid,
+                      const std::array<std::uint8_t, etw::kNetworkAddressBytes>& remote) {
+    return Decoded(id, {.pid = pid,
+                        .size = kChunk,
+                        .daddr = remote,
+                        .saddr = remote,
+                        .dport = kServerPort,
+                        .sport = kClientPort});
+  };
   NetworkCounters counters(std::chrono::steady_clock::now());
-  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
-  counters.Add(Decoded(payloads::kTcpSend4, {.pid = kClientPid,
-                                             .size = kChunk,
-                                             .daddr = kTestNet,
-                                             .saddr = kTestNet,
-                                             .dport = kServerPort,
-                                             .sport = kClientPort}));
+  for (const etw::NetworkEvent& event : {tcp(payloads::kTcpSend4, kClientPid, Loopback(false)),
+                                         tcp(payloads::kTcpSend4, kClientPid, kTop),
+                                         tcp(payloads::kTcpSend6, kClientPid, Loopback(true)),
+                                         tcp(payloads::kTcpSend6, kClientPid, mapped)}) {
+    EXPECT_FALSE(detail::CountsAsProcessTraffic(event));
+    counters.Add(event);
+  }
+  for (const etw::NetworkEvent& event : {tcp(payloads::kTcpSend4, kServerPid, kPrivate),
+                                         tcp(payloads::kTcpSend6, kServerPid, Remote(true))}) {
+    EXPECT_TRUE(detail::CountsAsProcessTraffic(event));
+    counters.Add(event);
+  }
   const auto table = counters.Publish(std::chrono::steady_clock::now());
-  EXPECT_EQ(table->traffic->by_pid.at(kClientPid).bytes_sent, 2 * kChunk);
-  EXPECT_TRUE(detail::CountsAsProcessTraffic(ClientTcp(payloads::kTcpReceive6, kChunk)));
+  EXPECT_FALSE(table->traffic->RateOf(kClientPid).has_value()) << "loopback only";
+  EXPECT_EQ(table->traffic->by_pid.at(kServerPid).bytes_sent, 2 * kChunk);
+  // 127.0.0.1 and the IPv4-mapped event share a key; 127.255.255.254, ::1 and the two hosts have
+  // one each.
+  EXPECT_EQ(
+      CountsOf(*table, TcpRow(false, snapshot::TcpState::kEstablished, kClientPid)).bytes_sent,
+      2 * kChunk);
+  EXPECT_EQ(table->counts.size(), 5U);
 }
 
 }  // namespace

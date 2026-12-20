@@ -42,6 +42,29 @@ struct SystemTimes {
   std::uint64_t user = 0;
 };
 
+// One physical disk's IOCTL_DISK_PERFORMANCE counters (DISK_PERFORMANCE), in 100 ns units.
+struct DiskReading {
+  std::wstring id;  // The disk's device interface path: the same disk while it stays attached.
+  std::int64_t idle_time = 0;
+  std::int64_t query_time = 0;  // When the system read the counters.
+
+  friend bool operator==(const DiskReading&, const DiskReading&) = default;
+};
+
+// One row of GetIfTable2 (MIB_IF_ROW2). The table has a row per interface, filter layers included.
+struct AdapterReading {
+  std::uint64_t luid = 0;  // InterfaceLuid.
+  std::uint64_t in_octets = 0;
+  std::uint64_t out_octets = 0;
+  std::uint32_t type = 0;  // The IANA ifType: 6 Ethernet, 24 software loopback, 71 802.11.
+  bool up = false;         // OperStatus is IfOperStatusUp.
+  bool connected = false;  // MediaConnectState is MediaConnectStateConnected.
+  bool hardware = false;   // InterfaceAndOperStatusFlags.HardwareInterface.
+  bool filter = false;     // InterfaceAndOperStatusFlags.FilterInterface.
+
+  friend bool operator==(const AdapterReading&, const AdapterReading&) = default;
+};
+
 // GetPerformanceInfo, in bytes.
 struct PerformanceCounters {
   std::uint64_t commit_total = 0;

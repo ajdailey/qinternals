@@ -1,6 +1,7 @@
 // Admin lane: needs an elevated token. NetworkCounting over this system's Kernel-Network session:
 // the bytes of a known loopback transfer, TCP over IPv4 and IPv6 and UDP over both, equal what was
-// sent and received, per connection and in this process's traffic; one session across a hand-over
+// sent and received per connection, and add nothing to this process's traffic; one session across a
+// hand-over
 // between the two subscribers; no session of this process is left after the last Stop's posted
 // stop, Workers' shutdown, a shutdown during the start (in a child process, which the shutdown
 // ends) or a consumer that failed, nor a qi-etw-network thread after the last Stop and the
@@ -196,20 +197,17 @@ class NetworkCountersAdminTest : public ::testing::Test {
     EXPECT_EQ(counts.value_or(EndpointCounts{}).bytes_sent, bytes);
     EXPECT_EQ(counts.value_or(EndpointCounts{}).bytes_received, bytes);
   }
-  // Waits for this process's traffic to reach `bytes` each way; it must not pass it.
-  void ExpectProcessBytes(std::uint64_t bytes) {
-    snapshot::TrafficCounts counts;
-    EXPECT_TRUE(DrainUntil([&] {
-      if (!latest_ || !latest_->table) {
-        return false;
-      }
-      const auto& by_pid = latest_->table->traffic->by_pid;
-      const auto found = by_pid.find(native::CurrentProcessId());
-      counts = found != by_pid.end() ? found->second : snapshot::TrafficCounts{};
-      return counts.bytes_sent >= bytes && counts.bytes_received >= bytes;
-    }));
-    EXPECT_EQ(counts.bytes_sent, bytes);
-    EXPECT_EQ(counts.bytes_received, bytes);
+  // This process's traffic in the latest table, which holds the transfers' counts by key: none.
+  void ExpectNoProcessBytes() {
+    const std::shared_ptr<const NetworkCounterTable> table =
+        latest_ ? latest_->table : std::shared_ptr<const NetworkCounterTable>();
+    ASSERT_NE(table, nullptr);
+    const auto& by_pid = table->traffic->by_pid;
+    const auto found = by_pid.find(native::CurrentProcessId());
+    const snapshot::TrafficCounts counts =
+        found != by_pid.end() ? found->second : snapshot::TrafficCounts{};
+    EXPECT_EQ(counts.bytes_sent, 0U);
+    EXPECT_EQ(counts.bytes_received, 0U);
   }
 
   test_support::RecordingLogSink log_;
@@ -288,24 +286,23 @@ void UdpTransfer(NetworkCountersAdminTest& test, bool ipv6) {
   test.ExpectBytes(UdpRow(*second), kDatagram * kDatagrams);
 }
 
-// Both ends of each transfer are this process: its traffic is both transfers, each way.
-constexpr std::uint64_t kProcessBytes = (2 * kChunk * kChunks) + (2 * kDatagram * kDatagrams);
-
-TEST_F(NetworkCountersAdminTest, Ipv4BytesEqualAKnownLoopbackTransfer) {
+// Loopback traffic counts by key and not in the process's traffic, as Task Manager's Network column
+// leaves it out.
+TEST_F(NetworkCountersAdminTest, Ipv4LoopbackBytesCountByKeyAndNotInTheProcess) {
   NetworkCounting counting(workers_, dispatcher_, log_, MakeSystemCounterSource(workers_));
   StartCounting(counting);
   TcpTransfer(*this, false);
   UdpTransfer(*this, false);
-  ExpectProcessBytes(kProcessBytes);
+  ExpectNoProcessBytes();
   EXPECT_EQ(latest_.value_or(CounterUpdate{}).events_lost, 0U);
 }
 
-TEST_F(NetworkCountersAdminTest, Ipv6BytesEqualAKnownLoopbackTransfer) {
+TEST_F(NetworkCountersAdminTest, Ipv6LoopbackBytesCountByKeyAndNotInTheProcess) {
   NetworkCounting counting(workers_, dispatcher_, log_, MakeSystemCounterSource(workers_));
   StartCounting(counting);
   TcpTransfer(*this, true);
   UdpTransfer(*this, true);
-  ExpectProcessBytes(kProcessBytes);
+  ExpectNoProcessBytes();
   EXPECT_EQ(latest_.value_or(CounterUpdate{}).events_lost, 0U);
 }
 
@@ -405,6 +402,13 @@ TEST_F(NetworkCountersAdminTest, AShutdownDuringTheStartLeavesNoSession) {
             1U)
       << output;
   EXPECT_TRUE(SessionGone());
+  // A child that failed or timed out leaves its session, and no later run's name matches it.
+  if (SessionListed()) {
+    const Result<void> stopped = native::StopSessionByName(session_name_);
+    ADD_FAILURE() << "the child's session was left; stop by name: "
+                  << ::testing::PrintToString(stopped ? std::wstring(L"done")
+                                                      : stopped.error().ToString());
+  }
 }
 
 TEST_F(NetworkCountersAdminTest, TheShutdownLeavesNoSessionAndNoConsumerThread) {

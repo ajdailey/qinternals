@@ -19,7 +19,9 @@ No release exists yet. The current build provides:
 - The Processes tab: the process tree with a filter, highlights, columns and live counters, and a
   lower pane with the selected process's handles or modules. The **Memory %** and **Network**
   columns show by default: each process's share of memory, and, when QInternals runs as
-  administrator, its network traffic in Mbps.
+  administrator, its network traffic in Mbps, without loopback traffic, which stays inside the
+  computer. The column headers show totals for the whole computer: **CPU**, memory in use on
+  **Memory %**, disk activity on **I/O**, and the network adapters' traffic on **Network**.
 - The Handles tab, and `qi handles`: a search of the open handles of every process by name and type.
 - The Modules tab, and `qi modules`: a search of the loaded modules and mapped files of every
   process by path.

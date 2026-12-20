@@ -148,7 +148,9 @@ TEST(SystemSnapshotTest, ABackwardMoveBeyondATickPerProcessorIsUnknown) {
 
 TEST(SystemSnapshotTest, DeltasAreUnknownFirstThenInRange) {
   SystemSnapshotter snapshotter(std::make_unique<NtProcessorSource>(),
-                                std::make_unique<NtSystemIoSource>());
+                                std::make_unique<NtSystemIoSource>(),
+                                std::make_unique<UnavailableDiskSource>(L"mock reason"),
+                                std::make_unique<UnavailableAdapterSource>(L"mock reason"));
   const std::shared_ptr<const SystemSnapshot> first = snapshotter.Take(std::stop_token());
   ASSERT_TRUE(first->times && first->processors && first->memory && first->io) << "a query failed";
   EXPECT_FALSE(first->cpu);
@@ -181,7 +183,9 @@ TEST(SystemSnapshotTest, DeltasAreUnknownFirstThenInRange) {
 
 TEST(SystemSnapshotTest, UnavailableSourcesLeaveTheirFieldsEmpty) {
   SystemSnapshotter snapshotter(std::make_unique<UnavailableProcessorSource>(L"mock reason"),
-                                std::make_unique<UnavailableSystemIoSource>(L"mock reason"));
+                                std::make_unique<UnavailableSystemIoSource>(L"mock reason"),
+                                std::make_unique<UnavailableDiskSource>(L"mock reason"),
+                                std::make_unique<UnavailableAdapterSource>(L"mock reason"));
   const std::shared_ptr<const SystemSnapshot> first = snapshotter.Take(std::stop_token());
   ASSERT_TRUE(first->times) << first->times.error().ToString();
   ASSERT_TRUE(WaitForSystemTimesToPass(*first->times, first->logical_processors));
@@ -229,7 +233,9 @@ TEST(SystemSnapshotTest, TheInterruptPercentFollowsTheProcessorCounters) {
                                    .interrupt_count = 0,
                                    .dpc_count = 0});
   SystemSnapshotter snapshotter(std::make_unique<FakeProcessors>(counters),
-                                std::make_unique<UnavailableSystemIoSource>(L"mock reason"));
+                                std::make_unique<UnavailableSystemIoSource>(L"mock reason"),
+                                std::make_unique<UnavailableDiskSource>(L"mock reason"),
+                                std::make_unique<UnavailableAdapterSource>(L"mock reason"));
   const std::shared_ptr<const SystemSnapshot> first = snapshotter.Take(std::stop_token());
 
   // Counters unchanged: the interval they measure is empty.
@@ -269,7 +275,9 @@ TEST(SystemSnapshotTest, TheInterruptSumToleratesOneTickPerProcessorBack) {
                                         .dpc_count = 0};
   auto counters = std::make_shared<std::vector<native::ProcessorCounters>>(2, start);
   SystemSnapshotter snapshotter(std::make_unique<FakeProcessors>(counters),
-                                std::make_unique<UnavailableSystemIoSource>(L"mock reason"));
+                                std::make_unique<UnavailableSystemIoSource>(L"mock reason"),
+                                std::make_unique<UnavailableDiskSource>(L"mock reason"),
+                                std::make_unique<UnavailableAdapterSource>(L"mock reason"));
   const std::shared_ptr<const SystemSnapshot> first = snapshotter.Take(std::stop_token());
 
   counters->at(0).dpc -= 2 * kTick;
@@ -313,7 +321,9 @@ TEST(SystemSnapshotTest, ProcessorUsageClampsIdleAndToleratesOneTickBack) {
   constexpr std::size_t kProcessors = 5;
   auto counters = std::make_shared<std::vector<native::ProcessorCounters>>(kProcessors, start);
   SystemSnapshotter snapshotter(std::make_unique<FakeProcessors>(counters),
-                                std::make_unique<UnavailableSystemIoSource>(L"mock reason"));
+                                std::make_unique<UnavailableSystemIoSource>(L"mock reason"),
+                                std::make_unique<UnavailableDiskSource>(L"mock reason"),
+                                std::make_unique<UnavailableAdapterSource>(L"mock reason"));
   const std::shared_ptr<const SystemSnapshot> first = snapshotter.Take(std::stop_token());
   counters->at(0).idle += kSecond + kTick;
   counters->at(0).kernel += kSecond;

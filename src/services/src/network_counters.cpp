@@ -160,8 +160,8 @@ CounterKey CounterKeyOfEvent(const etw::NetworkEvent& event) {
                     .pid = 0};
 }
 
-bool CountsAsProcessTraffic(const etw::NetworkEvent& /*event*/) {
-  return true;  // Every data event, loopback included.
+bool CountsAsProcessTraffic(const etw::NetworkEvent& event) {
+  return !snapshot::IsLoopback(AddressOf(event.ipv6, event.remote_address));
 }
 
 void NetworkCounters::Add(const etw::NetworkEvent& event) {

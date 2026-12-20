@@ -64,6 +64,14 @@ struct SystemFigure {
   friend bool operator==(const SystemFigure&, const SystemFigure&) = default;
 };
 
+// A system counter of the pair the list shows, as bytes per second.
+struct SystemRate {
+  std::optional<std::uint64_t> bytes_per_second;  // nullopt until known, or when the read failed.
+  std::wstring error;                             // Why the read failed.
+
+  friend bool operator==(const SystemRate&, const SystemRate&) = default;
+};
+
 // The Processes tab's model state, which the view renders: the saved choices, and what is not
 // saved.
 struct ProcessesState : services::ProcessesViewChoice {
@@ -76,6 +84,9 @@ struct ProcessesState : services::ProcessesViewChoice {
   UpdateMode updates = UpdateMode::kLive;
   SystemFigure cpu;      // Busy time of every processor.
   SystemFigure commit;   // Committed memory of the commit limit.
+  SystemFigure memory;   // Physical memory in use of the physical memory Windows has.
+  SystemFigure disk;     // The physical disks' mean active time.
+  SystemRate network;    // Sent plus received by the hardware network adapters.
   CounterState traffic;  // The counters session, for the Network column.
   // What was checked of the rows' files, for the file columns and the packed highlight: never null.
   std::shared_ptr<const snapshot::FileFactsMap> files =

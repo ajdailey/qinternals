@@ -25,10 +25,10 @@ struct Definition {
 constexpr std::array<Definition, kProcessColumnCount> kDefinitions{{
     {.column = ProcessColumn::kName, .width = 260, .reads = std::nullopt},
     {.column = ProcessColumn::kPid, .width = 60, .reads = std::nullopt},
-    {.column = ProcessColumn::kCpu, .width = 55, .reads = std::nullopt},
+    {.column = ProcessColumn::kCpu, .width = 70, .reads = std::nullopt},
     {.column = ProcessColumn::kPrivateBytes, .width = 80, .reads = std::nullopt},
     {.column = ProcessColumn::kWorkingSet, .width = 80, .reads = std::nullopt},
-    {.column = ProcessColumn::kIo, .width = 75, .reads = std::nullopt},
+    {.column = ProcessColumn::kIo, .width = 100, .reads = std::nullopt},
     {.column = ProcessColumn::kUser, .width = 190, .reads = Column::kUser},
     {.column = ProcessColumn::kGdiObjects, .width = 85, .reads = Column::kGuiObjects},
     {.column = ProcessColumn::kUserObjects, .width = 90, .reads = Column::kGuiObjects},
@@ -60,8 +60,8 @@ constexpr std::array<Definition, kProcessColumnCount> kDefinitions{{
     {.column = ProcessColumn::kProtection, .width = 110, .reads = Column::kProtection},
     {.column = ProcessColumn::kServices, .width = 200, .reads = Column::kServices},
     {.column = ProcessColumn::kSuspended, .width = 80, .reads = std::nullopt},
-    {.column = ProcessColumn::kMemoryPercent, .width = 75, .reads = std::nullopt},
-    {.column = ProcessColumn::kNetwork, .width = 85, .reads = std::nullopt},
+    {.column = ProcessColumn::kMemoryPercent, .width = 85, .reads = std::nullopt},
+    {.column = ProcessColumn::kNetwork, .width = 115, .reads = std::nullopt},
 }};
 
 // The columns a new layout shows, left to right.

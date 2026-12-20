@@ -23,6 +23,7 @@ qi_add_controller_library(
   src/shell_controller.cpp
   src/signatures_controller.cpp
   src/symbols_controller.cpp
+  src/system_figures.cpp
   src/tasks.cpp)
 target_link_libraries(qi_controllers PUBLIC qi::common qi::services qi::history_model
                                              qi::names_model qi::query_model)

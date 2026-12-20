@@ -21,6 +21,7 @@
 #include "qi/enrich/file_source.h"
 #include "qi/native/files.h"
 #include "qi/native/modules.h"
+#include "qi/native/values.h"
 #include "qi/snapshot/dotnet_detector.h"
 #include "qi/snapshot/module_snapshotter.h"
 #include "qi/snapshot/process_handle_cache.h"
@@ -88,6 +89,45 @@ class MockProcessors final : public snapshot::ProcessorSource {
   [[nodiscard]] Result<std::vector<native::ProcessorCounters>> Counters() override {
     return std::vector<native::ProcessorCounters>(1);
   }
+};
+
+// One disk: its query time advances a second a read, its idle time the system's idle share of it.
+class MockDisks final : public snapshot::DiskSource {
+ public:
+  explicit MockDisks(std::shared_ptr<MockSystem> system) : system_(std::move(system)) {}
+  [[nodiscard]] Result<std::vector<native::DiskReading>> Disks() override {
+    constexpr auto kTicks = static_cast<std::int64_t>(kSecond);
+    query_ += kTicks;
+    idle_ += static_cast<std::int64_t>(system_->disk_idle() * static_cast<double>(kTicks));
+    return std::vector<native::DiskReading>{
+        {.id = L"mockdisk0", .idle_time = idle_, .query_time = query_}};
+  }
+
+ private:
+  std::shared_ptr<MockSystem> system_;
+  std::int64_t idle_ = 0;
+  std::int64_t query_ = 0;
+};
+
+// One connected hardware adapter receiving 1 MB a read.
+class MockAdapters final : public snapshot::AdapterSource {
+ public:
+  [[nodiscard]] Result<std::vector<native::AdapterReading>> Adapters() override {
+    constexpr std::uint64_t kOctets = 1'000'000;
+    received_ += kOctets;
+    return std::vector<native::AdapterReading>{{.luid = 1,
+                                                .in_octets = received_,
+                                                .out_octets = 0,
+                                                .type = kEthernetType,
+                                                .up = true,
+                                                .connected = true,
+                                                .hardware = true,
+                                                .filter = false}};
+  }
+
+ private:
+  static constexpr std::uint32_t kEthernetType = 6;
+  std::uint64_t received_ = 0;
 };
 
 class MockOpened final : public snapshot::OpenedProcess {
@@ -213,6 +253,16 @@ std::vector<MockProcess> MockSystem::processes() {
   return processes_;
 }
 
+void MockSystem::SetDiskIdle(double share) {
+  const std::scoped_lock lock(mutex_);
+  disk_idle_ = share;
+}
+
+double MockSystem::disk_idle() {
+  const std::scoped_lock lock(mutex_);
+  return disk_idle_;
+}
+
 std::uint64_t MockSystem::takes() {
   const std::scoped_lock lock(mutex_);
   return takes_;
@@ -252,7 +302,8 @@ std::unique_ptr<history::AmbientRefresh> MockAmbient(workers::Workers& workers, 
           std::make_unique<MockGuiResources>(), std::make_unique<MockServices>(system)),
       std::make_unique<snapshot::SystemSnapshotter>(
           std::make_unique<MockProcessors>(),
-          std::make_unique<snapshot::UnavailableSystemIoSource>(L"mock")));
+          std::make_unique<snapshot::UnavailableSystemIoSource>(L"mock"),
+          std::make_unique<MockDisks>(system), std::make_unique<MockAdapters>()));
 }
 
 std::vector<MockProcess> ManyMockProcesses(std::size_t count, const std::wstring& path) {
