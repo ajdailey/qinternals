@@ -589,6 +589,7 @@ is assumed, not measured.
 | Test | Guards |
 |---|---|
 | `Win32DispatcherTest` | Task order, the drain budget and `Close`; what counts as a stall, with planted 150 ms tasks (a posted task's name and its spans, longest first with `other`, in its stall record and WARN line; a span outside a task or directly inside a first show records nothing) and slow, nested and repeated first shows; a `Defer` on a full message queue, an `After` without a timer and a throwing window message |
+| `GuiThreadCalibrationTest` | A Workers I/O thread's first `PostMessageW` makes it a GUI thread with USER +1 and GDI 0, the cost `CountsGuard::ExpectFlat` excuses per thread that became a GUI thread |
 | `DialogTest` | A throw from `OnClosing` or `OnCreate` leaves no disabled owner, no registered modal and no GDI or USER object |
 | `ModalShellsTest` | The owner and the waits; `ModalStackingCheck` reports planted violations |
 | `ProgramTest` | A start-up that throws ends `RunProgram` with 1 and the reason on stderr; `SeDebugPrivilege` is enabled before it |

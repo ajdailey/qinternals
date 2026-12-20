@@ -28,8 +28,10 @@ baseline and discounts two USER changes; any other change fails:
   timeout.
 - +N when exactly N `qi-` threads that ran at the guard's construction became GUI threads
   (`BecameGuiThreadsAccountFor`). A worker becomes one at its first dispatcher post that calls
-  `PostMessageW`, and which pool thread runs a posting task varies with how many tasks overlap. Observed in Debug on the
-  Handles tab switch test: USER +1 while `qi-io-2` became a GUI thread.
+  `PostMessageW`. Which pool thread that is varies: idle pool threads wait on one condition
+  variable and `notify_one` wakes either, and `Win32Dispatcher::Post` calls `PostMessageW` only
+  when no wake is pending. Observed in Debug on the Handles tab switch test: USER +1 while
+  `qi-io-2` became a GUI thread. `GuiThreadCalibrationTest` measures the +1 per conversion.
 
 A count failure names the threads of each kind.
 

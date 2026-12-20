@@ -85,6 +85,7 @@ qi_add_test(
   test/elevation_banner_test.cpp
   test/gdi_settle.cpp
   test/gui_fixture.cpp
+  test/gui_thread_calibration_test.cpp
   test/handles_tab_test.cpp
   test/highlight_dialog_test.cpp
   test/icon_swaps_test.cpp

@@ -51,7 +51,9 @@ std::vector<GuiThreadRecord> BecameGuiThreads(std::span<const GuiThreadRecord> g
       gui_after, std::back_inserter(became),
       [gui_before, running_before](const GuiThreadRecord& thread) {
         return !std::ranges::contains(gui_before, thread.id, &GuiThreadRecord::id) &&
-               std::ranges::contains(running_before, thread.id, &GuiThreadRecord::id);
+               std::ranges::any_of(running_before, [&thread](const GuiThreadRecord& running) {
+                 return running.id == thread.id && running.name == thread.name;
+               });
       });
   return became;
 }

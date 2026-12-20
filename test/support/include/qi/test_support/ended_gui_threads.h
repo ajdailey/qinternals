@@ -31,8 +31,9 @@ struct GuiThreadRecord {
 // "ended <id> '<name>' <start module>, ..." ("ended none"; "?" for an unread start module).
 [[nodiscard]] std::wstring EndedThreadsText(std::span<const GuiThreadRecord> ended);
 
-// The threads of `gui_after` that `gui_before` does not list and `running_before` does: threads
-// that ran at the first reading and became GUI threads since.
+// The threads of `gui_after` that `gui_before` does not list and `running_before` lists with the
+// same id and name: threads that ran at the first reading and became GUI threads since. Matching
+// the name excludes a thread started later on the id of one that ended.
 [[nodiscard]] std::vector<GuiThreadRecord> BecameGuiThreads(
     std::span<const GuiThreadRecord> gui_before, std::span<const GuiThreadRecord> running_before,
     std::span<const GuiThreadRecord> gui_after);
@@ -40,8 +41,8 @@ struct GuiThreadRecord {
 // Whether a USER count change of `user_delta` with a GDI change of `gdi_delta` is the USER objects
 // of the threads in `became`: `user_delta` is +N with N > 0, `became` holds N threads, each named
 // "qi-..."; and `gdi_delta` is 0. A Workers thread becomes a GUI thread at its first user32 call,
-// the PostMessageW of a dispatcher post among them, on whichever pool thread runs the task. That
-// the conversion adds one USER object is Observed (the Handles tab switch test, Debug).
+// such as the PostMessageW of a dispatcher post. GuiThreadCalibrationTest measures the one USER
+// object per conversion.
 [[nodiscard]] bool BecameGuiThreadsAccountFor(std::int64_t gdi_delta, std::int64_t user_delta,
                                               std::span<const GuiThreadRecord> became);
 

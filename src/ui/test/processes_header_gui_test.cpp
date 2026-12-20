@@ -172,8 +172,11 @@ TEST_F(ProcessesHeaderTest, TheDefaultWidthsFitTheWidestTotals) {
   EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kCpu, Format(IDS_HEADER_CPU, 100)));
   EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kMemoryPercent, Format(IDS_HEADER_MEMORY, 100)));
   EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kIo, Format(IDS_HEADER_DISK, 100)));
+  // MbpsText's widest forms: one decimal below 100 Mbps, five whole digits below 100 Gbps.
+  EXPECT_TRUE(
+      FitsAtEveryScale(ProcessColumn::kNetwork, Format(IDS_HEADER_NETWORK, std::wstring(L"99.9"))));
   EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kNetwork,
-                               Format(IDS_HEADER_NETWORK, std::wstring(L"999.9"))));
+                               Format(IDS_HEADER_NETWORK, std::wstring(L"10000"))));
 }
 
 TEST_F(ProcessesHeaderTest, ThemeSwitchesKeepTheTotalsAndTheCountsFlat) {

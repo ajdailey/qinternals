@@ -84,6 +84,12 @@ TEST(BecameGuiThreadsTest, ListsTheThreadsThatRanBeforeAndAreGuiOnlyAfter) {
   EXPECT_EQ(BecameGuiThreadsText({}), L"became GUI none");
 }
 
+TEST(BecameGuiThreadsTest, AThreadOnTheIdOfOneThatEndedIsNotListed) {
+  const std::vector<GuiThreadRecord> running_before = {Worker(2, L"qi-names")};
+  const std::vector<GuiThreadRecord> gui_after = {Worker(2, L"qi-io-3")};
+  EXPECT_TRUE(BecameGuiThreads({}, running_before, gui_after).empty());
+}
+
 TEST(BecameGuiThreadsTest, AWorkerThatBecameGuiAccountsForOneUserObject) {
   const std::vector<GuiThreadRecord> became = {Worker(2, L"qi-io-2")};
   EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 1, became));
@@ -98,6 +104,8 @@ TEST(BecameGuiThreadsTest, AGdiChangeACountMismatchOrAnotherThreadFails) {
   EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 0, became));
   EXPECT_FALSE(BecameGuiThreadsAccountFor(0, -1, became));
   EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, {}));
+  const std::vector<GuiThreadRecord> two = {Worker(2, L"qi-io-2"), Worker(4, L"qi-cpu-1")};
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, two));
   const std::vector<GuiThreadRecord> system = {SystemThread(2)};
   EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, system));
 }
