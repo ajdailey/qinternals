@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace qi::test_support {
@@ -62,6 +63,43 @@ TEST(EndedGuiThreadsTest, ACountMismatchFails) {
 TEST(EndedGuiThreadsTest, AGdiChangeFails) {
   const std::vector<GuiThreadRecord> ended = {SystemThread(1)};
   EXPECT_FALSE(EndedThreadsAccountFor(-1, -1, ended, kTestModule));
+}
+
+[[nodiscard]] GuiThreadRecord Worker(std::uint32_t id, std::wstring name) {
+  return {.id = id, .name = std::move(name), .start_module = std::wstring(kTestModule)};
+}
+
+TEST(BecameGuiThreadsTest, ListsTheThreadsThatRanBeforeAndAreGuiOnlyAfter) {
+  const std::vector<GuiThreadRecord> gui_before = {Worker(1, L"qi-io-1")};
+  const std::vector<GuiThreadRecord> running_before = {Worker(1, L"qi-io-1"),
+                                                       Worker(2, L"qi-io-2")};
+  // Thread 3 started after the first reading: a new GUI thread, not a conversion.
+  const std::vector<GuiThreadRecord> gui_after = {Worker(1, L"qi-io-1"), Worker(2, L"qi-io-2"),
+                                                  Worker(3, L"qi-io-3")};
+  const std::vector<GuiThreadRecord> became =
+      BecameGuiThreads(gui_before, running_before, gui_after);
+  ASSERT_EQ(became.size(), 1U);
+  EXPECT_EQ(became.front().id, 2U);
+  EXPECT_EQ(BecameGuiThreadsText(became), L"became GUI 2 'qi-io-2'");
+  EXPECT_EQ(BecameGuiThreadsText({}), L"became GUI none");
+}
+
+TEST(BecameGuiThreadsTest, AWorkerThatBecameGuiAccountsForOneUserObject) {
+  const std::vector<GuiThreadRecord> became = {Worker(2, L"qi-io-2")};
+  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 1, became));
+  const std::vector<GuiThreadRecord> two = {Worker(2, L"qi-io-2"), Worker(4, L"qi-cpu-1")};
+  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 2, two));
+}
+
+TEST(BecameGuiThreadsTest, AGdiChangeACountMismatchOrAnotherThreadFails) {
+  const std::vector<GuiThreadRecord> became = {Worker(2, L"qi-io-2")};
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(1, 1, became));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 2, became));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 0, became));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, -1, became));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, {}));
+  const std::vector<GuiThreadRecord> system = {SystemThread(2)};
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, system));
 }
 
 }  // namespace

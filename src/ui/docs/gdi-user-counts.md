@@ -19,11 +19,19 @@ change as the XML property `gui_thread_user_objects`. Each settle's count change
 failure from the guard to the reading, also give the change in the process's GUI threads
 (`GuiThreads`) and each GUI thread that ended: id, name and the module of its start address.
 
-Every test that settles holds its counts in a `CountsGuard`, whose `ExpectFlat` discounts a USER
-change of -N when GDI is back at its baseline and exactly N GUI threads ended, none named `qi-` and
-each starting in a module other than the test executable (`EndedThreadsAccountFor`); any other change
-fails. Observed in Release runs: USER -1 while one GUI thread of `ntdll.dll` ended. Assumed: the
-thread was one the system created and ended on an idle timeout.
+Every test that settles holds its counts in a `CountsGuard`. `ExpectFlat` requires GDI back at its
+baseline and discounts two USER changes; any other change fails:
+
+- -N when exactly N GUI threads ended, none named `qi-` and each starting in a module other than the
+  test executable (`EndedThreadsAccountFor`). Observed in Release runs: USER -1 while one GUI thread
+  of `ntdll.dll` ended. Assumed: the thread was one the system created and ended on an idle
+  timeout.
+- +N when exactly N `qi-` threads that ran at the guard's construction became GUI threads
+  (`BecameGuiThreadsAccountFor`). A worker becomes one at its first dispatcher post that calls
+  `PostMessageW`, and which pool thread runs a posting task varies with how many tasks overlap. Observed in Debug on the
+  Handles tab switch test: USER +1 while `qi-io-2` became a GUI thread.
+
+A count failure names the threads of each kind.
 
 Under `QI_GUI_STALLS` a GDI count test also writes a delta other than 0 to the file
 (`RecordGdiReading`), and `gui-stalls` lists from the trace (`scripts/qi-gdi.wprp`) each object

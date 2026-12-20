@@ -1,8 +1,8 @@
 // The Processes tab's header totals: each column's total in its header (the mock disk at 50%, the
 // mock adapter's traffic), none on a hidden column, the totals frozen while paused, the default
-// widths fitting the widest totals, and Light, Dark and theme switches with the GDI and USER counts
-// flat (the fixture's stall check fails a UI task over 100 ms). The header items' UI Automation
-// names are in uia_names_test.cpp.
+// widths fitting the widest totals at 100% to 200% scale, and Light, Dark and theme switches with
+// the GDI and USER counts flat (the fixture's stall check fails a UI task over 100 ms). The header
+// items' UI Automation names are in uia_names_test.cpp.
 
 // clang-format off
 #include <windows.h>  // First: commctrl.h needs its types.
@@ -10,7 +10,9 @@
 // clang-format on
 
 #include <gtest/gtest.h>
+#include <wil/resource.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -32,6 +34,9 @@ namespace {
 
 constexpr std::size_t kTextLength = 256;
 constexpr int kThemeSwitches = 5;
+constexpr int kFullScale = 100;
+// The display scales the default widths fit, in percent.
+constexpr std::array kScales{100, 125, 150, 175, 200};
 
 class ProcessesHeaderTest : public ProcessesTabTest {
  protected:
@@ -68,24 +73,46 @@ class ProcessesHeaderTest : public ProcessesTabTest {
       return false;
     });
   }
-  // Whether `text` in the header's font fits the width of `column`'s header item, with the
-  // header's text margins.
-  [[nodiscard]] bool Fits(ProcessColumn column, const std::wstring& text) {
-    const HWND header = ListView_GetHeader(list());
-    RECT item{};
-    if (Header_GetItemRect(header, page().columns().IndexOf(column), &item) == FALSE) {
-      return false;
+  // Whether `text` fits `column`'s width in the layout at each scale in kScales: the header's
+  // font and text margins scaled from the header's DPI to the scale's. A failure names each scale
+  // with the pixels needed and available.
+  [[nodiscard]] ::testing::AssertionResult FitsAtEveryScale(ProcessColumn column,
+                                                            const std::wstring& text) {
+    const snapshot::ColumnLayout& layout = app().processes().state().columns;
+    const auto shown = std::ranges::find(layout.columns(), column, &snapshot::ShownColumn::column);
+    if (shown == layout.columns().end()) {
+      return ::testing::AssertionFailure() << "not shown";
     }
-    const HDC dc = GetDC(header);
-    const auto font = std::bit_cast<HFONT>(SendMessageW(header, WM_GETFONT, 0, 0));
-    const HGDIOBJ old = SelectObject(dc, font);
-    SIZE size{};
-    static_cast<void>(
-        GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size));
-    static_cast<void>(SelectObject(dc, old));
-    static_cast<void>(ReleaseDC(header, dc));
+    const HWND header = ListView_GetHeader(list());
+    const int dpi = static_cast<int>(GetDpiForWindow(header));
+    LOGFONTW font{};
+    if (dpi == 0 || GetObjectW(std::bit_cast<HFONT>(SendMessageW(header, WM_GETFONT, 0, 0)),
+                               sizeof(font), &font) == 0) {
+      return ::testing::AssertionFailure() << "no header font";
+    }
     const int margins = 2 * Header_GetBitmapMargin(header);
-    return size.cx + margins <= item.right - item.left;
+    const LONG height = font.lfHeight;
+    const wil::unique_hdc_window dc = wil::GetDC(header);
+    std::wstring failures;
+    for (const int scale : kScales) {
+      const int scale_dpi = MulDiv(USER_DEFAULT_SCREEN_DPI, scale, kFullScale);
+      font.lfHeight = MulDiv(height, scale_dpi, dpi);
+      const wil::unique_hfont scaled(CreateFontIndirectW(&font));
+      const auto selected = wil::SelectObject(dc.get(), scaled.get());
+      SIZE size{};
+      static_cast<void>(
+          GetTextExtentPoint32W(dc.get(), text.c_str(), static_cast<int>(text.size()), &size));
+      const int needed = size.cx + MulDiv(margins, scale_dpi, dpi);
+      const int available = MulDiv(shown->width, scale_dpi, USER_DEFAULT_SCREEN_DPI);
+      if (needed > available) {
+        failures.append(std::format(L"{}{}%: needs {} px, has {} px",
+                                    failures.empty() ? L"" : L"; ", scale, needed, available));
+      }
+    }
+    if (failures.empty()) {
+      return ::testing::AssertionSuccess();
+    }
+    return ::testing::AssertionFailure() << text << L" at " << failures;
   }
 };
 
@@ -142,10 +169,11 @@ TEST_F(ProcessesHeaderTest, TheTotalsFreezeWhilePaused) {
 
 TEST_F(ProcessesHeaderTest, TheDefaultWidthsFitTheWidestTotals) {
   StartWith(OnePerCategory());
-  EXPECT_TRUE(Fits(ProcessColumn::kCpu, Format(IDS_HEADER_CPU, 100)));
-  EXPECT_TRUE(Fits(ProcessColumn::kMemoryPercent, Format(IDS_HEADER_MEMORY, 100)));
-  EXPECT_TRUE(Fits(ProcessColumn::kIo, Format(IDS_HEADER_DISK, 100)));
-  EXPECT_TRUE(Fits(ProcessColumn::kNetwork, Format(IDS_HEADER_NETWORK, std::wstring(L"999.9"))));
+  EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kCpu, Format(IDS_HEADER_CPU, 100)));
+  EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kMemoryPercent, Format(IDS_HEADER_MEMORY, 100)));
+  EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kIo, Format(IDS_HEADER_DISK, 100)));
+  EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kNetwork,
+                               Format(IDS_HEADER_NETWORK, std::wstring(L"999.9"))));
 }
 
 TEST_F(ProcessesHeaderTest, ThemeSwitchesKeepTheTotalsAndTheCountsFlat) {

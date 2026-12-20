@@ -275,8 +275,9 @@ The CPU, Memory %, I/O and Network headers carry the totals of the pair the list
 (physical memory in use), "I/O - Disk 7%" (the disks' mean active time) and "Network 3.2 Mbps" (the
 hardware adapters, 10^6 bit/s). A total that is unknown or failed shows the title alone, and a
 hidden column none. An item is set only when its text differs, so an unchanged header does not
-repaint. The Columns dialog and the settings keep the plain titles, and the default widths fit the
-widest totals.
+repaint. The Columns dialog and the settings keep the plain titles. The default widths
+(`column_layout.cpp`, in 96-DPI units) are constants with margin for the widest totals at 100% to
+200% scale, since `snapshot` builds the default layout without a font to measure.
 
 A header drag, a width change or a double click on a divider sends the list's columns to the
 controller from a deferred task, since the header reports each before it is done. Widths are saved
@@ -606,7 +607,7 @@ is assumed, not measured.
 | `SignaturesTest` | Over fake files: the file columns shown, hidden and in both themes; the options, Verified Signer shown from the default layout, and the notice of the servers with its tooltip; an unknown revocation status; Verify Signature on a process and on a module; a sort by Description over more rows than a page; a search of the whole system with Verify, one file unsigned, and with Not verified only, with no UI task over 100 ms; Cancel of one whose checks do not answer; GDI and USER counts over 50 tab switches with verdicts shown; the lower pane's column and its kept widths; the notice in the room of a hidden task button; the task button, its menu and Stop |
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; an update sends `LVM_SETITEMCOUNT` only for a new row count; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |
-| `ProcessesHeaderTest` | Each header's total (the mock disk at 50%), none on a hidden column, the totals frozen while paused, the default widths fitting "CPU 100%" and the other widest totals, and a theme switch in both directions with GDI and USER counts flat |
+| `ProcessesHeaderTest` | Each header's total (the mock disk at 50%), none on a hidden column, the totals frozen while paused, the default widths fitting "CPU 100%" and the other widest totals at 100% to 200% scale (each failure prints the needed and available pixels), and a theme switch in both directions with GDI and USER counts flat |
 | `HeaderTextTest` (default lane, `qi_ui_test`) | Each total's text over planted figures, the title alone while unknown or failed, "CPU 100%", "Network 0 Mbps" and the change to whole Mbps at 100 |
 | `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory % and Network in the default layout and the Columns dialog; "(administrator)" from an unelevated source; one session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory % |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |

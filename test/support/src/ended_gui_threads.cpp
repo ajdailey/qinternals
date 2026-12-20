@@ -43,4 +43,39 @@ std::wstring EndedThreadsText(std::span<const GuiThreadRecord> ended) {
   return text;
 }
 
+std::vector<GuiThreadRecord> BecameGuiThreads(std::span<const GuiThreadRecord> gui_before,
+                                              std::span<const GuiThreadRecord> running_before,
+                                              std::span<const GuiThreadRecord> gui_after) {
+  std::vector<GuiThreadRecord> became;
+  std::ranges::copy_if(
+      gui_after, std::back_inserter(became),
+      [gui_before, running_before](const GuiThreadRecord& thread) {
+        return !std::ranges::contains(gui_before, thread.id, &GuiThreadRecord::id) &&
+               std::ranges::contains(running_before, thread.id, &GuiThreadRecord::id);
+      });
+  return became;
+}
+
+bool BecameGuiThreadsAccountFor(std::int64_t gdi_delta, std::int64_t user_delta,
+                                std::span<const GuiThreadRecord> became) {
+  if (gdi_delta != 0 || user_delta <= 0 || std::cmp_not_equal(user_delta, became.size())) {
+    return false;
+  }
+  return std::ranges::all_of(
+      became, [](const GuiThreadRecord& thread) { return thread.name.starts_with(L"qi-"); });
+}
+
+std::wstring BecameGuiThreadsText(std::span<const GuiThreadRecord> became) {
+  std::wstring text = L"became GUI ";
+  if (became.empty()) {
+    text.append(L"none");
+  }
+  std::wstring_view separator;
+  for (const GuiThreadRecord& thread : became) {
+    text.append(std::format(L"{}{} '{}'", separator, thread.id, thread.name));
+    separator = L", ";
+  }
+  return text;
+}
+
 }  // namespace qi::test_support
