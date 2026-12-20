@@ -3,9 +3,31 @@
 #include <algorithm>
 #include <format>
 #include <iterator>
+#include <span>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace qi::test_support {
+namespace {
+
+// "<label><id> '<name>', ..." ("<label>none").
+[[nodiscard]] std::wstring ThreadsText(std::wstring_view label,
+                                       std::span<const GuiThreadRecord> threads) {
+  std::wstring text(label);
+  if (threads.empty()) {
+    text.append(L"none");
+  }
+  std::wstring_view separator;
+  for (const GuiThreadRecord& thread : threads) {
+    text.append(std::format(L"{}{} '{}'", separator, thread.id, thread.name));
+    separator = L", ";
+  }
+  return text;
+}
+
+}  // namespace
 
 std::vector<GuiThreadRecord> EndedThreads(std::span<const GuiThreadRecord> before,
                                           std::span<const GuiThreadRecord> after) {
@@ -58,26 +80,38 @@ std::vector<GuiThreadRecord> BecameGuiThreads(std::span<const GuiThreadRecord> g
   return became;
 }
 
+std::vector<GuiThreadRecord> StartedGuiThreads(std::span<const GuiThreadRecord> gui_before,
+                                               std::span<const GuiThreadRecord> running_before,
+                                               std::span<const GuiThreadRecord> gui_after) {
+  std::vector<GuiThreadRecord> started;
+  std::ranges::copy_if(
+      gui_after, std::back_inserter(started),
+      [gui_before, running_before](const GuiThreadRecord& thread) {
+        return !std::ranges::contains(gui_before, thread.id, &GuiThreadRecord::id) &&
+               std::ranges::none_of(running_before, [&thread](const GuiThreadRecord& running) {
+                 return running.id == thread.id && running.name == thread.name;
+               });
+      });
+  return started;
+}
+
 bool BecameGuiThreadsAccountFor(std::int64_t gdi_delta, std::int64_t user_delta,
-                                std::span<const GuiThreadRecord> became) {
-  if (gdi_delta != 0 || user_delta <= 0 || std::cmp_not_equal(user_delta, became.size())) {
+                                std::span<const GuiThreadRecord> became,
+                                std::span<const GuiThreadRecord> started) {
+  if (gdi_delta != 0 || user_delta <= 0 ||
+      std::cmp_not_equal(user_delta, became.size() + started.size())) {
     return false;
   }
-  return std::ranges::all_of(
-      became, [](const GuiThreadRecord& thread) { return thread.name.starts_with(L"qi-"); });
+  const auto named = [](const GuiThreadRecord& thread) { return thread.name.starts_with(L"qi-"); };
+  return std::ranges::all_of(became, named) && std::ranges::all_of(started, named);
 }
 
 std::wstring BecameGuiThreadsText(std::span<const GuiThreadRecord> became) {
-  std::wstring text = L"became GUI ";
-  if (became.empty()) {
-    text.append(L"none");
-  }
-  std::wstring_view separator;
-  for (const GuiThreadRecord& thread : became) {
-    text.append(std::format(L"{}{} '{}'", separator, thread.id, thread.name));
-    separator = L", ";
-  }
-  return text;
+  return ThreadsText(L"became GUI ", became);
+}
+
+std::wstring StartedGuiThreadsText(std::span<const GuiThreadRecord> started) {
+  return ThreadsText(L"started GUI ", started);
 }
 
 }  // namespace qi::test_support

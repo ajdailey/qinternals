@@ -28,6 +28,7 @@
 #include "qi/snapshot/process_traffic.h"
 #include "qi/ui/column_dialogs.h"
 #include "qi/ui/main_window.h"
+#include "qi/ui/network_page.h"
 #include "qi/ui/process_cells.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/ui_resource_ids.h"
@@ -83,10 +84,15 @@ TEST_F(ProcessesTrafficTest, AnUnelevatedSourceShowsAdministrator) {
   EXPECT_EQ(counters().starts(), 0) << "no session is attempted";
 }
 
-// A tab switch hides the Processes tab before it shows the Network tab: the session stays.
+// A tab switch hides the Processes tab before it shows the Network tab: the session stays. The
+// first selection of the Network tab creates its page, whose windows and image list stay, so it
+// comes before the guard.
 TEST_F(ProcessesTrafficTest, FiftyTabSwitchesKeepOneSessionAndTheCountsFlat) {
   Start();
   ASSERT_TRUE(TrafficIs(CounterStatus::kCounting));
+  SendCommand(static_cast<int>(CommandId::kTab5));
+  ASSERT_TRUE(Pump([this] { return app().window().network_page().rows() != nullptr; }));
+  SendCommand(static_cast<int>(CommandId::kTab1));
   Quiesce();
   const GdiSettle before = SettleGdi();
   const CountsGuard guard;
@@ -100,7 +106,7 @@ TEST_F(ProcessesTrafficTest, FiftyTabSwitchesKeepOneSessionAndTheCountsFlat) {
   guard.ExpectFlat(std::format(L"before: {} | after: {}", SettleText(before), SettleText(after)));
   EXPECT_EQ(counters().starts(), 1);
   EXPECT_TRUE(counters().running());
-  EXPECT_EQ(counters().counts(CounterSubscriber::kNetworkList), kSwitches);
+  EXPECT_EQ(counters().counts(CounterSubscriber::kNetworkList), kSwitches + 1);
 }
 
 // No window: CellText of the two columns over the GUI's string table.

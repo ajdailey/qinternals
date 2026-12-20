@@ -182,6 +182,10 @@ TEST_F(ProcessesHeaderTest, TheDefaultWidthsFitTheWidestTotals) {
 TEST_F(ProcessesHeaderTest, ThemeSwitchesKeepTheTotalsAndTheCountsFlat) {
   StartWith(OnePerCategory(), settings::ThemeSetting::kDark);
   ASSERT_TRUE(DiskHeaderReads(L"I/O - Disk 50%"));
+  // A switch each way before the guard, as ThemeTest's: the first switch to Light leaves a solid
+  // brush and an edit border's region (a GDI trace) that later switches do not add to.
+  ASSERT_NO_FATAL_FAILURE(SwitchTheme(false));
+  ASSERT_NO_FATAL_FAILURE(SwitchTheme(true));
   Quiesce();
   const GdiSettle before = SettleGdi();
   const CountsGuard guard;

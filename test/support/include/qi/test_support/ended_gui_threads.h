@@ -38,15 +38,26 @@ struct GuiThreadRecord {
     std::span<const GuiThreadRecord> gui_before, std::span<const GuiThreadRecord> running_before,
     std::span<const GuiThreadRecord> gui_after);
 
+// The threads of `gui_after` that `gui_before` does not list by id and `running_before` does not
+// list with the same id and name: threads started since the first reading, on a new id or on the
+// id of one that ended, that are GUI threads now. A Workers pool starts its threads on demand.
+[[nodiscard]] std::vector<GuiThreadRecord> StartedGuiThreads(
+    std::span<const GuiThreadRecord> gui_before, std::span<const GuiThreadRecord> running_before,
+    std::span<const GuiThreadRecord> gui_after);
+
 // Whether a USER count change of `user_delta` with a GDI change of `gdi_delta` is the USER objects
-// of the threads in `became`: `user_delta` is +N with N > 0, `became` holds N threads, each named
-// "qi-..."; and `gdi_delta` is 0. A Workers thread becomes a GUI thread at its first user32 call,
-// such as the PostMessageW of a dispatcher post. GuiThreadCalibrationTest measures the one USER
-// object per conversion.
+// of the threads in `became` and `started`: `user_delta` is +N with N > 0, the two lists hold N
+// threads, each named "qi-..."; and `gdi_delta` is 0. A Workers thread becomes a GUI thread at its
+// first user32 call, such as the PostMessageW of a dispatcher post. GuiThreadCalibrationTest
+// measures the one USER object per conversion.
 [[nodiscard]] bool BecameGuiThreadsAccountFor(std::int64_t gdi_delta, std::int64_t user_delta,
-                                              std::span<const GuiThreadRecord> became);
+                                              std::span<const GuiThreadRecord> became,
+                                              std::span<const GuiThreadRecord> started);
 
 // "became GUI <id> '<name>', ..." ("became GUI none").
 [[nodiscard]] std::wstring BecameGuiThreadsText(std::span<const GuiThreadRecord> became);
+
+// "started GUI <id> '<name>', ..." ("started GUI none").
+[[nodiscard]] std::wstring StartedGuiThreadsText(std::span<const GuiThreadRecord> started);
 
 }  // namespace qi::test_support

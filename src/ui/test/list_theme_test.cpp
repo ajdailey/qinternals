@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <string>
@@ -25,22 +26,33 @@ namespace {
 
 class ListThemeTest : public ProcessesTabTest {
  protected:
-  // The pixels 2 and 1 left of each column's right edge in `name`'s row, in subitem order.
+  // The pixels 2 and 1 left of the right edge of each column that ends inside the list's client
+  // area, in `name`'s row, in subitem order. Expects that to be at least the first kLeastColumns
+  // columns, or every column when there are fewer.
   [[nodiscard]] std::vector<COLORREF> EdgePixels(const std::wstring& name) {
+    constexpr int kLeastColumns = 5;
     const CapturedWindow captured(list());
     EXPECT_TRUE(captured.ok());
     RECT row{};
     EXPECT_NE(ListView_GetItemRect(list(), RowOf(name), &row, LVIR_BOUNDS), FALSE);
+    RECT client{};
+    EXPECT_NE(GetClientRect(list(), &client), FALSE);
     std::vector<COLORREF> pixels;
+    int checked = 0;
     for (int column = 0; column < page().columns().count(); ++column) {
       RECT title{};
       EXPECT_NE(Header_GetItemRect(ListView_GetHeader(list()), column, &title), FALSE);
+      if (row.left + title.right > client.right) {
+        continue;  // Past the client area: the capture holds no pixel there.
+      }
+      ++checked;
       for (const LONG inside : {2L, 1L}) {
         POINT at{.x = row.left + title.right - inside, .y = row.top + 2};
         static_cast<void>(ClientToScreen(list(), &at));
         pixels.push_back(captured.At(at));
       }
     }
+    EXPECT_GE(checked, std::min(kLeastColumns, page().columns().count()));
     return pixels;
   }
   // The Process cell's top left pixel: its state icon draws nothing there.

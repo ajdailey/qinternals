@@ -88,26 +88,72 @@ TEST(BecameGuiThreadsTest, AThreadOnTheIdOfOneThatEndedIsNotListed) {
   const std::vector<GuiThreadRecord> running_before = {Worker(2, L"qi-names")};
   const std::vector<GuiThreadRecord> gui_after = {Worker(2, L"qi-io-3")};
   EXPECT_TRUE(BecameGuiThreads({}, running_before, gui_after).empty());
+  EXPECT_EQ(StartedGuiThreads({}, running_before, gui_after).size(), 1U) << "started instead";
 }
 
 TEST(BecameGuiThreadsTest, AWorkerThatBecameGuiAccountsForOneUserObject) {
   const std::vector<GuiThreadRecord> became = {Worker(2, L"qi-io-2")};
-  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 1, became));
+  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 1, became, {}));
   const std::vector<GuiThreadRecord> two = {Worker(2, L"qi-io-2"), Worker(4, L"qi-cpu-1")};
-  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 2, two));
+  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 2, two, {}));
 }
 
 TEST(BecameGuiThreadsTest, AGdiChangeACountMismatchOrAnotherThreadFails) {
   const std::vector<GuiThreadRecord> became = {Worker(2, L"qi-io-2")};
-  EXPECT_FALSE(BecameGuiThreadsAccountFor(1, 1, became));
-  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 2, became));
-  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 0, became));
-  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, -1, became));
-  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, {}));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(1, 1, became, {}));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 2, became, {}));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 0, became, {}));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, -1, became, {}));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, {}, {}));
   const std::vector<GuiThreadRecord> two = {Worker(2, L"qi-io-2"), Worker(4, L"qi-cpu-1")};
-  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, two));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, two, {}));
   const std::vector<GuiThreadRecord> system = {SystemThread(2)};
-  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, system));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, system, {}));
+}
+
+TEST(StartedGuiThreadsTest, ListsTheGuiThreadsStartedSinceTheFirstReading) {
+  const std::vector<GuiThreadRecord> gui_before = {Worker(1, L"qi-io-1")};
+  const std::vector<GuiThreadRecord> running_before = {Worker(1, L"qi-io-1"), Worker(2, L"qi-io-2"),
+                                                       Worker(4, L"qi-names")};
+  // 2 became a GUI thread; 3 is new; 4 runs on the id of the qi-names thread that ended.
+  const std::vector<GuiThreadRecord> gui_after = {Worker(1, L"qi-io-1"), Worker(2, L"qi-io-2"),
+                                                  Worker(3, L"qi-io-3"), Worker(4, L"qi-io-4")};
+  const std::vector<GuiThreadRecord> started =
+      StartedGuiThreads(gui_before, running_before, gui_after);
+  ASSERT_EQ(started.size(), 2U);
+  EXPECT_EQ(started.front().id, 3U);
+  EXPECT_EQ(started.back().id, 4U);
+  EXPECT_EQ(StartedGuiThreadsText(started), L"started GUI 3 'qi-io-3', 4 'qi-io-4'");
+  EXPECT_EQ(StartedGuiThreadsText({}), L"started GUI none");
+}
+
+TEST(StartedGuiThreadsTest, AThreadGuiAtTheFirstReadingIsNotListed) {
+  // Named after the first reading: GUI then, so neither started nor became.
+  const std::vector<GuiThreadRecord> unnamed = {Worker(5, L"")};
+  const std::vector<GuiThreadRecord> gui_after = {Worker(5, L"qi-io-5")};
+  EXPECT_TRUE(StartedGuiThreads(unnamed, unnamed, gui_after).empty());
+}
+
+TEST(StartedGuiThreadsTest, EachStartedWorkerAccountsForOneUserObject) {
+  const std::vector<GuiThreadRecord> became = {Worker(2, L"qi-io-2")};
+  const std::vector<GuiThreadRecord> started = {Worker(3, L"qi-io-3")};
+  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 1, {}, started));
+  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 2, became, started));
+  const std::vector<GuiThreadRecord> three = {Worker(3, L"qi-io-3"), Worker(4, L"qi-io-4"),
+                                              Worker(5, L"qi-cpu-2")};
+  EXPECT_TRUE(BecameGuiThreadsAccountFor(0, 3, {}, three));
+}
+
+TEST(StartedGuiThreadsTest, AGdiChangeACountMismatchOrAnotherThreadFails) {
+  const std::vector<GuiThreadRecord> became = {Worker(2, L"qi-io-2")};
+  const std::vector<GuiThreadRecord> started = {Worker(3, L"qi-io-3")};
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(1, 1, {}, started));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 2, {}, started));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, became, started));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 3, became, started));
+  const std::vector<GuiThreadRecord> system = {SystemThread(3)};
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 1, {}, system));
+  EXPECT_FALSE(BecameGuiThreadsAccountFor(0, 2, became, system));
 }
 
 }  // namespace

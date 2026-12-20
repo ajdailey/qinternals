@@ -26,12 +26,16 @@ baseline and discounts two USER changes; any other change fails:
   test executable (`EndedThreadsAccountFor`). Observed in Release runs: USER -1 while one GUI thread
   of `ntdll.dll` ended. Assumed: the thread was one the system created and ended on an idle
   timeout.
-- +N when exactly N `qi-` threads that ran at the guard's construction became GUI threads
-  (`BecameGuiThreadsAccountFor`). A worker becomes one at its first dispatcher post that calls
-  `PostMessageW`. Which pool thread that is varies: idle pool threads wait on one condition
-  variable and `notify_one` wakes either, and `Win32Dispatcher::Post` calls `PostMessageW` only
-  when no wake is pending. Observed in Debug on the Handles tab switch test: USER +1 while
-  `qi-io-2` became a GUI thread. `GuiThreadCalibrationTest` measures the +1 per conversion.
+- +N when exactly N `qi-` threads are GUI threads now and were not at the guard's construction
+  (`BecameGuiThreadsAccountFor`): threads that ran then and became GUI threads
+  (`BecameGuiThreads`), and threads started since (`StartedGuiThreads`), which a Workers pool does
+  on demand when its queue passes its idle threads. A worker becomes one at its first dispatcher
+  post that calls `PostMessageW`. Which pool thread that is varies: idle pool threads wait on one
+  condition variable and `notify_one` wakes either, and `Win32Dispatcher::Post` calls
+  `PostMessageW` only when no wake is pending. Observed in Debug on the Handles tab switch test:
+  USER +1 while `qi-io-2` became a GUI thread; in both presets on the theme switch test, USER +1
+  with a new `qi-io-2` a GUI thread at its first sighting. `GuiThreadCalibrationTest` measures
+  the +1 per conversion.
 
 A count failure names the threads of each kind.
 

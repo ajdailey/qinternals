@@ -1,7 +1,7 @@
 // GuiThreadCalibrationTest: a Workers I/O thread that is not a GUI thread calls PostMessageW once
 // to a message-only window, and becomes a GUI thread with USER +1 and GDI 0.
 // BecameGuiThreadsAccountFor, which CountsGuard::ExpectFlat applies, excuses USER +1 per thread
-// that became a GUI thread on this measurement.
+// that became a GUI thread or started as one on this measurement.
 
 #include <gtest/gtest.h>
 #include <wil/resource.h>
