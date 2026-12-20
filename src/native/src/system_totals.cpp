@@ -19,6 +19,7 @@
 #include <expected>
 #include <format>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -31,18 +32,14 @@ namespace {
 
 constexpr int kListAttempts = 4;  // The list can grow between the size query and the read.
 
-struct OpenDisk {
-  std::wstring path;
-  wil::unique_hfile handle;
-};
-
 [[nodiscard]] Error ConfigRetError(CONFIGRET result, std::wstring_view operation) {
   return Error::Win32(CM_MapCrToWin32Err(result, ERROR_GEN_FAILURE),
                       std::format(L"{} (CONFIGRET {})", operation, result));
 }
 
-// The present disk interfaces' paths.
-[[nodiscard]] Result<std::vector<std::wstring>> DiskInterfaces() {
+}  // namespace
+
+Result<std::vector<std::wstring>> WindowsDiskDevices::List() {
   GUID disk = GUID_DEVINTERFACE_DISK;
   std::vector<wchar_t> list;
   CONFIGRET result = CR_BUFFER_SMALL;
@@ -71,79 +68,25 @@ struct OpenDisk {
   return paths;
 }
 
-[[nodiscard]] std::optional<DiskReading> ReadDisk(const OpenDisk& disk) {
+std::optional<DiskReading> WindowsDiskDevices::Read(const std::wstring& path) {
+  const wil::unique_hfile disk(CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                           nullptr, OPEN_EXISTING, 0, nullptr));
+  if (!disk) {
+    return std::nullopt;
+  }
   DISK_PERFORMANCE performance{};
   DWORD returned = 0;
-  if (DeviceIoControl(disk.handle.get(), IOCTL_DISK_PERFORMANCE, nullptr, 0, &performance,
+  if (DeviceIoControl(disk.get(), IOCTL_DISK_PERFORMANCE, nullptr, 0, &performance,
                       static_cast<DWORD>(sizeof(performance)), &returned, nullptr) == FALSE ||
       returned < sizeof(performance)) {
     return std::nullopt;
   }
-  return DiskReading{.id = disk.path,
+  return DiskReading{.id = path,
                      .idle_time = performance.IdleTime.QuadPart,
                      .query_time = performance.QueryTime.QuadPart};
 }
 
-}  // namespace
-
-struct DiskCounters::State {
-  std::vector<OpenDisk> disks;
-  std::optional<std::chrono::steady_clock::time_point> listed;
-
-  [[nodiscard]] Result<void> List(std::chrono::steady_clock::time_point now) {
-    Result<std::vector<std::wstring>> paths = DiskInterfaces();
-    if (!paths) {
-      return std::unexpected(paths.error());
-    }
-    disks.clear();
-    for (std::wstring& path : *paths) {
-      wil::unique_hfile handle(CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                           nullptr, OPEN_EXISTING, 0, nullptr));
-      if (handle) {
-        disks.push_back(OpenDisk{.path = std::move(path), .handle = std::move(handle)});
-      }
-    }
-    listed = now;
-    return {};
-  }
-
-  // Each disk's reading; false when one failed.
-  [[nodiscard]] bool ReadAll(std::vector<DiskReading>& readings) const {
-    bool all = true;
-    readings.clear();
-    for (const OpenDisk& disk : disks) {
-      if (std::optional<DiskReading> reading = ReadDisk(disk)) {
-        readings.push_back(*std::move(reading));
-      } else {
-        all = false;
-      }
-    }
-    return all;
-  }
-};
-
-DiskCounters::DiskCounters() : state_(std::make_unique<State>()) {}
-DiskCounters::DiskCounters(DiskCounters&&) noexcept = default;
-DiskCounters& DiskCounters::operator=(DiskCounters&&) noexcept = default;
-DiskCounters::~DiskCounters() = default;
-
-Result<std::vector<DiskReading>> DiskCounters::Read(std::chrono::steady_clock::time_point now) {
-  bool fresh = false;
-  if (!state_->listed || now - *state_->listed >= kDiskRelist) {
-    if (Result<void> listed = state_->List(now); !listed) {
-      return std::unexpected(listed.error());
-    }
-    fresh = true;
-  }
-  std::vector<DiskReading> readings;
-  if (!state_->ReadAll(readings) && !fresh) {
-    if (Result<void> listed = state_->List(now); !listed) {
-      return std::unexpected(listed.error());
-    }
-    static_cast<void>(state_->ReadAll(readings));
-  }
-  return readings;
-}
+DiskCounters::DiskCounters() : DiskCounters(std::make_unique<WindowsDiskDevices>()) {}
 
 Result<std::vector<AdapterReading>> ReadAdapters() {
   wil::unique_mib_iftable table;

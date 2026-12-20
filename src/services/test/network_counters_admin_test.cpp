@@ -1,10 +1,9 @@
 // Admin lane: needs an elevated token. NetworkCounting over this system's Kernel-Network session:
 // the bytes of a known loopback transfer, TCP over IPv4 and IPv6 and UDP over both, equal what was
 // sent and received per connection, and add nothing to this process's traffic; one session across a
-// hand-over
-// between the two subscribers; no session of this process is left after the last Stop's posted
-// stop, Workers' shutdown, a shutdown during the start (in a child process, which the shutdown
-// ends) or a consumer that failed, nor a qi-etw-network thread after the last Stop and the
+// hand-over between the two subscribers; no session of this process is left after the last Stop's
+// posted stop, Workers' shutdown, a shutdown during the start (in a child process, which the
+// shutdown ends) or a consumer that failed, nor a qi-etw-network thread after the last Stop and the
 // shutdown.
 
 #include <gtest/gtest.h>

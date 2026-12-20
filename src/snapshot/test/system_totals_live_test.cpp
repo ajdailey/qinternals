@@ -1,6 +1,6 @@
 // The disk and adapter sources on this system, unelevated: a disk's query time advances between
-// two reads and the held disk handles close with the source; the interface table has the software
-// loopback row, which the network total leaves out.
+// two reads and no disk handle stays open after a read; the interface table has the software
+// loopback row, which the network total leaves out, and a hardware row that counts.
 
 #include <gtest/gtest.h>
 
@@ -35,7 +35,7 @@ constexpr std::uint64_t kMegabyte = 1'000'000;
   });
 }
 
-TEST(SystemTotalsLiveTest, ADiskQueryTimeAdvancesAndTheHandlesClose) {
+TEST(SystemTotalsLiveTest, ADiskQueryTimeAdvancesAndEachReadClosesItsHandles) {
   test_support::RecordingLogSink log;
   {
     NativeDiskSource warm(log);  // The device API keeps a binding after its first call.
@@ -48,6 +48,7 @@ TEST(SystemTotalsLiveTest, ADiskQueryTimeAdvancesAndTheHandlesClose) {
     const Result<std::vector<native::DiskReading>> first = disks.Disks();
     ASSERT_TRUE(first.has_value()) << first.error().ToString();
     ASSERT_FALSE(first->empty()) << "no physical disk read";
+    EXPECT_EQ(guard.Delta(), 0) << "a disk handle open after the read";
     bool advanced = false;
     const auto deadline = std::chrono::steady_clock::now() + kBound;
     while (!advanced && std::chrono::steady_clock::now() < deadline) {
@@ -73,6 +74,23 @@ TEST(SystemTotalsLiveTest, TheLoopbackInterfaceIsLeftOutOfTheNetworkTotal) {
   loopback->in_octets += kMegabyte;
   loopback->out_octets += kMegabyte;
   EXPECT_EQ(NetworkBytesPerSecond(*before, after, 1.0), 0U);
+}
+
+// A host that runs the tests has a connected hardware adapter (assumed for the hosted runners'
+// Hyper-V adapter), so a flag read wrong for every row fails here.
+TEST(SystemTotalsLiveTest, AConnectedHardwareInterfaceCountsInTheNetworkTotal) {
+  test_support::RecordingLogSink log;
+  NativeAdapterSource adapters(log);
+  const Result<std::vector<native::AdapterReading>> before = adapters.Adapters();
+  ASSERT_TRUE(before.has_value()) << before.error().ToString();
+  std::vector<native::AdapterReading> after = *before;
+  const auto counted = std::ranges::find_if(after, [](const native::AdapterReading& row) {
+    return row.up && row.connected && row.hardware && !row.filter;
+  });
+  ASSERT_NE(counted, after.end()) << "no row up, connected, hardware and not a filter";
+  counted->in_octets += kMegabyte;
+  counted->out_octets += kMegabyte;
+  EXPECT_EQ(NetworkBytesPerSecond(*before, after, 1.0), 2 * kMegabyte);
 }
 
 }  // namespace

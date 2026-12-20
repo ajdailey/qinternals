@@ -404,6 +404,7 @@ TEST_F(ProcessesControllerTest, TheHeaderTotalsFollowThePairAndFreezeWhilePaused
   failed.adapters = std::unexpected(Error::Win32(kErrorAccessDenied, L"mock adapters"));
   service().Publish(with(3, failed));
   dispatcher().Drain();
+  EXPECT_DOUBLE_EQ(controller().state().memory.percent.value_or(-1), kInUse) << "frozen";
   EXPECT_EQ(controller().state().disk.percent, kDisk) << "frozen";
   EXPECT_EQ(controller().state().network.bytes_per_second, kRate) << "frozen";
   controller().TogglePause();

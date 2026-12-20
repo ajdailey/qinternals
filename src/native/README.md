@@ -307,14 +307,17 @@ lookups and `GetNameInfoW` are documented: static imports, no probe.
 `system_totals.h` reads the inputs of the Processes tab's Disk and Network totals through documented
 calls, with no elevation and no probe (`cfgmgr32` and `iphlpapi` imports).
 
-- `DiskCounters` lists the present `GUID_DEVINTERFACE_DISK` interfaces
+- `DiskCounters` keeps the list of present `GUID_DEVINTERFACE_DISK` interfaces, not handles, so a
+  removable disk can be ejected between reads. It lists them on the first `Read` and once
+  `kDiskRelist` (10 s) has passed, so an added or removed disk shows. Each `Read` opens each listed
+  disk with access 0 and `FILE_SHARE_READ | FILE_SHARE_WRITE`, sends `IOCTL_DISK_PERFORMANCE` and
+  closes it, returning `IdleTime` and `QueryTime` with the interface path as the disk's identity.
+  A disk that fails to open or read is left out of that read and does not start a listing; only a
+  failed listing is an error.
+- `WindowsDiskDevices` is the listing and per-disk read behind the `DiskDevices` seam
   (`CM_Get_Device_Interface_ListW`, its buffer grown on `CR_BUFFER_SMALL`, a failure reported as the
-  Win32 code `CM_MapCrToWin32Err` gives with the `CONFIGRET` in the text), opens each with access 0
-  and `FILE_SHARE_READ | FILE_SHARE_WRITE`, and keeps the handles. `Read` sends
-  `IOCTL_DISK_PERFORMANCE` to each and returns `IdleTime` and `QueryTime` with the interface path as
-  the disk's identity. It lists and opens the disks again on the first read, after a failed read,
-  and once `kDiskRelist` (10 s) has passed, so an added or removed disk shows. A disk that fails
-  after a fresh listing is left out.
+  Win32 code `CM_MapCrToWin32Err` gives with the `CONFIGRET` in the text). `DiskCountersTest` runs
+  `DiskCounters` over a scripted one.
 - `ReadAdapters` copies each `GetIfTable2` row (`wil::unique_mib_iftable` releases the table): LUID,
   octets each way, type, up, connected, and the hardware and filter flags. The table has one row per
   filter layer as well as per adapter; the snapshot's delta selects the rows. A call takes about
@@ -603,6 +606,7 @@ The executable is `qi_native_test` where the area names no other.
 | `EndpointDecodersTest` | Each family's row, no rows, a reply shorter than its header, a row count past the reply, bytes past the last row |
 | `EndpointsTest` | 1,000 loopback listeners of this process in one IPv4 TCP table read from a 64-byte first buffer; the owner module of a listener; a UDP socket; the service names of ports 80/TCP and 53/UDP |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
+| `DiskCountersTest` | Over scripted disks: a disk failing every read left out without a listing, the listing again after `kDiskRelist`, a failed listing returned and retried on the next read |
 | System totals | `DiskCounters` and `ReadAdapters` on this system through the `snapshot` sources (`SystemTotalsLiveTest` in [`src/snapshot`](../snapshot/README.md)) |
 | `HandlesTest` | This process's handles in the table (grown from one byte) with their types; named and unnamed objects, a key, the devices of the pipe root and `NUL`, and process, thread and token targets read through duplicates; a closed handle value refused |
 | String table, text, threads, console, stack capture | Each helper's contract. `MakeStackCapture`'s choice reads the hang watchdog's thread, or under emulation fails with the unavailable text; `UnavailableStackCapture` is tested directly on every host |

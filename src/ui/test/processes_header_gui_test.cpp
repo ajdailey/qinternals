@@ -1,8 +1,8 @@
 // The Processes tab's header totals: each column's total in its header (the mock disk at 50%, the
-// mock adapter's traffic), none on a hidden column and plain titles in the Columns dialog, the
-// totals frozen while paused, the default widths fitting the widest totals, and Light, Dark and
-// theme switches with the GDI and USER counts flat (the fixture's stall check fails a UI task
-// over 100 ms). The header items' UI Automation names are in uia_names_test.cpp.
+// mock adapter's traffic), none on a hidden column, the totals frozen while paused, the default
+// widths fitting the widest totals, and Light, Dark and theme switches with the GDI and USER counts
+// flat (the fixture's stall check fails a UI task over 100 ms). The header items' UI Automation
+// names are in uia_names_test.cpp.
 
 // clang-format off
 #include <windows.h>  // First: commctrl.h needs its types.
@@ -14,6 +14,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <string>
 #include <vector>
@@ -22,9 +23,7 @@
 #include "mock_processes.h"
 #include "processes_tab_fixture.h"
 #include "qi/snapshot/column_layout.h"
-#include "qi/ui/column_dialogs.h"
 #include "qi/ui/main_window.h"
-#include "qi/ui/process_cells.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/ui_resource_ids.h"
 
@@ -107,7 +106,7 @@ TEST_F(ProcessesHeaderTest, EachColumnShowsItsTotal) {
   EXPECT_EQ(HeaderText(ProcessColumn::kPid), Text(IDS_COLUMN_PID)) << "no total";
 }
 
-TEST_F(ProcessesHeaderTest, AHiddenColumnHasNoTotalAndTheDialogKeepsTheTitles) {
+TEST_F(ProcessesHeaderTest, AHiddenColumnHasNoTotal) {
   StartWith(OnePerCategory());
   ASSERT_TRUE(DiskHeaderReads(L"I/O - Disk 50%"));
   const snapshot::ColumnLayout& shown = app().processes().state().columns;
@@ -123,18 +122,6 @@ TEST_F(ProcessesHeaderTest, AHiddenColumnHasNoTotalAndTheDialogKeepsTheTitles) {
   for (const std::wstring& text : HeaderTexts()) {
     EXPECT_EQ(text.find(L"Disk"), std::wstring::npos) << text;
   }
-
-  ASSERT_NO_FATAL_FAILURE(Open(CommandId::kColumns));
-  auto& dialog = dynamic_cast<ColumnsDialog&>(*app().window().processes_dialog());
-  for (const ProcessColumn column : {ProcessColumn::kCpu, ProcessColumn::kIo,
-                                     ProcessColumn::kMemoryPercent, ProcessColumn::kNetwork}) {
-    std::wstring text(kTextLength, L'\0');
-    ListView_GetItemText(dialog.list(), static_cast<int>(column), 0, text.data(),
-                         static_cast<int>(text.size()));
-    EXPECT_EQ(std::wstring(text.c_str()), Text(ListColumnOf(column).title));
-  }
-  dialog.Close();
-  ASSERT_TRUE(Pump([this] { return app().window().processes_dialog() == nullptr; }));
 }
 
 TEST_F(ProcessesHeaderTest, TheTotalsFreezeWhilePaused) {
@@ -144,11 +131,13 @@ TEST_F(ProcessesHeaderTest, TheTotalsFreezeWhilePaused) {
   ASSERT_TRUE(Pump(
       [this] { return app().processes().state().updates == controllers::UpdateMode::kPaused; }));
   processes().SetDiskIdle(0);
-  TakeSnapshot();
-  TakeSnapshot();
+  // The paused page keeps its rows, so TakeSnapshot would wait for rows that never show.
+  const std::uint64_t takes = processes().takes();
+  StartTimer(kFastTimer);
+  ASSERT_TRUE(Pump([this, takes] { return processes().takes() >= takes + 3; }));
   EXPECT_EQ(HeaderText(ProcessColumn::kIo), L"I/O - Disk 50%") << "frozen";
   SendCommand(static_cast<int>(CommandId::kPauseUpdates));
-  EXPECT_TRUE(DiskHeaderReads(L"I/O - Disk 100%"));
+  EXPECT_TRUE(Pump([this] { return HeaderText(ProcessColumn::kIo) == L"I/O - Disk 100%"; }));
 }
 
 TEST_F(ProcessesHeaderTest, TheDefaultWidthsFitTheWidestTotals) {

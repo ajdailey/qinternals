@@ -4,6 +4,7 @@ qi_add_core_library(
   src/console_control.cpp
   src/console_output.cpp
   src/devices.cpp
+  src/disk_counters.cpp
   src/elevation.cpp
   src/endpoint_decoders.cpp
   src/endpoints.cpp
@@ -78,6 +79,7 @@ target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi:
 qi_add_test(
   native
   test/catalog_search_test.cpp
+  test/disk_counters_test.cpp
   test/elevation_test.cpp
   test/endpoint_decoders_test.cpp
   test/endpoints_test.cpp
