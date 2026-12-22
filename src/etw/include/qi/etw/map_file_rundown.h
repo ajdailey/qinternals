@@ -39,7 +39,8 @@ struct MappedView {
   friend bool operator==(const MappedView&, const MappedView&) = default;
 };
 
-// The rundown session: kind "rundown", system logger, IMAGE_LOAD, VAMAP and FILE_IO_INIT (the flags
+// The rundown session: kind "rundown", system logger, IMAGE_LOAD, VAMAP and FILE_IO_INIT for the
+// views, FILE_IO and DISK_FILE_IO for their file names (without them no name event arrives;
 // measured on 26300), 256 KiB buffers, 64 to 256 of them.
 [[nodiscard]] SessionSpec MapFileRundownSession();
 
@@ -110,10 +111,11 @@ class MapFileRundown {
 // A map-file rundown on `backend`'s sessions, for MapFileRundown: the session starts
 // (MapFileDCStart for each view), its consumer opens on qi-etw-rundown, the first event arrives,
 // the session stops (the file names), and the views are read once the consumer has drained it.
-// Each wait is bounded at 10 s. The session calls run under a SessionLock that shutdown step 4
-// stops (1 s, then by name). Fails with ERROR_ACCESS_DENIED unelevated, ERROR_CANCELLED on `stop`,
-// ERROR_TIMEOUT when a wait does not end, or the consumer's error when it ends before an event.
-// The run blocks: call it from a worker.
+// Each wait is bounded at 10 s. The session calls run under a SessionLock, never the waits;
+// shutdown step 4 stops the session (1 s, then by name). Fails with ERROR_ACCESS_DENIED unelevated,
+// ERROR_CANCELLED on `stop`, ERROR_TIMEOUT when a wait does not end, or the consumer's error when
+// it ends other than by the session's stop; a failed run returns no views. The run blocks: call it
+// from a worker.
 [[nodiscard]] MapFileRundown::Run MakeMapFileRundownRun(workers::Workers& workers, LogSink& log,
                                                         std::unique_ptr<SessionBackend> backend);
 

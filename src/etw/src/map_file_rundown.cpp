@@ -33,8 +33,9 @@ namespace {
 
 constexpr std::uint32_t kErrorAccessDenied = 5;  // ERROR_ACCESS_DENIED
 constexpr std::uint32_t kErrorOutOfMemory = 14;  // ERROR_OUTOFMEMORY: an exception's stand-in.
-constexpr std::uint32_t kErrorCancelled = 1223;  // ERROR_CANCELLED
-constexpr std::uint32_t kErrorTimeout = 1460;    // ERROR_TIMEOUT
+constexpr std::uint32_t kErrorOperationAborted = 995;  // ERROR_OPERATION_ABORTED
+constexpr std::uint32_t kErrorCancelled = 1223;        // ERROR_CANCELLED
+constexpr std::uint32_t kErrorTimeout = 1460;          // ERROR_TIMEOUT
 constexpr std::uint32_t kRundownBufferKib = 256;
 constexpr std::uint32_t kRundownMinimumBuffers = 64;
 constexpr std::uint32_t kRundownMaximumBuffers = 256;
@@ -96,7 +97,8 @@ class CollectingSink final : public native::EtwEventSink {
   std::optional<Error> ended_;
 };
 
-// The rundown's session, set under its SessionLock.
+// The rundown's session, set under its SessionLock, which is held across the session calls only:
+// the waits for the first event and for the drain run without it.
 struct RundownSessions {
   RundownSessions(workers::Workers& pool, LogSink& log, std::unique_ptr<SessionBackend> sessions)
       : workers(&pool),
@@ -144,16 +146,17 @@ template <typename Done>
 }  // namespace
 
 SessionSpec MapFileRundownSession() {
-  return {
-      .kind = L"rundown",
-      .mode = native::EtwLoggerMode::kSystemLogger,
-      .providers = {},
-      .classic_flags = classic_flag::kImageLoad | classic_flag::kVaMap | classic_flag::kFileIoInit,
-      .buffer_kib = kRundownBufferKib,
-      .minimum_buffers = kRundownMinimumBuffers,
-      .maximum_buffers = kRundownMaximumBuffers,
-      .flush_timer = std::chrono::seconds{1},
-      .stacks = false};
+  return {.kind = L"rundown",
+          .mode = native::EtwLoggerMode::kSystemLogger,
+          .providers = {},
+          .classic_flags = classic_flag::kImageLoad | classic_flag::kVaMap |
+                           classic_flag::kFileIoInit | classic_flag::kFileIo |
+                           classic_flag::kDiskFileIo,
+          .buffer_kib = kRundownBufferKib,
+          .minimum_buffers = kRundownMinimumBuffers,
+          .maximum_buffers = kRundownMaximumBuffers,
+          .flush_timer = std::chrono::seconds{1},
+          .stacks = false};
 }
 
 void RundownCollector::Add(const native::EtwEvent& event) {
@@ -259,6 +262,11 @@ namespace {
   }
   if (sink->failed()) {
     return std::unexpected(Error::Win32(kErrorOutOfMemory, L"map-file rundown: out of memory"));
+  }
+  // The stop ends ProcessTrace with ERROR_OPERATION_ABORTED; any other end lost the views after it.
+  if (const std::optional<Error> ended = sink->ended();
+      ended && ended->code() != kErrorOperationAborted) {
+    return std::unexpected(*ended);
   }
   return sink->collector().Views();
 }

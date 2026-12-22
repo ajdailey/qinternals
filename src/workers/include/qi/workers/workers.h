@@ -59,7 +59,7 @@ struct Config {
   // Set by tests only.
   std::function<void()> before_thread_start{};
   // Runs first on each Dedicated, DedicatedUntilRelease and DedicatedAbandonable thread, before
-  // its task's stop check. Set by tests only.
+  // its task's stop check and outside the task wrapper: it must not throw. Set by tests only.
   std::function<void()> before_dedicated_task{};
 };
 

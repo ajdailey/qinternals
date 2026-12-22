@@ -3,7 +3,7 @@
 // rundown at a time, a caller arriving during a run shares its result, a later caller starts a new
 // one unless the last result is within its reuse period and the cap, and a waiting caller's stop
 // ends its wait; the run over a fake backend names the views it delivers, and a consumer that fails
-// ends the run at once with its error.
+// ends the run with its error, at once before the first event and after the drain past it.
 
 #include "qi/etw/map_file_rundown.h"
 
@@ -259,20 +259,31 @@ TEST(MapFileRundownTest, TwoCallsWithinThePeriodStartOneRundown) {
 
 // A source that delivers `events` to its sink, then returns once its session stops; or returns
 // `fails_with` at once.
+// When the fake consumer fails.
+enum class Fails : std::uint8_t { kBeforeEvents, kAfterEvents };
+
 class RundownSource final : public TraceSource {
  public:
   RundownSource(std::shared_ptr<native::EtwEventSink> sink, std::vector<native::EtwEvent> events,
-                std::optional<Error> fails_with)
-      : sink_(std::move(sink)), events_(std::move(events)), fails_with_(std::move(fails_with)) {}
+                std::optional<Error> fails_with, Fails fails)
+      : sink_(std::move(sink)),
+        events_(std::move(events)),
+        fails_with_(std::move(fails_with)),
+        fails_(fails) {}
 
   Result<void> Process() override {
-    if (fails_with_) {
+    if (fails_with_ && fails_ == Fails::kBeforeEvents) {
       return std::unexpected(*fails_with_);
     }
     for (const native::EtwEvent& event : events_) {
       sink_->OnEvent(event);
     }
     std::unique_lock lock(mutex_);
+    if (fails_with_) {
+      // Fails once the run has seen the first event and stopped the session.
+      changed_.wait(lock, [this] { return ended_; });
+      return std::unexpected(*fails_with_);
+    }
     changed_.wait(lock, [this] { return ended_; });
     return {};
   }
@@ -287,6 +298,7 @@ class RundownSource final : public TraceSource {
   std::shared_ptr<native::EtwEventSink> sink_;
   std::vector<native::EtwEvent> events_;
   std::optional<Error> fails_with_;
+  Fails fails_;
   std::mutex mutex_;
   std::condition_variable changed_;
   bool ended_ = false;
@@ -301,11 +313,14 @@ struct BackendCalls {
 class RundownSession final : public TraceSession {
  public:
   RundownSession(std::shared_ptr<BackendCalls> calls, std::vector<native::EtwEvent> events,
-                 std::optional<Error> fails_with)
-      : calls_(std::move(calls)), events_(std::move(events)), fails_with_(std::move(fails_with)) {}
+                 std::optional<Error> fails_with, Fails fails)
+      : calls_(std::move(calls)),
+        events_(std::move(events)),
+        fails_with_(std::move(fails_with)),
+        fails_(fails) {}
 
   Result<std::shared_ptr<TraceSource>> Open(std::shared_ptr<native::EtwEventSink> sink) override {
-    source_ = std::make_shared<RundownSource>(std::move(sink), events_, fails_with_);
+    source_ = std::make_shared<RundownSource>(std::move(sink), events_, fails_with_, fails_);
     return std::shared_ptr<TraceSource>(source_);
   }
   Result<void> EnableProviders() override { return {}; }
@@ -321,19 +336,23 @@ class RundownSession final : public TraceSession {
   std::shared_ptr<BackendCalls> calls_;
   std::vector<native::EtwEvent> events_;
   std::optional<Error> fails_with_;
+  Fails fails_;
   std::shared_ptr<RundownSource> source_;
 };
 
 class RundownBackend final : public SessionBackend {
  public:
   RundownBackend(std::shared_ptr<BackendCalls> calls, std::vector<native::EtwEvent> events,
-                 std::optional<Error> fails_with = std::nullopt)
-      : calls_(std::move(calls)), events_(std::move(events)), fails_with_(std::move(fails_with)) {}
+                 std::optional<Error> fails_with = std::nullopt, Fails fails = Fails::kBeforeEvents)
+      : calls_(std::move(calls)),
+        events_(std::move(events)),
+        fails_with_(std::move(fails_with)),
+        fails_(fails) {}
 
   bool Elevated() override { return true; }
   Result<std::unique_ptr<TraceSession>> Start(const SessionSpec& /*spec*/) override {
     calls_->starts.fetch_add(1);
-    return std::make_unique<RundownSession>(calls_, events_, fails_with_);
+    return std::make_unique<RundownSession>(calls_, events_, fails_with_, fails_);
   }
   Result<void> StopByName(const SessionSpec& /*spec*/) override { return {}; }
 
@@ -341,6 +360,7 @@ class RundownBackend final : public SessionBackend {
   std::shared_ptr<BackendCalls> calls_;
   std::vector<native::EtwEvent> events_;
   std::optional<Error> fails_with_;
+  Fails fails_;
 };
 
 TEST(MapFileRundownTest, TheRunNamesTheViewsTheSessionDelivers) {
@@ -380,6 +400,27 @@ TEST(MapFileRundownTest, AConsumerThatFailsEndsTheRunWithItsError) {
   ASSERT_FALSE(views.has_value());
   EXPECT_EQ(views.error().code(), kErrorBadLength);
   EXPECT_EQ(calls->stops.load(), 1);
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
+// A consumer that fails after the first event fails the run: no partial views, and nothing kept
+// for a later caller.
+TEST(MapFileRundownTest, AConsumerThatFailsAfterTheFirstEventFailsTheRun) {
+  constexpr std::uint32_t kErrorBadLength = 24;
+  test_support::RecordingLogSink log;
+  workers::Workers workers({}, log);
+  auto calls = std::make_shared<BackendCalls>();
+  const std::vector<std::byte> map = MapPayload({.base = kLowBase, .key = kNamedKey});
+  MapFileRundown rundown(MakeMapFileRundownRun(
+      workers, log,
+      std::make_unique<RundownBackend>(
+          calls, std::vector<native::EtwEvent>{FileIo(file_io::kMapFileRundownStart, map)},
+          Error::Win32(kErrorBadLength, L"ProcessTrace"), Fails::kAfterEvents)));
+  const Result<std::vector<MappedView>> views = rundown.Views(std::stop_token(), kMaxRundownReuse);
+  ASSERT_FALSE(views.has_value());
+  EXPECT_EQ(views.error().code(), kErrorBadLength);
+  EXPECT_FALSE(rundown.Views(std::stop_token(), kMaxRundownReuse).has_value());
+  EXPECT_EQ(calls->starts.load(), 2) << "a failed run is not reused";
   workers.Shutdown(workers::Trigger::kRunEnd);
 }
 

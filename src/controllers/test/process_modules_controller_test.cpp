@@ -1,7 +1,7 @@
 // ProcessModulesController on a ManualDispatcher with the fake module service: a query per
 // selection while visible, none while hidden, another virtual size queried after the rest, another
 // process canceling the query in flight, a PID reuse left out, a canceled and a failed
-// query, and Stop.
+// query, the update interval as the views' reuse period, and Stop.
 
 #include "qi/controllers/process_modules_controller.h"
 
@@ -169,6 +169,19 @@ TEST_F(ProcessModulesControllerTest, AnotherVirtualSizeQueriesAgainAfterTheRest)
   EXPECT_EQ(service().queries().size(), 4U);
   controller().Follow(kOther, kNextAfterRest, std::nullopt);
   EXPECT_EQ(service().queries().size(), 5U) << "no size to compare";
+}
+
+// A query takes System's views from a rundown up to one process list update old.
+TEST_F(ProcessModulesControllerTest, AQueryReusesViewsForTheListsUpdateInterval) {
+  constexpr std::chrono::milliseconds kInterval{2000};
+  controller().SetVisible(true);
+  controller().Follow(kMock, kSnapshot, kSize);
+  Complete(RowOf(kMock));
+  controller().SetRefreshInterval(kInterval);
+  controller().Follow(kMock, kSnapshot + kRests, 2 * kSize);
+  ASSERT_EQ(service().queries().size(), 2U);
+  EXPECT_EQ(service().queries().front().views_reuse, std::chrono::milliseconds{0}) << "not set";
+  EXPECT_EQ(service().queries().back().views_reuse, kInterval);
 }
 
 TEST_F(ProcessModulesControllerTest, AnotherProcessCancelsTheQueryAndAReuseIsLeftOut) {

@@ -68,7 +68,7 @@ never waits on `ProcessTrace`. The session's owner stops the session at step 4 t
 ## Session lock
 
 `SessionLock` is held across an owner's session calls (start, update, stop), so one call runs at a
-time and two starts never share a session name. `StopAll`, from shutdown step 4
+time and two starts never share a session name. It is never held across a wait for a consumer. `StopAll`, from shutdown step 4
 (`StopAtShutdown`) and the owner's destructor, waits `kStopLockBound` (1 s) for it and runs the
 owner's stop under it. Past the bound a worker is still inside a session call: `StopAll` stops the
 owner's sessions by name instead and logs one WARN (`<owner>: a session call has not returned;
@@ -139,25 +139,28 @@ A rundown's name events carry the file key where `FileIo_Name` names the file ob
 a `SessionBackend`:
 
 1. Starts system-logger session `QInternals-rundown-<pid>-<create time>` with `IMAGE_LOAD`,
-   `VAMAP` and `FILE_IO_INIT`, the flags measured on 26300; the start logs a `MapFileDCStart`
-   (opcode 39) event per view.
+   `VAMAP` and `FILE_IO_INIT`, and `FILE_IO` and `DISK_FILE_IO` for the file names (without them
+   no name event arrives; measured on 26300); the start logs a `MapFileDCStart` (opcode 39) event
+   per view.
 2. Opens its consumer on `qi-etw-rundown` and waits, within 10 s, for the first event. A session
    stopped before `ProcessTrace` runs is assumed to deliver nothing (not measured). A consumer
    that ends first ends the run with its error.
 3. Stops the session, which logs the file names, and waits, within 10 s, for the consumer to
-   drain it.
+   drain it. A consumer that ends other than by that stop fails the run with its error, with no
+   views.
 4. `RundownCollector` names each view by the name event of its file key.
 
 Unelevated the run fails with `ERROR_ACCESS_DENIED`; a stop ends it with `ERROR_CANCELLED`, a bound
-with `ERROR_TIMEOUT`. The session's start and stop run under the rundown's `SessionLock`. Shutdown
+with `ERROR_TIMEOUT`. The session's start and stop run under the rundown's `SessionLock`; both
+waits run without it. Shutdown
 step 2 closes its consumer through the thread's stop token, and step 4 stops a session still
 running.
 
 `MapFileRundown` runs one rundown at a time: a caller arriving while one runs waits for it and
 gets its result. `Views(stop, reuse)` returns the last result while it is younger than `reuse`,
-capped at `kMaxRundownReuse` (60 s); a result past the cap is discarded at the next call. The
-Modules tab's Auto-refresh passes its interval, so a refresh runs the rundown at most once per
-interval.
+capped at `kMaxRundownReuse` (60 s); a result past the cap is discarded at the next call, and a
+failed run is not kept. The Modules tab's Auto-refresh passes its interval and the lower pane its
+process list update interval, so each runs the rundown at most once per interval.
 
 ## Kernel-Network
 
@@ -200,7 +203,7 @@ with no data logs no event. Both observed.
 | `ConsumerTest` | On `Workers` over a fake source: `Close` ends the thread without `ConsumerEnded`; a source that returns runs it once; `WaitEnded` returns once the task has, and at step 4 for a task skipped after step 2 (`Config::before_dedicated_task` holds the thread); the shutdown closes the source and leaves no `qi-` thread; a start after the shutdown began is refused |
 | `ClassicEventsTest` | Each map event form for both pointer sizes, any other size refused; a name read to its terminator, a name without one refused |
 | `SessionLockTest` | A free lock stops under it; a call held past the bound stops by name with one WARN; the step stops only while its owner exists |
-| `RundownCollectorTest`, `MapFileRundownTest` | Views named by their file key's name event, nameless views kept, unreadable payloads counted; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a result reused within the caller's period and discarded past it or the cap; over a fake backend, the run names the views delivered and stops its session, and a consumer that fails ends the run at once with its error |
+| `RundownCollectorTest`, `MapFileRundownTest` | Views named by their file key's name event, nameless views kept, unreadable payloads counted; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a result reused within the caller's period and discarded past it or the cap; over a fake backend, the run names the views delivered and stops its session, a consumer that fails before the first event ends the run at once with its error, and one that fails after it fails the run with no views kept |
 | `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (on 26300 `ntdll.dll` and `vertdll.dll` under `System32`, `ntdll.dll` under `SysWOW64`) and leaves no session; two callers share one rundown |
 
 The `etw_payload` fuzz target, which runs `PayloadReader`, the classic readers and the capture

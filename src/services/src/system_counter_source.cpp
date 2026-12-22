@@ -9,13 +9,11 @@
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
-#include "qi/common/process_key.h"
 #include "qi/etw/consumer.h"
 #include "qi/etw/kernel_network.h"
 #include "qi/etw/schema_cache.h"
 #include "qi/etw/session.h"
-#include "qi/etw/session_name.h"
-#include "qi/native/elevation.h"
+#include "qi/etw/session_backend.h"
 #include "qi/native/etw_calls.h"
 #include "qi/workers/workers.h"
 
@@ -63,11 +61,11 @@ class DecodingSink final : public native::EtwEventSink {
 // The session, then its consumer: destroyed in reverse, the trace closed before the stop.
 class SystemRun final : public CounterRun {
  public:
-  SystemRun(etw::Session session, etw::Consumer consumer)
+  SystemRun(std::unique_ptr<etw::TraceSession> session, etw::Consumer consumer)
       : session_(std::move(session)), consumer_(std::move(consumer)) {}
 
   Result<std::uint64_t> Lost() override {
-    const Result<native::EtwLosses> losses = session_.Losses();
+    const Result<native::EtwLosses> losses = session_->Losses();
     if (!losses) {
       return std::unexpected(losses.error());
     }
@@ -75,31 +73,26 @@ class SystemRun final : public CounterRun {
   }
 
  private:
-  etw::Session session_;
+  std::unique_ptr<etw::TraceSession> session_;
   etw::Consumer consumer_;
 };
 
+// The Kernel-Network session through etw::MakeSystemSessionBackend.
 class SystemCounterSource final : public CounterSource {
  public:
-  explicit SystemCounterSource(workers::Workers& workers) : workers_(&workers) {}
+  explicit SystemCounterSource(workers::Workers& workers)
+      : workers_(&workers), backend_(etw::MakeSystemSessionBackend()) {}
 
-  bool Elevated() override {
-    const Result<native::Elevation> elevation = native::QueryElevation();
-    return elevation && elevation->elevated;
-  }
+  bool Elevated() override { return backend_->Elevated(); }
 
   Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
-    const Result<ProcessKey> owner = etw::ThisProcessKey();
-    if (!owner) {
-      return std::unexpected(owner.error());
-    }
     const etw::SessionSpec spec = etw::KernelNetworkSession();
-    Result<etw::Session> session = etw::Session::Start(spec, *owner);
+    Result<std::unique_ptr<etw::TraceSession>> session = backend_->Start(spec);
     if (!session) {
       return std::unexpected(session.error());
     }
-    Result<std::shared_ptr<etw::TraceSource>> source = etw::OpenRealTimeSource(
-        session->name(), std::make_shared<DecodingSink>(std::move(sink), ended));
+    Result<std::shared_ptr<etw::TraceSource>> source =
+        (*session)->Open(std::make_shared<DecodingSink>(std::move(sink), ended));
     if (!source) {
       return std::unexpected(source.error());
     }
@@ -108,22 +101,17 @@ class SystemCounterSource final : public CounterSource {
     if (!consumer) {
       return std::unexpected(consumer.error());
     }
-    if (Result<void> enabled = session->EnableProviders(); !enabled) {
+    if (Result<void> enabled = (*session)->EnableProviders(); !enabled) {
       return std::unexpected(enabled.error());
     }
     return std::make_unique<SystemRun>(*std::move(session), *std::move(consumer));
   }
 
-  Result<void> StopByName() override {
-    const Result<ProcessKey> owner = etw::ThisProcessKey();
-    if (!owner) {
-      return std::unexpected(owner.error());
-    }
-    return native::StopSessionByName(etw::SessionName(etw::KernelNetworkSession().kind, *owner));
-  }
+  Result<void> StopByName() override { return backend_->StopByName(etw::KernelNetworkSession()); }
 
  private:
   workers::Workers* workers_;
+  std::unique_ptr<etw::SessionBackend> backend_;
 };
 
 }  // namespace

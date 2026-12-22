@@ -32,25 +32,38 @@ the SDK does not define and are not enabled ([native](../native/docs/etw.md)).
 
 `CaptureSessions::Start`, on a worker: the elevation probe (`ERROR_ACCESS_DENIED` without it), the
 open-handle snapshot, both sessions, both consumers, then the manifest providers, so the first
-buffers have a reader. A failed step undoes the earlier ones. `Stop`, idempotent:
+buffers have a reader. A failed step stops the sessions and closes the traces at once. `Stop`,
+idempotent:
 
-1. Queries the sessions' losses (the WARNs).
-2. Stops both sessions: each consumer receives the last buffers, then `ProcessTrace` returns.
-3. Waits for both consumers under one deadline (`CaptureOptions::stop_bound`, 5 s).
-4. Closes both traces, which ends a consumer still running past the deadline.
+1. Under the session lock: queries the sessions' losses (the WARNs), stops both sessions (each
+   consumer receives the last buffers, then `ProcessTrace` returns) and enters `kStopping`.
+2. Without the lock: waits for both consumers under one deadline (`CaptureOptions::stop_bound`,
+   5 s).
+3. Under the lock: closes both traces, which ends a consumer still running past the deadline, and
+   enters `kStopped`.
 
 `Stop` returns true when both consumers ended: each channel's `TrailingGap` is then final, and
-otherwise unknown. A consumer's end during the stop is expected and does not set `ended()`.
+otherwise unknown. From step 1 until the next `Start`, a consumer's end is expected and does not
+set `ended()`, so a consumer that outlived the last stop reports nothing into the next capture.
+During step 2:
+
+- `Start` fails at once with `ERROR_BUSY`; nothing queues.
+- A second `Stop` runs no second sequence: it waits for the first and returns its result (false
+  past the first one's deadline plus 1 s).
+- `PollLosses` returns at once with the channels' counts.
 
 The session calls of `Start`, `Stop` and `PollLosses` run under an `etw::SessionLock`
-([etw](../etw/README.md#session-lock)): shutdown step 4 and the destructor wait 1 s for it, then
-stop both sessions by name (`StopByName`) and log one WARN. The step holds the sessions weakly, so
-a destroyed `CaptureSessions` frees its channels. Shutdown step 2 closes both traces through the
-consumer threads' stop tokens before step 4 stops the sessions, so a shutdown loses the last flush
-interval. A worker still inside `StartTraceW` when step 4 stops by name can create its session
-afterwards; the process then ends with that session running, and the next start's `CleanStale`
-stops it. The destructor blocks as `Stop` does: destroy `CaptureSessions` on a worker or after the
-shutdown.
+([etw](../etw/README.md#session-lock)), never the consumer wait. Shutdown step 4 and the destructor
+wait 1 s for it, then stop both sessions by name (`StopByName`) and log one WARN. With the lock,
+they stop both sessions and close both traces at once, with no consumer wait and no loss report;
+during a `Stop`'s step 2 they stop both sessions by name instead, and that `Stop` closes its traces
+at its deadline. Shutdown step 2 closes both traces through the consumer threads' stop tokens
+before step 4 stops the sessions, so a capture running at quit loses its last flush interval, and
+the losses that causes are not reported. The step holds the sessions weakly, so a destroyed
+`CaptureSessions` frees its channels. A worker still inside `StartTraceW` when step 4 stops by name
+can create its session afterwards; the process then ends with that session running, and the next
+start's `CleanStale` stops it. The destructor blocks up to 1 s: destroy `CaptureSessions` on a
+worker or after the shutdown.
 
 | State | When |
 |---|---|
@@ -58,6 +71,7 @@ shutdown.
 | `kStarting` | During `Start` |
 | `kRunning` | `Start` returned success |
 | `kEnded` | A consumer ended while starting or running; `ended()` holds its error. Only `Stop` leaves it |
+| `kStopping` | `Stop` waits for the consumers |
 
 A consumer's end moves the state on its own thread, by compare-and-swap from `kStarting` or
 `kRunning`, so the state never reads running after it. `Start` fails when it finds the state
@@ -123,7 +137,7 @@ stays exact. `TrailingGap` holds a run no record ended.
 
 `CaptureSessions::PollLosses` sums both channels and both sessions and logs one WARN per reason per
 capture (`LossWarnings`), the first time its count is above 0; `Stop` reports once more before the
-sessions stop. No line is logged per event.
+sessions stop, and the shutdown's stop does not. No line is logged per event.
 
 ## Bounds
 
@@ -133,7 +147,7 @@ sessions stop. No line is logged per event.
 | Parts per channel | 32 MiB, provisional | Dropped, with a gap marker |
 | Parts per record | 128 KiB | Counted oversized, not stored |
 | Open-handle snapshot | 262,144 objects, 10 s | The rest unnamed; `incomplete` says why |
-| Consumer wait at stop | 5 s for both consumers (`stop_bound`) | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
+| Consumer wait at stop | 5 s for both consumers (`stop_bound`), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
 | Session lock at shutdown step 4 | 1 s | Both sessions stopped by name, one WARN |
 | Session buffers | 1 MiB, 64 to 1024 (64 MiB to 1 GiB of nonpaged pool per session), flush 1 s, provisional | The session counts lost events |
 
@@ -156,6 +170,6 @@ seeds to the corpus.
 | `LossWarningsTest` | One WARN per reason per capture whatever the counts do after |
 | `ManifestDecodersTest`, `KernelDecoderTest` | Synthetic events for every operation each decoder reads, manifest and classic; cut payloads, missing fields and versions without a schema fail; other ids decode to nothing without a schema lookup |
 | `CaptureSinkTest` | A record with its stack, a refusal counted, a throw counted and the next event decoded, another provider ignored |
-| `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; two consumers that outlive the stop sharing one deadline; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`), a quit during the open-handle snapshot |
+| `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; two consumers that outlive the stop sharing one deadline; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence, the destructor's stop by name at once; no loss WARN from the shutdown's stop, one from the user's; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`), a quit during the open-handle snapshot |
 | `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations |
-| `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. Each ends with no `qi-` thread, and the first with the handle count it started with |
+| `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. Each ends with no `qi-` thread after the shutdown. The first runs twice and counts handles over the second capture, after the first has started what the process keeps (Winsock, `qi-names`), and ends it with no consumer thread and the handle count it started with |

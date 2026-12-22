@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <mutex>
@@ -35,22 +37,38 @@ namespace {
 constexpr std::wstring_view kComponent = L"capture";
 constexpr std::uint32_t kErrorAccessDenied = 5;     // ERROR_ACCESS_DENIED
 constexpr std::uint32_t kErrorOutOfMemory = 14;     // ERROR_OUTOFMEMORY: an exception's stand-in.
+constexpr std::uint32_t kErrorBusy = 170;           // ERROR_BUSY
 constexpr std::uint32_t kErrorCancelled = 1223;     // ERROR_CANCELLED
 constexpr std::uint32_t kErrorInvalidState = 5023;  // ERROR_INVALID_STATE
 
 }  // namespace
 
 struct CaptureSessions::Shared {
+  // One stop sequence: a second Stop waits for its result.
+  struct StopRun {
+    std::chrono::steady_clock::time_point deadline;
+    std::optional<bool> drained;  // Under view_mutex; set when the sequence ends.
+  };
+
+  // What the stop that owns the sequence waits for outside session_lock.
+  struct Draining {
+    std::optional<etw::Consumer> manifest;
+    std::optional<etw::Consumer> kernel;
+    std::shared_ptr<StopRun> run;
+  };
+
+  enum class Report : std::uint8_t { kYes, kNo };
+
   Shared(workers::Workers& pool, LogSink& sink, std::unique_ptr<CaptureBackend> capture_backend)
       : workers(&pool),
         log(&sink),
         backend(std::move(capture_backend)),
         session_lock(sink, std::wstring(kComponent), L"capture",
-                     {.locked = [this] { static_cast<void>(StopLocked()); },
+                     {.locked = [this] { ShutdownStopLocked(); },
                       .by_name = [this] { return StopByName(); }}) {}
 
   // One consumer's end, on its thread: the state leaves kStarting or kRunning for kEnded. An end
-  // during a stop is the stop's own.
+  // after a stop began is the stop's own.
   void MarkEnded(const Error& error) noexcept {
     if (stopping.load()) {
       return;
@@ -73,35 +91,101 @@ struct CaptureSessions::Shared {
     }
   }
 
-  // Queries the losses, stops both sessions, waits for both consumers under one deadline, closes
-  // both traces. True when both consumers ended. Under session_lock.
-  [[nodiscard]] bool StopLocked() noexcept {
+  // Queries the losses when `report` says so and stops both sessions. Under session_lock.
+  void StopSessionsLocked(Report report) noexcept {
     stopping.store(true);
-    ReportLossesLocked();
+    if (report == Report::kYes) {
+      ReportLossesLocked();
+    }
     for (std::unique_ptr<etw::TraceSession>* session : {&manifest, &kernel}) {
       if (*session) {
         (*session)->Stop();
+        session->reset();
       }
     }
-    // A consumer past the deadline still delivers: its trace is closed below.
-    const auto deadline = std::chrono::steady_clock::now() + options.stop_bound;
+  }
+
+  // Stops both sessions and closes both traces at once, without the consumer wait: a failed
+  // start, shutdown step 4 and the destructor. Under session_lock.
+  void CloseLocked(Report report) noexcept {
+    StopSessionsLocked(report);
+    manifest_consumer.reset();
+    kernel_consumer.reset();
+    state.store(CaptureState::kStopped);
+  }
+
+  // Shutdown step 4 and the destructor, under session_lock. During a Stop's consumer wait the
+  // sessions are stopped already; they are stopped by name again, and that Stop closes its traces.
+  void ShutdownStopLocked() noexcept {
+    if (state.load() == CaptureState::kStopping) {
+      try {
+        // The sessions are stopped already: a failure here needs no action.
+        const Result<void> again = StopByName();
+        static_cast<void>(again);
+      } catch (...) {
+        return;  // Out of memory building a name: that Stop stopped the sessions.
+      }
+      return;
+    }
+    CloseLocked(Report::kNo);
+  }
+
+  // The first part of a Stop, under session_lock: losses, both sessions stopped, state kStopping.
+  [[nodiscard]] Draining BeginStopLocked() {
+    Draining draining{.manifest = std::nullopt,
+                      .kernel = std::nullopt,
+                      .run = std::make_shared<StopRun>(
+                          StopRun{.deadline = std::chrono::steady_clock::now() + options.stop_bound,
+                                  .drained = std::nullopt})};
+    {
+      const std::scoped_lock view(view_mutex);
+      stop_run = draining.run;
+    }
+    StopSessionsLocked(Report::kYes);
+    draining.manifest = std::move(manifest_consumer);
+    draining.kernel = std::move(kernel_consumer);
+    manifest_consumer.reset();
+    kernel_consumer.reset();
+    state.store(CaptureState::kStopping);
+    return draining;
+  }
+
+  // The rest of a Stop: waits for both consumers under the run's deadline without session_lock,
+  // then closes both traces and marks the state stopped under it. True when both ended.
+  [[nodiscard]] bool FinishStop(Draining draining) {
     bool drained = true;
-    for (std::optional<etw::Consumer>* consumer : {&manifest_consumer, &kernel_consumer}) {
+    for (std::optional<etw::Consumer>* consumer : {&draining.manifest, &draining.kernel}) {
       if (*consumer) {
         const auto left = std::chrono::ceil<std::chrono::milliseconds>(
-            deadline - std::chrono::steady_clock::now());
+            draining.run->deadline - std::chrono::steady_clock::now());
         drained = (*consumer)->WaitEnded(std::max(left, std::chrono::milliseconds{0})) && drained;
-        consumer->reset();
       }
     }
-    manifest.reset();
-    kernel.reset();
-    state.store(CaptureState::kStopped);
-    stopping.store(false);
+    {
+      const std::unique_lock lock = session_lock.Lock();
+      // A consumer past the deadline still delivers: closing its trace ends it.
+      draining.manifest.reset();
+      draining.kernel.reset();
+      state.store(CaptureState::kStopped);
+    }
+    {
+      const std::scoped_lock view(view_mutex);
+      draining.run->drained = drained;
+    }
+    stop_done.notify_all();
     return drained;
   }
 
-  // Both sessions by name, outside session_lock: only each spec's kind is read.
+  // A second Stop: the first one's result, or false when it has none by the first one's deadline
+  // plus etw::kStopLockBound.
+  [[nodiscard]] bool WaitForStop(const std::shared_ptr<StopRun>& run) {
+    std::unique_lock view(view_mutex);
+    const bool done = stop_done.wait_until(view, run->deadline + etw::kStopLockBound,
+                                           [&run] { return run->drained.has_value(); });
+    return done && *run->drained;
+  }
+
+  // Both sessions by name, with or without session_lock: only each spec's kind is read.
   [[nodiscard]] Result<void> StopByName() {
     const CaptureOptions defaults;
     Result<void> first;
@@ -150,9 +234,11 @@ struct CaptureSessions::Shared {
   workers::Workers* workers;
   LogSink* log;
   std::atomic<CaptureState> state{CaptureState::kStopped};
-  std::atomic<bool> stopping{false};  // StopLocked runs: a consumer's end is expected.
+  // A stop began: a consumer's end is expected. Start clears it.
+  std::atomic<bool> stopping{false};
 
-  // Under session_lock: held across every session call (Start, Stop, PollLosses).
+  // Under session_lock: held across every session call (Start, Stop, PollLosses), never across
+  // the consumer wait.
   std::unique_ptr<CaptureBackend> backend;
   CaptureOptions options{};
   std::unique_ptr<etw::TraceSession> manifest;
@@ -164,6 +250,8 @@ struct CaptureSessions::Shared {
 
   // Guards what other threads read; held for no call.
   mutable std::mutex view_mutex;
+  std::condition_variable stop_done;  // stop_run's result set.
+  std::shared_ptr<StopRun> stop_run;  // The last stop sequence.
   std::optional<Error> ended;
   std::shared_ptr<RecordChannel> manifest_channel;
   std::shared_ptr<RecordChannel> kernel_channel;
@@ -179,14 +267,20 @@ CaptureSessions::CaptureSessions(workers::Workers& workers, LogSink& log,
 CaptureSessions::~CaptureSessions() { shared_->session_lock.StopAll(); }
 
 Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::stop_token& stop) {
-  Shared& shared = *shared_;
+  const std::shared_ptr<Shared> owner = shared_;
+  Shared& shared = *owner;
   const std::unique_lock lock = shared.session_lock.Lock();
   CaptureState expected = CaptureState::kStopped;
   if (!shared.state.compare_exchange_strong(expected, CaptureState::kStarting)) {
+    if (expected == CaptureState::kStopping) {
+      return std::unexpected(Error::Win32(kErrorBusy, L"capture start: a stop is in progress"));
+    }
     return std::unexpected(Error::Win32(kErrorInvalidState, L"capture start: not stopped"));
   }
+  // A consumer of the last capture that outlived its stop reports nothing into this one.
+  shared.stopping.store(false);
   const auto fail = [&shared](Error error) -> Result<void> {
-    static_cast<void>(shared.StopLocked());
+    shared.CloseLocked(Shared::Report::kYes);
     return std::unexpected(std::move(error));
   };
   try {
@@ -223,7 +317,7 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
       return fail(kernel.error());
     }
     shared.kernel = *std::move(kernel);
-    const std::weak_ptr<Shared> weak = shared_;
+    const std::weak_ptr<Shared> weak = owner;
     const auto ended = [weak](const Error& error) {
       if (const std::shared_ptr<Shared> alive = weak.lock()) {
         alive->MarkEnded(error);
@@ -267,8 +361,28 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
 }
 
 bool CaptureSessions::Stop() {
-  const std::unique_lock lock = shared_->session_lock.Lock();
-  return shared_->StopLocked();
+  const std::shared_ptr<Shared> owner = shared_;
+  std::optional<Shared::Draining> draining;
+  std::shared_ptr<Shared::StopRun> joined;
+  {
+    const std::unique_lock lock = owner->session_lock.Lock();
+    switch (owner->state.load()) {
+      case CaptureState::kStopped:
+        return true;
+      case CaptureState::kStopping: {
+        const std::scoped_lock view(owner->view_mutex);
+        joined = owner->stop_run;
+        break;
+      }
+      default:
+        draining = owner->BeginStopLocked();
+        break;
+    }
+  }
+  if (joined) {
+    return owner->WaitForStop(joined);
+  }
+  return owner->FinishStop(*std::move(draining));
 }
 
 CaptureState CaptureSessions::state() const noexcept { return shared_->state.load(); }
@@ -294,8 +408,9 @@ std::shared_ptr<const OpenObjects> CaptureSessions::open_objects() const {
 }
 
 LossCounts CaptureSessions::PollLosses() {
-  const std::unique_lock lock = shared_->session_lock.Lock();
-  return shared_->LossesLocked();
+  const std::shared_ptr<Shared> owner = shared_;
+  const std::unique_lock lock = owner->session_lock.Lock();
+  return owner->LossesLocked();
 }
 
 }  // namespace qi::capture

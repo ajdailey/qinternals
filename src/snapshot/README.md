@@ -227,7 +227,8 @@ drivers by base; a view without a name is left out, as for every process (on 263
 and `vertdll.dll` under `System32`, `ntdll.dll` under `SysWOW64`, and 24 views without a name).
 The views are read only when System is in the scope. Concurrent snapshots share one rundown, and
 a snapshot reuses the last rundown's views while they are younger than `ModuleScope::views_reuse`
-(at most 60 s; the Modules tab's Auto-refresh passes its interval). A rundown that fails, or
+(at most 60 s; the Modules tab's Auto-refresh passes its interval, the lower pane the process
+list's update interval). A rundown that fails, or
 `UnavailableSystemViews` when the
 process is not elevated, leaves the drivers and sets `ModuleProcess::views_failure`. Under a token
 without administrator

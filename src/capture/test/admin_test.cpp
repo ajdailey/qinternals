@@ -3,7 +3,8 @@
 // UDP each reach the channels, file and registry records with stacks; the open-handle snapshot
 // names a file and a key opened before the start; no QInternals- session of this process is left
 // after Stop, the destructor, the shutdown, or a quit while a start holds the session lock. Every
-// test ends with no qi- thread and the handle count it started with.
+// test ends with no qi- thread after the shutdown; a second capture after a first leaves no
+// consumer thread and the handle count it started with.
 
 #include <gtest/gtest.h>
 #include <wil/resource.h>
@@ -186,14 +187,8 @@ class CaptureAdminTest : public ::testing::Test {
     }
   }
 
-  test_support::RecordingLogSink log_;
-  workers::Workers workers_{{}, log_};
-  workers::TerminableWorker& names_ = workers_.Terminable(L"names");
-};
-
-TEST_F(CaptureAdminTest, BothSessionsDeliverEachSourceWithStacks) {
-  const test_support::HandleCountGuard handles;
-  {
+  // Starts a capture, has each source deliver a record, and stops it.
+  void DeliverEachSource() {
     std::unique_ptr<CaptureSessions> sessions = Sessions();
     const Result<void> started = sessions->Start(TestOptions(), std::stop_token());
     ASSERT_TRUE(started.has_value()) << started.error().ToString();
@@ -236,7 +231,36 @@ TEST_F(CaptureAdminTest, BothSessionsDeliverEachSourceWithStacks) {
     EXPECT_TRUE(sessions->Stop());
     EXPECT_TRUE(NoOwnSessionAfter(kBound));
   }
-  EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+
+  test_support::RecordingLogSink log_;
+  workers::Workers workers_{{}, log_};
+  workers::TerminableWorker& names_ = workers_.Terminable(L"names");
+};
+
+// The qi- threads once none is a consumer (empty), or every qi- thread when the bound passes
+// first. The qi-names worker stays until the shutdown.
+[[nodiscard]] std::vector<std::wstring> ConsumersLeft() {
+  const auto deadline = std::chrono::steady_clock::now() + kBound;
+  for (;;) {
+    std::vector<std::wstring> threads = test_support::QiThreadNames();
+    if (std::ranges::none_of(
+            threads, [](const std::wstring& name) { return name.starts_with(L"qi-etw-"); })) {
+      return {};
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return threads;
+    }
+    std::this_thread::sleep_for(kPoll);
+  }
+}
+
+TEST_F(CaptureAdminTest, BothSessionsDeliverEachSourceWithStacks) {
+  // The first run starts what the process keeps until its end (Winsock, the qi-names worker and
+  // whatever ETW and the name queries load), so the second one is counted.
+  DeliverEachSource();
+  const test_support::HandleCountGuard handles;
+  DeliverEachSource();
+  EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
   EXPECT_EQ(handles.Delta(), std::optional<std::int64_t>(0));
 }
 

@@ -212,13 +212,18 @@ TEST(EtwAdminTest, TheMapFileRundownListsSystemsNamedViews) {
   const Result<std::vector<MappedView>> views = run(std::stop_token());
   ASSERT_TRUE(views.has_value()) << views.error().ToString();
   std::vector<std::wstring> named;
+  std::size_t system_views = 0;
+  std::size_t all_named = 0;
   for (const MappedView& view : *views) {
+    system_views += view.pid == 4 ? 1 : 0;
+    all_named += view.nt_path.empty() ? 0 : 1;
     if (view.pid == 4 && !view.nt_path.empty()) {
       named.push_back(view.nt_path);
     }
   }
   RecordProperty("system_named_views", static_cast<int>(named.size()));
-  ASSERT_FALSE(named.empty());
+  ASSERT_FALSE(named.empty()) << "views " << views->size() << ", named " << all_named
+                              << ", System's " << system_views;
   const auto has = [&named](std::wstring_view tail) {
     return std::ranges::any_of(named, [tail](const std::wstring& path) {
       return path.size() >= tail.size() &&

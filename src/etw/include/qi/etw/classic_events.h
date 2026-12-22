@@ -34,6 +34,7 @@ inline constexpr std::uint32_t kImageLoad = 0x00000004;   // EVENT_TRACE_FLAG_IM
 inline constexpr std::uint32_t kDiskFileIo = 0x00000200;  // EVENT_TRACE_FLAG_DISK_FILE_IO
 inline constexpr std::uint32_t kVaMap = 0x00008000;       // EVENT_TRACE_FLAG_VAMAP
 inline constexpr std::uint32_t kRegistry = 0x00020000;    // EVENT_TRACE_FLAG_REGISTRY
+inline constexpr std::uint32_t kFileIo = 0x02000000;      // EVENT_TRACE_FLAG_FILE_IO
 inline constexpr std::uint32_t kFileIoInit = 0x04000000;  // EVENT_TRACE_FLAG_FILE_IO_INIT
 }  // namespace classic_flag
 

@@ -289,7 +289,8 @@ after the workers' join and before the `Workers` object: its destructor cancels 
 session; `qinternals.exe` makes it after `MakeNetworkService`, and `qi.exe` never makes one. Its
 `NetworkCounting` runs over a `CounterSource`: on this system the `Microsoft-Windows-Kernel-Network`
 session of [`etw`](../etw/README.md#kernel-network), named `QInternals-network-<pid>-<create time>`,
-its consumer on `qi-etw-network`. Destroy the service after the workers' join and before the
+started and stopped by name through `etw::MakeSystemSessionBackend`, its consumer on
+`qi-etw-network`. Destroy the service after the workers' join and before the
 `Workers` object, as `NetworkService`.
 
 | Method | Pool | Busy | Delivers |
