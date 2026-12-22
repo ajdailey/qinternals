@@ -15,6 +15,7 @@
 #include "qi/etw/consumer.h"
 #include "qi/etw/schema_cache.h"
 #include "qi/etw/session.h"
+#include "qi/etw/session_backend.h"
 #include "qi/native/etw_calls.h"
 
 namespace qi {
@@ -27,41 +28,10 @@ class Workers;
 
 namespace qi::capture {
 
-// A session the capture started.
-class CaptureSession {
- public:
-  CaptureSession() = default;
-  CaptureSession(const CaptureSession&) = delete;
-  CaptureSession& operator=(const CaptureSession&) = delete;
-  CaptureSession(CaptureSession&&) = delete;
-  CaptureSession& operator=(CaptureSession&&) = delete;
-  virtual ~CaptureSession() = default;
-
-  // Opens the session's trace, its events delivered to `sink`.
-  [[nodiscard]] virtual Result<std::shared_ptr<etw::TraceSource>> Open(
-      std::shared_ptr<native::EtwEventSink> sink) = 0;
-  [[nodiscard]] virtual Result<void> EnableProviders() = 0;
-  [[nodiscard]] virtual Result<native::EtwLosses> Losses() = 0;
-  virtual void Stop() noexcept = 0;
-};
-
 // Where the capture's sessions, open objects and event layouts come from.
-class CaptureBackend {
+class CaptureBackend : public etw::SessionBackend {
  public:
-  CaptureBackend() = default;
-  CaptureBackend(const CaptureBackend&) = delete;
-  CaptureBackend& operator=(const CaptureBackend&) = delete;
-  CaptureBackend(CaptureBackend&&) = delete;
-  CaptureBackend& operator=(CaptureBackend&&) = delete;
-  virtual ~CaptureBackend() = default;
-
-  [[nodiscard]] virtual bool Elevated() = 0;
   [[nodiscard]] virtual OpenObjects ReadOpenObjects(const std::stop_token& stop) = 0;
-  // Starts the session; no provider is enabled yet.
-  [[nodiscard]] virtual Result<std::unique_ptr<CaptureSession>> Start(
-      const etw::SessionSpec& spec) = 0;
-  // Stops this process's session of the spec's kind by its name, outside any session owner.
-  [[nodiscard]] virtual Result<void> StopByName(const etw::SessionSpec& spec) = 0;
   // native::QueryEventLayout outside tests.
   [[nodiscard]] virtual etw::LayoutLookup Layouts() = 0;
 };
@@ -79,10 +49,12 @@ enum class CaptureState : std::uint8_t {
 
 // The capture's sessions and their consumers. Start: probe (elevation), open-handle snapshot,
 // both sessions, both consumers (qi-etw-manifest, qi-etw-kernel), then the manifest providers.
-// Stop: close both traces, wait for both consumers, stop both sessions. Both run on a worker under
-// one std::timed_mutex held across the session calls, as NetworkCounting's: shutdown step 4 waits
-// 1 s for it, then stops both sessions by name and logs one WARN. A consumer that ends moves the
-// state to kEnded at once, from kStarting or kRunning, and never back. Thread-safe.
+// Stop: query the losses, stop both sessions (each consumer receives its last buffers), wait for
+// both consumers under one 5 s deadline, then close both traces. The session calls run on a worker
+// under an etw::SessionLock: shutdown step 4 and the destructor wait 1 s for it, then stop both
+// sessions by name and log one WARN. A consumer that ends while starting or running moves the
+// state to kEnded at once, and never back; an end that Stop causes is expected and not kept.
+// Thread-safe.
 class CaptureSessions {
  public:
   CaptureSessions(workers::Workers& workers, LogSink& log, std::unique_ptr<CaptureBackend> backend);
@@ -90,15 +62,18 @@ class CaptureSessions {
   CaptureSessions& operator=(const CaptureSessions&) = delete;
   CaptureSessions(CaptureSessions&&) = delete;
   CaptureSessions& operator=(CaptureSessions&&) = delete;
-  // Stops a running capture, as shutdown step 4 does.
+  // Stops a running capture, as shutdown step 4 does. Blocks up to 1 s for a session call, then
+  // as Stop: destroy it on a worker, or after Workers' shutdown.
   ~CaptureSessions();
 
   // Fails with ERROR_INVALID_STATE unless stopped, ERROR_ACCESS_DENIED unelevated, ERROR_CANCELLED
   // when `stop` comes during the open-handle snapshot, or the first failed call; a failed start
   // leaves nothing running. Blocks: call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const std::stop_token& stop);
-  // Idempotent. Blocks: call it from a worker.
-  void Stop();
+  // True when both consumers ended (or none ran): each channel's producer is done, and its
+  // TrailingGap is final. False when one outlived the deadline: its trace was closed, and its
+  // channel's trailing gap is unknown. Idempotent. Blocks: call it from a worker.
+  [[nodiscard]] bool Stop();
 
   [[nodiscard]] CaptureState state() const noexcept;
   // The error the first consumer to end reported, since the last Start.

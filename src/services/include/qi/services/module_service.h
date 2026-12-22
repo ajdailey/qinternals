@@ -75,6 +75,8 @@ struct ModuleQuery {
   // snapshot::ModuleScope::share_headers: qi modules sets it; the GUI's queries, some of which
   // start by themselves, do not.
   bool share_headers = false;
+  // snapshot::ModuleScope::views_reuse: the Modules tab's Auto-refresh passes its interval.
+  std::chrono::milliseconds views_reuse{0};
   // Reads FoundModule::facts, files on a share included: the search then takes as long as the
   // checks. Not read without it. Such a search holds an I/O worker (workers::Config::io_threads)
   // while it waits, and its answers need another one: as many at once as there are I/O workers wait

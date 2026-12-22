@@ -73,8 +73,9 @@ class CounterSource {
 
 // NetworkCountersService over a CounterSource. Count and Stop run on the controller thread and
 // touch no lock a worker holds across a call: the start, the update and the stop run on the I/O
-// pool, one attempt at a time under the attempt's lock. Shutdown step 4 takes that lock within 1 s
-// to stop a session left running, or stops the session by its name.
+// pool, one attempt at a time under the attempt's etw::SessionLock. Shutdown step 4 and the
+// destructor take that lock within 1 s to stop a session left running, or stop the session by its
+// name.
 //
 // The session runs while one subscriber counts. Each subscriber has its own CoalescedWatch, and
 // with it its generation; one timer at the latest Count's interval publishes the counts once and

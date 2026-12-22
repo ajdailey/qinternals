@@ -26,6 +26,7 @@
 namespace qi::capture {
 namespace {
 
+using detail::EventName;
 using detail::FieldCollector;
 using detail::PayloadFields;
 using detail::SetPart;
@@ -43,9 +44,11 @@ struct IdOperation {
   return found != table.end() ? std::optional<Operation>(found->operation) : std::nullopt;
 }
 
-[[nodiscard]] std::wstring What(std::wstring_view provider, const native::EtwEvent& event) {
-  return std::format(L"{} event {} version {}", provider, event.id,
-                     static_cast<unsigned>(event.version));
+[[nodiscard]] EventName What(std::wstring_view provider, const native::EtwEvent& event) {
+  return {.source = provider,
+          .number_kind = L"event",
+          .number = event.id,
+          .version = static_cast<unsigned>(event.version)};
 }
 
 // Kernel-File.
@@ -93,7 +96,7 @@ class FileDecoder final : public Decoder {
     if (event.id == kFileCreateNewFile) {
       return std::nullopt;
     }
-    const std::wstring what = What(L"Kernel-File", event);
+    const EventName what = What(L"Kernel-File", event);
     const std::optional<Operation> operation = Find(kFileOperations, event.id);
     if (!operation) {
       return Name(event, schemas, what);
@@ -146,7 +149,7 @@ class FileDecoder final : public Decoder {
  private:
   [[nodiscard]] static Result<std::optional<Draft>> Name(const native::EtwEvent& event,
                                                          etw::SchemaCache& schemas,
-                                                         const std::wstring& what) {
+                                                         EventName what) {
     const Operation operation =
         event.id == kFileNameDelete ? Operation::kFileNameDelete : Operation::kFileName;
     if (event.id != kFileNameCreate && event.id != kFileNameDelete) {
@@ -204,7 +207,7 @@ class RegistryDecoder final : public Decoder {
 
   [[nodiscard]] Result<std::optional<Draft>> Decode(const native::EtwEvent& event,
                                                     etw::SchemaCache& schemas) const override {
-    const std::wstring what = What(L"Kernel-Registry", event);
+    const EventName what = What(L"Kernel-Registry", event);
     const std::optional<Operation> operation = Find(kRegistryOperations, event.id);
     if (!operation) {
       return KeyName(event, schemas, what);
@@ -248,7 +251,7 @@ class RegistryDecoder final : public Decoder {
  private:
   [[nodiscard]] static Result<std::optional<Draft>> KeyName(const native::EtwEvent& event,
                                                             etw::SchemaCache& schemas,
-                                                            const std::wstring& what) {
+                                                            EventName what) {
     const Result<std::shared_ptr<const native::EtwLayout>> layout = schemas.Find(event);
     if (!layout) {
       return std::unexpected(layout.error());
@@ -376,7 +379,7 @@ class NetworkDecoder final : public Decoder {
     if (found == kNetworkOperations.end()) {
       return std::nullopt;
     }
-    const std::wstring what = What(L"Kernel-Network", event);
+    const EventName what = What(L"Kernel-Network", event);
     Draft draft = StartDraft(event, Source::kNetwork, found->operation);
     if (found->ipv6) {
       draft.record.flags = static_cast<std::uint8_t>(draft.record.flags | record_flag::kIpv6);
@@ -396,8 +399,9 @@ class NetworkDecoder final : public Decoder {
       const Draft& done = **decoded;
       if (done.parts.at(PartIndex(Part::kName)).size() != address ||
           done.parts.at(PartIndex(Part::kDetail)).size() != address) {
-        return std::unexpected(Error::Win32(
-            kErrorInvalidData, std::format(L"{}: addresses are not {} bytes", what, address)));
+        return std::unexpected(
+            Error::Win32(kErrorInvalidData,
+                         std::format(L"{}: addresses are not {} bytes", what.Text(), address)));
       }
     }
     return decoded;

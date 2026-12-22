@@ -21,6 +21,7 @@
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
 #include "qi/etw/kernel_network.h"
+#include "qi/etw/session_lock.h"
 #include "qi/services/network_counters.h"
 #include "qi/services/network_counters_service.h"
 #include "qi/workers/dispatcher.h"
@@ -32,8 +33,6 @@ namespace {
 
 constexpr std::wstring_view kComponent = L"services";
 constexpr std::uint32_t kErrorOutOfMemory = 14;  // ERROR_OUTOFMEMORY: an exception's stand-in.
-// How long shutdown step 4 waits for a session call to return before it stops the session by name.
-constexpr std::chrono::seconds kStopLockBound{1};
 
 // The first failure of one attempt's session, set on the consumer thread.
 class FailureSlot {
@@ -83,11 +82,15 @@ struct NetworkCounting::State {
   };
 
   State(LogSink& sink, std::unique_ptr<CounterSource> counter_source)
-      : log(&sink), source(std::move(counter_source)) {}
+      : log(&sink),
+        source(std::move(counter_source)),
+        session_lock(sink, std::wstring(kComponent), L"network counters",
+                     {.locked = [this] { attempt.reset(); },
+                      .by_name = [this] { return source->StopByName(); }}) {}
 
   // The attempt of `token`, unless a Stop or a later Count came first.
   std::optional<CounterUpdate> Start(std::uint64_t token) {
-    const std::scoped_lock lock(mutex);
+    const std::unique_lock lock = session_lock.Lock();
     if (wanted.load() != token || (attempt && attempt->token == token)) {
       return std::nullopt;
     }
@@ -118,7 +121,7 @@ struct NetworkCounting::State {
 
   // The current attempt's state: a failed session stopped, the counts published.
   std::optional<CounterUpdate> Tick() {
-    const std::scoped_lock lock(mutex);
+    const std::unique_lock lock = session_lock.Lock();
     if (!attempt || attempt->token != wanted.load()) {
       return std::nullopt;
     }
@@ -138,7 +141,7 @@ struct NetworkCounting::State {
 
   // The current attempt's state as last published, for a subscriber joining it.
   std::optional<CounterUpdate> Current() {
-    const std::scoped_lock lock(mutex);
+    const std::unique_lock lock = session_lock.Lock();
     if (!attempt || attempt->token != wanted.load()) {
       return std::nullopt;
     }
@@ -147,24 +150,10 @@ struct NetworkCounting::State {
 
   // Stops a session no Count wants any more.
   void StopUnwanted() {
-    const std::scoped_lock lock(mutex);
+    const std::unique_lock lock = session_lock.Lock();
     if (attempt && attempt->token != wanted.load()) {
       attempt.reset();
     }
-  }
-
-  // Shutdown step 4 and the destructor. A worker still inside a session call past
-  // kStopLockBound keeps the lock: the session is then stopped by its name instead.
-  void StopAll() {
-    std::unique_lock lock(mutex, std::defer_lock);
-    if (!lock.try_lock_for(kStopLockBound)) {
-      const Result<void> stopped = source->StopByName();
-      log->Write(LogLevel::kWarn, kComponent,
-                 L"network counters: a session call has not returned; stop by name: " +
-                     (stopped ? std::wstring(L"done") : stopped.error().ToString()));
-      return;
-    }
-    attempt.reset();
   }
 
   [[nodiscard]] Result<std::unique_ptr<CounterRun>> StartRun(const Attempt& started) const {
@@ -188,10 +177,9 @@ struct NetworkCounting::State {
   LogSink* log;
   std::unique_ptr<CounterSource> source;
   std::atomic<std::uint64_t> wanted{0};  // The token of the session in force; 0 once stopped.
-  // Guards `attempt`. The start, the update and the stop hold it across their session calls, so
-  // one session call runs at a time; the controller never takes it; StopAll waits kStopLockBound.
-  std::timed_mutex mutex;
-  std::optional<Attempt> attempt;
+  std::optional<Attempt> attempt;        // Under session_lock; the controller never takes it.
+  // Held across the start, the update and the stop: one session call runs at a time.
+  etw::SessionLock session_lock;
 };
 
 struct NetworkCounting::Session {
@@ -239,8 +227,7 @@ NetworkCounting::NetworkCounting(workers::Workers& workers, workers::Dispatcher&
       session_(std::make_shared<Session>(workers, state_)),
       watches_{Watch(dispatcher, L"network list counters"),
                Watch(dispatcher, L"process list counters")} {
-  workers.AddShutdownStep(workers::Phase::kStopSessions, L"network counters",
-                          [state = state_] { state->StopAll(); });
+  state_->session_lock.StopAtShutdown(workers, L"network counters", state_);
 }
 
 NetworkCounting::~NetworkCounting() {
@@ -250,7 +237,7 @@ NetworkCounting::~NetworkCounting() {
       watch.Stop();
     }
     state_->wanted.store(0);
-    state_->StopAll();
+    state_->session_lock.StopAll();
   } catch (...) {
     return;  // Out of memory in the log line or the stop by name: shutdown step 4 stops it.
   }

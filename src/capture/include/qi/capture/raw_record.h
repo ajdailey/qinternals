@@ -124,7 +124,9 @@ struct RawRecord {
   std::uint32_t size = 0;    // I/O, data or packet size.
   std::uint32_t info = 0;    // Information class, options, disposition, type, ports.
   std::uint32_t info2 = 0;   // Attributes, share access, parent PID, exit code, index.
-  // Records the channel dropped (queue full) right before this one: the gap's marker.
+  // Records the channel dropped (queue full) right before this one: the gap's marker. A run past
+  // UINT32_MAX reads UINT32_MAX here; LossCounts::dropped stays exact. A 64-bit field would take
+  // the record past 128 bytes.
   std::uint32_t dropped_before = 0;
   Source source = Source::kFile;
   Operation operation = Operation::kNone;

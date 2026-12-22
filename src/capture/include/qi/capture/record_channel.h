@@ -83,8 +83,9 @@ class RecordChannel {
   // Counts so far; the session counters stay 0 here.
   [[nodiscard]] LossCounts Losses() const noexcept;
   [[nodiscard]] LossTexts Texts() const;
-  // Records dropped after the last record stored: a gap no record marks yet. Read it once the
-  // producer has ended.
+  // Records dropped after the last record stored: a gap no record marks yet. Final once the
+  // producer has ended: after CaptureSessions::Stop returns true. After a Stop that returns false
+  // the trailing gap is unknown.
   [[nodiscard]] std::uint64_t TrailingGap() const noexcept {
     return pending_gap_.load(std::memory_order_acquire);
   }

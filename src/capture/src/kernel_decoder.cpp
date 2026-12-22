@@ -3,7 +3,6 @@
 
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -22,6 +21,7 @@
 namespace qi::capture {
 namespace {
 
+using detail::EventName;
 using detail::FieldCollector;
 using detail::PayloadFields;
 using detail::SetPart;
@@ -29,9 +29,11 @@ using detail::SetStatus;
 using detail::StartDraft;
 using detail::WithLayout;
 
-[[nodiscard]] std::wstring What(std::wstring_view event_class, const native::EtwEvent& event) {
-  return std::format(L"{} opcode {} version {}", event_class, static_cast<unsigned>(event.opcode),
-                     static_cast<unsigned>(event.version));
+[[nodiscard]] EventName What(std::wstring_view event_class, const native::EtwEvent& event) {
+  return {.source = event_class,
+          .number_kind = L"opcode",
+          .number = static_cast<unsigned>(event.opcode),
+          .version = static_cast<unsigned>(event.version)};
 }
 
 [[nodiscard]] bool IsName(std::uint8_t opcode) {
@@ -48,7 +50,7 @@ using detail::WithLayout;
 // etw::ReadMapFile; a name event whose schema is missing decodes by etw::ReadFileName.
 [[nodiscard]] Result<std::optional<Draft>> DecodeFileIo(const native::EtwEvent& event,
                                                         etw::SchemaCache& schemas) {
-  const std::wstring what = What(L"FileIo", event);
+  const EventName what = What(L"FileIo", event);
   const std::uint8_t opcode = event.opcode;
   if (IsMap(opcode)) {
     const Result<etw::MapFileFields> map = etw::ReadMapFile(event.payload, event.pointer_size);

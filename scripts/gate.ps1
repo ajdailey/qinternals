@@ -379,8 +379,8 @@ function Get-Semgrep {
 }
 
 # Runs every fuzz target in a fuzz build for 60 s from its seed corpus (fuzz\<name>\corpus and
-# build\fuzz-seeds\<name>, when present); a crash, leak or timeout fails the step and leaves the
-# input under artifacts.
+# build\<preset>\fuzz-seeds\<name>, when present); a crash, leak or timeout fails the step and
+# leaves the input under artifacts.
 function Invoke-FuzzTargets([string] $Preset) {
     $binary = Join-Path $repo "build\$Preset"
     $targets = @(Get-ChildItem -Path (Join-Path $binary 'bin') -Filter 'qi_fuzz_*.exe' -File)
@@ -393,9 +393,11 @@ function Invoke-FuzzTargets([string] $Preset) {
         New-Item -ItemType Directory -Force -Path $corpus, $artifacts | Out-Null
         $seeds = Join-Path $repo "fuzz\$name\corpus"
         if (Test-Path -LiteralPath $seeds) { Copy-Item -Path "$seeds\*" -Destination $corpus -Force }
-        # Seeds a unit test generated (FuzzCorpusTest in src\capture), when a test run wrote them.
-        $generated = Join-Path $repo "build\fuzz-seeds\$name"
-        if (Test-Path -LiteralPath $generated) { Copy-Item -Path "$generated\*" -Destination $corpus -Force }
+        # Seeds a unit test generated (FuzzCorpusTest in src\capture) in each test preset's build
+        # directory, when a test run wrote them.
+        $generated = @(Get-ChildItem -Path (Join-Path $repo 'build\*\fuzz-seeds') -Filter $name `
+                -Directory -ErrorAction SilentlyContinue)
+        foreach ($dir in $generated) { Copy-Item -Path "$($dir.FullName)\*" -Destination $corpus -Force }
         # Forward slashes: PowerShell 5.1 quotes an argument that has a space, and a trailing
         # backslash would escape the closing quote.
         $prefix = ($artifacts -replace '\\', '/') + '/'

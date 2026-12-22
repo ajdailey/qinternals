@@ -113,25 +113,28 @@ Consumer::~Consumer() { Close(); }
 
 Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view kind,
                                  std::shared_ptr<TraceSource> source, ConsumerEnded ended) {
-  // Marks the task returned on every exit path, a throw included.
-  class FinishOnExit {
+  // Marks the task finished when the task closure is destroyed: after the task returns or throws,
+  // after Workers skips a task whose thread first runs past shutdown step 2, and when Workers
+  // refuses the thread.
+  class FinishOnDestroy {
    public:
-    explicit FinishOnExit(State& finishing) noexcept : state_(&finishing) {}
-    FinishOnExit(const FinishOnExit&) = delete;
-    FinishOnExit& operator=(const FinishOnExit&) = delete;
-    FinishOnExit(FinishOnExit&&) = delete;
-    FinishOnExit& operator=(FinishOnExit&&) = delete;
-    ~FinishOnExit() { state_->Finish(); }
+    explicit FinishOnDestroy(std::shared_ptr<State> finishing) noexcept
+        : state_(std::move(finishing)) {}
+    FinishOnDestroy(const FinishOnDestroy&) = delete;
+    FinishOnDestroy& operator=(const FinishOnDestroy&) = delete;
+    FinishOnDestroy(FinishOnDestroy&&) = delete;
+    FinishOnDestroy& operator=(FinishOnDestroy&&) = delete;
+    ~FinishOnDestroy() { state_->Finish(); }
 
    private:
-    State* state_;
+    std::shared_ptr<State> state_;
   };
   auto state = std::make_shared<State>();
   state->source = std::move(source);
   state->ended = std::move(ended);
-  const workers::OperationHandle thread =
-      workers.Dedicated(std::format(L"etw-{}", kind), [state](const std::stop_token& stop) {
-        const FinishOnExit finish(*state);
+  const workers::OperationHandle thread = workers.Dedicated(
+      std::format(L"etw-{}", kind),
+      [state, finish = std::make_shared<FinishOnDestroy>(state)](const std::stop_token& stop) {
         // Shutdown step 2 stops the token: closing the source ends ProcessTrace.
         const std::stop_callback on_stop(stop, [&state]() noexcept { state->Close(); });
         const Result<void> processed = state->source->Process();
@@ -143,7 +146,6 @@ Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view ki
                                : processed.error());
       });
   if (thread.status() == workers::OperationStatus::kRefused) {
-    state->Finish();
     state->Close();
     return std::unexpected(
         Error::Win32(kErrorCancelled, std::format(L"qi-etw-{}: shutdown has begun", kind)));

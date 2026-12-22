@@ -58,6 +58,9 @@ struct Config {
   // Runs on the starting thread before each thread start; a throw is a thread that did not start.
   // Set by tests only.
   std::function<void()> before_thread_start{};
+  // Runs first on each Dedicated, DedicatedUntilRelease and DedicatedAbandonable thread, before
+  // its task's stop check. Set by tests only.
+  std::function<void()> before_dedicated_task{};
 };
 
 using Task = std::move_only_function<void(std::stop_token)>;

@@ -1,6 +1,7 @@
 #include "qi/snapshot/module_snapshotter.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -17,6 +19,7 @@
 #include "module_join.h"
 #include "probe_choice.h"
 #include "qi/etw/map_file_rundown.h"
+#include "qi/etw/session_backend.h"
 #include "qi/native/elevation.h"
 #include "qi/native/files.h"
 #include "qi/native/processes.h"
@@ -28,6 +31,7 @@
 namespace qi::snapshot {
 namespace {
 
+constexpr std::size_t kSourceCount = 7;  // The members of ModuleSources.
 // The DOS, file and optional headers and a full section table fit in 8 KiB.
 constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
 
@@ -43,12 +47,31 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
                                       scope.process)));
 }
 
+// `sources` after a check that every source is set.
+[[nodiscard]] ModuleSources& Checked(ModuleSources& sources) {
+  const std::array<std::pair<bool, const char*>, kSourceCount> set{
+      {{sources.processes != nullptr, "processes"},
+       {sources.opener != nullptr, "opener"},
+       {sources.loader != nullptr, "loader"},
+       {sources.image_flags != nullptr, "image_flags"},
+       {sources.drivers != nullptr, "drivers"},
+       {sources.headers != nullptr, "headers"},
+       {sources.system_views != nullptr, "system_views"}}};
+  for (const auto& [present, name] : set) {
+    if (!present) {
+      throw std::invalid_argument(std::string("ModuleSources::") + name + " is null");
+    }
+  }
+  return sources;
+}
+
 // System's named user-mode views: mapped views, in no loader list. A view the rundown names no
 // file for is left out, as a nameless view is for every process.
 [[nodiscard]] Result<std::vector<ModuleRow>> SystemViewRows(const ModuleProcess& process,
                                                             SystemViews& source,
+                                                            std::chrono::milliseconds reuse,
                                                             const std::stop_token& stop) {
-  Result<std::vector<etw::MappedView>> views = source.Read(stop);
+  Result<std::vector<etw::MappedView>> views = source.Read(stop, reuse);
   if (!views) {
     return std::unexpected(views.error());
   }
@@ -148,13 +171,12 @@ std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report) 
   return std::make_unique<NtImageFlags>();
 }
 
-RundownSystemViews::RundownSystemViews(workers::Workers& workers)
-    : rundown_([&workers](const std::stop_token& stop) {
-        return etw::RunMapFileRundown(workers, stop);
-      }) {}
+RundownSystemViews::RundownSystemViews(workers::Workers& workers, LogSink& log)
+    : rundown_(etw::MakeMapFileRundownRun(workers, log, etw::MakeSystemSessionBackend())) {}
 
-Result<std::vector<etw::MappedView>> RundownSystemViews::Read(const std::stop_token& stop) {
-  Result<std::vector<etw::MappedView>> views = rundown_.Views(stop);
+Result<std::vector<etw::MappedView>> RundownSystemViews::Read(const std::stop_token& stop,
+                                                              std::chrono::milliseconds reuse) {
+  Result<std::vector<etw::MappedView>> views = rundown_.Views(stop, reuse);
   if (!views) {
     return std::unexpected(views.error());
   }
@@ -162,17 +184,18 @@ Result<std::vector<etw::MappedView>> RundownSystemViews::Read(const std::stop_to
   return views;
 }
 
-Result<std::vector<etw::MappedView>> UnavailableSystemViews::Read(const std::stop_token& /*stop*/) {
+Result<std::vector<etw::MappedView>> UnavailableSystemViews::Read(
+    const std::stop_token& /*stop*/, std::chrono::milliseconds /*reuse*/) {
   return std::unexpected(detail::Unavailable(L"System's views", reason_));
 }
 
-std::unique_ptr<SystemViews> ChooseSystemViews(workers::Workers& workers) {
+std::unique_ptr<SystemViews> ChooseSystemViews(workers::Workers& workers, LogSink& log) {
   const Result<native::Elevation> elevation = native::QueryElevation();
   if (!elevation || !elevation->elevated) {
     return std::make_unique<UnavailableSystemViews>(
         L"administrator rights needed for the map-file rundown");
   }
-  return std::make_unique<RundownSystemViews>(workers);
+  return std::make_unique<RundownSystemViews>(workers, log);
 }
 
 Result<pe::ImageHeaders> FileHeaderReader::Read(const std::wstring& path) {
@@ -181,7 +204,7 @@ Result<pe::ImageHeaders> FileHeaderReader::Read(const std::wstring& path) {
 }
 
 ModuleSnapshotter::ModuleSnapshotter(ModuleSources sources)
-    : handles_(std::move(sources.opener)), sources_(std::move(sources)) {}
+    : handles_(std::move(Checked(sources).opener)), sources_(std::move(sources)) {}
 
 Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
     const ModuleScope& scope, const std::stop_token& stop) {
@@ -222,7 +245,8 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
     const bool system = process.key.pid == kSystemPid;
     if (system) {
       process.protected_process = true;
-      Result<std::vector<ModuleRow>> views = SystemViewRows(process, *sources_.system_views, stop);
+      Result<std::vector<ModuleRow>> views =
+          SystemViewRows(process, *sources_.system_views, scope.views_reuse, stop);
       if (!views) {
         if (stop.stop_requested()) {
           return std::unexpected(Canceled());

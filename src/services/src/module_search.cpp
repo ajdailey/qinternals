@@ -110,8 +110,12 @@ Result<ModuleSearchResult> RunModuleSearch(
     return std::unexpected(
         Error::Win32(kErrorInvalidParameter, L"module search: the regular expression is refused"));
   }
-  Result<std::shared_ptr<const snapshot::ModuleSnapshot>> taken = sources.snapshotter.TakeModules(
-      {.pid = query.pid, .process = query.process, .share_headers = query.share_headers}, stop);
+  Result<std::shared_ptr<const snapshot::ModuleSnapshot>> taken =
+      sources.snapshotter.TakeModules({.pid = query.pid,
+                                       .process = query.process,
+                                       .share_headers = query.share_headers,
+                                       .views_reuse = query.views_reuse},
+                                      stop);
   // No handle stays open between searches; one another search uses closes with it.
   sources.snapshotter.ReleaseHandles();
   if (!taken) {

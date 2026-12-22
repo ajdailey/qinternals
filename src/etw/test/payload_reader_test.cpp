@@ -1,6 +1,6 @@
 // PayloadReader over built layouts and payloads: fixed in-types, pointer sizes, lengths and counts
-// from earlier fields, terminated and counted strings, a SID, and each failure, which every later
-// field shares.
+// from earlier fields, terminated and counted strings, a SID, a layout past the inline fields, and
+// each failure, which every later field shares.
 
 #include "qi/etw/payload_reader.h"
 
@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <initializer_list>
 #include <optional>
 #include <span>
@@ -66,6 +67,25 @@ TEST(PayloadReaderTest, FixedTypesFollowEachOther) {
   EXPECT_EQ(reader.Extent(L"d"), At(7, 8));
   EXPECT_EQ(reader.Extent(L"e"), At(15, 16));
   EXPECT_EQ(reader.Extent(L"f"), At(31, 8));
+}
+
+// Past PayloadReader::kInlineFields the extents continue in the overflow, a count from an inline
+// field included.
+TEST(PayloadReaderTest, ALayoutPastTheInlineFieldsReadsToItsLastField) {
+  constexpr std::size_t kFields = PayloadReader::kInlineFields + 8;
+  constexpr std::size_t kLastBytes = sizeof(std::uint16_t) * 3;  // Three elements.
+  native::EtwLayout layout;
+  for (std::size_t i = 0; i + 1 < kFields; ++i) {
+    layout.fields.push_back(Field(std::format(L"f{}", i), in::kUInt8));
+  }
+  native::EtwField counted = Field(L"last", in::kUInt16);
+  counted.count_from = 0;
+  layout.fields.push_back(counted);
+  std::vector<std::byte> payload = Filled(kFields - 1 + kLastBytes);
+  payload.front() = std::byte{3};
+  const PayloadReader reader(layout, payload, kPointer64);
+  EXPECT_EQ(reader.Extent(std::format(L"f{}", kFields - 2)), At(kFields - 2, 1));
+  EXPECT_EQ(reader.Extent(L"last"), At(kFields - 1, kLastBytes));
 }
 
 TEST(PayloadReaderTest, APointerTakesTheEventsPointerSize) {

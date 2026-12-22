@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -15,7 +16,12 @@
 
 #include "qi/common/expected.h"
 #include "qi/etw/session.h"
+#include "qi/etw/session_backend.h"
 #include "qi/native/etw_calls.h"
+
+namespace qi {
+class LogSink;
+}  // namespace qi
 
 namespace qi::workers {
 class Workers;
@@ -60,26 +66,25 @@ class RundownCollector {
   std::uint64_t failures_ = 0;
 };
 
-// The file views of every process, from a map-file rundown on qi-etw-rundown: the session starts
-// (MapFileDCStart for each view), its consumer opens, the session stops (the file names), and the
-// views are read once the consumer has drained it, within 10 s. Fails with ERROR_ACCESS_DENIED
-// unelevated, ERROR_CANCELLED on `stop`, ERROR_TIMEOUT when the drain does not end. Blocks: call it
-// from a worker.
-[[nodiscard]] Result<std::vector<MappedView>> RunMapFileRundown(workers::Workers& workers,
-                                                                const std::stop_token& stop);
+// How long MapFileRundown keeps a result for later callers, at most.
+inline constexpr std::chrono::seconds kMaxRundownReuse{60};
 
 // Runs one rundown at a time: a caller that arrives while one runs waits for it and shares its
-// result. Thread-safe.
+// result, and a caller that accepts a result `reuse` old gets the last one while it is.
+// Thread-safe.
 class MapFileRundown {
  public:
   using Run = std::function<Result<std::vector<MappedView>>(const std::stop_token& stop)>;
+  using Clock = std::function<std::chrono::steady_clock::time_point()>;
 
-  // `run` is RunMapFileRundown outside tests.
-  explicit MapFileRundown(Run run) : run_(std::move(run)) {}
+  // `run` is MakeMapFileRundownRun's outside tests; `now` is steady_clock's when empty.
+  explicit MapFileRundown(Run run, Clock now = {});
 
-  // The views of the running rundown, or of one this call starts. ERROR_CANCELLED when `stop`
-  // comes first, or when the run this call shares was canceled.
-  [[nodiscard]] Result<std::vector<MappedView>> Views(const std::stop_token& stop);
+  // The views of the running rundown, of the last one when it ended less than `reuse` ago (capped
+  // at kMaxRundownReuse; an older result is discarded), or of one this call starts.
+  // ERROR_CANCELLED when `stop` comes first, or when the run this call shares was canceled.
+  [[nodiscard]] Result<std::vector<MappedView>> Views(const std::stop_token& stop,
+                                                      std::chrono::milliseconds reuse = {});
   // Callers waiting for the running rundown.
   [[nodiscard]] std::size_t waiting();
 
@@ -87,12 +92,29 @@ class MapFileRundown {
   struct Pending {
     std::optional<Result<std::vector<MappedView>>> result;
   };
+  struct Kept {
+    std::vector<MappedView> views;
+    std::chrono::steady_clock::time_point ended;
+  };
 
   Run run_;
-  std::mutex mutex_;  // Guards running_, waiting_ and each Pending's result; held for no call.
+  Clock now_;
+  std::mutex
+      mutex_;  // Guards running_, waiting_, kept_ and each Pending's result; held for no call.
   std::condition_variable_any changed_;
   std::shared_ptr<Pending> running_;
   std::size_t waiting_ = 0;
+  std::optional<Kept> kept_;  // The last successful result.
 };
+
+// A map-file rundown on `backend`'s sessions, for MapFileRundown: the session starts
+// (MapFileDCStart for each view), its consumer opens on qi-etw-rundown, the first event arrives,
+// the session stops (the file names), and the views are read once the consumer has drained it.
+// Each wait is bounded at 10 s. The session calls run under a SessionLock that shutdown step 4
+// stops (1 s, then by name). Fails with ERROR_ACCESS_DENIED unelevated, ERROR_CANCELLED on `stop`,
+// ERROR_TIMEOUT when a wait does not end, or the consumer's error when it ends before an event.
+// The run blocks: call it from a worker.
+[[nodiscard]] MapFileRundown::Run MakeMapFileRundownRun(workers::Workers& workers, LogSink& log,
+                                                        std::unique_ptr<SessionBackend> backend);
 
 }  // namespace qi::etw

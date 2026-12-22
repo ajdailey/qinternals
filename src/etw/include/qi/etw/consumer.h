@@ -62,8 +62,9 @@ class Consumer {
 
   // Closes the source; `ended` does not run after this, unless it is already running. Idempotent.
   void Close() noexcept;
-  // Waits at most `bound` for the thread's task to return; true once it has, or when this consumer
-  // holds no thread. Blocks: call it from a worker, never from the thread itself.
+  // Waits at most `bound` for the thread's task to return; true once it has, once Workers skipped
+  // it (its thread first ran past shutdown step 2), or when this consumer holds no thread. Blocks:
+  // call it from a worker, never from the thread itself.
   [[nodiscard]] bool WaitEnded(std::chrono::milliseconds bound) const;
 
  private:

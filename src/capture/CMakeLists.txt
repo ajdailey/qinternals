@@ -17,7 +17,8 @@ target_link_libraries(qi_capture PUBLIC qi::common qi::native qi::workers qi::et
 
 # Default lane: the queue and channel, loss accounting, every decoder over synthetic events, the
 # sink, the start and stop sequence over a fake backend, and the etw_payload seed corpus (the
-# committed Kernel-Network seeds and the classic seeds this test generates) through its harness.
+# committed Kernel-Network seeds and the classic seeds this test generates into the preset's build
+# directory) through its harness.
 qi_add_test(
   capture
   test/capture_sessions_test.cpp
@@ -32,7 +33,7 @@ qi_add_test(
 target_compile_definitions(
   qi_capture_test
   PRIVATE QI_FUZZ_REPLAY "QI_ETW_PAYLOAD_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/etw_payload/corpus\""
-          "QI_ETW_PAYLOAD_GENERATED=L\"${PROJECT_SOURCE_DIR}/build/fuzz-seeds/etw_payload\"")
+          "QI_ETW_PAYLOAD_GENERATED=L\"${CMAKE_BINARY_DIR}/fuzz-seeds/etw_payload\"")
 target_include_directories(qi_capture_test PRIVATE test "${PROJECT_SOURCE_DIR}/fuzz/etw_payload")
 target_link_libraries(qi_capture_test PRIVATE qi::test_support)
 

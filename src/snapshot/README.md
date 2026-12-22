@@ -36,7 +36,7 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | `ImageFlags` | `NtImageFlags` (`MemoryImageInformation`), `UnavailableImageFlags` | `kImageInformationProbe` |
 | `HeaderReader` | `FileHeaderReader` (`pe::ParseHeaders` over the first 8 KiB) | - |
 | `KernelDriverList` | `NativeKernelDriverList` (`native::ReadKernelDrivers`) | - |
-| `SystemViews` | `RundownSystemViews` (`etw::MapFileRundown` over `etw::RunMapFileRundown`), `UnavailableSystemViews` | - (`ChooseSystemViews`: the rundown when this process is elevated) |
+| `SystemViews` | `RundownSystemViews` (`etw::MapFileRundown` over `etw::MakeMapFileRundownRun`), `UnavailableSystemViews` | - (`ChooseSystemViews`: the rundown when this process is elevated) |
 | `ImageExports` | `FileImageExports` (the headers and export directory of a file on a local drive) | - |
 
 `NativeDiskSource` and `NativeAdapterSource` log a failed read at WARN and the next successful one
@@ -225,7 +225,10 @@ views (`SystemViews`): its region walk is refused, so they come from the
 the snapshot uses its result. Each named view is a `kMapped` row, `kNotListed`, sorted with the
 drivers by base; a view without a name is left out, as for every process (on 26300: `ntdll.dll`
 and `vertdll.dll` under `System32`, `ntdll.dll` under `SysWOW64`, and 24 views without a name).
-Concurrent snapshots share one rundown. A rundown that fails, or `UnavailableSystemViews` when the
+The views are read only when System is in the scope. Concurrent snapshots share one rundown, and
+a snapshot reuses the last rundown's views while they are younger than `ModuleScope::views_reuse`
+(at most 60 s; the Modules tab's Auto-refresh passes its interval). A rundown that fails, or
+`UnavailableSystemViews` when the
 process is not elevated, leaves the drivers and sets `ModuleProcess::views_failure`. Under a token
 without administrator
 rights every base is 0 (242 of 242 under a UAC limited token, measured on 26300):
@@ -454,7 +457,7 @@ every group.
 | `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error |
 | `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked; a loader path that can lead to a server or a pipe never, and a device name or a last dot read as named |
 | `ModuleJoinTest` | The join on made-up regions and lists: the main image by the kernel's image path, not the loader list, and none after a rename during the walk, away and back, or with one read failing, the read's file found by identity, a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
-| `SystemViewsTest` | Through fakes: named views join the drivers by base as mapped rows, a nameless view is left out, and a failed view source keeps the drivers with `views_failure` |
+| `SystemViewsTest` | Through fakes: named views join the drivers by base as mapped rows, a nameless view is left out, a failed view source keeps the drivers with `views_failure`, the views are read only with System in scope and with the scope's `views_reuse`, and a null source is refused at construction |
 | `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; a module mapped raises the process's virtual size; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
 | `EndpointDiffTest`, `EndpointJoinTest`, `EndpointAddressTest` | The key rule (no PID for a connection), an active close to `TIME_WAIT` over IPv4 and IPv6 as one changed row, a new connection after `TIME_WAIT` as closed plus new, its creation time known or not, a state change, another creation time under a key, two sockets under one key in either order and one of them closing, UDP rows never changed, a failed table; the owner join (an exited owner, PID 0, a reused PID); `AddressText` in the RFC 5952 form, the addresses never looked up, and `IsLoopback` |
 | `EndpointSnapshotterTest` | Over a fake source: two sockets under one key in creation order whichever order the table gives, an owner lookup per socket, kept while it stays; a `TIME_WAIT` row with the owner of the connection it follows, and PID 0 with no earlier row, after `ForgetConnections`, after a `Take` across it and with its owner gone; a failed table keeping its connections |

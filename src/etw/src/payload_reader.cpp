@@ -9,6 +9,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include "qi/common/expected.h"
 #include "qi/native/etw_calls.h"
@@ -86,10 +87,22 @@ constexpr std::size_t kSixteenBytes = 16;  // A GUID; a SYSTEMTIME.
 PayloadReader::PayloadReader(const native::EtwLayout& layout, std::span<const std::byte> payload,
                              std::size_t pointer_size)
     : layout_(&layout), payload_(payload), pointer_size_(pointer_size) {
-  extents_.reserve(layout.fields.size());
-  for (std::size_t i = 0; i < layout.fields.size(); ++i) {
-    extents_.push_back(!extents_.empty() && !extents_.back() ? extents_.back() : Locate(i));
+  if (layout.fields.size() > kInlineFields) {
+    overflow_.reserve(layout.fields.size() - kInlineFields);
   }
+  for (std::size_t i = 0; i < layout.fields.size(); ++i) {
+    Result<FieldExtent> extent = i > 0 && !At(i - 1) ? At(i - 1) : Locate(i);
+    if (i < kInlineFields) {
+      inline_.at(i) = std::move(extent);
+    } else {
+      overflow_.push_back(std::move(extent));
+    }
+    located_ = i + 1;
+  }
+}
+
+const Result<FieldExtent>& PayloadReader::At(std::size_t index) const {
+  return index < kInlineFields ? inline_.at(index) : overflow_.at(index - kInlineFields);
 }
 
 Result<FieldExtent> PayloadReader::Extent(std::wstring_view name) const {
@@ -99,7 +112,7 @@ Result<FieldExtent> PayloadReader::Extent(std::wstring_view name) const {
     return std::unexpected(
         Error::Win32(kErrorNotFound, std::format(L"event payload: no field {}", name)));
   }
-  return extents_.at(static_cast<std::size_t>(found - fields.begin()));
+  return At(static_cast<std::size_t>(found - fields.begin()));
 }
 
 Result<std::span<const std::byte>> PayloadReader::Bytes(std::wstring_view name) const {
@@ -125,7 +138,7 @@ Result<std::uint32_t> PayloadReader::UInt32(std::wstring_view name) const {
 
 Result<FieldExtent> PayloadReader::Locate(std::size_t index) const {
   const native::EtwField& field = layout_->fields.at(index);
-  const std::size_t offset = extents_.empty() ? 0 : extents_.back()->offset + extents_.back()->size;
+  const std::size_t offset = index == 0 ? 0 : At(index - 1)->offset + At(index - 1)->size;
   if (field.is_struct) {
     return std::unexpected(Failure(kErrorNotSupported, field, L"a struct"));
   }
@@ -162,7 +175,7 @@ Result<FieldExtent> PayloadReader::Locate(std::size_t index) const {
 
 Result<std::uint64_t> PayloadReader::IntegerAt(std::size_t index) const {
   const native::EtwField& field = layout_->fields.at(index);
-  const Result<FieldExtent>& extent = extents_.at(index);
+  const Result<FieldExtent>& extent = At(index);
   if (!extent) {
     return std::unexpected(extent.error());
   }
@@ -179,7 +192,7 @@ Result<std::size_t> PayloadReader::ElementSize(const native::EtwField& field,
   // The length a field names, or its fixed length; nullopt when it has neither.
   std::optional<std::uint64_t> length;
   if (field.length_from) {
-    if (*field.length_from >= extents_.size()) {
+    if (*field.length_from >= located_) {
       return std::unexpected(Failure(kErrorInvalidData, field, L"length from a later field"));
     }
     const Result<std::uint64_t> named = IntegerAt(*field.length_from);

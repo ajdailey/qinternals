@@ -1,13 +1,16 @@
 // System's user-mode views in the module snapshot, over fake sources: named views join the kernel
-// drivers by base as mapped views, a view without a name is left out, and a failed view source
-// leaves the drivers with views_failure set.
+// drivers by base as mapped views, a view without a name is left out, a failed view source leaves
+// the drivers with views_failure set, the views are read only with System in scope and with the
+// scope's reuse, and a null source is refused.
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -48,32 +51,43 @@ class NoHeaders final : public HeaderReader {
   }
 };
 
+// The reuse of each Read.
+using Reads = std::vector<std::chrono::milliseconds>;
+
 class PlantedViews final : public SystemViews {
  public:
-  explicit PlantedViews(Result<std::vector<etw::MappedView>> views) : views_(std::move(views)) {}
+  explicit PlantedViews(Result<std::vector<etw::MappedView>> views,
+                        std::shared_ptr<Reads> reads = std::make_shared<Reads>())
+      : views_(std::move(views)), reads_(std::move(reads)) {}
   [[nodiscard]] Result<std::vector<etw::MappedView>> Read(
-      const std::stop_token& /*stop*/) override {
+      const std::stop_token& /*stop*/, std::chrono::milliseconds reuse) override {
+    reads_->push_back(reuse);
     return views_;
   }
 
  private:
   Result<std::vector<etw::MappedView>> views_;
+  std::shared_ptr<Reads> reads_;
 };
 
-[[nodiscard]] ModuleSnapshot TakeSystem(std::unique_ptr<SystemViews> views) {
+[[nodiscard]] ModuleSources SystemSources(std::unique_ptr<SystemViews> views) {
   ProcessRow system;
   system.key = ProcessKey{.pid = kSystemPid, .create_time = kFirstCreate};
   system.name = L"System";
-  ModuleSnapshotter snapshotter(
-      ModuleSources{.processes = std::make_unique<ListedProcesses>(std::vector<ProcessRow>{system}),
-                    .opener = std::make_unique<FakeOpener>(std::make_shared<FakeSystem>()),
-                    .loader = std::make_unique<RegionOnlyLoaderWalk>(L"mock"),
-                    .image_flags = std::make_unique<UnavailableImageFlags>(L"mock"),
-                    .drivers = std::make_unique<TwoDrivers>(),
-                    .headers = std::make_unique<NoHeaders>(),
-                    .system_views = std::move(views)});
+  return {.processes = std::make_unique<ListedProcesses>(std::vector<ProcessRow>{system}),
+          .opener = std::make_unique<FakeOpener>(std::make_shared<FakeSystem>()),
+          .loader = std::make_unique<RegionOnlyLoaderWalk>(L"mock"),
+          .image_flags = std::make_unique<UnavailableImageFlags>(L"mock"),
+          .drivers = std::make_unique<TwoDrivers>(),
+          .headers = std::make_unique<NoHeaders>(),
+          .system_views = std::move(views)};
+}
+
+[[nodiscard]] ModuleSnapshot TakeSystem(std::unique_ptr<SystemViews> views,
+                                        const ModuleScope& scope = {}) {
+  ModuleSnapshotter snapshotter(SystemSources(std::move(views)));
   const Result<std::shared_ptr<const ModuleSnapshot>> taken =
-      snapshotter.TakeModules(ModuleScope{}, std::stop_token());
+      snapshotter.TakeModules(scope, std::stop_token());
   EXPECT_TRUE(taken.has_value());
   return taken ? **taken : ModuleSnapshot{};
 }
@@ -114,6 +128,27 @@ TEST(SystemViewsTest, AFailedViewSourceKeepsTheDriversAndItsReason) {
   EXPECT_NE(snapshot.processes.front().views_failure.find(L"administrator rights needed"),
             std::wstring::npos);
   EXPECT_EQ(snapshot.rows.size(), 2U);
+}
+
+// The views are read only for a scope that includes System, with the scope's reuse.
+TEST(SystemViewsTest, TheViewsAreReadOnlyWithSystemInScopeAndWithItsReuse) {
+  auto reads = std::make_shared<Reads>();
+  const ModuleSnapshot other =
+      TakeSystem(std::make_unique<PlantedViews>(std::vector<etw::MappedView>{}, reads),
+                 {.pid = kSystemPid + 1});
+  EXPECT_TRUE(other.processes.empty());
+  EXPECT_TRUE(reads->empty());
+  constexpr std::chrono::milliseconds kInterval{5000};
+  const ModuleSnapshot system =
+      TakeSystem(std::make_unique<PlantedViews>(std::vector<etw::MappedView>{}, reads),
+                 {.pid = kSystemPid, .views_reuse = kInterval});
+  EXPECT_EQ(system.processes.size(), 1U);
+  EXPECT_EQ(*reads, Reads{kInterval});
+}
+
+TEST(SystemViewsTest, AMissingSourceIsRefusedAtConstruction) {
+  ModuleSources sources = SystemSources(nullptr);
+  EXPECT_THROW(static_cast<void>(ModuleSnapshotter(std::move(sources))), std::invalid_argument);
 }
 
 }  // namespace

@@ -1,7 +1,7 @@
 // The etw_payload seed corpus: each committed seed, one per Kernel-Network data event, replays
 // through the fuzz harness and decodes to its expected event; the classic kernel seeds are
-// generated here, replayed to their expected operation, and written to build/fuzz-seeds for the
-// gate's fuzz run.
+// generated here, replayed to their expected operation, and written to fuzz-seeds under the
+// preset's build directory for the gate's fuzz run.
 
 #include <gtest/gtest.h>
 

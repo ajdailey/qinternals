@@ -8,6 +8,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "qi/common/error.h"
@@ -34,8 +35,12 @@ constexpr unsigned kByteBits = 8;
 
 }  // namespace
 
+std::wstring EventName::Text() const {
+  return std::format(L"{} {} {} version {}", source, number_kind, number, version);
+}
+
 PayloadFields::PayloadFields(const native::EtwLayout& layout, std::span<const std::byte> payload,
-                             std::size_t pointer_size, std::wstring_view what)
+                             std::size_t pointer_size, EventName what)
     : layout_(&layout), reader_(layout, payload, pointer_size), what_(what) {}
 
 const native::EtwField* PayloadFields::Find(std::wstring_view name) const {
@@ -46,13 +51,15 @@ const native::EtwField* PayloadFields::Find(std::wstring_view name) const {
 Result<std::uint64_t> PayloadFields::Unsigned(std::wstring_view name) const {
   const Result<std::span<const std::byte>> bytes = reader_.Bytes(name);
   if (!bytes) {
-    return std::unexpected(Error::Win32(
-        bytes.error().code(), std::format(L"{}: {}: {}", what_, name, bytes.error().operation())));
+    return std::unexpected(
+        Error::Win32(bytes.error().code(),
+                     std::format(L"{}: {}: {}", what_.Text(), name, bytes.error().operation())));
   }
   const std::size_t size = bytes->size();
   if (size != 1 && size != 2 && size != 4 && size != kMaxIntegerBytes) {
-    return std::unexpected(Error::Win32(
-        kErrorInvalidData, std::format(L"{}: {} is {} bytes, not an integer", what_, name, size)));
+    return std::unexpected(
+        Error::Win32(kErrorInvalidData,
+                     std::format(L"{}: {} is {} bytes, not an integer", what_.Text(), name, size)));
   }
   std::uint64_t value = 0;
   for (const std::byte byte : *bytes | std::views::reverse) {
@@ -77,7 +84,7 @@ Result<std::span<const std::byte>> PayloadFields::Text(std::wstring_view name) c
   const Result<std::span<const std::byte>> bytes = reader_.Bytes(name);
   if (field == nullptr || !bytes) {
     const std::uint32_t code = bytes ? kErrorNotFound : bytes.error().code();
-    return std::unexpected(Error::Win32(code, std::format(L"{}: no field {}", what_, name)));
+    return std::unexpected(Error::Win32(code, std::format(L"{}: no field {}", what_.Text(), name)));
   }
   std::span<const std::byte> text = *bytes;
   namespace in = native::etw_in_type;

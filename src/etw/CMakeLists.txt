@@ -8,7 +8,9 @@ qi_add_core_library(
   src/payload_reader.cpp
   src/schema_cache.cpp
   src/session.cpp
-  src/session_name.cpp)
+  src/session_backend.cpp
+  src/session_name.cpp
+  src/session_lock.cpp)
 target_link_libraries(qi_etw PUBLIC qi::common qi::native qi::workers)
 
 # Default lane: names, payloads, schemas, classic payloads, decoding, stale-session selection and
@@ -22,7 +24,8 @@ qi_add_test(
   test/map_file_rundown_test.cpp
   test/payload_reader_test.cpp
   test/schema_cache_test.cpp
-  test/session_name_test.cpp)
+  test/session_name_test.cpp
+  test/session_lock_test.cpp)
 target_include_directories(qi_etw_test PRIVATE test)
 target_link_libraries(qi_etw_test PRIVATE qi::test_support)
 

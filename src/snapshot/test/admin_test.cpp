@@ -165,7 +165,7 @@ TEST(SnapshotAdminTest, SystemListsItsNamedViewsFromTheRundown) {
                       .image_flags = std::make_unique<NtImageFlags>(),
                       .drivers = std::make_unique<NativeKernelDriverList>(),
                       .headers = std::make_unique<FileHeaderReader>(),
-                      .system_views = ChooseSystemViews(workers)});
+                      .system_views = ChooseSystemViews(workers, log)});
     const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot = ValueOf(
         snapshotter.TakeModules(ModuleScope{.pid = kSystemPid, .process = {}}, std::stop_token()));
     ASSERT_TRUE(snapshot.has_value());

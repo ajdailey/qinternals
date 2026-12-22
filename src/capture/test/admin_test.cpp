@@ -37,6 +37,7 @@
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/etw/session.h"
+#include "qi/etw/session_backend.h"
 #include "qi/etw/session_name.h"
 #include "qi/native/etw_calls.h"
 #include "qi/native/probes.h"
@@ -232,7 +233,7 @@ TEST_F(CaptureAdminTest, BothSessionsDeliverEachSourceWithStacks) {
     EXPECT_EQ(sessions->state(), CaptureState::kRunning);
     const LossCounts losses = sessions->PollLosses();
     EXPECT_EQ(losses.decoder_threw, 0U);
-    sessions->Stop();
+    EXPECT_TRUE(sessions->Stop());
     EXPECT_TRUE(NoOwnSessionAfter(kBound));
   }
   EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
@@ -286,7 +287,7 @@ TEST_F(CaptureAdminTest, TheOpenHandleSnapshotNamesObjectsOpenedBeforeTheStart) 
     const std::wstring* key_name = FindOpenObject(open->keys, key_object);
     ASSERT_NE(key_name, nullptr);
     EXPECT_NE(key_name->find(L"QInternalsTest"), std::wstring::npos);
-    sessions->Stop();
+    EXPECT_TRUE(sessions->Stop());
   }
 }
 
@@ -318,8 +319,8 @@ class HoldingBackend final : public CaptureBackend {
   OpenObjects ReadOpenObjects(const std::stop_token& stop) override {
     return system_->ReadOpenObjects(stop);
   }
-  Result<std::unique_ptr<CaptureSession>> Start(const etw::SessionSpec& spec) override {
-    Result<std::unique_ptr<CaptureSession>> started = system_->Start(spec);
+  Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
+    Result<std::unique_ptr<etw::TraceSession>> started = system_->Start(spec);
     std::fputws(std::format(L"started session {}\n", spec.kind).c_str(), stderr);
     std::fflush(stderr);
     std::this_thread::sleep_for(kHold);

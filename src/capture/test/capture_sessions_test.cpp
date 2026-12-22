@@ -1,7 +1,7 @@
 // CaptureSessions over a fake backend on Workers: the start sequence and its order, the stop
-// sequence and its idempotence, an unelevated start, a failed second session, a consumer that ends
-// (the state reads kEnded, never kRunning), and a quit during the open-handle snapshot. No qi-
-// thread is left after any of them.
+// sequence (sessions, then consumers on one deadline, then traces) and its idempotence, an
+// unelevated start, a failed second session, a consumer that ends (the state reads kEnded, never
+// kRunning), and a quit during the open-handle snapshot. No qi- thread is left after any of them.
 
 #include "qi/capture/capture_sessions.h"
 
@@ -63,18 +63,30 @@ struct Calls {
   }
 };
 
-// Blocks in Process until Close, or until the test ends it with an error.
+// Blocks in Process until Close, until its session stops (unless it outlives the stop), or until
+// the test ends it with an error. Records each Close.
 class FakeSource final : public etw::TraceSource {
  public:
+  FakeSource(std::wstring kind, std::shared_ptr<Calls> calls)
+      : kind_(std::move(kind)), calls_(std::move(calls)) {}
+
   Result<void> Process() override {
     std::unique_lock lock(mutex_);
-    changed_.wait(lock, [this] { return closed_ || failure_.has_value(); });
+    changed_.wait(lock, [this] { return closed_ || drained_ || failure_.has_value(); });
     if (failure_) {
       return std::unexpected(*failure_);
+    }
+    if (drained_) {
+      return {};
     }
     return std::unexpected(Error::Win32(kErrorCancelled, L"ProcessTrace"));
   }
   void Close() noexcept override {
+    try {
+      calls_->Add(L"close " + kind_);
+    } catch (...) {
+      return;
+    }
     const std::scoped_lock lock(mutex_);
     closed_ = true;
     changed_.notify_all();
@@ -84,15 +96,33 @@ class FakeSource final : public etw::TraceSource {
     failure_ = error;
     changed_.notify_all();
   }
+  // The session's stop no longer ends Process: only Close does.
+  void OutliveStop() {
+    const std::scoped_lock lock(mutex_);
+    outlives_stop_ = true;
+  }
+  // The session stopped: Process returns once its last buffers are delivered.
+  void SessionStopped() {
+    const std::scoped_lock lock(mutex_);
+    if (outlives_stop_) {
+      return;
+    }
+    drained_ = true;
+    changed_.notify_all();
+  }
 
  private:
+  std::wstring kind_;
+  std::shared_ptr<Calls> calls_;
   std::mutex mutex_;
   std::condition_variable changed_;
   bool closed_ = false;
+  bool drained_ = false;
+  bool outlives_stop_ = false;
   std::optional<Error> failure_;
 };
 
-class FakeSession final : public CaptureSession {
+class FakeSession final : public etw::TraceSession {
  public:
   FakeSession(std::wstring kind, std::shared_ptr<Calls> calls, std::shared_ptr<FakeSource> source)
       : kind_(std::move(kind)), calls_(std::move(calls)), source_(std::move(source)) {}
@@ -113,6 +143,7 @@ class FakeSession final : public CaptureSession {
   void Stop() noexcept override {
     try {
       calls_->Add(L"stop " + kind_);
+      source_->SessionStopped();
     } catch (...) {
       return;
     }
@@ -129,11 +160,12 @@ class FakeBackend final : public CaptureBackend {
  public:
   explicit FakeBackend(std::shared_ptr<Calls> log) : calls(std::move(log)) {}
 
+  std::shared_ptr<Calls> calls;
   bool elevated = true;
   bool fail_kernel = false;
   bool wait_for_stop = false;  // ReadOpenObjects returns only once its stop is requested.
-  std::shared_ptr<FakeSource> manifest_source = std::make_shared<FakeSource>();
-  std::shared_ptr<FakeSource> kernel_source = std::make_shared<FakeSource>();
+  std::shared_ptr<FakeSource> manifest_source = std::make_shared<FakeSource>(L"capture", calls);
+  std::shared_ptr<FakeSource> kernel_source = std::make_shared<FakeSource>(L"kernel", calls);
   std::shared_ptr<std::atomic<bool>> reading = std::make_shared<std::atomic<bool>>(false);
 
   bool Elevated() override { return elevated; }
@@ -150,7 +182,7 @@ class FakeBackend final : public CaptureBackend {
     open.files.push_back({.object = 1, .name = L"\\Device\\HarddiskVolume9\\mock\\open.txt"});
     return open;
   }
-  Result<std::unique_ptr<CaptureSession>> Start(const etw::SessionSpec& spec) override {
+  Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
     calls->Add(L"start " + spec.kind);
     if (spec.kind == L"kernel" && fail_kernel) {
       return std::unexpected(Error::Win32(kErrorBadLength, L"StartTraceW(kernel)"));
@@ -163,8 +195,6 @@ class FakeBackend final : public CaptureBackend {
     return {};
   }
   etw::LayoutLookup Layouts() override { return test::LookupOf(std::nullopt); }
-
-  std::shared_ptr<Calls> calls;
 };
 
 // The sorted qi- thread names once they equal `expected`, or when kBound passes: a thread names
@@ -220,15 +250,36 @@ TEST_F(CaptureSessionsTest, StartRunsTheSequenceInOrderAndStopUndoesIt) {
   EXPECT_NE(sessions.kernel_channel(), nullptr);
   EXPECT_FALSE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
 
-  sessions.Stop();
-  sessions.Stop();
+  EXPECT_TRUE(sessions.Stop());
+  EXPECT_TRUE(sessions.Stop());
   EXPECT_EQ(sessions.state(), CaptureState::kStopped);
   const std::vector<std::wstring> all = calls_->Taken();
   const std::vector<std::wstring> stopped(all.begin() + static_cast<std::ptrdiff_t>(started.size()),
                                           all.end());
-  EXPECT_EQ(stopped, (std::vector<std::wstring>{L"stop capture", L"stop kernel"}));
+  // The sessions stop first, so each consumer drains its last buffers; then the traces close.
+  EXPECT_EQ(stopped, (std::vector<std::wstring>{L"stop capture", L"stop kernel", L"close capture",
+                                                L"close kernel"}));
+  EXPECT_FALSE(sessions.ended().has_value()) << "the stop's own end is not kept";
   EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
   EXPECT_EQ(log_.Count(L"WARN"), 0U);
+}
+
+// Two consumers that outlive their sessions' stop share one deadline, then their traces close.
+TEST_F(CaptureSessionsTest, ConsumersThatOutliveTheStopShareOneDeadline) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->manifest_source->OutliveStop();
+  backend->kernel_source->OutliveStop();
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  CaptureOptions options = SmallOptions();
+  options.stop_bound = std::chrono::seconds{1};
+  ASSERT_TRUE(sessions.Start(options, std::stop_token()).has_value());
+  const auto before = std::chrono::steady_clock::now();
+  EXPECT_FALSE(sessions.Stop());
+  const auto took = std::chrono::steady_clock::now() - before;
+  EXPECT_GE(took, options.stop_bound * 9 / 10);
+  EXPECT_LT(took, options.stop_bound * 3 / 2) << "one deadline for both, not one each";
+  EXPECT_EQ(sessions.state(), CaptureState::kStopped);
+  EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
 }
 
 TEST_F(CaptureSessionsTest, ASecondStartWhileRunningIsRefused) {
@@ -277,7 +328,7 @@ TEST_F(CaptureSessionsTest, AConsumerThatEndsLeavesTheStateEndedUntilStop) {
   EXPECT_EQ(sessions.state(), CaptureState::kEnded);
   EXPECT_EQ(sessions.ended().value_or(Error::Win32(0, L"none")).code(), kErrorBadLength);
   EXPECT_FALSE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
-  sessions.Stop();
+  EXPECT_TRUE(sessions.Stop());
   EXPECT_EQ(sessions.state(), CaptureState::kStopped);
 }
 

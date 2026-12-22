@@ -27,6 +27,7 @@
 #include "qi/etw/kernel_network.h"
 #include "qi/etw/map_file_rundown.h"
 #include "qi/etw/session.h"
+#include "qi/etw/session_backend.h"
 #include "qi/etw/session_name.h"
 #include "qi/native/etw_calls.h"
 #include "qi/native/testing/loopback_sockets.h"
@@ -207,7 +208,8 @@ TEST(EtwAdminTest, CleanStaleTreatsSystemLoggerSessionsAlikeAndKeepsTheBootSessi
 TEST(EtwAdminTest, TheMapFileRundownListsSystemsNamedViews) {
   test_support::RecordingLogSink log;
   workers::Workers workers({}, log);
-  const Result<std::vector<MappedView>> views = RunMapFileRundown(workers, std::stop_token());
+  const MapFileRundown::Run run = MakeMapFileRundownRun(workers, log, MakeSystemSessionBackend());
+  const Result<std::vector<MappedView>> views = run(std::stop_token());
   ASSERT_TRUE(views.has_value()) << views.error().ToString();
   std::vector<std::wstring> named;
   for (const MappedView& view : *views) {
@@ -243,13 +245,14 @@ TEST(EtwAdminTest, TwoCallersShareOneRundown) {
   workers::Workers workers({}, log);
   std::atomic<int> runs{0};
   std::atomic<bool> go{false};
+  const MapFileRundown::Run run = MakeMapFileRundownRun(workers, log, MakeSystemSessionBackend());
   MapFileRundown rundown([&](const std::stop_token& stop) {
     runs.fetch_add(1);
     const auto deadline = std::chrono::steady_clock::now() + kBound;
     while (!go.load() && std::chrono::steady_clock::now() < deadline) {
       std::this_thread::sleep_for(kPoll);
     }
-    return RunMapFileRundown(workers, stop);
+    return run(stop);
   });
   std::atomic<std::size_t> first{0};
   std::atomic<std::size_t> second{0};

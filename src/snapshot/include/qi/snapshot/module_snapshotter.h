@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <stop_token>
@@ -16,6 +17,10 @@
 #include "qi/snapshot/module_snapshot.h"
 #include "qi/snapshot/process_handle_cache.h"
 #include "qi/snapshot/sources.h"
+
+namespace qi {
+class LogSink;
+}  // namespace qi
 
 namespace qi::workers {
 class Workers;
@@ -119,15 +124,19 @@ class SystemViews {
   SystemViews& operator=(SystemViews&&) = delete;
   virtual ~SystemViews() = default;
 
-  // Every view of PID 4, named or not. Blocks: call it from a worker.
-  [[nodiscard]] virtual Result<std::vector<etw::MappedView>> Read(const std::stop_token& stop) = 0;
+  // Every view of PID 4, named or not; views read less than `reuse` ago may be returned again
+  // (ModuleScope::views_reuse). Blocks: call it from a worker.
+  [[nodiscard]] virtual Result<std::vector<etw::MappedView>> Read(
+      const std::stop_token& stop, std::chrono::milliseconds reuse) = 0;
 };
 
-// The views from etw's map-file rundown, one at a time and shared by concurrent snapshots.
+// The views from etw's map-file rundown on this system's sessions, one at a time, shared by
+// concurrent snapshots and reused as ModuleScope::views_reuse allows.
 class RundownSystemViews final : public SystemViews {
  public:
-  explicit RundownSystemViews(workers::Workers& workers);
-  [[nodiscard]] Result<std::vector<etw::MappedView>> Read(const std::stop_token& stop) override;
+  RundownSystemViews(workers::Workers& workers, LogSink& log);
+  [[nodiscard]] Result<std::vector<etw::MappedView>> Read(const std::stop_token& stop,
+                                                          std::chrono::milliseconds reuse) override;
 
  private:
   etw::MapFileRundown rundown_;
@@ -138,14 +147,16 @@ class RundownSystemViews final : public SystemViews {
 class UnavailableSystemViews final : public SystemViews {
  public:
   explicit UnavailableSystemViews(std::wstring reason) : reason_(std::move(reason)) {}
-  [[nodiscard]] Result<std::vector<etw::MappedView>> Read(const std::stop_token& stop) override;
+  [[nodiscard]] Result<std::vector<etw::MappedView>> Read(const std::stop_token& stop,
+                                                          std::chrono::milliseconds reuse) override;
 
  private:
   std::wstring reason_;
 };
 
 // RundownSystemViews when this process is elevated.
-[[nodiscard]] std::unique_ptr<SystemViews> ChooseSystemViews(workers::Workers& workers);
+[[nodiscard]] std::unique_ptr<SystemViews> ChooseSystemViews(workers::Workers& workers,
+                                                             LogSink& log);
 
 // The headers of an image file.
 class HeaderReader {
@@ -171,6 +182,8 @@ class FileHeaderReader final : public HeaderReader {
 // NtImageFlags where the probe report lists MemoryImageInformation available.
 [[nodiscard]] std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report);
 
+// Every source must be set: ModuleSnapshotter's constructor throws std::invalid_argument for a
+// null one.
 struct ModuleSources {
   std::unique_ptr<ProcessList> processes;
   std::unique_ptr<ProcessOpener> opener;  // For a process list that opens processes.
@@ -189,12 +202,13 @@ struct ModuleSources {
 // relocation and architecture, read once per file per snapshot, and for a file on a share only with
 // ModuleScope::share_headers. A protected process keeps its region rows, with the loader fields
 // LoaderReason::kProtected. The System process lists the kernel drivers (KernelDriverList), each
-// sized by its file's SizeOfImage, and its named user-mode views (SystemViews), whose failure is
-// its views_failure. A process whose region walk fails keeps no rows and its
-// ModuleProcess::failure. TakeModules may run on several threads at once, and ReleaseHandles beside
-// it.
+// sized by its file's SizeOfImage, and its named user-mode views (SystemViews, read only when
+// System is in scope), whose failure is its views_failure. A process whose region walk fails keeps
+// no rows and its ModuleProcess::failure. TakeModules may run on several threads at once, and
+// ReleaseHandles beside it.
 class ModuleSnapshotter {
  public:
+  // Throws std::invalid_argument when a source is null.
   explicit ModuleSnapshotter(ModuleSources sources);
 
   // Fails with the process list's error, or ERROR_CANCELLED when `stop` is requested. Blocks: a

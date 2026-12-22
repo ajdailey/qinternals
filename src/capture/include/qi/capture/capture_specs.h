@@ -23,6 +23,8 @@ inline constexpr std::uint32_t kKernelFlags =
     etw::classic_flag::kProcess | etw::classic_flag::kRegistry | etw::classic_flag::kVaMap |
     etw::classic_flag::kDiskFileIo | etw::classic_flag::kFileIoInit;
 
+inline constexpr std::chrono::seconds kDefaultStopBound{5};
+
 // What a capture starts with. The buffers and flush timer are provisional until the event rates
 // are measured.
 struct CaptureOptions {
@@ -33,6 +35,8 @@ struct CaptureOptions {
   std::chrono::seconds flush_timer{1};
   ChannelLimits manifest_channel = kDefaultChannelLimits;
   ChannelLimits kernel_channel = kDefaultChannelLimits;
+  // How long a stop waits for both consumers to drain, once both sessions are stopped.
+  std::chrono::milliseconds stop_bound{kDefaultStopBound};
 };
 
 // QInternals-capture-<pid>-<create time>: Kernel-File (kFileKeywords, the file name rundown),

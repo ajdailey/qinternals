@@ -104,7 +104,8 @@ class ModuleSearchTest : public ::testing::Test {
        .loader = std::make_unique<snapshot::RegionOnlyLoaderWalk>(L"mock"),
        .image_flags = std::make_unique<snapshot::UnavailableImageFlags>(L"mock"),
        .drivers = std::make_unique<OneDriver>(),
-       .headers = std::make_unique<RecordingReader>(paths_)},
+       .headers = std::make_unique<RecordingReader>(paths_),
+       .system_views = std::make_unique<snapshot::UnavailableSystemViews>(L"mock")},
       std::make_unique<paths::SystemDeviceSource>(),
       enricher_};
 };

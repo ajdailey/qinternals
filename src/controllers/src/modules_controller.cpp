@@ -147,6 +147,10 @@ void ModulesController::StartSearch(const services::ModuleQuery& query, services
   ++search_number_;
   const std::uint64_t generation = NextGeneration(kSearchKind);
   searching_ = WithCheck(query, busy);
+  // A refresh takes System's views from a rundown up to one interval old; the user's search does
+  // not.
+  searching_.views_reuse =
+      background_ ? std::chrono::milliseconds(auto_refresh_) : std::chrono::milliseconds{0};
   searching_order_ = order_;
   checks_ = {};
   search_ = SearchState::kSearching;

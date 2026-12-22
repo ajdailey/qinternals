@@ -110,6 +110,10 @@ struct ModuleScope {
   // Also reads the headers of images on a share or a mapped drive, whose server can hold the call
   // without end; otherwise their relocation and architecture stay unknown.
   bool share_headers = false;
+  // System's views from a rundown that ended less than this long ago are used again (at most
+  // etw::kMaxRundownReuse); 0 runs a rundown for this snapshot. A periodic refresh passes its
+  // interval.
+  std::chrono::milliseconds views_reuse{0};
 
   friend bool operator==(const ModuleScope&, const ModuleScope&) = default;
 };

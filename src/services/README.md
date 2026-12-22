@@ -315,7 +315,7 @@ the session stopped is a new attempt, counting from zero:
 | Running | `kCounting`, `since` the start, the lost count | Runs until the last `Stop`'s task or shutdown step 4 |
 
 The start, each update and the stop run on the I/O pool under the attempt's lock
-(`std::timed_mutex`), which is held across the session calls so one runs at a time; `Count` and
+(`etw::SessionLock`), which is held across the session calls so one runs at a time; `Count` and
 `Stop` touch only an atomic token and controller-thread state, so the controller thread never waits
 on it. A task's update is dropped for a subscriber once a `Stop` of it comes after the `Count` that
 submitted the task, so a show never receives an earlier show's state. Shutdown step 4

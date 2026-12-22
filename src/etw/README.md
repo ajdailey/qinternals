@@ -17,10 +17,12 @@ Network tab and the Processes tab's Network column
 |---|---|
 | `session_name.h` | `SessionName`, `ParseSessionName`, `SessionOwner` |
 | `session.h` | `SessionSpec`, `Session`, `ThisProcessKey` |
+| `session_backend.h` | `SessionBackend`, `TraceSession`, `MakeSystemSessionBackend` |
+| `session_lock.h` | `SessionLock`, `kStopLockBound` |
 | `consumer.h` | `TraceSource`, `OpenRealTimeSource`, `Consumer`, `ConsumerEnded` |
 | `clean_stale.h` | `CleanStale`, `SessionControl`, `StaleSessions` |
 | `classic_events.h` | The FileIo, Registry and Process event classes, their opcodes and classic flags; `ReadMapFile`, `ReadFileName` |
-| `map_file_rundown.h` | `MappedView`, `RunMapFileRundown`, `MapFileRundown`, `RundownCollector`, `MapFileRundownSession` |
+| `map_file_rundown.h` | `MappedView`, `MapFileRundown`, `MakeMapFileRundownRun`, `RundownCollector`, `MapFileRundownSession`, `kMaxRundownReuse` |
 | `schema_cache.h` | `SchemaCache`, `LayoutLookup` |
 | `payload_reader.h` | `PayloadReader`, `FieldExtent` |
 | `kernel_network.h` | `KernelNetworkSession`, `KernelNetworkDecoder`, `NetworkEvent` |
@@ -48,8 +50,9 @@ The Kernel-Network counters session keeps the system's buffer and flush settings
 
 `Consumer::Start` runs `TraceSource::Process` (`ProcessTrace` for `OpenRealTimeSource`) on a
 `Workers::Dedicated` thread `qi-etw-<kind>`: `ProcessTrace` takes one real-time session per call.
-`WaitEnded` waits, with a bound, for the thread's task to return, for an owner that stops the
-session only once its consumer is drained or closed.
+`WaitEnded` waits, with a bound, for the thread's task to return, for an owner that reads what
+the consumer delivered only once it has drained. A task `Workers` skips (its thread first ran past
+shutdown step 2) also reads as ended: the task closure marks it when destroyed, run or not.
 
 | Stop path | Closes the trace through |
 |---|---|
@@ -59,9 +62,27 @@ session only once its consumer is drained or closed.
 
 The destructor does not wait for the thread; shutdown step 3 joins it. `RealTimeSource::Close`
 takes the trace under its lock and calls `CloseTrace` outside it, so a `Close` from another thread
-never waits on `ProcessTrace`. The session's owner stops the session at step 4: `NetworkCounting`
-and `capture::CaptureSessions` register `Phase::kStopSessions`. A worker still inside a session
-call 1 s into that step leaves the session to be stopped by its name.
+never waits on `ProcessTrace`. The session's owner stops the session at step 4 through its
+[`SessionLock`](#session-lock).
+
+## Session lock
+
+`SessionLock` is held across an owner's session calls (start, update, stop), so one call runs at a
+time and two starts never share a session name. `StopAll`, from shutdown step 4
+(`StopAtShutdown`) and the owner's destructor, waits `kStopLockBound` (1 s) for it and runs the
+owner's stop under it. Past the bound a worker is still inside a session call: `StopAll` stops the
+owner's sessions by name instead and logs one WARN (`<owner>: a session call has not returned;
+stop by name: <outcome>`). The step holds its owner weakly and does nothing once the owner is gone.
+Lock order: this lock first; code under it takes only locks held for no call.
+
+| Owner | Sessions | Stopped by name |
+|---|---|---|
+| `services::NetworkCounting` | The Kernel-Network counters session | `CounterSource::StopByName` |
+| `capture::CaptureSessions` | `capture`, `kernel` | Both, by kind |
+| The map-file rundown (`MakeMapFileRundownRun`) | `rundown` | `rundown` |
+
+`SessionBackend` starts sessions (`TraceSession`: open, enable, losses, stop) and stops one by
+name; `MakeSystemSessionBackend` is `Session` under this process's key, and tests use fakes.
 
 ## Stale sessions
 
@@ -114,23 +135,29 @@ A rundown's name events carry the file key where `FileIo_Name` names the file ob
 
 ## Map-file rundown
 
-`RunMapFileRundown` lists the file views of every process, on a worker:
+`MakeMapFileRundownRun` gives the run that lists the file views of every process, on a worker, over
+a `SessionBackend`:
 
 1. Starts system-logger session `QInternals-rundown-<pid>-<create time>` with `IMAGE_LOAD`,
    `VAMAP` and `FILE_IO_INIT`, the flags measured on 26300; the start logs a `MapFileDCStart`
    (opcode 39) event per view.
 2. Opens its consumer on `qi-etw-rundown` and waits, within 10 s, for the first event. A session
-   stopped before `ProcessTrace` runs is assumed to deliver nothing (not measured).
+   stopped before `ProcessTrace` runs is assumed to deliver nothing (not measured). A consumer
+   that ends first ends the run with its error.
 3. Stops the session, which logs the file names, and waits, within 10 s, for the consumer to
    drain it.
 4. `RundownCollector` names each view by the name event of its file key.
 
 Unelevated the run fails with `ERROR_ACCESS_DENIED`; a stop ends it with `ERROR_CANCELLED`, a bound
-with `ERROR_TIMEOUT`. Shutdown step 2 closes its consumer through the thread's stop token, and the
-`Session` owner stops the session.
+with `ERROR_TIMEOUT`. The session's start and stop run under the rundown's `SessionLock`. Shutdown
+step 2 closes its consumer through the thread's stop token, and step 4 stops a session still
+running.
 
 `MapFileRundown` runs one rundown at a time: a caller arriving while one runs waits for it and
-gets its result.
+gets its result. `Views(stop, reuse)` returns the last result while it is younger than `reuse`,
+capped at `kMaxRundownReuse` (60 s); a result past the cap is discarded at the next call. The
+Modules tab's Auto-refresh passes its interval, so a refresh runs the rundown at most once per
+interval.
 
 ## Kernel-Network
 
@@ -170,9 +197,10 @@ with no data logs no event. Both observed.
 | `SchemaCacheTest` | One lookup per key; a failure kept |
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |
 | `CleanStaleTest` | Over a fake list: only an ended owner's sessions stop, a reused PID included, system-logger names alike; failures reported |
-| `ConsumerTest` | On `Workers` over a fake source: `Close` ends the thread without `ConsumerEnded`; a source that returns runs it once; `WaitEnded` returns once the task has; the shutdown closes the source and leaves no `qi-` thread; a start after the shutdown began is refused |
+| `ConsumerTest` | On `Workers` over a fake source: `Close` ends the thread without `ConsumerEnded`; a source that returns runs it once; `WaitEnded` returns once the task has, and at step 4 for a task skipped after step 2 (`Config::before_dedicated_task` holds the thread); the shutdown closes the source and leaves no `qi-` thread; a start after the shutdown began is refused |
 | `ClassicEventsTest` | Each map event form for both pointer sizes, any other size refused; a name read to its terminator, a name without one refused |
-| `RundownCollectorTest`, `MapFileRundownTest` | Views named by their file key's name event, nameless views kept, unreadable payloads counted; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait |
+| `SessionLockTest` | A free lock stops under it; a call held past the bound stops by name with one WARN; the step stops only while its owner exists |
+| `RundownCollectorTest`, `MapFileRundownTest` | Views named by their file key's name event, nameless views kept, unreadable payloads counted; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a result reused within the caller's period and discarded past it or the cap; over a fake backend, the run names the views delivered and stops its session, and a consumer that fails ends the run at once with its error |
 | `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (on 26300 `ntdll.dll` and `vertdll.dll` under `System32`, `ntdll.dll` under `SysWOW64`) and leaves no session; two callers share one rundown |
 
 The `etw_payload` fuzz target, which runs `PayloadReader`, the classic readers and the capture

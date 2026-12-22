@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -28,9 +29,12 @@ struct FieldExtent {
 //   length or count names a field that is not an earlier integer;
 // - ERROR_NOT_SUPPORTED: it is a struct, or an in-type the reader does not size.
 //
-// The reader keeps views of `layout` and `payload`, which must outlive it.
+// The reader keeps views of `layout` and `payload`, which must outlive it. A layout of up to
+// kInlineFields fields allocates nothing on the success path.
 class PayloadReader {
  public:
+  static constexpr std::size_t kInlineFields = 32;
+
   PayloadReader(const native::EtwLayout& layout, std::span<const std::byte> payload,
                 std::size_t pointer_size);
 
@@ -47,11 +51,16 @@ class PayloadReader {
   [[nodiscard]] Result<std::uint64_t> IntegerAt(std::size_t index) const;
   [[nodiscard]] Result<std::size_t> ElementSize(const native::EtwField& field,
                                                 std::size_t offset) const;
+  // The extent of located field `index`.
+  [[nodiscard]] const Result<FieldExtent>& At(std::size_t index) const;
 
   const native::EtwLayout* layout_;
   std::span<const std::byte> payload_;
   std::size_t pointer_size_;
-  std::vector<Result<FieldExtent>> extents_;  // One per field of the layout.
+  // One extent per field of the layout: the first kInlineFields here, the rest in overflow_.
+  std::array<Result<FieldExtent>, kInlineFields> inline_{};
+  std::vector<Result<FieldExtent>> overflow_;
+  std::size_t located_ = 0;  // Fields located so far.
 };
 
 }  // namespace qi::etw

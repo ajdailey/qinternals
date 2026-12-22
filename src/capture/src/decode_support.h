@@ -54,13 +54,12 @@ void SetStatus(Draft& draft, std::uint64_t status);
 // the first field that fails, or a layout the cache cannot find, fails the event. `what` names it.
 template <typename Fill>
 [[nodiscard]] Result<std::optional<Draft>> WithLayout(const native::EtwEvent& event,
-                                                      etw::SchemaCache& schemas,
-                                                      const std::wstring& what, Draft draft,
-                                                      const Fill& fill) {
+                                                      etw::SchemaCache& schemas, EventName what,
+                                                      Draft draft, const Fill& fill) {
   const Result<std::shared_ptr<const native::EtwLayout>> layout = schemas.Find(event);
   if (!layout) {
-    return std::unexpected(Error::Win32(layout.error().code(),
-                                        std::format(L"{}: {}", what, layout.error().operation())));
+    return std::unexpected(Error::Win32(
+        layout.error().code(), std::format(L"{}: {}", what.Text(), layout.error().operation())));
   }
   const PayloadFields fields(**layout, event.payload, event.pointer_size, what);
   FieldCollector read(fields);
