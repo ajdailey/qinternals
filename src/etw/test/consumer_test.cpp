@@ -1,7 +1,8 @@
 // Consumer on Workers over a fake source that blocks in Process until closed: Close ends the
 // thread without `ended`; a source that returns by itself runs `ended` once; WaitEnded returns once
-// the thread's task has, or once Workers skipped it; Workers' shutdown closes the source and leaves
-// no qi-etw thread; a start after the shutdown began is refused.
+// the thread's task has, or once Workers skipped it; only an end before any close reads as drained;
+// Workers' shutdown closes the source and leaves no qi-etw thread; a start after the shutdown began
+// is refused.
 
 #include "qi/etw/consumer.h"
 
@@ -110,6 +111,7 @@ TEST(ConsumerTest, CloseEndsTheThreadWithoutEnded) {
     EXPECT_EQ(test_support::QiThreadNames(), std::vector<std::wstring>{L"qi-etw-test"});
     consumer->Close();
     EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+    EXPECT_FALSE(consumer->Drained());
     workers.Shutdown(workers::Trigger::kRunEnd);
   }
   EXPECT_TRUE(ended.errors().empty());
@@ -126,6 +128,9 @@ TEST(ConsumerTest, ASourceThatEndsByItselfRunsEndedOnce) {
   const std::vector<Error> errors = ended.WaitForOne();
   ASSERT_EQ(errors.size(), 1U);
   EXPECT_EQ(errors.at(0).code(), kErrorBadLength);
+  EXPECT_TRUE(consumer->WaitEnded(kBound));
+  consumer->Close();
+  EXPECT_TRUE(consumer->Drained()) << "the close came after the end";
   workers.Shutdown(workers::Trigger::kRunEnd);
   EXPECT_EQ(ended.errors().size(), 1U);
 }
@@ -142,6 +147,7 @@ TEST(ConsumerTest, TheShutdownClosesTheSourceAndLeavesNoThread) {
     ASSERT_TRUE(source->WaitProcessing());
     workers.Shutdown(workers::Trigger::kWindowClose);
     EXPECT_GE(source->closes(), 1);
+    EXPECT_FALSE((*consumer)->Drained());
   }
   EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
   EXPECT_EQ(log.Count(L"WARN"), 0U);
@@ -203,6 +209,7 @@ TEST(ConsumerTest, ASkippedTaskEndsTheConsumer) {
   });
   workers.Shutdown(workers::Trigger::kWindowClose);
   EXPECT_EQ(ended_at_step4, std::optional<bool>(true));
+  EXPECT_FALSE(consumer->Drained()) << "nothing read its buffers";
   EXPECT_FALSE(source->WaitProcessing(std::chrono::milliseconds(0)));
   EXPECT_TRUE(ended.errors().empty());
 }

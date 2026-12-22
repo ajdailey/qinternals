@@ -6,18 +6,21 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "header_cache.h"
 #include "module_join.h"
 #include "probe_choice.h"
+#include "qi/common/log_sink.h"
 #include "qi/etw/map_file_rundown.h"
 #include "qi/etw/session_backend.h"
 #include "qi/native/elevation.h"
@@ -31,8 +34,11 @@
 namespace qi::snapshot {
 namespace {
 
-constexpr const wchar_t* kViewsIncomplete = L"incomplete";  // ModuleProcess::views_failure
-constexpr std::size_t kSourceCount = 7;                     // The members of ModuleSources.
+constexpr std::wstring_view kComponent = L"snapshot";
+// ModuleProcess::views_failure of a read that was not Complete, and of one that named no view.
+constexpr const wchar_t* kViewsIncomplete = L"incomplete";
+constexpr const wchar_t* kNoViewNamed = L"no view named";
+constexpr std::size_t kSourceCount = 7;  // The members of ModuleSources.
 // The DOS, file and optional headers and a full section table fit in 8 KiB.
 constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
 
@@ -66,9 +72,16 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
   return sources;
 }
 
+// Whether `views` holds views and none has a name.
+[[nodiscard]] bool NoneNamed(const std::vector<etw::MappedView>& views) {
+  return !views.empty() && std::ranges::all_of(views, [](const etw::MappedView& view) {
+    return view.nt_path.empty();
+  });
+}
+
 // System's named user-mode views: mapped views, in no loader list. A view the rundown names no
 // file for is left out, as a nameless view is for every process. Sets `process`'s views_failure
-// when the read lost events; the rows stand.
+// when the read was not Complete or named none of them; the rows stand.
 [[nodiscard]] Result<std::vector<ModuleRow>> SystemViewRows(ModuleProcess& process,
                                                             SystemViews& source,
                                                             std::chrono::milliseconds reuse,
@@ -79,6 +92,8 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
   }
   if (!read->counts.Complete()) {
     process.views_failure = kViewsIncomplete;
+  } else if (NoneNamed(read->views)) {
+    process.views_failure = kNoViewNamed;
   }
   std::vector<ModuleRow> rows;
   for (etw::MappedView& view : read->views) {
@@ -177,7 +192,11 @@ std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report) 
 }
 
 RundownSystemViews::RundownSystemViews(workers::Workers& workers, LogSink& log)
-    : rundown_(etw::MakeMapFileRundownRun(workers, log, etw::MakeSystemSessionBackend())) {}
+    : RundownSystemViews(etw::MakeMapFileRundownRun(workers, log, etw::MakeSystemSessionBackend()),
+                         log) {}
+
+RundownSystemViews::RundownSystemViews(etw::MapFileRundown::Run run, LogSink& log)
+    : rundown_(std::move(run)), log_(&log) {}
 
 Result<etw::RundownViews> RundownSystemViews::Read(const std::stop_token& stop,
                                                    std::chrono::milliseconds reuse) {
@@ -186,6 +205,12 @@ Result<etw::RundownViews> RundownSystemViews::Read(const std::stop_token& stop,
     return std::unexpected(read.error());
   }
   std::erase_if(read->views, [](const etw::MappedView& view) { return view.pid != kSystemPid; });
+  // The rundown logs its own WARN for a run that is not Complete.
+  if (read->counts.Complete() && NoneNamed(read->views) && !none_named_logged_.exchange(true)) {
+    log_->Write(LogLevel::kWarn, kComponent,
+                std::format(L"none of System's {} views named: {}", read->views.size(),
+                            etw::ToText(read->counts)));
+  }
   return read;
 }
 

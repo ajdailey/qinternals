@@ -33,6 +33,9 @@ class TraceSession {
   // ControlTraceW stop, with the session's final losses: the consumer receives the last buffers,
   // then ProcessTrace returns. ERROR_WMI_INSTANCE_NOT_FOUND when the session no longer runs.
   [[nodiscard]] virtual Result<native::EtwLosses> Stop() = 0;
+  // The stop by the session's name, for a session Stop failed on. Once it succeeds this object
+  // holds no session.
+  [[nodiscard]] virtual Result<void> StopByName() = 0;
 };
 
 // Where a component's sessions come from: this process's etw sessions outside tests.
@@ -52,12 +55,11 @@ class SessionBackend {
   [[nodiscard]] virtual Result<void> StopByName(const SessionSpec& spec) = 0;
 };
 
-// Stops `session`, which `backend` started from `spec`, and returns its final losses; nullopt when
-// the stop did not return them. A stop that fails while the session runs is made again by name,
-// with one WARN under `component`.
+// Stops `session`, of kind `kind`, and returns its final losses; nullopt when the stop did not
+// return them. A stop that fails while the session runs is made again by name, with one WARN under
+// `component`.
 [[nodiscard]] std::optional<native::EtwLosses> StopSession(TraceSession& session,
-                                                           SessionBackend& backend,
-                                                           const SessionSpec& spec, LogSink& log,
+                                                           std::wstring_view kind, LogSink& log,
                                                            std::wstring_view component) noexcept;
 
 // Session::Start under this process's key, its trace through OpenRealTimeSource.

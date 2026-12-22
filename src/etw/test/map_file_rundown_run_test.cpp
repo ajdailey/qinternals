@@ -38,6 +38,8 @@ namespace qi::etw {
 namespace {
 
 using test::FileIo;
+using test::Image;
+using test::ImagePayload;
 using test::kLowBase;
 using test::kNamedKey;
 using test::MapPayload;
@@ -47,6 +49,7 @@ constexpr std::chrono::seconds kBound{5};
 constexpr std::uint32_t kErrorBadLength = 24;
 constexpr std::uint32_t kErrorCancelled = 1223;
 constexpr std::uint32_t kNoResult = 0xFFFFFFFF;
+constexpr std::uint32_t kOtherPid = 700;
 
 // When the fake consumer fails.
 enum class Fails : std::uint8_t { kBeforeEvents, kAfterEvents };
@@ -94,7 +97,7 @@ class RundownSource final : public TraceSource {
 struct BackendState {
   std::atomic<int> starts{0};
   std::atomic<int> stops{0};
-  std::atomic<int> stops_by_name{0};
+  std::atomic<int> stops_by_name{0};      // By the session itself.
   std::optional<Error> consumer_fails{};  // The consumer's failure,
   Fails fails = Fails::kBeforeEvents;     // and when it comes.
   native::EtwLosses lost_at_stop{};
@@ -114,6 +117,10 @@ class RundownSession final : public TraceSession {
   }
   Result<void> EnableProviders() override { return {}; }
   Result<native::EtwLosses> Losses() override { return native::EtwLosses{}; }
+  Result<void> StopByName() override {
+    state_->stops_by_name.fetch_add(1);
+    return {};
+  }
   Result<native::EtwLosses> Stop() override {
     if (source_ && !state_->outlives_stop) {
       source_->End();
@@ -141,17 +148,15 @@ class RundownBackend final : public SessionBackend {
     state_->starts.fetch_add(1);
     return std::make_unique<RundownSession>(state_, events_);
   }
-  Result<void> StopByName(const SessionSpec& /*spec*/) override {
-    state_->stops_by_name.fetch_add(1);
-    return {};
-  }
+  Result<void> StopByName(const SessionSpec& /*spec*/) override { return {}; }
 
  private:
   std::shared_ptr<BackendState> state_;
   std::vector<native::EtwEvent> events_;
 };
 
-// A run on Workers over a fake session that delivers one view and its name.
+// A run on Workers over a fake session that delivers one view, its name event and an image event of
+// another process.
 class RundownRunTest : public ::testing::Test {
  public:
   [[nodiscard]] MapFileRundown::Run Run(std::vector<native::EtwEvent> events) {
@@ -159,10 +164,15 @@ class RundownRunTest : public ::testing::Test {
                                  std::make_unique<RundownBackend>(state_, std::move(events)));
   }
   [[nodiscard]] std::vector<native::EtwEvent> ViewAndName() const {
-    return {FileIo(file_io::kMapFileRundownStart, map_), FileIo(file_io::kFileRundown, name_)};
+    return {FileIo(file_io::kMapFileRundownStart, map_), FileIo(file_io::kFileRundown, name_),
+            Image(other_image_)};
   }
   [[nodiscard]] std::vector<native::EtwEvent> ViewOnly() const {
     return {FileIo(file_io::kMapFileRundownStart, map_)};
+  }
+  // The view's process and base, and no FileRundown event.
+  [[nodiscard]] std::vector<native::EtwEvent> ViewAndImage() const {
+    return {FileIo(file_io::kMapFileRundownStart, map_), Image(image_)};
   }
   // Waits for the run's session stop, or kBound.
   [[nodiscard]] bool SessionStops() const {
@@ -177,6 +187,10 @@ class RundownRunTest : public ::testing::Test {
   workers::Workers workers_{{}, log_};
   std::shared_ptr<BackendState> state_ = std::make_shared<BackendState>();
   std::vector<std::byte> map_ = MapPayload({.base = kLowBase, .key = kNamedKey});
+  std::vector<std::byte> image_ =
+      ImagePayload({.base = kLowBase}, L"\\Device\\HarddiskVolume9\\i.dll");
+  std::vector<std::byte> other_image_ =
+      ImagePayload({.base = kLowBase, .pid = kOtherPid}, L"\\Device\\HarddiskVolume9\\i.dll");
   std::vector<std::byte> name_ = NamePayload(kNamedKey, L"\\Device\\HarddiskVolume9\\v.dll");
 };
 
@@ -203,13 +217,30 @@ TEST_F(RundownRunTest, LossesTheStopReturnsAreReportedWithTheViews) {
   EXPECT_EQ(log_.Count(L"7 events and 2 buffers lost"), 1U);
 }
 
-// Views without any FileRundown event are incomplete.
-TEST_F(RundownRunTest, ViewsWithoutAFileRundownEventAreIncomplete) {
-  const Result<RundownViews> run = Run(ViewOnly())(std::stop_token());
+// A Windows build that logs no FileRundown event for a view's file: the image event names it, and
+// the run is complete.
+TEST_F(RundownRunTest, AViewWithoutANameEventIsNamedByItsImageAndTheRunIsComplete) {
+  const Result<RundownViews> run = Run(ViewAndImage())(std::stop_token());
   ASSERT_TRUE(run.has_value()) << run.error().ToString();
-  EXPECT_EQ(run->views.size(), 1U);
-  EXPECT_FALSE(run->counts.Complete());
+  ASSERT_EQ(run->views.size(), 1U);
+  EXPECT_EQ(run->views.front().nt_path, L"\\Device\\HarddiskVolume9\\i.dll");
+  EXPECT_TRUE(run->counts.Complete()) << ToText(run->counts);
+  EXPECT_EQ(log_.Count(L"WARN"), 0U);
+}
+
+// Views without any image start event are incomplete, and so is a run without a map event.
+TEST_F(RundownRunTest, ARunWithoutImageOrMapEventsIsIncomplete) {
+  const Result<RundownViews> views = Run(ViewOnly())(std::stop_token());
+  ASSERT_TRUE(views.has_value()) << views.error().ToString();
+  EXPECT_EQ(views->views.size(), 1U);
+  EXPECT_FALSE(views->counts.Complete());
   EXPECT_EQ(log_.Count(L"WARN"), 1U);
+  const Result<RundownViews> images = Run({Image(image_)})(std::stop_token());
+  ASSERT_TRUE(images.has_value()) << images.error().ToString();
+  EXPECT_TRUE(images->views.empty());
+  EXPECT_FALSE(images->counts.Complete());
+  EXPECT_EQ(log_.Count(L"WARN map-file rundown incomplete: 0 map events, 1 image start events"),
+            1U);
 }
 
 // A stop that fails is made again by name, and the losses it did not return read as unknown.

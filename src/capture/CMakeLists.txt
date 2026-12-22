@@ -13,8 +13,10 @@ qi_add_core_library(
   src/payload_fields.cpp
   src/record_channel.cpp
   src/system_capture_backend.cpp)
-target_link_libraries(qi_capture PUBLIC qi::common qi::native qi::workers qi::etw PRIVATE qi::snapshot
-                                                                                       qi::names)
+target_link_libraries(
+  qi_capture
+  PUBLIC qi::common qi::native qi::workers qi::etw
+  PRIVATE qi::snapshot qi::names qi::wil)
 
 # Default lane: the queue and channel, loss accounting, every decoder over synthetic events, the
 # sink, the start and stop sequence over a fake backend, and the etw_payload seed corpus (the

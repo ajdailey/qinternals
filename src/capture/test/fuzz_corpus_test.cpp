@@ -1,7 +1,7 @@
 // The etw_payload seed corpus: each committed seed, one per Kernel-Network data event, replays
 // through the fuzz harness and decodes to its expected event; the classic kernel seeds are
-// generated here, replayed to their expected operation, and written to fuzz-seeds under the
-// preset's build directory for the gate's fuzz run.
+// generated here, replayed to their expected operation (the Image seed to its fields), and written
+// to fuzz-seeds under the preset's build directory for the gate's fuzz run.
 
 #include <gtest/gtest.h>
 
@@ -347,11 +347,20 @@ struct ClassicSeed {
   return seeds;
 }
 
-TEST(FuzzCorpusTest, TheClassicSeedsDecodeToTheirOperationsAndAreWritten) {
+// Writes a generated seed for the gate's fuzz run.
+void WriteSeed(const std::wstring& name, const std::vector<std::uint8_t>& bytes) {
   const std::filesystem::path out(QI_ETW_PAYLOAD_GENERATED);
   std::error_code error;
   std::filesystem::create_directories(out, error);
   ASSERT_FALSE(error) << out;
+  std::ofstream file(out / name, std::ios::binary | std::ios::trunc);
+  for (const std::uint8_t byte : bytes) {
+    file.put(static_cast<char>(byte));
+  }
+  EXPECT_TRUE(file.good()) << out / name;
+}
+
+TEST(FuzzCorpusTest, TheClassicSeedsDecodeToTheirOperationsAndAreWritten) {
   for (const ClassicSeed& seed : ClassicSeeds()) {
     EXPECT_EQ(fuzz::EtwPayloadOneInput(seed.bytes.data(), seed.bytes.size()), 0);
     const std::optional<fuzz::PayloadInput> input =
@@ -360,12 +369,44 @@ TEST(FuzzCorpusTest, TheClassicSeedsDecodeToTheirOperationsAndAreWritten) {
     const Result<std::optional<capture::Draft>> decoded = fuzz::DecodeInput(*input);
     ASSERT_TRUE(decoded.has_value()) << decoded.error().ToString();
     EXPECT_EQ(decoded->value_or(capture::Draft{}).record.operation, seed.operation);
-    std::ofstream file(out / seed.name, std::ios::binary | std::ios::trunc);
-    for (const std::uint8_t byte : seed.bytes) {
-      file.put(static_cast<char>(byte));
-    }
-    EXPECT_TRUE(file.good()) << out / seed.name;
+    WriteSeed(seed.name, seed.bytes);
   }
+}
+
+// The Image start-rundown seed: ReadImage reads it, and no capture decoder does.
+TEST(FuzzCorpusTest, TheImageSeedReadsAndIsWritten) {
+  constexpr std::uint64_t kBase = 0x7FFE0000;
+  constexpr std::uint64_t kSize = 0x10000;
+  constexpr std::uint32_t kPid = 5000;
+  constexpr std::u16string_view kName = u"\\Device\\HarddiskVolume9\\mock\\a.dll";
+  const std::vector<std::uint8_t> bytes =
+      SeedBuilder(image_op::kRundownStart, fuzz::PayloadSource::kKernelImage, true)
+          .RawPointer(kBase)
+          .RawPointer(kSize)
+          .RawU32(kPid)
+          .RawU32(0)
+          .RawU32(0)
+          .RawU32(0)
+          .RawPointer(kBase)
+          .RawPointer(0)
+          .RawPointer(0)
+          .Text(kName)
+          .Bytes();
+  EXPECT_EQ(fuzz::EtwPayloadOneInput(bytes.data(), bytes.size()), 0);
+  const std::optional<fuzz::PayloadInput> input =
+      fuzz::ReadPayloadInput(std::as_bytes(std::span(bytes)));
+  ASSERT_TRUE(input.has_value());
+  const fuzz::PayloadInput& read = *input;
+  EXPECT_EQ(fuzz::EventOf(read).provider, kImageClass);
+  const Result<ImageFields> image = ReadImage(read.payload, read.pointer_size);
+  ASSERT_TRUE(image.has_value()) << image.error().ToString();
+  EXPECT_EQ(image->base, kBase);
+  EXPECT_EQ(image->size, kSize);
+  EXPECT_EQ(image->pid, kPid);
+  EXPECT_EQ(image->name.size(), kName.size() * sizeof(char16_t));
+  const Result<std::optional<capture::Draft>> decoded = fuzz::DecodeInput(read);
+  EXPECT_TRUE(decoded.has_value() && !decoded->has_value());
+  WriteSeed(L"classic_image_rundown_3.bin", bytes);
 }
 
 TEST(FuzzCorpusTest, AShortOrBrokenInputEndsCleanly) {

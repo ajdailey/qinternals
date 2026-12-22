@@ -48,7 +48,7 @@ using std::chrono::milliseconds;
 constexpr milliseconds kBound{30000};
 constexpr milliseconds kPoll{50};
 constexpr unsigned kHighShift = 32;              // A FILETIME's high word.
-constexpr std::uint32_t kMeasuredBuild = 26300;  // System's views were listed on this build.
+constexpr std::uint32_t kMeasuredBuild = 26300;  // The build P4c measured System's views on.
 
 [[nodiscard]] bool Listed(const std::wstring& name) {
   const Result<std::vector<std::wstring>> names = native::ListSessionNames();
@@ -219,14 +219,15 @@ TEST(EtwAdminTest, CleanStaleTreatsSystemLoggerSessionsAlikeAndKeepsTheBootSessi
   }
 }
 
-// On 26300 System maps three named views (P4c): ntdll.dll and vertdll.dll under System32 and the
-// 32-bit ntdll.dll under SysWOW64. Other builds: at least one named view.
+// Expected on every build: System32's ntdll.dll. 26300 names two more (P4c): System32's vertdll.dll
+// and the 32-bit ntdll.dll under SysWOW64. The report is printed on success too.
 TEST(EtwAdminTest, TheMapFileRundownListsSystemsNamedViews) {
   test_support::RecordingLogSink log;
   workers::Workers workers({}, log);
   const MapFileRundown::Run run = MakeMapFileRundownRun(workers, log, MakeSystemSessionBackend());
   const Result<RundownViews> rundown = run(std::stop_token());
   ASSERT_TRUE(rundown.has_value()) << rundown.error().ToString();
+  test_support::PrintRundownReport(*rundown, 4);
   EXPECT_TRUE(rundown->counts.Complete()) << test_support::RundownReport(*rundown, 4);
   std::vector<std::wstring> named;
   for (const MappedView& view : rundown->views) {
@@ -243,10 +244,10 @@ TEST(EtwAdminTest, TheMapFileRundownListsSystemsNamedViews) {
                                         tail);
     });
   };
+  EXPECT_TRUE(has(L"\\System32\\ntdll.dll")) << test_support::RundownReport(*rundown, 4);
   const Result<native::WindowsBuild> build = native::QueryWindowsBuild();
   ASSERT_TRUE(build.has_value());
   if (build->build == kMeasuredBuild) {
-    EXPECT_TRUE(has(L"\\System32\\ntdll.dll"));
     EXPECT_TRUE(has(L"\\System32\\vertdll.dll"));
     EXPECT_TRUE(has(L"\\SysWOW64\\ntdll.dll"));
   }

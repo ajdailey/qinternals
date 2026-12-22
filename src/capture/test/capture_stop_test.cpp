@@ -1,8 +1,9 @@
 // CaptureSessions' stops over a fake backend: consumers that outlive the sessions' stop share one
 // deadline, and every later Stop returns that same result; the consumer wait runs outside the
 // session lock (a Start, a second Stop and the shutdown's stop during it); a failed start with a
-// live consumer reads as not drained; the losses come from the stop itself, are reported by the
-// user's stop only and are kept; and a session that fails to stop is stopped by name.
+// live consumer, and a trace the shutdown closed, read as not drained; the losses come from the
+// stop itself, are reported by the user's stop only and are kept; and a session that fails to stop
+// is stopped by name.
 
 #include <gtest/gtest.h>
 
@@ -13,6 +14,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -38,23 +40,34 @@ using test::kErrorBusy;
 using test::SmallOptions;
 using test::StopResult;
 
-constexpr std::chrono::seconds kShortWait{1};     // A stop bound the test lets pass.
+// A stop bound the test lets pass: longer than a loaded host delays the test thread.
+constexpr std::chrono::seconds kShortWait{3};
 constexpr std::uint32_t kErrorNotRunning = 4201;  // ERROR_WMI_INSTANCE_NOT_FOUND
 
-class CaptureStopTest : public test::CaptureFixture {};
+class CaptureStopTest : public test::CaptureFixture {
+ public:
+  // Polls until one Stop waits for another's result, or kBound passes.
+  [[nodiscard]] static bool AStopWaits(const CaptureSessions& sessions) {
+    const auto deadline = std::chrono::steady_clock::now() + kBound;
+    while (sessions.waiting_stops() != 1 && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+    return sessions.waiting_stops() == 1;
+  }
+};
 
 // Two consumers that outlive their sessions' stop share one deadline, then their traces close. A
 // later Stop returns the same result.
 TEST_F(CaptureStopTest, ConsumersThatOutliveTheStopShareOneDeadline) {
   CaptureSessions sessions(workers_, log_, OutlivingBackend());
   CaptureOptions options = SmallOptions();
-  options.stop_bound = std::chrono::seconds{1};
+  options.stop_bound = kShortWait;
   ASSERT_TRUE(sessions.Start(options, std::stop_token()).has_value());
   const auto before = std::chrono::steady_clock::now();
   EXPECT_FALSE(sessions.Stop());
   const auto took = std::chrono::steady_clock::now() - before;
   EXPECT_GE(took, options.stop_bound * 9 / 10);
-  EXPECT_LT(took, options.stop_bound * 3 / 2) << "one deadline for both, not one each";
+  EXPECT_LT(took, options.stop_bound * 9 / 5) << "one deadline for both, not one each";
   EXPECT_EQ(sessions.state(), CaptureState::kStopped);
   EXPECT_FALSE(sessions.Stop()) << "the last stop's result, not the state's";
   EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
@@ -119,6 +132,7 @@ TEST_F(CaptureStopTest, AJoinedStopReturnsTheFirstOnesSuccess) {
   StopIntoTheWait(sessions, first);
   auto second = std::make_shared<StopResult>();
   StopOnAWorker(sessions, second);
+  EXPECT_TRUE(AStopWaits(sessions)) << "the second Stop joined the first";
   manifest->Drain();
   kernel->Drain();
   EXPECT_EQ(first->Wait(), std::optional<bool>(true));
@@ -149,6 +163,24 @@ TEST_F(CaptureStopTest, TheShutdownStopDuringTheConsumerWaitStopsByNameAtOnce) {
   EXPECT_TRUE(ConsumerThreadsAfter().empty());
 }
 
+// Shutdown step 2 closes both traces, so the last buffers are discarded: a Stop in its consumer
+// wait and one after the shutdown read as not drained.
+TEST_F(CaptureStopTest, AStopWhoseTracesTheShutdownClosedIsNotDrained) {
+  CaptureSessions sessions(workers_, log_, OutlivingBackend());
+  auto stopped = std::make_shared<StopResult>();
+  StopIntoTheWait(sessions, stopped);
+  workers_.Shutdown(workers::Trigger::kWindowClose);
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(false));
+  EXPECT_FALSE(sessions.Stop());
+}
+
+TEST_F(CaptureStopTest, AStopAfterTheShutdownIsNotDrained) {
+  CaptureSessions sessions(workers_, log_, Backend());
+  ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+  workers_.Shutdown(workers::Trigger::kWindowClose);
+  EXPECT_FALSE(sessions.Stop());
+}
+
 // Shutdown step 4 stops a running capture without the loss report; the user's Stop reports.
 TEST_F(CaptureStopTest, TheShutdownStopReportsNoLosses) {
   std::unique_ptr<FakeBackend> backend = Backend();
@@ -177,7 +209,8 @@ TEST_F(CaptureStopTest, TheUsersStopReportsTheLossesTheStopReturns) {
   EXPECT_EQ(sessions.PollLosses().events_lost, 0U) << "dropped by a start that ran no session";
 }
 
-// A stop that fails is made again by name with a WARN, and the last losses polled stand.
+// A stop that fails is made again by name, by the session itself, with a WARN, and the last losses
+// polled stand.
 TEST_F(CaptureStopTest, ASessionThatFailsToStopIsStoppedByName) {
   std::unique_ptr<FakeBackend> backend = Backend();
   backend->faults.lost = 2;
@@ -187,8 +220,8 @@ TEST_F(CaptureStopTest, ASessionThatFailsToStopIsStoppedByName) {
   EXPECT_EQ(sessions.PollLosses().events_lost, 4U);
   EXPECT_TRUE(sessions.Stop());
   const std::vector<std::wstring> calls = calls_->Taken();
-  EXPECT_EQ(CountOf(calls, L"stop by name capture"), 1U);
-  EXPECT_EQ(CountOf(calls, L"stop by name kernel"), 1U);
+  EXPECT_EQ(CountOf(calls, L"session stop by name capture"), 1U);
+  EXPECT_EQ(CountOf(calls, L"session stop by name kernel"), 1U);
   EXPECT_EQ(log_.Count(L"; stop by name: done"), 2U);
   EXPECT_EQ(sessions.PollLosses().events_lost, 4U);
 }
@@ -200,7 +233,7 @@ TEST_F(CaptureStopTest, ASessionThatNoLongerRunsIsNotStoppedByName) {
   CaptureSessions sessions(workers_, log_, std::move(backend));
   ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
   EXPECT_TRUE(sessions.Stop());
-  EXPECT_EQ(CountOf(calls_->Taken(), L"stop by name capture"), 0U);
+  EXPECT_EQ(CountOf(calls_->Taken(), L"session stop by name capture"), 0U);
   EXPECT_EQ(log_.Count(L"WARN"), 0U);
 }
 

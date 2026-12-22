@@ -76,6 +76,21 @@ Result<EtwLosses> EtwSession::Stop() {
                    .real_time_buffers_lost = stop.properties.RealTimeBuffersLost};
 }
 
+Result<void> EtwSession::StopByName() {
+  if (handle_ == 0) {
+    return {};
+  }
+  StopProperties stop = MakeStopProperties();
+  const ULONG status = ControlTraceW(0, name_.c_str(), &stop.properties, EVENT_TRACE_CONTROL_STOP);
+  if (status == ERROR_SUCCESS || status == ERROR_WMI_INSTANCE_NOT_FOUND) {
+    handle_ = 0;
+  }
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(Error::Win32(status, std::format(L"ControlTraceW(stop {})", name_)));
+  }
+  return {};
+}
+
 void EtwSession::Close() noexcept {
   if (handle_ == 0) {
     return;

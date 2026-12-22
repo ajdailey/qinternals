@@ -26,6 +26,11 @@ inline constexpr native::Guid kProcessClass{
     .data2 = 0xFE05,
     .data3 = 0x11D0,
     .data4 = {0x9D, 0xDA, 0x00, 0xC0, 0x4F, 0xD7, 0xBA, 0x7C}};
+inline constexpr native::Guid kImageClass{
+    .data1 = 0x2CB15D1D,
+    .data2 = 0x5FC1,
+    .data3 = 0x11D2,
+    .data4 = {0xAB, 0xE1, 0x00, 0xA0, 0xC9, 0x11, 0xF5, 0x18}};
 
 // The events a session logs for what it lost, when it could (RT_LostEvent).
 inline constexpr native::Guid kLostEventClass{
@@ -83,6 +88,11 @@ inline constexpr std::uint8_t kEnd = 2;
 inline constexpr std::uint8_t kRundownStart = 3;
 }  // namespace process_op
 
+// Image opcodes: the start rundown, one event per image a process has loaded.
+namespace image_op {
+inline constexpr std::uint8_t kRundownStart = 3;
+}  // namespace image_op
+
 // A FileIo map event (MapFile, UnmapFile and their rundown). TDH has no schema for these events
 // (Observed, 26300): ViewBase, FileKey, MiscInfo and ViewSize take the event's pointer size, then
 // ByteOffset (8 bytes, absent in the shorter form), then ProcessId (4 bytes).
@@ -113,5 +123,20 @@ struct FileNameFields {
 // holds no name.
 [[nodiscard]] Result<FileNameFields> ReadFileName(std::span<const std::byte> payload,
                                                   std::size_t pointer_size);
+
+// An Image event (the Image_Load class): ImageBase and ImageSize take the event's pointer size,
+// then ProcessId, ImageCheckSum, TimeDateStamp and four bytes of signature level, type and padding
+// (4 bytes each), DefaultBase (pointer size), four reserved 4-byte fields, then the UTF-16 NT path,
+// which ends as FileNameFields' name does.
+struct ImageFields {
+  std::uint64_t base = 0;
+  std::uint64_t size = 0;
+  std::uint32_t pid = 0;
+  std::span<const std::byte> name{};  // UTF-16LE, without the terminator.
+};
+
+// The fields of an Image event; ERROR_INVALID_DATA when the payload ends before the name.
+[[nodiscard]] Result<ImageFields> ReadImage(std::span<const std::byte> payload,
+                                            std::size_t pointer_size);
 
 }  // namespace qi::etw

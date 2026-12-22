@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -175,6 +176,10 @@ class FakeSession final : public etw::TraceSession {
     }
     return native::EtwLosses{.events_lost = faults_.lost_at_stop, .real_time_buffers_lost = 0};
   }
+  Result<void> StopByName() override {
+    calls_->Add(L"session stop by name " + kind_);
+    return {};
+  }
 
  private:
   std::wstring kind_;
@@ -184,27 +189,38 @@ class FakeSession final : public etw::TraceSession {
   SessionFaults faults_;
 };
 
-// Holds the first open-handle snapshot, whatever its stop token says, until the test releases it.
+// Holds the first `held` open-handle snapshots, whatever their stop tokens say, until the test
+// releases each by its number, from 1.
 class SnapshotGate {
  public:
-  // Called by each snapshot; only the first waits.
+  explicit SnapshotGate(int held = 1) : held_(held) {}
+
+  // Called by each snapshot.
   void Pass() {
     std::unique_lock lock(mutex_);
-    if (++entered_ == 1) {
-      changed_.wait(lock, [this] { return released_; });
+    const int mine = ++entered_;
+    changed_.notify_all();
+    if (mine <= held_) {
+      changed_.wait(lock, [this, mine] { return released_.contains(mine); });
     }
   }
-  void Release() {
+  void Release(int snapshot = 1) {
     const std::scoped_lock lock(mutex_);
-    released_ = true;
+    released_.insert(snapshot);
     changed_.notify_all();
+  }
+  // Whether `count` snapshots have begun, within kBound.
+  [[nodiscard]] bool Entered(int count) {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, kBound, [this, count] { return entered_ >= count; });
   }
 
  private:
+  int held_;
   std::mutex mutex_;
   std::condition_variable changed_;
   int entered_ = 0;
-  bool released_ = false;
+  std::set<int> released_;
 };
 
 class FakeBackend final : public CaptureBackend {

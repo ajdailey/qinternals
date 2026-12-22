@@ -12,6 +12,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -38,7 +39,8 @@ struct MappedView {
   std::uint64_t size = 0;
   std::uint64_t file_key = 0;
   bool name_event = false;  // A name event had the file key, with a name or an empty one.
-  std::wstring nt_path{};   // The NT path from the session's file names; empty when none named it.
+  bool image_name = false;  // `nt_path` is an image event's: no name event named the file key.
+  std::wstring nt_path{};   // The NT path; empty when neither named the file key.
 
   friend bool operator==(const MappedView&, const MappedView&) = default;
 };
@@ -63,10 +65,15 @@ struct RundownCounts {
   PayloadSizes name_sizes{};             // Payloads of Name (0),
   PayloadSizes file_create_sizes{};      // FileCreate (32),
   PayloadSizes file_rundown_sizes{};     // and FileRundown (36) events.
-  std::vector<ProviderEvents> others{};  // Every other event class.
+  std::vector<ProviderEvents> others{};  // Every other event class, Image included.
+  std::uint64_t image_starts = 0;        // Image start-rundown events (opcode 3).
+  std::uint64_t views_named_by_event = 0;
+  std::uint64_t views_named_by_image = 0;
+  // Views whose image has another name than the one an earlier view gave their file key.
+  std::uint64_t image_name_conflicts = 0;
   std::uint64_t view_keys = 0;           // Distinct file keys of the views,
-  std::uint64_t keys_without_name = 0;   // and those no name event names.
-  std::uint64_t decode_failures = 0;     // Map and name events whose payload did not decode,
+  std::uint64_t keys_without_name = 0;   // and those nothing names.
+  std::uint64_t decode_failures = 0;     // Map, name and image events that did not decode,
   std::optional<Error> first_failure{};  // and the first one's error.
   std::uint64_t lost_notices = 0;        // RT_LostEvent events.
   // The stop call's counters; nullopt when the stop did not return them.
@@ -74,8 +81,9 @@ struct RundownCounts {
   std::chrono::milliseconds start_to_stop{0};
   std::chrono::milliseconds stop_to_drained{0};
 
-  // Nothing was lost or failed to decode, as far as the session reports it, and FileRundown events
-  // arrived. Views without a name are normal: they do not count.
+  // Nothing was lost or failed to decode, as far as the session reports it, and at least one map
+  // event and one image start event arrived. Views without a name and a run with few FileRundown
+  // events are normal: they do not count.
   [[nodiscard]] bool Complete() const;
   [[nodiscard]] std::uint64_t FileIoEvents(std::uint8_t opcode) const { return file_io.at(opcode); }
 };
@@ -90,19 +98,20 @@ struct RundownViews {
   RundownCounts counts{};
 };
 
-// The rundown session: kind "rundown", system logger, IMAGE_LOAD, VAMAP and FILE_IO_INIT for the
-// views; FILE_IO, DISK_FILE_IO and DISK_IO for their file names (without FILE_IO and DISK_FILE_IO
-// no name event arrives, measured on 26300; DISK_FILE_IO is documented as needing DISK_IO); 256 KiB
-// buffers, 64 to 256 of them.
+// The rundown session: kind "rundown", system logger, VAMAP and FILE_IO_INIT for the views,
+// IMAGE_LOAD for the image events; FILE_IO, DISK_FILE_IO and DISK_IO for the name events (without
+// FILE_IO and DISK_FILE_IO none arrives, measured on 26300; DISK_FILE_IO is documented as needing
+// DISK_IO); 256 KiB buffers, 64 to 256 of them.
 [[nodiscard]] SessionSpec MapFileRundownSession();
 
 // Collects one rundown's events on its consumer thread: MapFileDCStart (FileIo opcode 39) views,
-// the FileIo name events, whose file object is the views' file key, and the RT_LostEvent events.
-// Not thread-safe.
+// the FileIo name events, whose file object is the views' file key, the Image start-rundown events
+// and the RT_LostEvent events. Not thread-safe.
 class RundownCollector {
  public:
   void Add(const native::EtwEvent& event);
-  // Every view, named where a name event gave its file key a name.
+  // Every view, named by its file key's name event, else by the image event of any view with that
+  // file key: the one of the view's process and base. The first view's image wins.
   [[nodiscard]] std::vector<MappedView> Views() const;
   // The counts of the events added; the losses and times are the run's to fill.
   [[nodiscard]] RundownCounts Counts() const;
@@ -117,11 +126,20 @@ class RundownCollector {
 
   void AddMap(const native::EtwEvent& event);
   void AddName(const native::EtwEvent& event);
+  void AddImage(const native::EtwEvent& event);
   void Fail(const Error& error);
   void CountOther(const native::Guid& provider);
 
+  // The name a name event gave `file_key`; empty when none did.
+  [[nodiscard]] std::wstring_view EventName(std::uint64_t file_key) const;
+  // The name of the image event of `view`'s process and base; empty without one.
+  [[nodiscard]] std::wstring_view ImageName(const View& view) const;
+  // The names image events give the file keys no name event names, by key; they view images_.
+  [[nodiscard]] std::map<std::uint64_t, std::wstring_view> NamesFromImages() const;
+
   std::vector<View> views_;
   std::map<std::uint64_t, std::wstring> names_;  // By file key; empty where only empty names came.
+  std::map<std::pair<std::uint32_t, std::uint64_t>, std::wstring> images_;  // By PID and base.
   RundownCounts counts_;
 };
 

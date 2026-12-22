@@ -27,37 +27,32 @@ namespace {
 
 constexpr std::wstring_view kComponent = L"capture";
 
-// Whether both consumers' tasks have returned by `deadline`; false when the wait fails.
-[[nodiscard]] bool BothEnded(const std::optional<etw::Consumer>& manifest,
-                             const std::optional<etw::Consumer>& kernel,
-                             std::chrono::steady_clock::time_point deadline) noexcept {
+// Whether both consumers' tasks have returned by `deadline`, neither ended by a close; false when
+// the wait fails.
+[[nodiscard]] bool BothDrained(const std::optional<etw::Consumer>& manifest,
+                               const std::optional<etw::Consumer>& kernel,
+                               std::chrono::steady_clock::time_point deadline) noexcept {
   try {
-    bool ended = true;
+    bool drained = true;
     for (const std::optional<etw::Consumer>* consumer : {&manifest, &kernel}) {
       if (*consumer) {
         const auto left = std::chrono::ceil<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now());
-        ended = (*consumer)->WaitEnded(std::max(left, std::chrono::milliseconds{0})) && ended;
+        const bool ended = (*consumer)->WaitEnded(std::max(left, std::chrono::milliseconds{0}));
+        drained = ended && (*consumer)->Drained() && drained;
       }
     }
-    return ended;
+    return drained;
   } catch (...) {
     return false;
   }
 }
 
 // Stops `session`, if there is one, keeps its final losses in `losses`, and releases it.
-void Release(std::unique_ptr<etw::TraceSession> session, etw::SessionBackend& backend,
-             etw::SessionSpec (*spec)(const CaptureOptions&), LogSink& log,
+void Release(std::unique_ptr<etw::TraceSession> session, std::wstring_view kind, LogSink& log,
              native::EtwLosses& losses) noexcept {
-  if (!session) {
-    return;
-  }
-  try {
-    losses = etw::StopSession(*session, backend, spec(CaptureOptions{}), log, kComponent)
-                 .value_or(losses);
-  } catch (...) {
-    return;  // Out of memory building the spec: the session's destructor stops it.
+  if (session) {
+    losses = etw::StopSession(*session, kind, log, kComponent).value_or(losses);
   }
 }
 
@@ -104,8 +99,8 @@ void CaptureSessions::Shared::MarkEnded(std::uint64_t mine, const Error& error) 
 void CaptureSessions::Shared::StopSessionsLocked() noexcept {
   generation.fetch_add(1);
   start_canceler.request_stop();
-  Release(std::move(manifest), *backend, ManifestSessionSpec, *log, manifest_losses);
-  Release(std::move(kernel), *backend, KernelSessionSpec, *log, kernel_losses);
+  Release(std::move(manifest), kManifestSessionKind, *log, manifest_losses);
+  Release(std::move(kernel), kKernelSessionKind, *log, kernel_losses);
   manifest.reset();
   kernel.reset();
 }
@@ -113,13 +108,20 @@ void CaptureSessions::Shared::StopSessionsLocked() noexcept {
 void CaptureSessions::Shared::CloseLocked(Report report) noexcept {
   StopSessionsLocked();
   last_drained.store(
-      BothEnded(manifest_consumer, kernel_consumer, std::chrono::steady_clock::now()));
+      BothDrained(manifest_consumer, kernel_consumer, std::chrono::steady_clock::now()));
   manifest_consumer.reset();
   kernel_consumer.reset();
   if (report == Report::kYes) {
     ReportLossesLocked();
   }
   state.store(CaptureState::kStopped);
+}
+
+void CaptureSessions::Shared::AbandonStart(std::uint64_t mine) noexcept {
+  const std::unique_lock<std::timed_mutex> lock = LockIfPossible(session_lock);
+  if (lock.owns_lock() && StartIsCurrentLocked(mine)) {
+    CloseLocked(Report::kNo);
+  }
 }
 
 void CaptureSessions::Shared::ShutdownStopLocked() noexcept {
@@ -161,7 +163,7 @@ CaptureSessions::Shared::Draining CaptureSessions::Shared::BeginStopLocked() {
 }
 
 bool CaptureSessions::Shared::FinishStop(Draining draining) noexcept {
-  const bool drained = BothEnded(draining.manifest, draining.kernel, draining.run->deadline);
+  const bool drained = BothDrained(draining.manifest, draining.kernel, draining.run->deadline);
   {
     const std::unique_lock<std::timed_mutex> lock = LockIfPossible(session_lock);
     // A consumer past the deadline still delivers: closing its trace ends it.
@@ -186,8 +188,10 @@ bool CaptureSessions::Shared::FinishStop(Draining draining) noexcept {
 
 bool CaptureSessions::Shared::WaitForStop(const std::shared_ptr<StopRun>& run) {
   std::unique_lock view(view_mutex);
+  ++waiting_stops;
   const bool done = stop_done.wait_until(view, run->deadline + etw::kStopLockBound,
                                          [&run] { return run->drained.has_value(); });
+  --waiting_stops;
   return done && *run->drained;
 }
 

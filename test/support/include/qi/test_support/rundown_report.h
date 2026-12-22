@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <format>
 #include <string>
 #include <utility>
@@ -14,9 +15,10 @@
 
 namespace qi::test_support {
 
-// Everything a rundown reports, for a failure message: the Windows build, the counts, every FileIo
+// Everything a rundown reports, for a test to print: the Windows build, the counts, every FileIo
 // opcode and other event class received, the name payload sizes, and each view of `pid` with its
-// file key and whether a name event had that key. The executable links qi::etw.
+// file key, whether a name event had that key and whether an image event named it. The executable
+// links qi::etw.
 [[nodiscard]] inline std::wstring RundownReport(const etw::RundownViews& rundown,
                                                 std::uint32_t pid) {
   const Result<native::WindowsBuild> build = native::QueryWindowsBuild();
@@ -46,13 +48,19 @@ namespace qi::test_support {
   for (const etw::MappedView& view : rundown.views) {
     named += view.nt_path.empty() ? 0 : 1;
     if (view.pid == pid) {
-      listed +=
-          std::format(L"\n  {:#x} size {:#x} key {:#x} name event {} {}", view.base, view.size,
-                      view.file_key, view.name_event ? L"yes" : L"no", view.nt_path);
+      listed += std::format(L"\n  {:#x} size {:#x} key {:#x} name event {} image name {} {}",
+                            view.base, view.size, view.file_key, view.name_event ? L"yes" : L"no",
+                            view.image_name ? L"yes" : L"no", view.nt_path);
     }
   }
   text += std::format(L"\nviews {}, named {}; those of PID {}:", rundown.views.size(), named, pid);
   return text + listed;
+}
+
+// Prints RundownReport to stderr, also from a test that passes.
+inline void PrintRundownReport(const etw::RundownViews& rundown, std::uint32_t pid) {
+  std::fputws((RundownReport(rundown, pid) + L"\n").c_str(), stderr);
+  std::fflush(stderr);
 }
 
 }  // namespace qi::test_support

@@ -53,6 +53,8 @@ class Session {
   // ControlTraceW stop, with the session's final losses (native::EtwSession::Stop). Again after a
   // stop: no losses.
   [[nodiscard]] Result<native::EtwLosses> Stop();
+  // The stop by name, for a session Stop failed on (native::EtwSession::StopByName).
+  [[nodiscard]] Result<void> StopByName();
 
  private:
   Session(native::EtwSession session, std::vector<native::EtwProvider> providers) noexcept

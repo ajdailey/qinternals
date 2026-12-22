@@ -63,6 +63,8 @@ Result<native::EtwLosses> Session::Losses() const { return native::QueryLosses(s
 
 Result<native::EtwLosses> Session::Stop() { return session_.Stop(); }
 
+Result<void> Session::StopByName() { return session_.StopByName(); }
+
 Result<ProcessKey> ThisProcessKey() {
   const Result<native::ProcessTimes> times = native::ProcessHandle::Current().Times();
   if (!times) {

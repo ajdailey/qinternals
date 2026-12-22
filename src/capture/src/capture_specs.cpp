@@ -1,6 +1,7 @@
 #include "qi/capture/capture_specs.h"
 
 #include <cstdint>
+#include <string>
 
 #include "qi/capture/decoders.h"
 #include "qi/etw/kernel_network.h"
@@ -18,7 +19,7 @@ etw::SessionSpec ManifestSessionSpec(const CaptureOptions& options) {
                                .stacks = stacks,
                                .rundown_keywords = rundown};
   };
-  return {.kind = L"capture",
+  return {.kind = std::wstring(kManifestSessionKind),
           .mode = native::EtwLoggerMode::kRealTime,
           .providers = {provider(kKernelProcessProvider, kProcessKeywords, false, 0),
                         provider(kKernelFileProvider, kFileKeywords, true, kFileNameKeyword),
@@ -33,7 +34,7 @@ etw::SessionSpec ManifestSessionSpec(const CaptureOptions& options) {
 }
 
 etw::SessionSpec KernelSessionSpec(const CaptureOptions& options) {
-  return {.kind = L"kernel",
+  return {.kind = std::wstring(kKernelSessionKind),
           .mode = native::EtwLoggerMode::kSystemLogger,
           .providers = {},
           .classic_flags = kKernelFlags,

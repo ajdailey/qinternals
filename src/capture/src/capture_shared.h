@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -50,7 +51,11 @@ struct CaptureSessions::Shared {
                                                const std::stop_source& canceler);
   // Whether the start of generation `mine` still owns the state: no Stop, shutdown or later Start
   // came. Under session_lock.
-  [[nodiscard]] bool StartIsCurrentLocked(std::uint64_t mine) const;
+  [[nodiscard]] bool StartIsCurrentLocked(std::uint64_t mine) const noexcept;
+
+  // Closes what the start of generation `mine` left, while it still owns the state: a start that
+  // ends by an exception leaves no kStarting behind. Takes session_lock.
+  void AbandonStart(std::uint64_t mine) noexcept;
 
   // The start's sessions, consumers and providers, then kRunning; a failure leaves what started for
   // CloseLocked. Under session_lock.
@@ -75,7 +80,7 @@ struct CaptureSessions::Shared {
   [[nodiscard]] Draining BeginStopLocked();
   // The rest of a Stop: waits for both consumers under the run's deadline without session_lock,
   // then closes both traces, reports the losses and enters kStopped under it. True when both
-  // ended. Every failure inside reads as not drained, so kStopping always ends.
+  // drained. Every failure inside reads as not drained, so kStopping always ends.
   [[nodiscard]] bool FinishStop(Draining draining) noexcept;
   // A second Stop: the first one's result, or false when it has none by the first one's deadline
   // plus etw::kStopLockBound.
@@ -95,7 +100,7 @@ struct CaptureSessions::Shared {
   // Advanced by each start and each stop, so a consumer's end and a start that ran its snapshot
   // without the lock can tell whether their capture is still the current one.
   std::atomic<std::uint64_t> generation{0};
-  // Whether the last capture's consumers had both ended when its traces were closed.
+  // Whether the last capture's consumers had both drained when its traces were closed.
   std::atomic<bool> last_drained{true};
 
   // Under session_lock: held across the session calls of Start, Stop and PollLosses, never across
@@ -116,6 +121,7 @@ struct CaptureSessions::Shared {
   mutable std::mutex view_mutex;
   std::condition_variable stop_done;  // stop_run's result set.
   std::shared_ptr<StopRun> stop_run;  // The last stop sequence.
+  std::size_t waiting_stops = 0;      // Callers in WaitForStop.
   std::optional<Error> ended;
   std::shared_ptr<RecordChannel> manifest_channel;
   std::shared_ptr<RecordChannel> kernel_channel;

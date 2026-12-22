@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string_view>
 
 #include "qi/capture/record_channel.h"
 #include "qi/etw/classic_events.h"
@@ -24,6 +25,10 @@ inline constexpr std::uint32_t kKernelFlags =
     etw::classic_flag::kDiskFileIo | etw::classic_flag::kFileIoInit;
 
 inline constexpr std::chrono::seconds kDefaultStopBound{5};
+
+// The kinds of the two sessions (etw::SessionSpec::kind).
+inline constexpr std::wstring_view kManifestSessionKind = L"capture";
+inline constexpr std::wstring_view kKernelSessionKind = L"kernel";
 
 // What a capture starts with. The buffers and flush timer are provisional until the event rates
 // are measured.

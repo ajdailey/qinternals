@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -77,14 +78,18 @@ class CaptureSessions {
   // `stop`, a Stop, the shutdown or the destructor comes during the open-handle snapshot, or the
   // first failed call; a failed start leaves nothing running. Blocks: call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const std::stop_token& stop);
-  // True when both consumers of the last capture had ended before its traces were closed, or none
-  // ran: each channel's producer is done, and its TrailingGap is final. False when one was still
-  // running at the deadline, or when a failed start, shutdown step 4 or the destructor closed its
-  // trace: its channel's trailing gap is unknown. A Stop of a stopped capture returns that same
-  // result. A Stop during a start's snapshot cancels the start and returns at once. A Stop during
-  // another's consumer wait runs no second sequence: it waits for the first and returns its result
-  // (false past the first one's deadline plus 1 s). Blocks: call it from a worker.
+  // True when both consumers of the last capture had drained before its traces were closed, or none
+  // ran: each channel holds every record delivered, and its TrailingGap is final. False when one
+  // was still running at the deadline, or when a failed start, the shutdown (step 2 closes both
+  // traces) or the destructor closed its trace first: the last buffers were discarded. A Stop of a
+  // stopped capture returns that same result. A Stop during a start's snapshot cancels the start
+  // and returns at once. A Stop during another's consumer wait runs no second sequence: it waits
+  // for the first and returns its result (false past the first one's deadline plus 1 s). Blocks:
+  // call it from a worker.
   [[nodiscard]] bool Stop();
+
+  // Stops waiting for another Stop's result.
+  [[nodiscard]] std::size_t waiting_stops() const;
 
   [[nodiscard]] CaptureState state() const noexcept;
   // The error the first consumer to end reported, since the last Start.

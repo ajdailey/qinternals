@@ -1,4 +1,4 @@
-// FileIo map and name events of a rundown, for the rundown tests.
+// FileIo map and name events and Image events of a rundown, for the rundown tests.
 
 #pragma once
 
@@ -31,18 +31,18 @@ void Append(std::vector<std::byte>& bytes, std::uint64_t value) {
 }
 
 struct View {
-  std::uint64_t base;
-  std::uint64_t key;
+  std::uint64_t base = 0;
+  std::uint64_t key = 0;
+  std::uint32_t pid = 4;  // System.
 };
 
-// A view of System (PID 4).
 [[nodiscard]] inline std::vector<std::byte> MapPayload(const View& view) {
   std::vector<std::byte> bytes;
   for (const std::uint64_t value :
        {view.base, view.key, std::uint64_t{0}, kViewSize, std::uint64_t{0}}) {
     Append<sizeof(std::uint64_t)>(bytes, value);
   }
-  Append<sizeof(std::uint32_t)>(bytes, 4);
+  Append<sizeof(std::uint32_t)>(bytes, view.pid);
   return bytes;
 }
 
@@ -54,6 +54,33 @@ struct View {
   }
   Append<kCharBytes>(bytes, 0);
   return bytes;
+}
+
+// An Image event's payload, 64-bit pointers: `name` at `view`'s base in its process.
+[[nodiscard]] inline std::vector<std::byte> ImagePayload(const View& view, std::wstring_view name) {
+  constexpr std::size_t kBeforeDefaultBase = 12;  // Checksum, time stamp, signature and padding.
+  constexpr std::size_t kReserved = 16;
+  std::vector<std::byte> bytes;
+  Append<sizeof(std::uint64_t)>(bytes, view.base);
+  Append<sizeof(std::uint64_t)>(bytes, kViewSize);
+  Append<sizeof(std::uint32_t)>(bytes, view.pid);
+  bytes.resize(bytes.size() + kBeforeDefaultBase);
+  Append<sizeof(std::uint64_t)>(bytes, view.base);
+  bytes.resize(bytes.size() + kReserved);
+  for (const wchar_t c : name) {
+    Append<kCharBytes>(bytes, static_cast<std::uint16_t>(c));
+  }
+  Append<kCharBytes>(bytes, 0);
+  return bytes;
+}
+
+[[nodiscard]] inline native::EtwEvent Image(const std::vector<std::byte>& payload,
+                                            std::uint8_t opcode = image_op::kRundownStart) {
+  native::EtwEvent event;
+  event.provider = kImageClass;
+  event.opcode = opcode;
+  event.payload = payload;
+  return event;
 }
 
 [[nodiscard]] inline native::EtwEvent FileIo(std::uint8_t opcode,

@@ -1,5 +1,8 @@
 #include "qi/capture/capture_sessions.h"
 
+#include <wil/resource.h>
+
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -72,7 +75,7 @@ std::uint64_t CaptureSessions::Shared::BeginStartLocked(const CaptureOptions& wi
   return generation.fetch_add(1) + 1;
 }
 
-bool CaptureSessions::Shared::StartIsCurrentLocked(std::uint64_t mine) const {
+bool CaptureSessions::Shared::StartIsCurrentLocked(std::uint64_t mine) const noexcept {
   return state.load() == CaptureState::kStarting && generation.load() == mine;
 }
 
@@ -162,13 +165,16 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
     }
     mine = shared.BeginStartLocked(options, canceler);
   }
+  // For an exception below.
+  auto abandon = wil::scope_exit([&shared, mine]() noexcept { shared.AbandonStart(mine); });
   Result<std::shared_ptr<const OpenObjects>> open = [&] {
     const std::stop_callback forward(stop, [&canceler]() noexcept { canceler.request_stop(); });
     return ReadSnapshot(*shared.backend, canceler.get_token());
   }();
   const std::unique_lock lock = shared.session_lock.Lock();
   if (!shared.StartIsCurrentLocked(mine)) {
-    return std::unexpected(Canceled());  // Whoever ended this start owns the state.
+    abandon.release();  // Whoever ended this start owns the state.
+    return std::unexpected(Canceled());
   }
   Result<void> started;
   try {
@@ -181,6 +187,7 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
   if (!started) {
     shared.CloseLocked(Shared::Report::kYes);
   }
+  abandon.release();
   return started;
 }
 
@@ -211,6 +218,11 @@ bool CaptureSessions::Stop() {
     return owner->WaitForStop(joined);
   }
   return owner->FinishStop(*std::move(draining));
+}
+
+std::size_t CaptureSessions::waiting_stops() const {
+  const std::scoped_lock lock(shared_->view_mutex);
+  return shared_->waiting_stops;
 }
 
 CaptureState CaptureSessions::state() const noexcept { return shared_->state.load(); }

@@ -1,6 +1,7 @@
 // The classic fixed layouts: a map event in its 44- and 36-byte forms (64-bit pointers) and its
 // 28- and 20-byte forms (32-bit), any other size refused; a name event's name up to its terminator,
-// or to the payload's end without one, and a payload without a name refused.
+// or to the payload's end without one, and a payload without a name refused; an Image event for
+// both pointer sizes, cut payloads refused.
 
 #include "qi/etw/classic_events.h"
 
@@ -119,6 +120,57 @@ TEST(ClassicEventsTest, ANameEventWithoutATerminatorReadsToThePayloadsEnd) {
   EXPECT_FALSE(ReadFileName(std::span(payload).first(kPointer64 + 1), kPointer64).has_value());
   EXPECT_FALSE(ReadFileName(std::span(payload).first(kPointer64), kPointer64).has_value());
   EXPECT_FALSE(ReadFileName(std::span(payload).first(kPointer64 - 1), kPointer64).has_value());
+}
+
+// An Image event's payload with `Pointer`-byte pointers; each field the reader skips is non-zero.
+template <std::size_t Pointer>
+[[nodiscard]] std::vector<std::byte> ImagePayloadOf(std::wstring_view name) {
+  constexpr std::uint32_t kSkipped = 0x51515151;
+  constexpr int kReservedFields = 4;
+  std::vector<std::byte> bytes;
+  Append<Pointer>(bytes, kViewBase);
+  Append<Pointer>(bytes, kViewSize);
+  Append<sizeof(kPid)>(bytes, kPid);
+  for (int i = 0; i < 3; ++i) {  // Checksum, time stamp, signature and padding.
+    Append<sizeof(kSkipped)>(bytes, kSkipped);
+  }
+  Append<Pointer>(bytes, kSkipped);  // DefaultBase.
+  for (int i = 0; i < kReservedFields; ++i) {
+    Append<sizeof(kSkipped)>(bytes, kSkipped);
+  }
+  for (const wchar_t c : name) {
+    Append<kCharBytes>(bytes, static_cast<std::uint16_t>(c));
+  }
+  Append<kCharBytes>(bytes, 0);
+  return bytes;
+}
+
+TEST(ClassicEventsTest, AnImageEventReadsForBothPointerSizesAndACutOneIsRefused) {
+  constexpr std::wstring_view kName = L"\\mock\\v.dll";
+  constexpr std::size_t kNameAt64 = 56;
+  constexpr std::size_t kNameAt32 = 44;
+  for (const std::size_t pointer : {kPointer64, kPointer32}) {
+    const std::vector<std::byte> payload = pointer == kPointer64
+                                               ? ImagePayloadOf<kPointer64>(kName)
+                                               : ImagePayloadOf<kPointer32>(kName);
+    const std::size_t name_at = pointer == kPointer64 ? kNameAt64 : kNameAt32;
+    const Result<ImageFields> image = ReadImage(payload, pointer);
+    ASSERT_TRUE(image.has_value()) << pointer;
+    EXPECT_EQ(image->base, kViewBase);
+    EXPECT_EQ(image->size, kViewSize);
+    EXPECT_EQ(image->pid, kPid);
+    EXPECT_EQ(image->name.size(), kName.size() * kCharBytes);
+    EXPECT_EQ(image->name.data(), std::span(payload).subspan(name_at).data());
+    for (std::size_t size = 0; size < name_at + kCharBytes; ++size) {
+      EXPECT_FALSE(ReadImage(std::span(payload).first(size), pointer).has_value()) << size;
+    }
+    // Without its terminator the name ends with the payload.
+    const Result<ImageFields> cut =
+        ReadImage(std::span(payload).first(payload.size() - kCharBytes), pointer);
+    ASSERT_TRUE(cut.has_value());
+    EXPECT_EQ(cut->name.size(), kName.size() * kCharBytes);
+  }
+  EXPECT_FALSE(ReadImage(ImagePayloadOf<kPointer64>(kName), kCharBytes).has_value());
 }
 
 }  // namespace

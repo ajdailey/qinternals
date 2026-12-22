@@ -21,8 +21,9 @@ enum class PayloadSource : std::uint8_t {
   kKernelFile,      // FileIo; the id's low byte is the opcode.
   kKernelRegistry,  // Registry; the id's low byte is the opcode.
   kKernelProcess,   // Process; the id's low byte is the opcode.
+  kKernelImage,     // Image, which no capture decoder reads: ReadImage alone.
 };
-inline constexpr std::size_t kPayloadSourceCount = 7;
+inline constexpr std::size_t kPayloadSourceCount = 8;
 
 // One etw_payload input, as etw_payload_fuzz.cpp reads it.
 struct PayloadInput {

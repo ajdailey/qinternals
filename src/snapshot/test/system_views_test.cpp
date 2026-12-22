@@ -1,8 +1,8 @@
 // System's user-mode views in the module snapshot, over fake sources: named views join the kernel
 // drivers by base as mapped views, a view without a name is left out, a failed view source leaves
 // the drivers with views_failure set, an incomplete read keeps its rows with views_failure
-// "incomplete", the views are read only with System in scope and with the scope's reuse, and a null
-// source is refused.
+// "incomplete", one that names no view sets "no view named" and logs its counts once, the views are
+// read only with System in scope and with the scope's reuse, and a null source is refused.
 
 #include <gtest/gtest.h>
 
@@ -20,6 +20,7 @@
 #include "fake_sources.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 #include "qi/etw/classic_events.h"
 #include "qi/etw/map_file_rundown.h"
 #include "qi/native/etw_owners.h"
@@ -28,6 +29,7 @@
 #include "qi/snapshot/module_snapshot.h"
 #include "qi/snapshot/module_snapshotter.h"
 #include "qi/snapshot/process_snapshot.h"
+#include "qi/test_support/recording_log_sink.h"
 
 namespace qi::snapshot {
 namespace {
@@ -57,6 +59,15 @@ class NoHeaders final : public HeaderReader {
 // The reuse of each Read.
 using Reads = std::vector<std::chrono::milliseconds>;
 
+// The counts of a rundown that lost `events_lost` events.
+[[nodiscard]] etw::RundownCounts CountsOf(std::uint32_t events_lost) {
+  etw::RundownCounts counts;
+  counts.file_io.at(etw::file_io::kMapFileRundownStart) = 1;
+  counts.image_starts = 1;
+  counts.losses = native::EtwLosses{.events_lost = events_lost, .real_time_buffers_lost = 0};
+  return counts;
+}
+
 class PlantedViews final : public SystemViews {
  public:
   // The views of a read that lost `events_lost` events.
@@ -65,9 +76,7 @@ class PlantedViews final : public SystemViews {
                         std::uint32_t events_lost = 0)
       : reads_(std::move(reads)) {
     views_.views = std::move(views);
-    views_.counts.file_io.at(etw::file_io::kFileRundown) = 1;
-    views_.counts.losses =
-        native::EtwLosses{.events_lost = events_lost, .real_time_buffers_lost = 0};
+    views_.counts = CountsOf(events_lost);
   }
   [[nodiscard]] Result<etw::RundownViews> Read(const std::stop_token& /*stop*/,
                                                std::chrono::milliseconds reuse) override {
@@ -152,6 +161,62 @@ TEST(SystemViewsTest, AnIncompleteReadKeepsItsRowsAndSaysSo) {
   EXPECT_EQ(snapshot.processes.front().views_failure, L"incomplete");
   EXPECT_TRUE(snapshot.processes.front().failure.empty());
   EXPECT_EQ(snapshot.rows.size(), 3U);
+}
+
+constexpr const wchar_t* kMockPath = L"\\Device\\HarddiskVolume9\\mock\\a.dll";
+
+// `count` views of System, the first named when `named`.
+[[nodiscard]] std::vector<etw::MappedView> ViewsOfSystem(std::size_t count, bool named) {
+  std::vector<etw::MappedView> views(count, {.pid = kSystemPid, .size = kViewBytes});
+  if (named) {
+    views.front().nt_path = kMockPath;
+  }
+  return views;
+}
+
+// A complete read that names none of System's views says so; one name is enough.
+TEST(SystemViewsTest, AReadThatNamesNoViewSaysSo) {
+  const ModuleSnapshot none = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(2, false)));
+  ASSERT_EQ(none.processes.size(), 1U);
+  EXPECT_EQ(none.processes.front().views_failure, L"no view named");
+  EXPECT_EQ(none.rows.size(), 2U) << "the drivers";
+  const ModuleSnapshot one = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(2, true)));
+  ASSERT_EQ(one.processes.size(), 1U);
+  EXPECT_TRUE(one.processes.front().views_failure.empty());
+  const ModuleSnapshot empty = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(0, false)));
+  ASSERT_EQ(empty.processes.size(), 1U);
+  EXPECT_TRUE(empty.processes.front().views_failure.empty()) << "no view to name";
+}
+
+// RundownSystemViews over a rundown that gives `views` with `events_lost` lost events.
+[[nodiscard]] std::unique_ptr<RundownSystemViews> RundownOf(std::vector<etw::MappedView> views,
+                                                            std::uint32_t events_lost,
+                                                            LogSink& log) {
+  return std::make_unique<RundownSystemViews>(
+      [views = std::move(views),
+       events_lost](const std::stop_token& /*stop*/) -> Result<etw::RundownViews> {
+        return etw::RundownViews{.views = views, .counts = CountsOf(events_lost)};
+      },
+      log);
+}
+
+// Every read that names none of System's views fails the same way; the log has the counts once. A
+// named view of another process does not count as System's.
+TEST(SystemViewsTest, TheCountsOfARundownThatNamesNoViewAreLoggedOnce) {
+  test_support::RecordingLogSink log;
+  std::vector<etw::MappedView> views = ViewsOfSystem(2, false);
+  views.push_back({.pid = kSystemPid + 1, .size = kViewBytes, .nt_path = kMockPath});
+  const std::unique_ptr<RundownSystemViews> none = RundownOf(views, 0, log);
+  for (int read = 0; read < 2; ++read) {
+    const Result<etw::RundownViews> system = none->Read(std::stop_token(), {});
+    ASSERT_TRUE(system.has_value());
+    EXPECT_EQ(system->views.size(), 2U);
+  }
+  EXPECT_EQ(log.Count(L"WARN none of System's 2 views named: 1 map events"), 1U);
+  EXPECT_TRUE(RundownOf(ViewsOfSystem(2, true), 0, log)->Read(std::stop_token(), {}).has_value());
+  // The rundown's run logs an incomplete one itself.
+  EXPECT_TRUE(RundownOf(ViewsOfSystem(2, false), 1, log)->Read(std::stop_token(), {}).has_value());
+  EXPECT_EQ(log.Count(L"WARN"), 1U);
 }
 
 // The views are read only for a scope that includes System, with the scope's reuse.

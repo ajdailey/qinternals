@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -135,11 +136,17 @@ class SystemViews {
 class RundownSystemViews final : public SystemViews {
  public:
   RundownSystemViews(workers::Workers& workers, LogSink& log);
+  // Over `run`, for a test.
+  RundownSystemViews(etw::MapFileRundown::Run run, LogSink& log);
+  // Logs one WARN with the rundown's counts, the first time a complete one names none of System's
+  // views.
   [[nodiscard]] Result<etw::RundownViews> Read(const std::stop_token& stop,
                                                std::chrono::milliseconds reuse) override;
 
  private:
   etw::MapFileRundown rundown_;
+  LogSink* log_;
+  std::atomic<bool> none_named_logged_{false};
 };
 
 // Fails every Read with ERROR_NOT_SUPPORTED and the reason (unelevated: the rundown session needs
@@ -203,9 +210,9 @@ struct ModuleSources {
 // ModuleScope::share_headers. A protected process keeps its region rows, with the loader fields
 // LoaderReason::kProtected. The System process lists the kernel drivers (KernelDriverList), each
 // sized by its file's SizeOfImage, and its named user-mode views (SystemViews, read only when
-// System is in scope), whose failure, or a loss in reading them, is its views_failure. A process
-// whose region walk fails keeps no rows and its ModuleProcess::failure. TakeModules may run on
-// several threads at once, and ReleaseHandles beside it.
+// System is in scope), whose failure, incomplete read or lack of any name is its views_failure. A
+// process whose region walk fails keeps no rows and its ModuleProcess::failure. TakeModules may run
+// on several threads at once, and ReleaseHandles beside it.
 class ModuleSnapshotter {
  public:
   // Throws std::invalid_argument when a source is null.

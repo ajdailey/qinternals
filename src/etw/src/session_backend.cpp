@@ -34,6 +34,7 @@ class SystemTraceSession final : public TraceSession {
   Result<void> EnableProviders() override { return session_.EnableProviders(); }
   Result<native::EtwLosses> Losses() override { return session_.Losses(); }
   Result<native::EtwLosses> Stop() override { return session_.Stop(); }
+  Result<void> StopByName() override { return session_.StopByName(); }
 
  private:
   Session session_;
@@ -69,20 +70,18 @@ class SystemSessionBackend final : public SessionBackend {
 
 }  // namespace
 
-std::optional<native::EtwLosses> StopSession(TraceSession& session, SessionBackend& backend,
-                                             const SessionSpec& spec, LogSink& log,
-                                             std::wstring_view component) noexcept {
+std::optional<native::EtwLosses> StopSession(TraceSession& session, std::wstring_view kind,
+                                             LogSink& log, std::wstring_view component) noexcept {
   try {
     const Result<native::EtwLosses> stopped = session.Stop();
     if (stopped) {
       return *stopped;
     }
     if (stopped.error().code() != kErrorNotRunning) {
-      const Result<void> by_name = backend.StopByName(spec);
-      log.Write(
-          LogLevel::kWarn, component,
-          std::format(L"{} session: {}; stop by name: {}", spec.kind, stopped.error().ToString(),
-                      by_name ? std::wstring(L"done") : by_name.error().ToString()));
+      const Result<void> by_name = session.StopByName();
+      log.Write(LogLevel::kWarn, component,
+                std::format(L"{} session: {}; stop by name: {}", kind, stopped.error().ToString(),
+                            by_name ? std::wstring(L"done") : by_name.error().ToString()));
     }
     return std::nullopt;
   } catch (...) {

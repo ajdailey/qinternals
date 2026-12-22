@@ -72,7 +72,8 @@ struct Consumer::State {
   std::shared_ptr<TraceSource> source;
   ConsumerEnded ended;
   std::atomic<bool> closed{false};
-  std::mutex mutex;  // Guards finished; held for no call.
+  std::atomic<bool> drained{false};  // Process returned before any Close.
+  std::mutex mutex;                  // Guards finished; held for no call.
   std::condition_variable changed;
   bool finished = false;  // The thread's task has returned, or never runs.
 
@@ -141,6 +142,7 @@ Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view ki
         if (state->closed.load()) {
           return;
         }
+        state->drained.store(true);
         state->ended(processed ? Error::Win32(kErrorOperationAborted,
                                               L"ProcessTrace returned: the session stopped")
                                : processed.error());
@@ -166,5 +168,7 @@ bool Consumer::WaitEnded(std::chrono::milliseconds bound) const {
   std::unique_lock lock(state_->mutex);
   return state_->changed.wait_for(lock, bound, [this] { return state_->finished; });
 }
+
+bool Consumer::Drained() const noexcept { return !state_ || state_->drained.load(); }
 
 }  // namespace qi::etw

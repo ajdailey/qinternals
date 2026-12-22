@@ -66,6 +66,10 @@ class Consumer {
   // it (its thread first ran past shutdown step 2), or when this consumer holds no thread. Blocks:
   // call it from a worker, never from the thread itself.
   [[nodiscard]] bool WaitEnded(std::chrono::milliseconds bound) const;
+  // Whether Process returned by itself: its session stopped, or it failed. False while the thread
+  // runs, when a close (Close, the destructor or shutdown step 2) came first, which discards the
+  // last buffers, and for a skipped task. True when this consumer holds no thread.
+  [[nodiscard]] bool Drained() const noexcept;
 
  private:
   struct State;

@@ -4,15 +4,14 @@
 // names a file and a key opened before the start; no QInternals- session of this process is left
 // after Stop, the destructor, the shutdown, or a quit while a start holds the session lock. Every
 // test ends with no qi- thread after the shutdown. Three captures, the second a restart of the
-// first's object, each leave no consumer thread; the handles the first one leaves are printed by
-// type, and the second and third leave none.
+// first's object, each leave no consumer thread; the handles each part of the warm-up and the first
+// capture leave are printed by type, and the second and third capture leave none.
 
 #include <gtest/gtest.h>
 #include <wil/resource.h>
 #include <windows.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -24,10 +23,10 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <random>
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -60,6 +59,7 @@
 #include "qi/workers/shutdown.h"
 #include "qi/workers/terminable.h"
 #include "qi/workers/workers.h"
+#include "scoped_test_key.h"
 
 namespace qi::capture {
 namespace {
@@ -67,6 +67,7 @@ namespace {
 using std::chrono::milliseconds;
 using test::HandleChanges;
 using test::HandlesByType;
+using test::ScopedTestKey;
 
 constexpr milliseconds kBound{30000};
 constexpr milliseconds kPoll{50};
@@ -107,37 +108,6 @@ constexpr ChannelLimits kTestChannel{
   return options;
 }
 
-// HKCU\Software\QInternalsTest\<random>, deleted with its values when destroyed.
-class ScopedTestKey {
- public:
-  ScopedTestKey()
-      : path_(std::format(L"Software\\QInternalsTest\\capture-{}", std::random_device()())) {
-    EXPECT_EQ(RegCreateKeyExW(HKEY_CURRENT_USER, path_.c_str(), 0, nullptr, 0, KEY_READ | KEY_WRITE,
-                              nullptr, key_.put(), nullptr),
-              ERROR_SUCCESS);
-  }
-  ScopedTestKey(const ScopedTestKey&) = delete;
-  ScopedTestKey& operator=(const ScopedTestKey&) = delete;
-  ScopedTestKey(ScopedTestKey&&) = delete;
-  ScopedTestKey& operator=(ScopedTestKey&&) = delete;
-  ~ScopedTestKey() {
-    key_.reset();
-    static_cast<void>(RegDeleteTreeW(HKEY_CURRENT_USER, path_.c_str()));
-  }
-
-  void SetValue(DWORD value) const {
-    const auto bytes = std::bit_cast<std::array<BYTE, sizeof(DWORD)>>(value);
-    EXPECT_EQ(RegSetValueExW(key_.get(), L"MockValue", 0, REG_DWORD, bytes.data(),
-                             static_cast<DWORD>(bytes.size())),
-              ERROR_SUCCESS);
-  }
-  [[nodiscard]] HKEY get() const noexcept { return key_.get(); }
-
- private:
-  std::wstring path_;
-  wil::unique_hkey key_;
-};
-
 // What the test drain saw of one source.
 struct Seen {
   bool file = false;
@@ -153,6 +123,29 @@ class IgnoringSink final : public native::EtwEventSink {
  public:
   void OnEvent(const native::EtwEvent& /*event*/) noexcept override {}
 };
+
+// The qi- threads once none is a consumer (empty), or every qi- thread when the bound passes
+// first. The qi-names worker stays until the shutdown.
+[[nodiscard]] std::vector<std::wstring> ConsumersLeft() {
+  const auto deadline = std::chrono::steady_clock::now() + kBound;
+  for (;;) {
+    std::vector<std::wstring> threads = test_support::QiThreadNames();
+    if (std::ranges::none_of(
+            threads, [](const std::wstring& name) { return name.starts_with(L"qi-etw-"); })) {
+      return {};
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return threads;
+    }
+    std::this_thread::sleep_for(kPoll);
+  }
+}
+
+// Prints `text` to stderr at once, so a passing test's log has it.
+void Print(const std::wstring& text) {
+  std::fputws(text.c_str(), stderr);
+  std::fflush(stderr);
+}
 
 class CaptureAdminTest : public ::testing::Test {
  public:
@@ -201,15 +194,35 @@ class CaptureAdminTest : public ::testing::Test {
   }
 
   // What the process keeps from its first use of each part a capture run uses, without a capture:
-  // two sockets, a child process, the open-handle snapshot, and an ETW session with its consumer.
+  // the handle listing itself, two sockets, a child process, the open-handle snapshot, and an ETW
+  // session with its consumer. Prints the handles each part leaves, by type.
   void WarmUp() {
+    std::map<std::wstring, std::int64_t> before = HandlesByType();
+    const auto report = [&before](std::wstring_view step) {
+      Print(std::format(L"warm-up, {}: handles by type: {}\n", step, HandleChanges(before)));
+      before = HandlesByType();
+    };
+    report(L"handle listing");
+    WarmUpSockets();
+    report(L"sockets");
+    EXPECT_TRUE(test_support::SuspendedChild().started());
+    report(L"child process");
+    static_cast<void>(MakeSystemOpenObjects(names_, native::RunProbes(), log_)->Read({}));
+    report(L"open-handle snapshot");
+    WarmUpSession();
+    EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
+    report(L"session and consumer");
+  }
+
+  static void WarmUpSockets() {
     const Result<native::testing::LoopbackSocket> receiver =
         native::testing::LoopbackSocket::BindUdp(false);
     const Result<native::testing::LoopbackSocket> sender =
         native::testing::LoopbackSocket::BindUdp(false);
     EXPECT_TRUE(receiver.has_value() && sender.has_value());
-    EXPECT_TRUE(test_support::SuspendedChild().started());
-    static_cast<void>(MakeSystemOpenObjects(names_, native::RunProbes(), log_)->Read({}));
+  }
+
+  void WarmUpSession() {
     etw::SessionSpec spec = etw::KernelNetworkSession();
     spec.kind = L"warmup";
     const std::unique_ptr<etw::SessionBackend> backend = etw::MakeSystemSessionBackend();
@@ -275,28 +288,10 @@ class CaptureAdminTest : public ::testing::Test {
   workers::TerminableWorker& names_ = workers_.Terminable(L"names");
 };
 
-// The qi- threads once none is a consumer (empty), or every qi- thread when the bound passes
-// first. The qi-names worker stays until the shutdown.
-[[nodiscard]] std::vector<std::wstring> ConsumersLeft() {
-  const auto deadline = std::chrono::steady_clock::now() + kBound;
-  for (;;) {
-    std::vector<std::wstring> threads = test_support::QiThreadNames();
-    if (std::ranges::none_of(
-            threads, [](const std::wstring& name) { return name.starts_with(L"qi-etw-"); })) {
-      return {};
-    }
-    if (std::chrono::steady_clock::now() >= deadline) {
-      return threads;
-    }
-    std::this_thread::sleep_for(kPoll);
-  }
-}
-
 // The first capture's handles are printed, not asserted: their cause is not known. A leak per
 // capture shows in the second, a restart of the same object, and in the third, a new one.
 TEST_F(CaptureAdminTest, EachCaptureDeliversEverySourceAndLaterOnesLeaveNoHandle) {
   WarmUp();
-  EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
   std::unique_ptr<CaptureSessions> first;
   std::map<std::wstring, std::int64_t> before = HandlesByType();
   {
@@ -304,13 +299,13 @@ TEST_F(CaptureAdminTest, EachCaptureDeliversEverySourceAndLaterOnesLeaveNoHandle
     first = Sessions();
     DeliverEachSource(*first);
     EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
-    const std::int64_t delta = handles.Delta().value_or(0);
-    RecordProperty("first_capture_handles", static_cast<int>(delta));
-    std::fputws(std::format(L"first capture: {:+} handles by count, by type: {}\n", delta,
-                            HandleChanges(before))
-                    .c_str(),
-                stderr);
-    std::fflush(stderr);
+    const std::optional<std::int64_t> delta = handles.Delta();
+    if (delta) {
+      RecordProperty("first_capture_handles", static_cast<int>(*delta));
+    }
+    Print(std::format(L"first capture: {}, by type: {}\n",
+                      delta ? std::format(L"{:+} handles by count", *delta) : L"count failed",
+                      HandleChanges(before)));
   }
   before = HandlesByType();
   {
@@ -400,15 +395,13 @@ class HoldingBackend final : public CaptureBackend {
   }
   Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
     Result<std::unique_ptr<etw::TraceSession>> started = system_->Start(spec);
-    std::fputws(std::format(L"started session {}\n", spec.kind).c_str(), stderr);
-    std::fflush(stderr);
+    Print(std::format(L"started session {}\n", spec.kind));
     std::this_thread::sleep_for(kHold);
     return started;
   }
   Result<void> StopByName(const etw::SessionSpec& spec) override {
     Result<void> stopped = system_->StopByName(spec);
-    std::fputws(std::format(L"stop by name {}\n", spec.kind).c_str(), stderr);
-    std::fflush(stderr);
+    Print(std::format(L"stop by name {}\n", spec.kind));
     return stopped;
   }
   etw::LayoutLookup Layouts() override { return system_->Layouts(); }
@@ -424,9 +417,8 @@ TEST(CaptureQuitDuringStartChild, DISABLED_StopsByName) {
   const Result<ProcessKey> self = etw::ThisProcessKey();
   ASSERT_TRUE(self.has_value());
   for (const wchar_t* kind : {L"capture", L"kernel"}) {
-    std::fputws(std::format(L"child session {}\n", etw::SessionName(kind, *self)).c_str(), stderr);
+    Print(std::format(L"child session {}\n", etw::SessionName(kind, *self)));
   }
-  std::fflush(stderr);
   workers::Workers workers({.join_bound = kChildJoinBound}, log);
   workers::TerminableWorker& names = workers.Terminable(L"names");
   CaptureSessions sessions(workers, log,

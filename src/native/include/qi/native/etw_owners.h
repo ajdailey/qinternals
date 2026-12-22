@@ -35,9 +35,12 @@ class EtwSession {
 
   // ControlTraceW(EVENT_TRACE_CONTROL_STOP) by handle, with the counters the call returns.
   // ERROR_WMI_INSTANCE_NOT_FOUND when the session no longer runs. After either, this object holds
-  // no session; after any other failure it still does, and the destructor stops it again. Without
-  // a session: no losses.
+  // no session; after any other failure it still does, and StopByName or the destructor stops it
+  // again. Without a session: no losses.
   [[nodiscard]] Result<EtwLosses> Stop();
+  // The same call by the session's name, for a session Stop failed on. It releases the session as
+  // Stop does, so no later stop uses a handle ETW may have given to another session.
+  [[nodiscard]] Result<void> StopByName();
 
  private:
   friend struct detail::EtwOwnerAccess;

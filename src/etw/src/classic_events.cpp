@@ -19,6 +19,8 @@ constexpr std::size_t kPointer64 = 8;
 constexpr std::size_t kMapPointers = 4;  // ViewBase, FileKey, MiscInfo, ViewSize.
 constexpr std::size_t kOffsetBytes = 8;
 constexpr std::size_t kPidBytes = 4;
+constexpr std::size_t kImagePointers = 3;     // ImageBase, ImageSize, DefaultBase.
+constexpr std::size_t kImageFixedBytes = 32;  // ProcessId to the signature, the reserved fields.
 constexpr std::size_t kCharBytes = 2;
 constexpr unsigned kByteBits = 8;
 
@@ -33,6 +35,15 @@ constexpr unsigned kByteBits = 8;
 
 [[nodiscard]] bool KnownPointerSize(std::size_t pointer_size) {
   return pointer_size == kPointer32 || pointer_size == kPointer64;
+}
+
+// The UTF-16 text `bytes` start with: up to a terminator, or every whole character without one.
+[[nodiscard]] std::span<const std::byte> TextOf(std::span<const std::byte> bytes) {
+  std::size_t end = 0;
+  while (end + kCharBytes <= bytes.size() && Little(bytes.subspan(end, kCharBytes)) != 0) {
+    end += kCharBytes;
+  }
+  return bytes.first(end);
 }
 
 }  // namespace
@@ -74,12 +85,22 @@ Result<FileNameFields> ReadFileName(std::span<const std::byte> payload, std::siz
   if (text.size() < kCharBytes) {
     return std::unexpected(Error::Win32(kErrorInvalidData, L"FileIo name event: no name"));
   }
-  std::size_t end = 0;
-  while (end + kCharBytes <= text.size() && Little(text.subspan(end, kCharBytes)) != 0) {
-    end += kCharBytes;
-  }
-  fields.name = text.first(end);  // Whole characters: a last odd byte is left out.
+  fields.name = TextOf(text);
   return fields;
+}
+
+Result<ImageFields> ReadImage(std::span<const std::byte> payload, std::size_t pointer_size) {
+  const std::size_t name_at = (kImagePointers * pointer_size) + kImageFixedBytes;
+  if (!KnownPointerSize(pointer_size) || payload.size() < name_at + kCharBytes) {
+    return std::unexpected(Error::Win32(
+        kErrorInvalidData,
+        std::format(L"Image event: {} bytes with {}-byte pointers", payload.size(), pointer_size)));
+  }
+  return ImageFields{
+      .base = Little(payload.first(pointer_size)),
+      .size = Little(payload.subspan(pointer_size, pointer_size)),
+      .pid = static_cast<std::uint32_t>(Little(payload.subspan(2 * pointer_size, kPidBytes))),
+      .name = TextOf(payload.subspan(name_at))};
 }
 
 }  // namespace qi::etw

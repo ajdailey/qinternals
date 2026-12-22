@@ -97,8 +97,9 @@ struct ModuleProcess {
   // System only: the driver list failed because every driver address is withheld (a token
   // without administrator rights).
   bool drivers_withheld = false;
-  // System only: why its user-mode views are not listed, or "incomplete" when the read lost events,
-  // so a view or its name can be missing; empty when every named view is listed.
+  // System only: why its user-mode views are not listed; "incomplete" when the rundown was not
+  // Complete (etw::RundownCounts), so a view or its name can be missing; "no view named" when it
+  // was and named none of them; empty when every named view is listed.
   std::wstring views_failure{};
 
   friend bool operator==(const ModuleProcess&, const ModuleProcess&) = default;

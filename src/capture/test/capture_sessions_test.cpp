@@ -1,7 +1,8 @@
 // CaptureSessions' starts over a fake backend: the sequence and its order, the open-handle snapshot
 // outside the session lock (a Stop during it returns at once and cancels the start, a second start
-// owns the state, a quit starts no session), an unelevated start, a failed second session, a start
-// that is refused while running, and a consumer that ends (the state reads kEnded, never kRunning).
+// owns the state also while its own snapshot runs, a quit starts no session), an unelevated start,
+// a failed second session, a start that is refused while running, and a consumer that ends (the
+// state reads kEnded, never kRunning).
 
 #include "qi/capture/capture_sessions.h"
 
@@ -69,14 +70,17 @@ class StartResult {
 
 class CaptureSessionsTest : public test::CaptureFixture {
  public:
-  // Starts a capture on a worker; its result comes in the returned slot.
-  [[nodiscard]] std::shared_ptr<StartResult> StartOnAWorker(CaptureSessions& sessions) {
+  // Starts a capture on a worker, with `own` as its stop token; its result comes in the returned
+  // slot.
+  [[nodiscard]] std::shared_ptr<StartResult> StartOnAWorker(CaptureSessions& sessions,
+                                                            const std::stop_token& own = {}) {
     auto result = std::make_shared<StartResult>();
-    static_cast<void>(workers_.Submit(
-        workers::Pool::kIo, L"capture start", [&sessions, result](const std::stop_token& stop) {
-          const Result<void> started = sessions.Start(SmallOptions(), stop);
-          result->Set(started ? 0U : started.error().code());
-        }));
+    static_cast<void>(workers_.Submit(workers::Pool::kIo, L"capture start",
+                                      [&sessions, result, own](const std::stop_token& /*stop*/) {
+                                        const Result<void> started =
+                                            sessions.Start(SmallOptions(), own);
+                                        result->Set(started ? 0U : started.error().code());
+                                      }));
     return result;
   }
   // Polls until the backend's first snapshot began, or kBound passes.
@@ -139,16 +143,22 @@ TEST_F(CaptureSessionsTest, AStopDuringTheSnapshotReturnsAtOnceAndCancelsTheStar
   EXPECT_EQ(sessions.state(), CaptureState::kStopped);
 }
 
-// A Stop asks the snapshot itself to end.
+// A Stop asks the snapshot itself to end. The start's own token ends it when the Stop did not.
 TEST_F(CaptureSessionsTest, AStopDuringTheSnapshotRequestsItsStop) {
   std::unique_ptr<FakeBackend> backend = Backend();
   backend->wait_for_stop = true;
   const std::shared_ptr<std::atomic<bool>> reading = backend->reading;
   CaptureSessions sessions(workers_, log_, std::move(backend));
-  const std::shared_ptr<StartResult> started = StartOnAWorker(sessions);
+  std::stop_source own;
+  const std::shared_ptr<StartResult> started = StartOnAWorker(sessions, own.get_token());
   EXPECT_TRUE(SnapshotBegins(*reading));
-  EXPECT_TRUE(sessions.Stop());
+  auto stopped = std::make_shared<StopResult>();
+  StopOnAWorker(sessions, stopped);
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(true));
   EXPECT_EQ(started->Wait(), std::optional<std::uint32_t>(kErrorCancelled));
+  own.request_stop();
+  EXPECT_TRUE(started->Wait().has_value());
+  EXPECT_TRUE(stopped->Wait().has_value());
 }
 
 // A start whose snapshot outlives a Stop and a second start leaves the second's capture alone.
@@ -169,6 +179,30 @@ TEST_F(CaptureSessionsTest, AStartWhoseSnapshotOutlivesASecondStartEndsCanceled)
   EXPECT_EQ(first->Wait(), std::optional<std::uint32_t>(kErrorCancelled));
   EXPECT_EQ(sessions.state(), CaptureState::kRunning);
   EXPECT_EQ(CountOf(calls_->Taken(), L"start capture"), 1U);
+  EXPECT_TRUE(sessions.Stop());
+}
+
+// The first start's snapshot ends while the second start is in its own: the state is kStarting, and
+// only the generation tells the first that it is not its own.
+TEST_F(CaptureSessionsTest, AStartWhoseSnapshotEndsDuringTheNextOnesLeavesTheStateAlone) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  auto gate = std::make_shared<SnapshotGate>(2);
+  backend->gate = gate;
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  const std::shared_ptr<StartResult> first = StartOnAWorker(sessions);
+  EXPECT_TRUE(gate->Entered(1));
+  auto stopped = std::make_shared<StopResult>();
+  StopOnAWorker(sessions, stopped);
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(true));
+  const std::shared_ptr<StartResult> second = StartOnAWorker(sessions);
+  EXPECT_TRUE(gate->Entered(2));
+  gate->Release(1);
+  EXPECT_EQ(first->Wait(), std::optional<std::uint32_t>(kErrorCancelled));
+  EXPECT_EQ(CountOf(calls_->Taken(), L"start capture"), 0U);
+  EXPECT_EQ(sessions.state(), CaptureState::kStarting) << "the second start's";
+  gate->Release(2);
+  EXPECT_EQ(second->Wait(), std::optional<std::uint32_t>(0));
+  EXPECT_EQ(sessions.state(), CaptureState::kRunning);
   EXPECT_TRUE(sessions.Stop());
 }
 

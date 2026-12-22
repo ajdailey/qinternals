@@ -40,7 +40,7 @@ the SDK does not define and are not enabled ([native](../native/docs/etw.md)).
    a later start has begun.
 3. Under the lock, while the state and generation are still its own: both sessions, both consumers,
    then the manifest providers, so the first buffers have a reader. A failed step stops the sessions
-   and closes the traces at once.
+   and closes the traces at once, and so does an exception that leaves `Start` (out of memory).
 
 `Stop`:
 
@@ -51,16 +51,18 @@ the SDK does not define and are not enabled ([native](../native/docs/etw.md)).
 3. Under the lock: closes both traces, which ends a consumer still running past the deadline,
    reports the losses (the WARNs) and enters `kStopped`.
 
-`Stop` returns true when both consumers had ended before their traces were closed: each channel's
-`TrailingGap` is then final, and otherwise unknown. A `Stop` of a stopped capture returns the last
-capture's result, so it stays false after a stop that timed out, and is false after a failed start
-or a shutdown's stop that closed the trace of a running consumer. Each consumer reports its end with
+`Stop` returns true when both consumers had drained (`etw::Consumer::Drained`) before their traces
+were closed: each channel then holds every record delivered and its `TrailingGap` is final. False
+means a trace was closed first and its last buffers were discarded. A `Stop` of a stopped capture
+returns the last capture's result, so it stays false after a stop that timed out, and is false after
+a failed start with a running consumer. Shutdown step 2 closes both traces, so a `Stop` waiting for
+the consumers then, or after the shutdown of a running capture, returns false. Each consumer reports its end with
 its capture's generation: an end after the stop began, or of an earlier capture, does not set
 `ended()`. During step 2:
 
 - `Start` fails at once with `ERROR_BUSY`; nothing queues.
 - A second `Stop` runs no second sequence: it waits for the first and returns its result (false
-  past the first one's deadline plus 1 s).
+  past the first one's deadline plus 1 s). `waiting_stops` counts such callers.
 - `PollLosses` returns at once with the channels' counts and the losses the stop returned.
 
 The session calls of `Start`, `Stop` and `PollLosses` run under an `etw::SessionLock`
@@ -171,10 +173,10 @@ No line is logged per event.
 
 `fuzz/etw_payload` describes a source, a layout and a payload in its input
 (`etw_payload_input.h`) and runs `etw::PayloadReader`, `etw::ReadMapFile`, `etw::ReadFileName`,
-the Kernel-Network counters decoder and the source's capture decoder over them. The committed
-corpus holds the eight Kernel-Network data events; `FuzzCorpusTest` generates one seed per classic
-event shape the kernel decoder reads into `fuzz-seeds/etw_payload` under the preset's build
-directory, so parallel x64 and ARM64 runs write apart; the gate's fuzz step adds each preset's
+`etw::ReadImage`, the Kernel-Network counters decoder and the source's capture decoder over them.
+The committed corpus holds the eight Kernel-Network data events; `FuzzCorpusTest` generates one seed
+per classic event shape the kernel decoder reads, and one Image event, into
+`fuzz-seeds/etw_payload` under the preset's build directory, so parallel x64 and ARM64 runs write apart; the gate's fuzz step adds each preset's
 seeds to the corpus.
 
 ## Testing
@@ -186,7 +188,7 @@ seeds to the corpus.
 | `LossWarningsTest` | One WARN per reason per capture whatever the counts do after |
 | `ManifestDecodersTest`, `KernelDecoderTest` | Synthetic events for every operation each decoder reads, manifest and classic; cut payloads, missing fields and versions without a schema fail; other ids decode to nothing without a schema lookup |
 | `CaptureSinkTest` | A record with its stack, a refusal counted, a throw counted and the next event decoded, another provider ignored |
-| `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; during the open-handle snapshot a `Stop` returning at once and canceling the start, a second start keeping its capture, a quit; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`) |
-| `CaptureStopTest` | Over the same backend: two consumers that outlive the stop sharing one deadline, and the later `Stop` still false, also after a failed start; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence and either result, the destructor's stop by name at once; the losses taken from the stop, reported by the user's stop, kept until the next start, and not reported by the shutdown's; a session that fails to stop stopped by name |
-| `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations |
-| `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |
+| `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; during the open-handle snapshot a `Stop` returning at once and canceling the start, a second start keeping its capture, also when the first snapshot ends during the second's, a quit; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`) |
+| `CaptureStopTest` | Over the same backend: two consumers that outlive the stop sharing one deadline, and the later `Stop` still false, also after a failed start and when the shutdown closed the traces; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence and either result, the destructor's stop by name at once; the losses taken from the stop, reported by the user's stop, kept until the next start, and not reported by the shutdown's; a session that fails to stop stopped by name |
+| `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations, the Image seed to its fields |
+| `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), printing the handles each part leaves by object type, then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |

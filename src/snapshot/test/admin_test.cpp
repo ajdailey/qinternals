@@ -175,7 +175,7 @@ class KeptViews final : public SystemViews {
 };
 
 // The views come from ChooseSystemViews, as the module service takes them: mapped rows of System
-// with a path, beside its drivers, and no views_failure.
+// with a path, beside its drivers, and no views_failure. The rundown's report is printed.
 TEST(SnapshotAdminTest, SystemListsItsNamedViewsFromTheRundown) {
   test_support::RecordingLogSink log;
   workers::Workers workers({}, log);
@@ -192,6 +192,7 @@ TEST(SnapshotAdminTest, SystemListsItsNamedViewsFromTheRundown) {
     const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot = ValueOf(
         snapshotter.TakeModules(ModuleScope{.pid = kSystemPid, .process = {}}, std::stop_token()));
     ASSERT_TRUE(snapshot.has_value());
+    test_support::PrintRundownReport(*last, kSystemPid);
     ASSERT_EQ((*snapshot)->processes.size(), 1U);
     EXPECT_TRUE((*snapshot)->processes.front().views_failure.empty())
         << (*snapshot)->processes.front().views_failure << "\n"

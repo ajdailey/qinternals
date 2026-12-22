@@ -102,13 +102,15 @@ constexpr std::array<std::wstring_view, 6> kKernelProcessNames{L"UniqueProcessKe
       return kRegistryClass;
     case PayloadSource::kKernelProcess:
       return kProcessClass;
+    case PayloadSource::kKernelImage:
+      return kImageClass;
   }
   return {};
 }
 
 [[nodiscard]] bool IsClassic(PayloadSource source) {
   return source == PayloadSource::kKernelFile || source == PayloadSource::kKernelRegistry ||
-         source == PayloadSource::kKernelProcess;
+         source == PayloadSource::kKernelProcess || source == PayloadSource::kKernelImage;
 }
 
 }  // namespace
@@ -129,6 +131,8 @@ std::span<const std::wstring_view> FieldNames(PayloadSource source) {
       return kKernelRegistryNames;
     case PayloadSource::kKernelProcess:
       return kKernelProcessNames;
+    case PayloadSource::kKernelImage:
+      return {};
   }
   return {};
 }
@@ -221,6 +225,10 @@ int EtwPayloadOneInput(const std::uint8_t* data, std::size_t size) {
       ReadMapFile(input->payload, input->pointer_size);
   if (const Result<FileNameFields> name = ReadFileName(input->payload, input->pointer_size);
       name && name->name.size() > input->payload.size()) {
+    std::abort();
+  }
+  if (const Result<ImageFields> image = ReadImage(input->payload, input->pointer_size);
+      image && image->name.size() > input->payload.size()) {
     std::abort();
   }
   [[maybe_unused]] const Result<std::optional<capture::Draft>> draft = DecodeInput(*input);
