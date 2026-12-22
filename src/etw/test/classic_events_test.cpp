@@ -100,6 +100,32 @@ TEST(ClassicEventsTest, ANameEventReadsUpToItsTerminator) {
   EXPECT_EQ(name->name.size(), kName.size() * kCharBytes);
 }
 
+// Every length up to past two of the blocks TextOf searches, with characters that hold a zero byte
+// on either side.
+TEST(ClassicEventsTest, ANameEndsAtItsTerminatorAtEveryLength) {
+  constexpr std::size_t kLongest = 200;
+  constexpr std::uint16_t kLowZero = 0x4100;
+  constexpr std::uint16_t kHighZero = 0x0041;
+  for (std::size_t length = 0; length <= kLongest; ++length) {
+    std::vector<std::byte> payload;
+    Append<kPointer64>(payload, kFileObject);
+    for (std::size_t i = 0; i < length; ++i) {
+      Append<kCharBytes>(payload, i % 2 == 0 ? kHighZero : kLowZero);
+    }
+    const std::size_t bytes = length * kCharBytes;
+    if (length != 0) {
+      const Result<FileNameFields> open = ReadFileName(payload, kPointer64);
+      ASSERT_TRUE(open.has_value());
+      EXPECT_EQ(open->name.size(), bytes) << length;
+    }
+    Append<kCharBytes>(payload, 0);
+    Append<kCharBytes>(payload, kAfterTerminator);
+    const Result<FileNameFields> name = ReadFileName(payload, kPointer64);
+    ASSERT_TRUE(name.has_value());
+    EXPECT_EQ(name->name.size(), bytes) << length;
+  }
+}
+
 TEST(ClassicEventsTest, ANameEventWithoutATerminatorReadsToThePayloadsEnd) {
   constexpr std::wstring_view kName = L"\\mock\\v.dat";
   std::vector<std::byte> payload;

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <expected>
@@ -11,13 +10,10 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
-#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
@@ -45,19 +41,6 @@ constexpr std::uint32_t kRundownMinimumBuffers = 64;
 constexpr std::uint32_t kRundownMaximumBuffers = 256;
 constexpr std::chrono::seconds kDrainBound{10};
 constexpr std::chrono::milliseconds kStopPoll{100};
-constexpr unsigned kByteBits = 8;
-
-// UTF-16LE bytes as text, one character per code unit.
-[[nodiscard]] std::wstring Utf16(std::span<const std::byte> bytes) {
-  std::wstring text;
-  text.reserve(bytes.size() / 2);
-  for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
-    const std::span<const std::byte> unit = bytes.subspan(i, 2);
-    text.push_back(static_cast<wchar_t>(static_cast<unsigned>(unit.front()) |
-                                        (static_cast<unsigned>(unit.back()) << kByteBits)));
-  }
-  return text;
-}
 
 // The collector, fed on the consumer thread; read once the thread has ended.
 class CollectingSink final : public native::EtwEventSink {
@@ -181,13 +164,16 @@ bool RundownCounts::Complete() const {
 std::wstring ToText(const RundownCounts& counts) {
   std::wstring text = std::format(
       L"{} map events, {} image start events, name events {} (0), {} (32), {} (36), views named {} "
-      L"by name events and {} by image events, {} image names in conflict, {} of {} file keys "
-      L"without a name, {} events not decoded, {} loss events, ",
+      L"by name events and {} by image events, {} views without an end event, file keys: {} with "
+      L"two "
+      L"image names, {} with another image name than their name event's, {} of {} without a name, "
+      L"{} events not decoded, {} loss events, ",
       counts.FileIoEvents(file_io::kMapFileRundownStart), counts.image_starts,
       counts.FileIoEvents(file_io::kName), counts.FileIoEvents(file_io::kFileCreate),
       counts.FileIoEvents(file_io::kFileRundown), counts.views_named_by_event,
-      counts.views_named_by_image, counts.image_name_conflicts, counts.keys_without_name,
-      counts.view_keys, counts.decode_failures, counts.lost_notices);
+      counts.views_named_by_image, counts.views_without_end, counts.keys_with_two_images,
+      counts.keys_image_not_event, counts.keys_without_name, counts.view_keys,
+      counts.decode_failures, counts.lost_notices);
   text += counts.losses ? std::format(L"{} events and {} buffers lost", counts.losses->events_lost,
                                       counts.losses->real_time_buffers_lost)
                         : std::wstring(L"events and buffers lost unknown");
@@ -197,156 +183,6 @@ std::wstring ToText(const RundownCounts& counts) {
     text += L"; first not decoded: " + counts.first_failure->ToString();
   }
   return text;
-}
-
-void RundownCollector::Fail(const Error& error) {
-  ++counts_.decode_failures;
-  if (!counts_.first_failure) {
-    counts_.first_failure = error;
-  }
-}
-
-void RundownCollector::AddMap(const native::EtwEvent& event) {
-  const Result<MapFileFields> map = ReadMapFile(event.payload, event.pointer_size);
-  if (!map) {
-    Fail(map.error());
-    return;
-  }
-  views_.push_back(View{
-      .pid = map->pid, .base = map->view_base, .size = map->view_size, .file_key = map->file_key});
-}
-
-void RundownCollector::AddName(const native::EtwEvent& event) {
-  const Result<FileNameFields> name = ReadFileName(event.payload, event.pointer_size);
-  if (!name) {
-    Fail(name.error());
-    return;
-  }
-  std::wstring& kept = names_[name->file_object];
-  if (!name->name.empty()) {
-    kept = Utf16(name->name);
-  }
-}
-
-void RundownCollector::AddImage(const native::EtwEvent& event) {
-  ++counts_.image_starts;
-  const Result<ImageFields> image = ReadImage(event.payload, event.pointer_size);
-  if (!image) {
-    Fail(image.error());
-    return;
-  }
-  images_.try_emplace(std::pair(image->pid, image->base), Utf16(image->name));
-}
-
-void RundownCollector::CountOther(const native::Guid& provider) {
-  const auto found = std::ranges::find(counts_.others, provider, &ProviderEvents::provider);
-  if (found != counts_.others.end()) {
-    ++found->events;
-  } else {
-    counts_.others.push_back(ProviderEvents{.provider = provider, .events = 1});
-  }
-}
-
-void RundownCollector::Add(const native::EtwEvent& event) {
-  if (event.provider == kLostEventClass) {
-    if (event.opcode >= lost_event::kEvent && event.opcode <= lost_event::kFile) {
-      ++counts_.lost_notices;
-    }
-  }
-  if (event.provider == kImageClass && event.opcode == image_op::kRundownStart) {
-    AddImage(event);
-  }
-  if (event.provider != kFileIoClass) {
-    CountOther(event.provider);
-    return;
-  }
-  std::uint64_t& events = counts_.file_io.at(event.opcode);
-  ++events;
-  const auto measure = [&event, first = events == 1](PayloadSizes& sizes) {
-    sizes.smallest = first ? event.payload.size() : std::min(sizes.smallest, event.payload.size());
-    sizes.largest = std::max(sizes.largest, event.payload.size());
-  };
-  switch (event.opcode) {
-    case file_io::kMapFileRundownStart:
-      AddMap(event);
-      return;
-    case file_io::kName:
-      measure(counts_.name_sizes);
-      break;
-    case file_io::kFileCreate:
-      measure(counts_.file_create_sizes);
-      break;
-    case file_io::kFileRundown:
-      measure(counts_.file_rundown_sizes);
-      break;
-    default:
-      return;
-  }
-  AddName(event);
-}
-
-std::wstring_view RundownCollector::EventName(std::uint64_t file_key) const {
-  const auto name = names_.find(file_key);
-  return name != names_.end() ? std::wstring_view(name->second) : std::wstring_view();
-}
-
-std::wstring_view RundownCollector::ImageName(const View& view) const {
-  const auto image = images_.find(std::pair(view.pid, view.base));
-  return image != images_.end() ? std::wstring_view(image->second) : std::wstring_view();
-}
-
-std::map<std::uint64_t, std::wstring_view> RundownCollector::NamesFromImages() const {
-  std::map<std::uint64_t, std::wstring_view> names;
-  for (const View& view : views_) {
-    const std::wstring_view image = ImageName(view);
-    if (!image.empty() && EventName(view.file_key).empty()) {
-      names.try_emplace(view.file_key, image);
-    }
-  }
-  return names;
-}
-
-RundownCounts RundownCollector::Counts() const {
-  RundownCounts counts = counts_;
-  const std::map<std::uint64_t, std::wstring_view> images = NamesFromImages();
-  std::set<std::uint64_t> keys;
-  std::set<std::uint64_t> nameless;
-  for (const View& view : views_) {
-    keys.insert(view.file_key);
-    if (!EventName(view.file_key).empty()) {
-      ++counts.views_named_by_event;
-    } else if (const auto image = images.find(view.file_key); image != images.end()) {
-      ++counts.views_named_by_image;
-      const std::wstring_view own = ImageName(view);
-      if (!own.empty() && own != image->second) {
-        ++counts.image_name_conflicts;
-      }
-    } else {
-      nameless.insert(view.file_key);
-    }
-  }
-  counts.view_keys = keys.size();
-  counts.keys_without_name = nameless.size();
-  return counts;
-}
-
-std::vector<MappedView> RundownCollector::Views() const {
-  const std::map<std::uint64_t, std::wstring_view> images = NamesFromImages();
-  std::vector<MappedView> views;
-  views.reserve(views_.size());
-  for (const View& view : views_) {
-    const std::wstring_view event_name = EventName(view.file_key);
-    const auto image = images.find(view.file_key);  // None for a key a name event names.
-    const bool from_image = image != images.end();
-    views.push_back(MappedView{.pid = view.pid,
-                               .base = view.base,
-                               .size = view.size,
-                               .file_key = view.file_key,
-                               .name_event = names_.contains(view.file_key),
-                               .image_name = from_image,
-                               .nt_path = std::wstring(from_image ? image->second : event_name)});
-  }
-  return views;
 }
 
 namespace {

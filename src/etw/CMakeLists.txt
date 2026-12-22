@@ -6,6 +6,7 @@ qi_add_core_library(
   src/kernel_network.cpp
   src/map_file_rundown.cpp
   src/payload_reader.cpp
+  src/rundown_collector.cpp
   src/schema_cache.cpp
   src/session.cpp
   src/session_backend.cpp
@@ -24,6 +25,7 @@ qi_add_test(
   test/map_file_rundown_run_test.cpp
   test/map_file_rundown_test.cpp
   test/payload_reader_test.cpp
+  test/rundown_collector_test.cpp
   test/schema_cache_test.cpp
   test/session_name_test.cpp
   test/session_lock_test.cpp)

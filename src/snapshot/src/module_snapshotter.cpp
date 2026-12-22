@@ -72,16 +72,17 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
   return sources;
 }
 
-// Whether `views` holds views and none has a name.
+// Whether no view of `views` has a name; true without a view: System has some on every build
+// measured (20348, 26100, 26300).
 [[nodiscard]] bool NoneNamed(const std::vector<etw::MappedView>& views) {
-  return !views.empty() && std::ranges::all_of(views, [](const etw::MappedView& view) {
-    return view.nt_path.empty();
-  });
+  return std::ranges::all_of(views,
+                             [](const etw::MappedView& view) { return view.nt_path.empty(); });
 }
 
 // System's named user-mode views: mapped views, in no loader list. A view the rundown names no
-// file for is left out, as a nameless view is for every process. Sets `process`'s views_failure
-// when the read was not Complete or named none of them; the rows stand.
+// file for is left out, as a nameless view is for every process, and counted in `process`'s
+// unnamed_views. Sets its views_failure when the read was not Complete or named none of them; the
+// rows stand.
 [[nodiscard]] Result<std::vector<ModuleRow>> SystemViewRows(ModuleProcess& process,
                                                             SystemViews& source,
                                                             std::chrono::milliseconds reuse,
@@ -98,6 +99,7 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
   std::vector<ModuleRow> rows;
   for (etw::MappedView& view : read->views) {
     if (view.nt_path.empty()) {
+      ++process.unnamed_views;
       continue;
     }
     ModuleRow row;
@@ -254,7 +256,8 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
                                                   .protected_process = false,
                                                   .failure = {},
                                                   .drivers_withheld = false,
-                                                  .views_failure = {}});
+                                                  .views_failure = {},
+                                                  .unnamed_views = 0});
     }
   }
   std::ranges::sort(live);

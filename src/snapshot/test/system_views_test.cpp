@@ -1,8 +1,9 @@
 // System's user-mode views in the module snapshot, over fake sources: named views join the kernel
 // drivers by base as mapped views, a view without a name is left out, a failed view source leaves
 // the drivers with views_failure set, an incomplete read keeps its rows with views_failure
-// "incomplete", one that names no view sets "no view named" and logs its counts once, the views are
-// read only with System in scope and with the scope's reuse, and a null source is refused.
+// "incomplete", one that names no view, or has none, sets "no view named" and logs its counts once,
+// the views left out are counted, the views are read only with System in scope and with the scope's
+// reuse, and a null source is refused.
 
 #include <gtest/gtest.h>
 
@@ -125,6 +126,7 @@ TEST(SystemViewsTest, NamedViewsJoinTheDriversByBaseAndNamelessOnesAreLeftOut) {
            .nt_path = L"\\Device\\HarddiskVolume9\\mock\\System32\\a.dll"}}));
   ASSERT_EQ(snapshot.processes.size(), 1U);
   EXPECT_TRUE(snapshot.processes.front().views_failure.empty());
+  EXPECT_EQ(snapshot.processes.front().unnamed_views, 1U);
   ASSERT_EQ(snapshot.rows.size(), 4U);
   EXPECT_EQ(snapshot.rows.at(0).base, kLowView);
   EXPECT_EQ(snapshot.rows.at(1).base, kHighView);
@@ -174,18 +176,22 @@ constexpr const wchar_t* kMockPath = L"\\Device\\HarddiskVolume9\\mock\\a.dll";
   return views;
 }
 
-// A complete read that names none of System's views says so; one name is enough.
+// A complete read that names none of System's views, or has none, says so; one name is enough, and
+// the views left out are counted.
 TEST(SystemViewsTest, AReadThatNamesNoViewSaysSo) {
   const ModuleSnapshot none = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(2, false)));
   ASSERT_EQ(none.processes.size(), 1U);
   EXPECT_EQ(none.processes.front().views_failure, L"no view named");
+  EXPECT_EQ(none.processes.front().unnamed_views, 2U);
   EXPECT_EQ(none.rows.size(), 2U) << "the drivers";
   const ModuleSnapshot one = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(2, true)));
   ASSERT_EQ(one.processes.size(), 1U);
   EXPECT_TRUE(one.processes.front().views_failure.empty());
+  EXPECT_EQ(one.processes.front().unnamed_views, 1U);
   const ModuleSnapshot empty = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(0, false)));
   ASSERT_EQ(empty.processes.size(), 1U);
-  EXPECT_TRUE(empty.processes.front().views_failure.empty()) << "no view to name";
+  EXPECT_EQ(empty.processes.front().views_failure, L"no view named");
+  EXPECT_EQ(empty.processes.front().unnamed_views, 0U);
 }
 
 // RundownSystemViews over a rundown that gives `views` with `events_lost` lost events.

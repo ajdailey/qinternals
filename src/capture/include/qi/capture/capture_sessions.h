@@ -81,11 +81,12 @@ class CaptureSessions {
   // True when both consumers of the last capture had drained before its traces were closed, or none
   // ran: each channel holds every record delivered, and its TrailingGap is final. False when one
   // was still running at the deadline, or when a failed start, the shutdown (step 2 closes both
-  // traces) or the destructor closed its trace first: the last buffers were discarded. A Stop of a
-  // stopped capture returns that same result. A Stop during a start's snapshot cancels the start
-  // and returns at once. A Stop during another's consumer wait runs no second sequence: it waits
-  // for the first and returns its result (false past the first one's deadline plus 1 s). Blocks:
-  // call it from a worker.
+  // traces) or the destructor closed its trace first: the last buffers were discarded. A trace that
+  // failed also reads as drained: check ended() too, which holds a failure from before the stop
+  // began; nothing reports a later one. A Stop of a stopped capture returns that same result. A
+  // Stop during a start's snapshot cancels the start and returns at once. A Stop during another's
+  // consumer wait runs no second sequence: it waits for the first and returns its result (false
+  // past the first one's deadline plus 1 s). Blocks: call it from a worker.
   [[nodiscard]] bool Stop();
 
   // Stops waiting for another Stop's result.

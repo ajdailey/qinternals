@@ -99,8 +99,10 @@ struct ModuleProcess {
   bool drivers_withheld = false;
   // System only: why its user-mode views are not listed; "incomplete" when the rundown was not
   // Complete (etw::RundownCounts), so a view or its name can be missing; "no view named" when it
-  // was and named none of them; empty when every named view is listed.
+  // was and named none of them, or had none; empty when every named view is listed.
   std::wstring views_failure{};
+  // System only: its user-mode views left out because the rundown gave them no name.
+  std::size_t unnamed_views = 0;
 
   friend bool operator==(const ModuleProcess&, const ModuleProcess&) = default;
 };

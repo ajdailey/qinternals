@@ -34,12 +34,13 @@ struct View {
   std::uint64_t base = 0;
   std::uint64_t key = 0;
   std::uint32_t pid = 4;  // System.
+  std::uint64_t size = kViewSize;
 };
 
 [[nodiscard]] inline std::vector<std::byte> MapPayload(const View& view) {
   std::vector<std::byte> bytes;
   for (const std::uint64_t value :
-       {view.base, view.key, std::uint64_t{0}, kViewSize, std::uint64_t{0}}) {
+       {view.base, view.key, std::uint64_t{0}, view.size, std::uint64_t{0}}) {
     Append<sizeof(std::uint64_t)>(bytes, value);
   }
   Append<sizeof(std::uint32_t)>(bytes, view.pid);
@@ -56,13 +57,14 @@ struct View {
   return bytes;
 }
 
-// An Image event's payload, 64-bit pointers: `name` at `view`'s base in its process.
+// An Image event's payload, 64-bit pointers: `name` at `view`'s base and size in its
+// process.
 [[nodiscard]] inline std::vector<std::byte> ImagePayload(const View& view, std::wstring_view name) {
   constexpr std::size_t kBeforeDefaultBase = 12;  // Checksum, time stamp, signature and padding.
   constexpr std::size_t kReserved = 16;
   std::vector<std::byte> bytes;
   Append<sizeof(std::uint64_t)>(bytes, view.base);
-  Append<sizeof(std::uint64_t)>(bytes, kViewSize);
+  Append<sizeof(std::uint64_t)>(bytes, view.size);
   Append<sizeof(std::uint32_t)>(bytes, view.pid);
   bytes.resize(bytes.size() + kBeforeDefaultBase);
   Append<sizeof(std::uint64_t)>(bytes, view.base);

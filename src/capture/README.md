@@ -53,7 +53,9 @@ the SDK does not define and are not enabled ([native](../native/docs/etw.md)).
 
 `Stop` returns true when both consumers had drained (`etw::Consumer::Drained`) before their traces
 were closed: each channel then holds every record delivered and its `TrailingGap` is final. False
-means a trace was closed first and its last buffers were discarded. A `Stop` of a stopped capture
+means a trace was closed first and its last buffers were discarded. A trace that failed also reads
+as drained, so a caller must check `ended()` too: it holds a failure from before the stop began, and
+nothing reports a later one. A `Stop` of a stopped capture
 returns the last capture's result, so it stays false after a stop that timed out, and is false after
 a failed start with a running consumer. Shutdown step 2 closes both traces, so a `Stop` waiting for
 the consumers then, or after the shutdown of a running capture, returns false. Each consumer reports its end with

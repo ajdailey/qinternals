@@ -1,11 +1,15 @@
 #include "qi/etw/classic_events.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <format>
 #include <ranges>
 #include <span>
+#include <string_view>
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
@@ -21,7 +25,8 @@ constexpr std::size_t kOffsetBytes = 8;
 constexpr std::size_t kPidBytes = 4;
 constexpr std::size_t kImagePointers = 3;     // ImageBase, ImageSize, DefaultBase.
 constexpr std::size_t kImageFixedBytes = 32;  // ProcessId to the signature, the reserved fields.
-constexpr std::size_t kCharBytes = 2;
+constexpr std::size_t kCharBytes = sizeof(char16_t);
+constexpr std::size_t kTextBlock = 64;  // Characters searched for a terminator at a time.
 constexpr unsigned kByteBits = 8;
 
 // The little-endian integer of `bytes` (at most 8).
@@ -39,9 +44,16 @@ constexpr unsigned kByteBits = 8;
 
 // The UTF-16 text `bytes` start with: up to a terminator, or every whole character without one.
 [[nodiscard]] std::span<const std::byte> TextOf(std::span<const std::byte> bytes) {
+  std::array<char16_t, kTextBlock> block{};
   std::size_t end = 0;
-  while (end + kCharBytes <= bytes.size() && Little(bytes.subspan(end, kCharBytes)) != 0) {
-    end += kCharBytes;
+  while (bytes.size() - end >= kCharBytes) {
+    const std::size_t units = std::min(block.size(), (bytes.size() - end) / kCharBytes);
+    std::memcpy(block.data(), bytes.subspan(end).data(), units * kCharBytes);
+    const std::size_t terminator = std::u16string_view(block.data(), units).find(u'\0');
+    if (terminator != std::u16string_view::npos) {
+      return bytes.first(end + (terminator * kCharBytes));
+    }
+    end += units * kCharBytes;
   }
   return bytes.first(end);
 }

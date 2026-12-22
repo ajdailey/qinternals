@@ -155,8 +155,8 @@ class RundownBackend final : public SessionBackend {
   std::vector<native::EtwEvent> events_;
 };
 
-// A run on Workers over a fake session that delivers one view, its name event and an image event of
-// another process.
+// A run on Workers over a fake session that delivers one view with its end and name events and an
+// image event of another process.
 class RundownRunTest : public ::testing::Test {
  public:
   [[nodiscard]] MapFileRundown::Run Run(std::vector<native::EtwEvent> events) {
@@ -164,8 +164,8 @@ class RundownRunTest : public ::testing::Test {
                                  std::make_unique<RundownBackend>(state_, std::move(events)));
   }
   [[nodiscard]] std::vector<native::EtwEvent> ViewAndName() const {
-    return {FileIo(file_io::kMapFileRundownStart, map_), FileIo(file_io::kFileRundown, name_),
-            Image(other_image_)};
+    return {FileIo(file_io::kMapFileRundownStart, map_), FileIo(file_io::kMapFileRundownEnd, map_),
+            FileIo(file_io::kFileRundown, name_), Image(other_image_)};
   }
   [[nodiscard]] std::vector<native::EtwEvent> ViewOnly() const {
     return {FileIo(file_io::kMapFileRundownStart, map_)};
