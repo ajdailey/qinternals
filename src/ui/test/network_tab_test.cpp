@@ -56,9 +56,12 @@ constexpr std::uint64_t kManyLost = 1234567;
 class NetworkMarksTest : public NetworkTabTest {
  protected:
   // A new listener's row is marked new, then unmarked at the next snapshot; closed, it stays
-  // marked closed for one snapshot, then goes. Each fill is the palette's.
+  // marked closed for one snapshot, then goes. Each fill is the palette's. A failure counts the
+  // arrangements that marked the row: marked but not seen points at the pump, never marked at the
+  // controller.
   void ExpectMarksForOneInterval(bool dark) {
     const Palette palette = PaletteFor(dark);
+    const std::size_t from = network().RecordArrangements();
     Result<LoopbackSocket> listener = LoopbackSocket::Listen(false);
     ASSERT_TRUE(listener.has_value());
     const std::uint16_t port = listener->port();
@@ -66,16 +69,31 @@ class NetworkMarksTest : public NetworkTabTest {
       return RowsShow(
           [&](const services::NetworkRows& /*rows*/) { return ListenerMark(port) == mark; });
     };
+    const auto arranged = [this, port, from](EndpointMark mark) {
+      std::size_t marking = 0;
+      for (std::size_t call = from; call < network().arranges(); ++call) {
+        const std::shared_ptr<const services::NetworkRows> rows = network().arranged(call);
+        const auto marks = [port, mark](const services::ShownEndpoint& row) {
+          return row.row.pid == GetCurrentProcessId() && row.row.local_port == port &&
+                 row.mark == mark;
+        };
+        if (rows && std::ranges::any_of(rows->rows, marks)) {
+          ++marking;
+        }
+      }
+      return std::format("{} of {} arrangements marked it; watches {}", marking,
+                         network().arranges() - from, network().watches());
+    };
     const auto fill = [this, port] {
       return NetworkFill(CapturedWindow(network_page().list()), ListenerRow(port),
                          NetworkColumn::kState);
     };
-    ASSERT_TRUE(marked(EndpointMark::kNew));
+    ASSERT_TRUE(marked(EndpointMark::kNew)) << arranged(EndpointMark::kNew);
     EXPECT_EQ(fill(), palette.added) << "new";
     ASSERT_TRUE(marked(EndpointMark::kNone));
     EXPECT_EQ(fill(), palette.field) << "one interval later";
     listener->Close();
-    ASSERT_TRUE(marked(EndpointMark::kClosed));
+    ASSERT_TRUE(marked(EndpointMark::kClosed)) << arranged(EndpointMark::kClosed);
     EXPECT_EQ(fill(), palette.closed) << "closed";
     ASSERT_TRUE(marked(std::nullopt)) << "gone one interval later";
   }

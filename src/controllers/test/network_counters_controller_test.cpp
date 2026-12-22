@@ -3,15 +3,17 @@
 // update of an earlier show is dropped; unavailable sends one notice per show and is tried again
 // at the next; unelevated shows the reason; paused freezes the table while the session runs and
 // shows none once it fails; the lost count; an interval change keeps the session; a hidden list
-// never counts; Stop.
+// never counts; a counters update arranges nothing; Stop.
 
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "fakes.h"
 #include "network_fakes.h"
@@ -19,6 +21,7 @@
 #include "qi/controllers/network_controller.h"
 #include "qi/controllers/notice.h"
 #include "qi/services/network_counters.h"
+#include "qi/snapshot/endpoint_snapshot.h"
 #include "qi/test_support/manual_dispatcher.h"
 #include "shell_fakes.h"
 
@@ -43,6 +46,12 @@ constexpr std::chrono::system_clock::time_point kSince{std::chrono::seconds{1'70
           .events_lost = lost};
 }
 
+[[nodiscard]] Snapshot SnapshotOf(std::uint64_t sequence) {
+  auto snapshot = std::make_shared<snapshot::EndpointSnapshot>();
+  snapshot->sequence = sequence;
+  return snapshot;
+}
+
 [[nodiscard]] CounterUpdate Unavailable() {
   return {.status = CounterStatus::kUnavailable,
           .error = Error::Win32(kErrorAccessDenied, L"StartTraceW")};
@@ -64,6 +73,13 @@ class NetworkCountersControllerTest : public ::testing::Test {
   }
   void Deliver(CounterUpdate update) {
     counters_.DeliverCounters(std::move(update));
+    static_cast<void>(dispatcher_.Drain());
+  }
+  // Delivers `snapshot` and shows the arrangement it starts.
+  void Show(const Snapshot& snapshot) {
+    service_.Deliver(snapshot);
+    static_cast<void>(dispatcher_.Drain());
+    service_.CompleteArrange(service_.requests().size() - 1);
     static_cast<void>(dispatcher_.Drain());
   }
 
@@ -170,6 +186,32 @@ TEST_F(NetworkCountersControllerTest, AHiddenListNeverCounts) {
   controller->RefreshNow();
   EXPECT_TRUE(counters_.count_intervals().empty());
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kOff);
+}
+
+// Counters updates between two snapshots and during an arrangement arrange nothing: each snapshot
+// is arranged once, against the one shown before it, so a row new or closed in it stays marked
+// until the next snapshot shows.
+TEST_F(NetworkCountersControllerTest, ACountersUpdateKeepsTheMarksForOneSnapshot) {
+  const auto controller = Make();
+  Deliver(Counting(Table()));
+  const std::vector<Snapshot> snapshots{SnapshotOf(1), SnapshotOf(2), SnapshotOf(3)};
+  Show(snapshots.at(0));
+  Show(snapshots.at(1));
+  const Rows marked = view_.rows().back();
+  Deliver(Counting(Table()));
+  EXPECT_EQ(service_.requests().size(), 2U) << "a counters update arranges nothing";
+  EXPECT_EQ(view_.rows().back(), marked);
+  service_.Deliver(snapshots.at(2));
+  static_cast<void>(dispatcher_.Drain());
+  Deliver(Counting(Table()));  // The arrangement is in flight.
+  ASSERT_EQ(service_.requests().size(), 3U);
+  service_.CompleteArrange(2);
+  static_cast<void>(dispatcher_.Drain());
+  for (std::size_t i = 0; i < snapshots.size(); ++i) {
+    EXPECT_EQ(service_.requests().at(i).snapshot, snapshots.at(i)) << i;
+    EXPECT_EQ(service_.requests().at(i).previous, i == 0 ? nullptr : snapshots.at(i - 1)) << i;
+  }
+  EXPECT_EQ(view_.rows().size(), snapshots.size());
 }
 
 TEST_F(NetworkCountersControllerTest, StopStopsTheSessionAndAppliesNothingMore) {

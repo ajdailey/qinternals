@@ -2,8 +2,8 @@
 // yields after the drain budget, a stall over 100 ms is logged (planted for the stall check) with
 // its spans, a window's first show does not count but the messages QInternals handles inside it do,
 // also inside a show nested in another, Close drops queued and later tasks, Defer and After run
-// from their own messages, one that cannot be scheduled is logged once and closes nothing, and a
-// window message that throws is logged.
+// from their own messages, PumpEach sees a value Pump misses, one that cannot be scheduled is
+// logged once and closes nothing, and a window message that throws is logged.
 
 #include "qi/ui/win32_dispatcher.h"
 
@@ -491,6 +491,23 @@ TEST_F(Win32DispatcherTest, DeferAndAfterRunFromTheirOwnMessages) {
   EXPECT_EQ(order, (std::vector<int>{1, 2, 3, 4}));
   PumpFor(kAfterTimers);
   EXPECT_EQ(order.size(), 4U) << "the canceled timer never runs";
+}
+
+// A value a later message replaces before the queue empties: Pump, which checks once the queue is
+// empty, misses it, and PumpEach sees it.
+TEST_F(Win32DispatcherTest, PumpEachSeesAValueALaterMessageReplaces) {
+  int value = 0;
+  const auto replaced = [&value, this] {
+    value = 1;
+    dispatcher_.Defer(L"mock", [&value] { value = 2; });  // The next message.
+  };
+  dispatcher_.Defer(L"mock", replaced);
+  EXPECT_FALSE(Pump([&value] { return value == 1; }, kAfterTimers));
+  EXPECT_EQ(value, 2);
+  value = 0;
+  dispatcher_.Defer(L"mock", replaced);
+  EXPECT_TRUE(PumpEach([&value] { return value == 1; }));
+  EXPECT_TRUE(Pump([&value] { return value == 2; }));
 }
 
 // With its window gone no timer starts: the task is dropped, with one ERROR line.

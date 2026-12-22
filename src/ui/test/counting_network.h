@@ -71,6 +71,7 @@ class CountingNetwork final : public services::NetworkService {
   [[nodiscard]] int takes() const noexcept { return takes_; }
   [[nodiscard]] int watches() const noexcept { return watches_; }
   [[nodiscard]] int resolves() const noexcept { return resolves_; }
+  [[nodiscard]] std::size_t arranges() const noexcept { return arranges_; }
   // Keeps the rows of each Arrange call from here on; returns the index of the next call (0
   // first).
   [[nodiscard]] std::size_t RecordArrangements() noexcept {

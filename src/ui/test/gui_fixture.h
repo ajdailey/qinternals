@@ -131,9 +131,13 @@ class ModalStackingCheck {
   std::vector<std::wstring> violations_;
 };
 
-// Runs the message loop until `done` holds or `bound` passes; true when it held. WM_QUIT is
-// consumed and recorded (quit()).
+// Runs the message loop until `done`, checked each time the queue is empty, holds or `bound`
+// passes; true when it held. WM_QUIT is consumed and recorded (quit()).
 bool Pump(const std::function<bool()>& done, std::chrono::milliseconds bound = kBound);
+// Pump, with `done` also checked after each message: it sees a state that a later message replaces
+// before the queue empties, such as rows shown for one update interval while the UI thread stays
+// busy.
+bool PumpEach(const std::function<bool()>& done, std::chrono::milliseconds bound = kBound);
 // Holds the calling thread for `duration` without a wait call.
 void Spin(std::chrono::milliseconds duration);
 // Runs the message loop for `duration`.
