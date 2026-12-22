@@ -27,8 +27,8 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | `HandleTable` | `NtHandleTable` (`SystemExtendedHandleInformation`), `UnavailableHandleTable` | `kHandleTableProbe` |
 | `ProcessorSource` | `NtProcessorSource` (`SystemProcessorPerformanceInformation` and `SystemInterruptInformation`), `UnavailableProcessorSource` | `kProcessorCountersProbe` |
 | `SystemIoSource` | `NtSystemIoSource` (`SystemPerformanceInformation`), `UnavailableSystemIoSource` | `kSystemPerformanceProbe` |
-| `DiskSource` | `NativeDiskSource` (`native::DiskCounters`: `IOCTL_DISK_PERFORMANCE` per physical disk), `UnavailableDiskSource` | - (documented; the tests use the unavailable one) |
-| `AdapterSource` | `NativeAdapterSource` (`native::ReadAdapters`: `GetIfTable2`), `UnavailableAdapterSource` | - (documented; likewise) |
+| `DiskSource` | `NativeDiskSource` (`native::DiskCounters`: `IOCTL_DISK_PERFORMANCE` per physical disk), `UnavailableDiskSource` | - (documented calls: the program always makes the native one; test fixtures use the unavailable one) |
+| `AdapterSource` | `NativeAdapterSource` (`native::ReadAdapters`: `GetIfTable2`), `UnavailableAdapterSource` | - (as `DiskSource`) |
 | `ProcessOpener` | `NativeProcessOpener` (`OpenProcess`) | - |
 | `GuiResources` | `ui::Win32GuiResources` (`GetGuiResources`), `UnavailableGuiResources` (`ERROR_NOT_SUPPORTED`) | - (the program: the call is in `user32`, which no core library imports) |
 | `ServiceList` | `NativeServiceList` (`EnumServicesStatusExW`) | - |
