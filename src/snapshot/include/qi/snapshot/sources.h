@@ -17,6 +17,8 @@
 #include "qi/native/probes.h"
 #include "qi/native/processes.h"
 #include "qi/native/services.h"
+#include "qi/native/system_totals.h"
+#include "qi/native/values.h"
 #include "qi/snapshot/gui_resources.h"
 #include "qi/snapshot/process_snapshot.h"
 
@@ -144,6 +146,74 @@ class UnavailableSystemIoSource final : public SystemIoSource {
  public:
   explicit UnavailableSystemIoSource(std::wstring reason) : reason_(std::move(reason)) {}
   [[nodiscard]] Result<native::IoCounters> Io() override;
+
+ private:
+  std::wstring reason_;
+};
+
+// The physical disks' performance counters.
+class DiskSource {
+ public:
+  DiskSource() = default;
+  DiskSource(const DiskSource&) = delete;
+  DiskSource& operator=(const DiskSource&) = delete;
+  DiskSource(DiskSource&&) = delete;
+  DiskSource& operator=(DiskSource&&) = delete;
+  virtual ~DiskSource() = default;
+
+  [[nodiscard]] virtual Result<std::vector<native::DiskReading>> Disks() = 0;
+};
+
+// native::DiskCounters. A failed read is logged at WARN, and the next successful one at INFO; the
+// reads between them log nothing.
+class NativeDiskSource final : public DiskSource {
+ public:
+  explicit NativeDiskSource(LogSink& log) : log_(log) {}
+  [[nodiscard]] Result<std::vector<native::DiskReading>> Disks() override;
+
+ private:
+  LogSink& log_;
+  native::DiskCounters counters_;
+  bool failing_ = false;
+};
+
+class UnavailableDiskSource final : public DiskSource {
+ public:
+  explicit UnavailableDiskSource(std::wstring reason) : reason_(std::move(reason)) {}
+  [[nodiscard]] Result<std::vector<native::DiskReading>> Disks() override;
+
+ private:
+  std::wstring reason_;
+};
+
+// The network interfaces' octet counters.
+class AdapterSource {
+ public:
+  AdapterSource() = default;
+  AdapterSource(const AdapterSource&) = delete;
+  AdapterSource& operator=(const AdapterSource&) = delete;
+  AdapterSource(AdapterSource&&) = delete;
+  AdapterSource& operator=(AdapterSource&&) = delete;
+  virtual ~AdapterSource() = default;
+
+  [[nodiscard]] virtual Result<std::vector<native::AdapterReading>> Adapters() = 0;
+};
+
+// native::ReadAdapters, about 4 ms a call: on a worker only. Logs as NativeDiskSource does.
+class NativeAdapterSource final : public AdapterSource {
+ public:
+  explicit NativeAdapterSource(LogSink& log) : log_(log) {}
+  [[nodiscard]] Result<std::vector<native::AdapterReading>> Adapters() override;
+
+ private:
+  LogSink& log_;
+  bool failing_ = false;
+};
+
+class UnavailableAdapterSource final : public AdapterSource {
+ public:
+  explicit UnavailableAdapterSource(std::wstring reason) : reason_(std::move(reason)) {}
+  [[nodiscard]] Result<std::vector<native::AdapterReading>> Adapters() override;
 
  private:
   std::wstring reason_;

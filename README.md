@@ -17,13 +17,18 @@ network endpoints. It has a desktop program, `qinternals.exe`, and a command-lin
 No release exists yet. The current build provides:
 
 - The Processes tab: the process tree with a filter, highlights, columns and live counters, and a
-  lower pane with the selected process's handles or modules.
+  lower pane with the selected process's handles or modules. The **Memory %** and **Network**
+  columns show by default: each process's share of memory, and, when QInternals runs as
+  administrator, its network traffic in Mbps, without loopback traffic, which stays inside the
+  computer. The column headers show totals for the whole computer: **CPU**, memory in use on
+  **Memory %**, disk activity on **I/O**, and the network adapters' traffic on **Network**.
 - The Handles tab, and `qi handles`: a search of the open handles of every process by name and type.
 - The Modules tab, and `qi modules`: a search of the loaded modules and mapped files of every
   process by path.
 - The Network tab, and `qi network`: every TCP and UDP endpoint. The tab updates while it is open,
   marks new, changed and closed rows and, when QInternals runs as administrator, shows each
-  connection's bytes and rates.
+  connection's bytes and rates. The counts run while this tab or the Processes tab's **Network**
+  column shows, and start again from zero after both were hidden.
 - File versions and signature checks in both programs ([Signature checks](#signature-checks)).
 
 Process activity capture and file unlocking are not available yet.

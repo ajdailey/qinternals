@@ -1,8 +1,11 @@
 // NetworkCounting on Workers with a ManualDispatcher and a fake CounterSource: unelevated, no
 // start is attempted; a failed start is unavailable with one WARN and tried again after a stop; a
 // running session's events reach the table; a consumer that ends stops the session at the next
-// update; StopCounting and shutdown step 4 stop it; a second Count keeps it; a start of an earlier
-// show delivers nothing to the next; a start that hangs leaves the stop to go by name.
+// update; the last Stop and shutdown step 4 stop it; a second Count keeps it; a start of an earlier
+// show delivers nothing to the next; a start that hangs leaves the stop to go by name. Two
+// subscribers share one session: a hide of one keeps it, a hand-over before the posted stop runs
+// keeps it, each receives each update with its own generation, and a Stop after shutdown step 1
+// leaves the stop to step 4.
 
 #include "network_counting.h"
 
@@ -40,7 +43,11 @@ constexpr milliseconds kBound{10000};
 constexpr milliseconds kPoll{20};
 constexpr milliseconds kInterval{20};
 constexpr milliseconds kQuietWait{100};  // Five intervals with nothing delivered.
+constexpr std::chrono::hours kHour{1};
 constexpr std::uint64_t kGeneration = 7;
+constexpr std::uint64_t kOtherGeneration = 70;
+constexpr CounterSubscriber kList = CounterSubscriber::kNetworkList;
+constexpr CounterSubscriber kProcesses = CounterSubscriber::kProcessList;
 constexpr std::uint32_t kErrorAccessDenied = 5;
 constexpr std::uint32_t kErrorOperationAborted = 995;
 constexpr std::uint32_t kPid = 4100;
@@ -132,10 +139,18 @@ class NetworkCountingTest : public ::testing::Test {
                                              std::make_unique<FakeSource>(record_));
   }
   void Count(NetworkCounting& counting) {
-    counting.Count(kInterval, kGeneration,
+    counting.Count(kList, kInterval, kGeneration,
                    [this](std::uint64_t generation, const CounterUpdate& update) {
                      EXPECT_EQ(generation, kGeneration);
                      updates_.push_back(update);
+                   });
+  }
+  // kProcesses counts, its updates in other_.
+  void CountOther(NetworkCounting& counting) {
+    counting.Count(kProcesses, kInterval, kOtherGeneration,
+                   [this](std::uint64_t generation, const CounterUpdate& update) {
+                     EXPECT_EQ(generation, kOtherGeneration);
+                     other_.push_back(update);
                    });
   }
   // Drains until `done` holds or the bound passes; whether it holds.
@@ -159,6 +174,10 @@ class NetworkCountingTest : public ::testing::Test {
     const std::scoped_lock lock(record_->mutex);
     return record_->starts;
   }
+  // Waits, at most kBound, until no run is left; whether none is.
+  [[nodiscard]] bool RunsEnd() {
+    return DrainUntil([this] { return RunsAlive() == 0; });
+  }
   // Waits, at most kBound, for the fake's `count`th start to begin.
   [[nodiscard]] bool StartBegun(int count) {
     std::unique_lock lock(record_->mutex);
@@ -176,6 +195,7 @@ class NetworkCountingTest : public ::testing::Test {
   test_support::ManualDispatcher dispatcher_;
   std::shared_ptr<Record> record_ = std::make_shared<Record>();
   std::vector<CounterUpdate> updates_;
+  std::vector<CounterUpdate> other_;
 };
 
 // The error code of `update`; 0 without an error.
@@ -223,7 +243,8 @@ TEST_F(NetworkCountingTest, AFailedStartIsUnavailableWithOneWarnAndIsTriedAgain)
   EXPECT_EQ(log_.Count(L"WARN"), 1U);
   EXPECT_EQ(Starts(), 1);
 
-  counting->Stop();
+  counting->Stop(kList);
+  ASSERT_TRUE(DrainUntil([this] { return dispatcher_.queued() == 0; }));
   record_->start_error.reset();
   Count(*counting);
   ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
@@ -257,13 +278,15 @@ TEST_F(NetworkCountingTest, AConsumerThatEndsStopsTheSession) {
   EXPECT_EQ(log_.Count(L"WARN"), 1U);
 }
 
-TEST_F(NetworkCountingTest, StopCountingStopsTheSessionAndDeliversNothingMore) {
+TEST_F(NetworkCountingTest, TheLastStopStopsTheSessionAfterTheDrainAndDeliversNothingMore) {
   const auto counting = Make();
   Count(*counting);
   ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
-  counting->Stop();
+  counting->Stop(kList);
   const std::size_t seen = updates_.size();
-  ASSERT_TRUE(DrainUntil([this] { return RunsAlive() == 0; }));
+  std::this_thread::sleep_for(kQuietWait);
+  EXPECT_EQ(RunsAlive(), 1) << "the stop waits for its posted task";
+  ASSERT_TRUE(RunsEnd());
   std::this_thread::sleep_for(kQuietWait);
   static_cast<void>(dispatcher_.Drain());
   EXPECT_EQ(updates_.size(), seen);
@@ -299,10 +322,11 @@ TEST_F(NetworkCountingTest, AStartOfAnEarlierShowDeliversNothingToTheNext) {
   const auto record = [&seen](std::uint64_t generation, const CounterUpdate& update) {
     seen.emplace_back(generation, update.status);
   };
-  counting->Count(kInterval, kGeneration, record);
+  counting->Count(kList, kInterval, kGeneration, record);
   ASSERT_TRUE(StartBegun(1));
-  counting->Stop();
-  counting->Count(kInterval, kGeneration + 1, record);
+  counting->Stop(kList);
+  static_cast<void>(dispatcher_.Drain());  // The posted stop runs: the next Count starts again.
+  counting->Count(kList, kInterval, kGeneration + 1, record);
   Release(1);
   // The first start returns and offers while the second waits inside the fake.
   ASSERT_TRUE(StartBegun(2));
@@ -330,6 +354,76 @@ TEST_F(NetworkCountingTest, AStopWhileAStartHangsStopsTheSessionByName) {
   }
   EXPECT_EQ(log_.Count(L"WARN"), 1U);
   Release(1);
+}
+
+// A hide of one subscriber keeps the session for the other; each receives every update with its
+// own generation (the helpers check it).
+TEST_F(NetworkCountingTest, TwoSubscribersShareOneSessionAndAHideOfOneKeepsIt) {
+  const auto counting = Make();
+  Count(*counting);
+  CountOther(*counting);
+  ASSERT_TRUE(DrainUntil([this] {
+    return LastIs(CounterStatus::kCounting) && !other_.empty() &&
+           other_.back().status == CounterStatus::kCounting;
+  }));
+  EXPECT_EQ(Starts(), 1);
+  record_->sink(UdpReceive());
+  ASSERT_TRUE(DrainUntil([this] {
+    return !other_.empty() && other_.back().table && other_.back().table->Find(UdpRow()) &&
+           updates_.back().table && updates_.back().table->Find(UdpRow());
+  }));
+  EXPECT_EQ(updates_.back().table->traffic->by_pid.at(kPid).bytes_received, kSize) << "per PID";
+  counting->Stop(kList);
+  const std::size_t seen = updates_.size();
+  const std::size_t other_seen = other_.size();
+  ASSERT_TRUE(DrainUntil([this, other_seen] { return other_.size() >= other_seen + 3; }));
+  EXPECT_EQ(updates_.size(), seen) << "nothing reaches a stopped subscriber";
+  EXPECT_EQ(RunsAlive(), 1);
+  EXPECT_EQ(Starts(), 1);
+}
+
+// The tab switch: one list stops and the other counts before the posted stop runs. The session
+// keeps running and its counts, and the joining list receives them at once.
+TEST_F(NetworkCountingTest, AHandOverBeforeTheDrainKeepsTheSession) {
+  const auto counting = Make();
+  CountOther(*counting);
+  ASSERT_TRUE(DrainUntil([this] { return !other_.empty(); }));
+  record_->sink(UdpReceive());
+  ASSERT_TRUE(DrainUntil(
+      [this] { return other_.back().table && other_.back().table->Find(UdpRow()).has_value(); }));
+  counting->Stop(kProcesses);
+  // An interval past the bound: only the join can deliver.
+  counting->Count(kList, kHour, kGeneration,
+                  [this](std::uint64_t /*generation*/, const CounterUpdate& update) {
+                    updates_.push_back(update);
+                  });
+  ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
+  ASSERT_NE(updates_.front().table, nullptr);
+  EXPECT_EQ(updates_.front().table->Find(UdpRow()).value_or(EndpointCounts{}).bytes_received, kSize)
+      << "the counts carry over";
+  // The posted stop has run. Had it ended the session, this Count starts a new one, whose start
+  // the fake records before the update reaches other_; kept, it joins.
+  const std::size_t other_seen = other_.size();
+  CountOther(*counting);
+  ASSERT_TRUE(DrainUntil([this, other_seen] { return other_.size() > other_seen; }));
+  EXPECT_EQ(Starts(), 1);
+  EXPECT_EQ(RunsAlive(), 1);
+}
+
+// After shutdown step 1 the Dispatcher drops the posted stop: step 4 stops the session.
+TEST_F(NetworkCountingTest, AStopAfterTheDispatcherClosedLeavesTheStopToStepFour) {
+  const auto counting = Make();
+  Count(*counting);
+  ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
+  dispatcher_.Close();
+  counting->Stop(kList);
+  std::this_thread::sleep_for(kQuietWait);
+  static_cast<void>(dispatcher_.Drain());
+  EXPECT_EQ(RunsAlive(), 1);
+  workers_.Shutdown(workers::Trigger::kWindowClose);
+  EXPECT_EQ(RunsAlive(), 0);
+  const std::scoped_lock lock(record_->mutex);
+  EXPECT_EQ(record_->stops_by_name, 0);
 }
 
 }  // namespace

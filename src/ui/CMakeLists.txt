@@ -21,6 +21,8 @@ qi_add_ui_library(
   src/handle_cells.cpp
   src/handles_page.cpp
   src/handles_pane.cpp
+  src/header_text.cpp
+  src/header_totals.cpp
   src/highlight_dialog.cpp
   src/icons.cpp
   src/image_icons.cpp
@@ -71,6 +73,9 @@ target_link_libraries(
   PRIVATE qi::ui_native qi::native comctl32 comdlg32 dwmapi gdi32 ole32 oleaut32 shell32 user32
           uxtheme)
 
+# Default lane: the header totals' text, without a window.
+qi_add_test(ui test/header_text_test.cpp)
+
 # ui_test.rc gives the executable the GUI's strings, icons, the About strings and the program's
 # manifest (Common Controls 6, per-monitor DPI), so the linker writes none.
 qi_add_test(
@@ -80,6 +85,7 @@ qi_add_test(
   test/elevation_banner_test.cpp
   test/gdi_settle.cpp
   test/gui_fixture.cpp
+  test/gui_thread_calibration_test.cpp
   test/handles_tab_test.cpp
   test/highlight_dialog_test.cpp
   test/icon_swaps_test.cpp
@@ -94,8 +100,10 @@ qi_add_test(
   test/modules_tab_test.cpp
   test/network_tab_test.cpp
   test/processes_choices_test.cpp
+  test/processes_header_gui_test.cpp
   test/processes_paint_test.cpp
   test/processes_tab_test.cpp
+  test/processes_traffic_gui_test.cpp
   test/signatures_test.cpp
   test/program_test.cpp
   ../../apps/qinternals/program.cpp
@@ -115,9 +123,11 @@ target_link_libraries(qi_ui_gui_test PRIVATE qi::test_support qi::test_support_u
                                              qi::wil comctl32 dwmapi gdi32 ole32 oleaut32 propsys
                                              user32)
 qi_use_symbol_dlls(qi_ui_gui_test)
-# ProgramTest runs the program's RunProgram; enricher_fakes.h comes from the enrich tests.
+# ProgramTest runs the program's RunProgram; enricher_fakes.h comes from the enrich tests,
+# network_counting.h (the counters' source seam) from services.
 target_include_directories(qi_ui_gui_test PRIVATE "${PROJECT_SOURCE_DIR}/apps/qinternals"
-                                                  "${PROJECT_SOURCE_DIR}/src/enrich/test")
+                                                  "${PROJECT_SOURCE_DIR}/src/enrich/test"
+                                                  "${PROJECT_SOURCE_DIR}/src/services/src")
 target_link_options(qi_ui_gui_test PRIVATE /MANIFEST:NO)
 # UiStringsTest reads the ids of ui_resource_ids.h.
 target_compile_definitions(qi_ui_gui_test PRIVATE "QI_SOURCE_DIR=L\"${PROJECT_SOURCE_DIR}\"")

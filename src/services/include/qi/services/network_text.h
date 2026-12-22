@@ -53,5 +53,7 @@ enum class CounterCell : std::uint8_t {
   kCounts,         // The counts the table holds for the row; 0 where it holds none.
 };
 [[nodiscard]] CounterCell CounterCellOf(const snapshot::EndpointRow& row, CounterStatus status);
+// What a counter cell of a list that counts every row shows, the Processes tab's Network column.
+[[nodiscard]] CounterCell CounterCellOf(CounterStatus status);
 
 }  // namespace qi::services

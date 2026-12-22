@@ -3,15 +3,17 @@
 // update of an earlier show is dropped; unavailable sends one notice per show and is tried again
 // at the next; unelevated shows the reason; paused freezes the table while the session runs and
 // shows none once it fails; the lost count; an interval change keeps the session; a hidden list
-// never counts; Stop.
+// never counts; a counters update arranges nothing; Stop.
 
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "fakes.h"
 #include "network_fakes.h"
@@ -19,6 +21,7 @@
 #include "qi/controllers/network_controller.h"
 #include "qi/controllers/notice.h"
 #include "qi/services/network_counters.h"
+#include "qi/snapshot/endpoint_snapshot.h"
 #include "qi/test_support/manual_dispatcher.h"
 #include "shell_fakes.h"
 
@@ -43,6 +46,12 @@ constexpr std::chrono::system_clock::time_point kSince{std::chrono::seconds{1'70
           .events_lost = lost};
 }
 
+[[nodiscard]] Snapshot SnapshotOf(std::uint64_t sequence) {
+  auto snapshot = std::make_shared<snapshot::EndpointSnapshot>();
+  snapshot->sequence = sequence;
+  return snapshot;
+}
+
 [[nodiscard]] CounterUpdate Unavailable() {
   return {.status = CounterStatus::kUnavailable,
           .error = Error::Win32(kErrorAccessDenied, L"StartTraceW")};
@@ -55,21 +64,29 @@ class NetworkCountersControllerTest : public ::testing::Test {
 
   // A started controller, visible unless `visible` is false.
   [[nodiscard]] std::unique_ptr<NetworkController> Make(bool visible = true) {
-    auto controller =
-        std::make_unique<NetworkController>(service_, view_, notices_, choices_, kInterval,
-                                            services::NetworkViewChoice{.resolve = false});
+    auto controller = std::make_unique<NetworkController>(
+        service_, counters_, view_, notices_, choices_, kInterval,
+        services::NetworkViewChoice{.resolve = false});
     controller->Start();
     controller->SetVisible(visible);
     return controller;
   }
   void Deliver(CounterUpdate update) {
-    service_.DeliverCounters(std::move(update));
+    counters_.DeliverCounters(std::move(update));
+    static_cast<void>(dispatcher_.Drain());
+  }
+  // Delivers `snapshot` and shows the arrangement it starts.
+  void Show(const Snapshot& snapshot) {
+    service_.Deliver(snapshot);
+    static_cast<void>(dispatcher_.Drain());
+    service_.CompleteArrange(service_.requests().size() - 1);
     static_cast<void>(dispatcher_.Drain());
   }
 
   ThreadCheck check_;
   test_support::ManualDispatcher dispatcher_;
   FakeNetworkService service_{check_, dispatcher_};
+  FakeCountersService counters_{check_, dispatcher_};
   FakeNetworkView view_{check_};
   FakeNotices notices_{check_};
   FakeNetworkChoices choices_{check_};
@@ -77,8 +94,8 @@ class NetworkCountersControllerTest : public ::testing::Test {
 
 TEST_F(NetworkCountersControllerTest, TheSessionRunsWhileVisibleAndAHideStopsIt) {
   const auto controller = Make();
-  EXPECT_TRUE(service_.counting());
-  EXPECT_EQ(service_.count_intervals(), std::vector<std::chrono::milliseconds>{kInterval});
+  EXPECT_TRUE(counters_.counting());
+  EXPECT_EQ(counters_.count_intervals(), std::vector<std::chrono::milliseconds>{kInterval});
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kStarting);
   const Counters table = Table();
   Deliver(Counting(table));
@@ -88,20 +105,20 @@ TEST_F(NetworkCountersControllerTest, TheSessionRunsWhileVisibleAndAHideStopsIt)
   EXPECT_EQ(view_.counters().back(), table);
 
   controller->SetVisible(false);
-  EXPECT_FALSE(service_.counting());
-  EXPECT_EQ(service_.count_stops(), 1);
+  EXPECT_FALSE(counters_.counting());
+  EXPECT_EQ(counters_.count_stops(), 1);
   EXPECT_EQ(controller->state().counters, CounterState{});
   EXPECT_EQ(view_.counters().back(), nullptr);
 }
 
 TEST_F(NetworkCountersControllerTest, EachShowStartsANewSessionAndDropsTheLastOnesUpdates) {
   const auto controller = Make();
-  service_.DeliverCounters(Counting(Table()));  // Queued, then the list hides.
+  counters_.DeliverCounters(Counting(Table()));  // Queued, then the list hides.
   controller->SetVisible(false);
   static_cast<void>(dispatcher_.Drain());
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kOff);
   controller->SetVisible(true);
-  EXPECT_EQ(service_.count_intervals().size(), 2U);
+  EXPECT_EQ(counters_.count_intervals().size(), 2U);
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kStarting);
   Deliver(Counting(Table()));
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kCounting);
@@ -121,7 +138,7 @@ TEST_F(NetworkCountersControllerTest, UnavailableSendsOneNoticePerShowAndIsTried
 
   controller->SetVisible(false);
   controller->SetVisible(true);
-  EXPECT_EQ(service_.count_intervals().size(), 2U);
+  EXPECT_EQ(counters_.count_intervals().size(), 2U);
   Deliver(Unavailable());
   EXPECT_EQ(notices_.notices().size(), 2U);
 }
@@ -140,7 +157,7 @@ TEST_F(NetworkCountersControllerTest, PausedFreezesTheTableWhileTheSessionRuns) 
   controller->SetUpdates(UpdateMode::kPaused);
   const Counters during = Table();
   Deliver(Counting(during, kLost));
-  EXPECT_TRUE(service_.counting());
+  EXPECT_TRUE(counters_.counting());
   EXPECT_EQ(view_.counters().back(), before);
   EXPECT_EQ(controller->state().counters.events_lost, kLost);
   controller->SetUpdates(UpdateMode::kLive);
@@ -159,24 +176,50 @@ TEST_F(NetworkCountersControllerTest, PausedASessionThatFailsShowsNoTable) {
 TEST_F(NetworkCountersControllerTest, AnIntervalChangeKeepsTheSession) {
   const auto controller = Make();
   controller->SetInterval(kOtherInterval);
-  EXPECT_EQ(service_.count_intervals(),
+  EXPECT_EQ(counters_.count_intervals(),
             (std::vector<std::chrono::milliseconds>{kInterval, kOtherInterval}));
-  EXPECT_EQ(service_.count_stops(), 0);
+  EXPECT_EQ(counters_.count_stops(), 0);
 }
 
 TEST_F(NetworkCountersControllerTest, AHiddenListNeverCounts) {
   const auto controller = Make(false);
   controller->RefreshNow();
-  EXPECT_TRUE(service_.count_intervals().empty());
+  EXPECT_TRUE(counters_.count_intervals().empty());
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kOff);
+}
+
+// Counters updates between two snapshots and during an arrangement arrange nothing: each snapshot
+// is arranged once, against the one shown before it, so a row new or closed in it stays marked
+// until the next snapshot shows.
+TEST_F(NetworkCountersControllerTest, ACountersUpdateKeepsTheMarksForOneSnapshot) {
+  const auto controller = Make();
+  Deliver(Counting(Table()));
+  const std::vector<Snapshot> snapshots{SnapshotOf(1), SnapshotOf(2), SnapshotOf(3)};
+  Show(snapshots.at(0));
+  Show(snapshots.at(1));
+  const Rows marked = view_.rows().back();
+  Deliver(Counting(Table()));
+  EXPECT_EQ(service_.requests().size(), 2U) << "a counters update arranges nothing";
+  EXPECT_EQ(view_.rows().back(), marked);
+  service_.Deliver(snapshots.at(2));
+  static_cast<void>(dispatcher_.Drain());
+  Deliver(Counting(Table()));  // The arrangement is in flight.
+  ASSERT_EQ(service_.requests().size(), 3U);
+  service_.CompleteArrange(2);
+  static_cast<void>(dispatcher_.Drain());
+  for (std::size_t i = 0; i < snapshots.size(); ++i) {
+    EXPECT_EQ(service_.requests().at(i).snapshot, snapshots.at(i)) << i;
+    EXPECT_EQ(service_.requests().at(i).previous, i == 0 ? nullptr : snapshots.at(i - 1)) << i;
+  }
+  EXPECT_EQ(view_.rows().size(), snapshots.size());
 }
 
 TEST_F(NetworkCountersControllerTest, StopStopsTheSessionAndAppliesNothingMore) {
   const auto controller = Make();
-  service_.DeliverCounters(Counting(Table()));
+  counters_.DeliverCounters(Counting(Table()));
   controller->Stop();
   static_cast<void>(dispatcher_.Drain());
-  EXPECT_EQ(service_.count_stops(), 1);
+  EXPECT_EQ(counters_.count_stops(), 1);
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kStarting);
 }
 

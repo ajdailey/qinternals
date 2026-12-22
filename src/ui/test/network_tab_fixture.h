@@ -45,9 +45,10 @@ class NetworkTabTest : public SearchTabTest {
     SendCommand(static_cast<int>(CommandId::kTab5));
     ASSERT_TRUE(Pump([this] { return network_page().rows() != nullptr; }));
   }
-  // Pumps until the rows shown satisfy `shown`; false past the bound.
+  // Pumps until the rows shown satisfy `shown`, checked after each message (PumpEach); false past
+  // the bound.
   [[nodiscard]] bool RowsShow(const std::function<bool(const services::NetworkRows&)>& shown) {
-    return Pump([this, &shown] {
+    return PumpEach([this, &shown] {
       const std::shared_ptr<const services::NetworkRows>& rows = network_page().rows();
       return rows && shown(*rows);
     });

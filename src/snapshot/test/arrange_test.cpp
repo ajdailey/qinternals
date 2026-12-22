@@ -19,6 +19,7 @@
 #include "qi/common/process_key.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/process_snapshot.h"
+#include "qi/snapshot/process_traffic.h"
 
 namespace qi::snapshot {
 namespace {
@@ -422,6 +423,16 @@ TEST(ProcessArrangementTest, DotNetResultsMarkTheirRows) {
           .company = text, .description = text, .product = text, .file_version = text}});
 }
 
+// The traffic of `rates`, PID and send plus receive rate, half each way.
+[[nodiscard]] std::shared_ptr<const ProcessTraffic> TrafficOf(
+    const std::vector<std::pair<std::uint32_t, std::uint64_t>>& rates) {
+  auto traffic = std::make_shared<ProcessTraffic>();
+  for (const auto& [pid, rate] : rates) {
+    traffic->by_pid[pid] = {.send_rate = rate / 2, .receive_rate = rate - (rate / 2)};
+  }
+  return traffic;
+}
+
 // Every column a user can show: the smaller value first, then last, and the Interrupts row, which
 // has none, last both times (its name and time aside).
 TEST(ProcessArrangementTest, EveryColumnSortsByItsValue) {
@@ -429,11 +440,13 @@ TEST(ProcessArrangementTest, EveryColumnSortsByItsValue) {
                                      Row(kInterrupts, L"")};
   const auto files = std::make_shared<const FileFactsMap>(FileFactsMap{
       {{.process = kServices}, FactsOf(L"mock b")}, {{.process = kOrphan}, FactsOf(L"mock a")}});
+  const auto traffic = TrafficOf({{kServices.pid, 2}, {kOrphan.pid, 1}});
   for (std::size_t i = 0; i < kProcessColumnCount; ++i) {
     const auto column = static_cast<ProcessColumn>(i);
-    const auto first = [&rows, &files, column](SortDirection direction) {
+    const auto first = [&rows, &files, &traffic, column](SortDirection direction) {
       ArrangeRequest request = Request(rows, L"", FlatBy(column, direction));
       request.sort_files = files;
+      request.traffic = traffic;
       const ArrangedRows arranged = Arrange(request);
       std::vector<std::uint32_t> pids;
       pids.reserve(arranged.rows.size());

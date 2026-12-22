@@ -1,0 +1,87 @@
+#pragma once
+
+// The counters service's fake, shared by the NetworkController and ProcessesController tests: each
+// subscriber's Count and Stop recorded, its updates posted by the test.
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "fakes.h"
+#include "qi/services/network_counters.h"
+#include "qi/services/network_counters_service.h"
+#include "qi/services/operation.h"
+#include "qi/test_support/manual_dispatcher.h"
+
+namespace qi::controllers {
+
+class FakeCountersService final : public services::NetworkCountersService {
+ public:
+  using Subscriber = services::CounterSubscriber;
+
+  FakeCountersService(ThreadCheck& check, test_support::ManualDispatcher& dispatcher)
+      : check_(&check), dispatcher_(&dispatcher) {}
+
+  void Count(Subscriber subscriber, std::chrono::milliseconds interval, std::uint64_t generation,
+             services::Updates<services::CounterUpdate> updates) override {
+    check_->Check("Count");
+    Record& record = RecordOf(subscriber);
+    record.intervals.push_back(interval);
+    record.generation = generation;
+    record.updates =
+        std::make_shared<services::Updates<services::CounterUpdate>>(std::move(updates));
+    record.counting = true;
+  }
+  void Stop(Subscriber subscriber) override {
+    check_->Check("Stop");
+    Record& record = RecordOf(subscriber);
+    record.counting = false;
+    ++record.stops;
+  }
+
+  // Posts `update` to `subscriber`'s last Count, with its generation, as the coalesced watch does.
+  void DeliverCounters(services::CounterUpdate update,
+                       Subscriber subscriber = Subscriber::kNetworkList) {
+    const Record& record = RecordOf(subscriber);
+    dispatcher_->Post(L"mock counters",
+                      [updates = record.updates, generation = record.generation,
+                       delivered = std::move(update)] { (*updates)(generation, delivered); });
+  }
+
+  [[nodiscard]] bool counting(Subscriber subscriber = Subscriber::kNetworkList) const {
+    return RecordOf(subscriber).counting;
+  }
+  [[nodiscard]] int count_stops(Subscriber subscriber = Subscriber::kNetworkList) const {
+    return RecordOf(subscriber).stops;
+  }
+  [[nodiscard]] const std::vector<std::chrono::milliseconds>& count_intervals(
+      Subscriber subscriber = Subscriber::kNetworkList) const {
+    return RecordOf(subscriber).intervals;
+  }
+
+ private:
+  struct Record {
+    std::shared_ptr<services::Updates<services::CounterUpdate>> updates;
+    std::uint64_t generation = 0;
+    bool counting = false;
+    int stops = 0;
+    std::vector<std::chrono::milliseconds> intervals;
+  };
+
+  [[nodiscard]] Record& RecordOf(Subscriber subscriber) {
+    return records_.at(static_cast<std::size_t>(subscriber));
+  }
+  [[nodiscard]] const Record& RecordOf(Subscriber subscriber) const {
+    return records_.at(static_cast<std::size_t>(subscriber));
+  }
+
+  ThreadCheck* check_;
+  test_support::ManualDispatcher* dispatcher_;
+  std::array<Record, services::kCounterSubscriberCount> records_{};
+};
+
+}  // namespace qi::controllers

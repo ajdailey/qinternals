@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "counting_counters.h"
 #include "counting_network.h"
 #include "enricher_fakes.h"
 #include "gdi_settle.h"
@@ -56,6 +57,13 @@
 namespace qi::ui::test {
 
 inline constexpr std::chrono::milliseconds kBound{30000};
+
+// `owned`, with its address kept in `kept`.
+template <typename T>
+[[nodiscard]] std::unique_ptr<T> Kept(T*& kept, std::unique_ptr<T> owned) {
+  kept = owned.get();
+  return owned;
+}
 
 // Records every target it is asked to open, without opening it.
 class FakeLauncher final : public services::Launcher {
@@ -123,9 +131,13 @@ class ModalStackingCheck {
   std::vector<std::wstring> violations_;
 };
 
-// Runs the message loop until `done` holds or `bound` passes; true when it held. WM_QUIT is
-// consumed and recorded (quit()).
+// Runs the message loop until `done`, checked each time the queue is empty, holds or `bound`
+// passes; true when it held. WM_QUIT is consumed and recorded (quit()).
 bool Pump(const std::function<bool()>& done, std::chrono::milliseconds bound = kBound);
+// Pump, with `done` also checked after each message: it sees a state that a later message replaces
+// before the queue empties, such as rows shown for one update interval while the UI thread stays
+// busy.
+bool PumpEach(const std::function<bool()>& done, std::chrono::milliseconds bound = kBound);
 // Holds the calling thread for `duration` without a wait call.
 void Spin(std::chrono::milliseconds duration);
 // Runs the message loop for `duration`.
@@ -217,8 +229,11 @@ class GuiTest : public ::testing::Test {
   [[nodiscard]] settings::Settings SavedSettings() {
     return settings::SettingsStore(*location_, *log_).Load();
   }
-  // The App's NetworkService: the real one, counted, with scripted counters.
+  // The App's NetworkService: the real one, counted.
   [[nodiscard]] CountingNetwork& network() { return *network_; }
+  // The App's NetworkCountersService: the real one over a scripted source, counted; elevated as
+  // set_elevated says.
+  [[nodiscard]] CountingCounters& counters() { return *counters_; }
   [[nodiscard]] Win32Dispatcher& dispatcher() { return *dispatcher_; }
   [[nodiscard]] workers::Workers& workers() { return *workers_; }
   // The side of the icons the start-up load produced.
@@ -247,7 +262,8 @@ class GuiTest : public ::testing::Test {
   std::unique_ptr<services::HandleService> handles_;
   std::unique_ptr<services::ModuleService> modules_;
   std::unique_ptr<services::NetworkService> network_service_;
-  CountingNetwork* network_ = nullptr;  // The App's, from Start.
+  CountingNetwork* network_ = nullptr;    // The App's, from Start.
+  CountingCounters* counters_ = nullptr;  // Likewise.
   std::unique_ptr<App> app_;
   std::unique_ptr<ModalStackingCheck> stacking_;
   std::vector<workers::Trigger> end_sessions_;

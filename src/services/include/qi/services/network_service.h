@@ -125,17 +125,6 @@ class NetworkService {
   [[nodiscard]] virtual Ticket Resolve(std::vector<snapshot::IpAddress> addresses,
                                        std::uint64_t generation,
                                        Completion<std::shared_ptr<const AddressNameMap>> done) = 0;
-  // Continuous: the counters session (Microsoft-Windows-Kernel-Network in a private real-time
-  // session), started on the I/O pool, its state delivered once started and every `interval`,
-  // coalesced, until StopCounting. A later Count replaces `updates` and the interval and keeps a
-  // running session and its counts. Not elevated, no session is attempted (kAdministrator). A
-  // session that does not start, or whose consumer ends, is kUnavailable with the error, logged
-  // once at WARN; the next Count after a StopCounting tries again.
-  virtual void Count(std::chrono::milliseconds interval, std::uint64_t generation,
-                     Updates<CounterUpdate> updates) = 0;
-  // Stops the session on the I/O pool; nothing more is delivered. Shutdown step 4 stops a session
-  // still running.
-  virtual void StopCounting() = 0;
 };
 
 // What the network service uses; each pointer outlives the service.
@@ -148,7 +137,7 @@ struct NetworkContext {
 };
 
 // The NetworkService over this system: the endpoint tables, the process list the probe report
-// allows, an enrich::AddressNames of its own, and the counters session. The service stays until
+// allows and an enrich::AddressNames of its own. The service stays until
 // Workers' shutdown has joined its threads, since a queued task uses it, and goes before the
 // Workers object.
 [[nodiscard]] std::unique_ptr<NetworkService> MakeNetworkService(const NetworkContext& context);

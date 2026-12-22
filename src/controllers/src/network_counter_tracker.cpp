@@ -8,7 +8,7 @@
 #include <utility>
 
 #include "qi/services/network_counters.h"
-#include "qi/services/network_service.h"
+#include "qi/services/network_counters_service.h"
 
 namespace qi::controllers {
 namespace {
@@ -17,13 +17,18 @@ constexpr std::size_t kCount = 0;  // The one operation kind: the session's upda
 
 }  // namespace
 
-NetworkCounterTracker::NetworkCounterTracker(services::NetworkService& service, Notices& notices,
-                                             std::function<void()> changed)
-    : ControllerBase(1), service_(service), notices_(notices), changed_(std::move(changed)) {}
+NetworkCounterTracker::NetworkCounterTracker(services::NetworkCountersService& service,
+                                             services::CounterSubscriber subscriber,
+                                             Notices& notices, std::function<void()> changed)
+    : ControllerBase(1),
+      service_(service),
+      subscriber_(subscriber),
+      notices_(notices),
+      changed_(std::move(changed)) {}
 
 NetworkCounterTracker::~NetworkCounterTracker() {
   if (!stopped() && shown_list_) {
-    service_.StopCounting();
+    service_.Stop(subscriber_);
   }
 }
 
@@ -42,7 +47,7 @@ void NetworkCounterTracker::Hide() {
     return;
   }
   shown_list_ = false;
-  service_.StopCounting();
+  service_.Stop(subscriber_);
   static_cast<void>(NextGeneration(kCount));
   state_ = CounterState{};
   newest_.reset();
@@ -73,13 +78,13 @@ void NetworkCounterTracker::Stop() {
   }
   MarkStopped();
   if (shown_list_) {
-    service_.StopCounting();
+    service_.Stop(subscriber_);
   }
 }
 
 void NetworkCounterTracker::Count(std::chrono::milliseconds interval) {
   service_.Count(
-      interval, NextGeneration(kCount),
+      subscriber_, interval, NextGeneration(kCount),
       WhileAlive([this](std::uint64_t generation, const services::CounterUpdate& update) {
         OnUpdate(generation, update);
       }));
@@ -99,7 +104,7 @@ void NetworkCounterTracker::OnUpdate(std::uint64_t generation,
   const bool state_changed = next != state_;
   state_ = std::move(next);
   newest_ = update.table;
-  // Paused, the table shown stays, but the first one of a session is shown. A session that is
+  // Paused, the table shown stays, but the first one of a show is shown. A session that is
   // not counting shows no table, paused or not.
   const bool counting = state_.status == services::CounterStatus::kCounting;
   const bool table_changed = (!counting || !paused_ || !shown_) && shown_ != newest_;

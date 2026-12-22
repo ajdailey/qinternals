@@ -1,6 +1,7 @@
 #include "network_counters.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include "qi/etw/kernel_network.h"
 #include "qi/services/network_counters.h"
 #include "qi/snapshot/endpoint_snapshot.h"
+#include "qi/snapshot/process_traffic.h"
 
 namespace qi::services {
 namespace {
@@ -53,6 +55,56 @@ constexpr std::uint8_t kMappedMarker = 0xFF;
   }
   const std::chrono::duration<double> seconds = elapsed;
   return static_cast<std::uint64_t>(static_cast<double>(now - before) / seconds.count());
+}
+
+[[nodiscard]] snapshot::IpAddress AddressOf(
+    bool ipv6, const std::array<std::uint8_t, etw::kNetworkAddressBytes>& bytes) {
+  snapshot::IpAddress address;
+  address.ipv6 = ipv6;
+  address.bytes = bytes;
+  return Normalized(address);
+}
+
+// Drops the entries of `entries` counted least recently, past kMaxCounterKeys.
+template <typename Map>
+void DropLeastRecent(Map& entries) {
+  if (entries.size() <= detail::kMaxCounterKeys) {
+    return;
+  }
+  std::vector<std::uint64_t> sequences;
+  sequences.reserve(entries.size());
+  for (const auto& [key, entry] : entries) {
+    sequences.push_back(entry.last_added);
+  }
+  const auto cut =
+      sequences.begin() + static_cast<std::ptrdiff_t>(entries.size() - detail::kMaxCounterKeys);
+  std::nth_element(sequences.begin(), cut, sequences.end());
+  const std::uint64_t oldest_kept = *cut;
+  std::erase_if(entries,
+                [oldest_kept](const auto& item) { return item.second.last_added < oldest_kept; });
+}
+
+// Adds `event`'s bytes, and its packet where `Counts` has packets, to `entry`.
+template <typename Entry>
+void AddTo(Entry& entry, const etw::NetworkEvent& event, std::uint64_t sequence) {
+  entry.last_added = sequence;
+  const bool send = event.direction == etw::NetworkDirection::kSend;
+  (send ? entry.counts.bytes_sent : entry.counts.bytes_received) += event.size;
+  if constexpr (requires { entry.counts.packets_sent; }) {
+    const std::uint64_t packet = event.size != 0 ? 1 : 0;
+    (send ? entry.counts.packets_sent : entry.counts.packets_received) += packet;
+  }
+}
+
+// `entry`'s counts with the rates since the previous Publish, which becomes this one.
+template <typename Entry>
+[[nodiscard]] auto Published(Entry& entry, std::chrono::nanoseconds elapsed) {
+  auto counts = entry.counts;
+  counts.send_rate = Rate(counts.bytes_sent, entry.sent_before, elapsed);
+  counts.receive_rate = Rate(counts.bytes_received, entry.received_before, elapsed);
+  entry.sent_before = counts.bytes_sent;
+  entry.received_before = counts.bytes_received;
+  return counts;
 }
 
 }  // namespace
@@ -100,62 +152,45 @@ CounterKey CounterKeyOfEvent(const etw::NetworkEvent& event) {
                       .remote_port = 0,
                       .pid = event.pid};
   }
-  snapshot::IpAddress local;
-  local.ipv6 = event.ipv6;
-  local.bytes = event.local_address;
-  snapshot::IpAddress remote;
-  remote.ipv6 = event.ipv6;
-  remote.bytes = event.remote_address;
   return CounterKey{.protocol = snapshot::Protocol::kTcp,
-                    .local_address = Normalized(local),
+                    .local_address = AddressOf(event.ipv6, event.local_address),
                     .local_port = event.local_port,
-                    .remote_address = Normalized(remote),
+                    .remote_address = AddressOf(event.ipv6, event.remote_address),
                     .remote_port = event.remote_port,
                     .pid = 0};
 }
 
+bool CountsAsProcessTraffic(const etw::NetworkEvent& event) {
+  return !snapshot::IsLoopback(AddressOf(event.ipv6, event.remote_address));
+}
+
 void NetworkCounters::Add(const etw::NetworkEvent& event) {
   const CounterKey key = CounterKeyOfEvent(event);
+  const bool traffic = CountsAsProcessTraffic(event);
   const std::scoped_lock lock(mutex_);
-  Entry& entry = entries_[key];
-  entry.last_added = ++added_;
-  const std::uint64_t packet = event.size != 0 ? 1 : 0;
-  if (event.direction == etw::NetworkDirection::kSend) {
-    entry.counts.bytes_sent += event.size;
-    entry.counts.packets_sent += packet;
-  } else {
-    entry.counts.bytes_received += event.size;
-    entry.counts.packets_received += packet;
+  const std::uint64_t sequence = ++added_;
+  AddTo(entries_[key], event, sequence);
+  if (traffic) {
+    AddTo(processes_[event.pid], event, sequence);
   }
 }
 
 std::shared_ptr<const NetworkCounterTable> NetworkCounters::Publish(
     std::chrono::steady_clock::time_point now) {
   auto table = std::make_shared<NetworkCounterTable>();
+  auto traffic = std::make_shared<snapshot::ProcessTraffic>();
   const std::scoped_lock lock(mutex_);
-  if (entries_.size() > kMaxCounterKeys) {
-    std::vector<std::uint64_t> sequences;
-    sequences.reserve(entries_.size());
-    for (const auto& [key, entry] : entries_) {
-      sequences.push_back(entry.last_added);
-    }
-    const auto cut =
-        sequences.begin() + static_cast<std::ptrdiff_t>(entries_.size() - kMaxCounterKeys);
-    std::nth_element(sequences.begin(), cut, sequences.end());
-    const std::uint64_t oldest_kept = *cut;
-    std::erase_if(entries_,
-                  [oldest_kept](const auto& item) { return item.second.last_added < oldest_kept; });
-  }
+  DropLeastRecent(entries_);
+  DropLeastRecent(processes_);
   const std::chrono::nanoseconds elapsed = now - published_;
   published_ = now;
   for (auto& [key, entry] : entries_) {
-    EndpointCounts counts = entry.counts;
-    counts.send_rate = Rate(counts.bytes_sent, entry.sent_before, elapsed);
-    counts.receive_rate = Rate(counts.bytes_received, entry.received_before, elapsed);
-    entry.sent_before = counts.bytes_sent;
-    entry.received_before = counts.bytes_received;
-    table->counts.emplace_hint(table->counts.end(), key, counts);
+    table->counts.emplace_hint(table->counts.end(), key, Published(entry, elapsed));
   }
+  for (auto& [pid, entry] : processes_) {
+    traffic->by_pid.emplace_hint(traffic->by_pid.end(), pid, Published(entry, elapsed));
+  }
+  table->traffic = std::move(traffic);
   return table;
 }
 

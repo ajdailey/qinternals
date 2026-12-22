@@ -1,6 +1,6 @@
 // Endpoint snapshots without the system: the diff key, an active close, state changes, a socket
 // replaced under its key, two sockets under one key, UDP rows, failed tables, the owner join, and
-// the address text and lookup rules.
+// the address text, lookup and loopback rules.
 
 #include <gtest/gtest.h>
 
@@ -333,6 +333,18 @@ TEST(EndpointAddressTest, UnspecifiedAndLoopbackAddressesAreNeverLookedUp) {
   EXPECT_FALSE(IsLookedUp(V6({0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1})));
   EXPECT_TRUE(IsLookedUp(V6({0, 0, 0, 0, 0, 0xFFFF, 0xC000, 0x0201})));
   EXPECT_TRUE(IsLookedUp(V6({0x2001, 0xDB8, 0, 0, 0, 0, 0, 2})));
+}
+
+TEST(EndpointAddressTest, LoopbackIsTheIpv4LoopbackNetAndColonColonOne) {
+  EXPECT_TRUE(IsLoopback(V4({127, 0, 0, 1})));
+  EXPECT_TRUE(IsLoopback(V4({127, 255, 255, 254})));
+  EXPECT_FALSE(IsLoopback(V4({0, 0, 0, 0})));
+  EXPECT_FALSE(IsLoopback(V4({10, 0, 0, 1})));
+  EXPECT_TRUE(IsLoopback(V6({0, 0, 0, 0, 0, 0, 0, 1})));
+  EXPECT_TRUE(IsLoopback(V6({0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1})));
+  EXPECT_FALSE(IsLoopback(V6({0, 0, 0, 0, 0, 0, 0, 0})));
+  EXPECT_FALSE(IsLoopback(V6({0, 0, 0, 0, 0, 0xFFFF, 0xC000, 0x0201})));
+  EXPECT_FALSE(IsLoopback(V6({0x2001, 0xDB8, 0, 0, 0, 0, 0, 1})));
 }
 
 }  // namespace

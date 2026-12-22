@@ -20,6 +20,21 @@ namespace {
   return columns;
 }
 
+TEST(ColumnLayoutTest, TheDefaultLayoutShowsTwelveColumns) {
+  const std::vector<ProcessColumn> expected{
+      ProcessColumn::kName,         ProcessColumn::kPid,
+      ProcessColumn::kCpu,          ProcessColumn::kMemoryPercent,
+      ProcessColumn::kPrivateBytes, ProcessColumn::kWorkingSet,
+      ProcessColumn::kIo,           ProcessColumn::kNetwork,
+      ProcessColumn::kUser,         ProcessColumn::kGdiObjects,
+      ProcessColumn::kUserObjects,  ProcessColumn::kDescription};
+  EXPECT_EQ(ColumnsOf(ColumnLayout()), expected);
+  EXPECT_EQ(expected.size(), kDefaultColumnCount);
+  const std::array<ProcessColumn, 2> added{ProcessColumn::kMemoryPercent, ProcessColumn::kNetwork};
+  EXPECT_TRUE(ColumnLayout().WithShown({}).WithShown(added).Requested().empty())
+      << "the process list and the counters session have them";
+}
+
 TEST(ColumnLayoutTest, HiddenColumnsAreNotRequested) {
   EXPECT_EQ(ColumnLayout().Requested(), ColumnSet().With(Column::kUser).With(Column::kGuiObjects))
       << "the default columns";

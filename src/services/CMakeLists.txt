@@ -19,6 +19,7 @@ qi_add_core_library(
   src/module_service.cpp
   src/network_arrange.cpp
   src/network_counters.cpp
+  src/network_counters_service.cpp
   src/network_counting.cpp
   src/network_service.cpp
   src/network_text.cpp

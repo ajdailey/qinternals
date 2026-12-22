@@ -1,6 +1,7 @@
 #pragma once
 
-// The network list's fake service and view, shared by the NetworkController tests.
+// The network list's fake service and view, shared by the NetworkController tests; the counters
+// service's fake is counters_fakes.h.
 
 #include <chrono>
 #include <cstddef>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "counters_fakes.h"
 #include "fakes.h"
 #include "qi/common/expected.h"
 #include "qi/controllers/network_controller.h"
@@ -64,20 +66,6 @@ class FakeNetworkService final : public services::NetworkService {
     arrangements_.back()->Take(generation, std::move(busy), std::move(done));
     return arrangements_.back()->Ticket();
   }
-  void Count(std::chrono::milliseconds interval, std::uint64_t generation,
-             services::Updates<services::CounterUpdate> updates) override {
-    check_->Check("Count");
-    count_intervals_.push_back(interval);
-    count_generation_ = generation;
-    counter_updates_ =
-        std::make_shared<services::Updates<services::CounterUpdate>>(std::move(updates));
-    counting_ = true;
-  }
-  void StopCounting() override {
-    check_->Check("StopCounting");
-    counting_ = false;
-    ++count_stops_;
-  }
   services::Ticket Resolve(std::vector<snapshot::IpAddress> addresses, std::uint64_t generation,
                            services::Completion<Names> done) override {
     check_->Check("Resolve");
@@ -92,12 +80,6 @@ class FakeNetworkService final : public services::NetworkService {
     dispatcher_->Post(L"mock watch",
                       [updates = updates_, generation = watch_generation_,
                        taken = std::move(snapshot)] { (*updates)(generation, taken); });
-  }
-  // Posts a counters update with the generation of the last Count, as the coalesced watch does.
-  void DeliverCounters(services::CounterUpdate update) {
-    dispatcher_->Post(L"mock counters",
-                      [updates = counter_updates_, generation = count_generation_,
-                       delivered = std::move(update)] { (*updates)(generation, delivered); });
   }
   // Posts arrangement `index`'s rows: its snapshot's rows, unmarked; none without a snapshot.
   void CompleteArrange(std::size_t index) {
@@ -143,11 +125,6 @@ class FakeNetworkService final : public services::NetworkService {
   [[nodiscard]] const std::vector<std::chrono::milliseconds>& intervals() const noexcept {
     return intervals_;
   }
-  [[nodiscard]] bool counting() const noexcept { return counting_; }
-  [[nodiscard]] int count_stops() const noexcept { return count_stops_; }
-  [[nodiscard]] const std::vector<std::chrono::milliseconds>& count_intervals() const noexcept {
-    return count_intervals_;
-  }
 
  private:
   ThreadCheck* check_;
@@ -163,11 +140,6 @@ class FakeNetworkService final : public services::NetworkService {
   std::vector<std::unique_ptr<Pending<Rows>>> arrangements_;
   std::vector<std::vector<snapshot::IpAddress>> asked_;
   std::vector<std::unique_ptr<Pending<Names>>> lookups_;
-  std::shared_ptr<services::Updates<services::CounterUpdate>> counter_updates_;
-  std::uint64_t count_generation_ = 0;
-  bool counting_ = false;
-  int count_stops_ = 0;
-  std::vector<std::chrono::milliseconds> count_intervals_;
 };
 
 // Records each save; the next save throws std::bad_alloc after FailNextSave.

@@ -72,9 +72,10 @@ std::wstring CreatedLocalText(std::uint64_t created) {
 }
 
 CounterCell CounterCellOf(const snapshot::EndpointRow& row, CounterStatus status) {
-  if (!CounterKeyOf(row)) {
-    return CounterCell::kBlank;
-  }
+  return CounterKeyOf(row) ? CounterCellOf(status) : CounterCell::kBlank;
+}
+
+CounterCell CounterCellOf(CounterStatus status) {
   switch (status) {
     case CounterStatus::kAdministrator:
       return CounterCell::kAdministrator;

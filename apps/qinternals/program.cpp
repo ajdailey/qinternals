@@ -35,6 +35,7 @@
 #include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
+#include "qi/services/network_counters_service.h"
 #include "qi/services/network_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
@@ -79,6 +80,7 @@ struct StartedGui {
   std::unique_ptr<qi::services::DotNetService> dot_net;
   std::unique_ptr<qi::services::FileFactsService> files;
   std::unique_ptr<qi::services::NetworkService> network;
+  std::unique_ptr<qi::services::NetworkCountersService> counters;
 
   // Makes `ambient` over the sources `report` allows; the process list chosen goes into it.
   void MakeAmbient(qi::native::ProbeReport& report, qi::workers::Workers& workers,
@@ -92,8 +94,9 @@ struct StartedGui {
             qi::snapshot::NativeAccountLookup(), std::make_unique<qi::ui::Win32GuiResources>(),
             std::make_unique<qi::snapshot::NativeServiceList>()),
         std::make_unique<qi::snapshot::SystemSnapshotter>(
-            qi::snapshot::ChooseProcessorSource(report),
-            qi::snapshot::ChooseSystemIoSource(report)));
+            qi::snapshot::ChooseProcessorSource(report), qi::snapshot::ChooseSystemIoSource(report),
+            std::make_unique<qi::snapshot::NativeDiskSource>(log),
+            std::make_unique<qi::snapshot::NativeAdapterSource>(log)));
   }
 };
 
@@ -198,7 +201,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
                             .modules = std::move(gui->modules),
                             .dot_net = std::move(gui->dot_net),
                             .files = std::move(gui->files),
-                            .network = std::move(gui->network)},
+                            .network = std::move(gui->network),
+                            .counters = std::move(gui->counters)},
         colors, std::move(gui->ui), std::move(gui->facts),
         [&workers](qi::workers::Trigger trigger) { workers.Shutdown(trigger); });
     if (!app->Open(show)) {
@@ -276,6 +280,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     qi::native::ProbeReport network_report = report;
     started->network = qi::services::MakeNetworkService(
         {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &network_report});
+    started->counters = qi::services::MakeNetworkCountersService(
+        {.workers = &workers, .dispatcher = &dispatcher, .log = &log});
     started->dot_net = qi::services::MakeDotNetService(qi::snapshot::MakeDotNetDetector(report),
                                                        workers, dispatcher);
     started->MakeAmbient(report, workers, log);

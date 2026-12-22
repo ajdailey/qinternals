@@ -96,22 +96,44 @@ LRESULT CALLBACK OnRetrieved(int code, WPARAM wparam, LPARAM lparam) {
   return static_cast<std::int64_t>(GetGuiResources(GetCurrentProcess(), kind));
 }
 
-// EndedThreadsAccountFor with this executable as the test module; false when a count is unread.
-[[nodiscard]] bool UserChangeFromEndedThreads(std::optional<std::int64_t> gdi,
-                                              std::optional<std::int64_t> user,
-                                              std::span<const GuiThreadRecord> ended) {
+// GuiThreadsAccountFor with this executable as the test module; false when a count is unread.
+[[nodiscard]] bool UserChangeFromThreads(std::optional<std::int64_t> gdi,
+                                         std::optional<std::int64_t> user,
+                                         std::span<const GuiThreadRecord> ended,
+                                         std::span<const GuiThreadRecord> became,
+                                         std::span<const GuiThreadRecord> started) {
   return gdi && user &&
-         test_support::EndedThreadsAccountFor(*gdi, *user, ended, native::ExecutableFileName());
+         test_support::GuiThreadsAccountFor(*gdi, *user, ended, became, started,
+                                            native::ExecutableFileName());
 }
 
-// "GUI threads <n> -> <n>, EndedThreadsText" ("unread" for a list that failed).
+// "GUI threads <n> -> <n>, EndedThreadsText, BecameGuiThreadsText, StartedGuiThreadsText"
+// ("unread" for a list that failed).
 [[nodiscard]] std::wstring GuiThreadsText(const GuiThreadList& start, const GuiThreadList& now,
-                                          std::span<const GuiThreadRecord> ended) {
+                                          std::span<const GuiThreadRecord> ended,
+                                          std::span<const GuiThreadRecord> became,
+                                          std::span<const GuiThreadRecord> started) {
   const auto text = [](const GuiThreadList& list) {
     return list ? std::to_wstring(list->size()) : std::wstring(L"unread");
   };
-  return std::format(L"GUI threads {} -> {}, {}", text(start), text(now),
-                     test_support::EndedThreadsText(ended));
+  return std::format(L"GUI threads {} -> {}, {}, {}, {}", text(start), text(now),
+                     test_support::EndedThreadsText(ended),
+                     test_support::BecameGuiThreadsText(became),
+                     test_support::StartedGuiThreadsText(started));
+}
+
+// Every thread of this process, by id and name; nullopt when the list failed.
+[[nodiscard]] GuiThreadList RunningThreads() {
+  const auto threads = native::ListThisProcessThreads();
+  if (!threads) {
+    return std::nullopt;
+  }
+  std::vector<GuiThreadRecord> running;
+  running.reserve(threads->size());
+  for (const native::ThreadEntry& thread : *threads) {
+    running.push_back({.id = thread.id, .name = thread.name, .start_module = {}});
+  }
+  return running;
 }
 
 }  // namespace
@@ -240,22 +262,18 @@ GuiThreadList GuiThreads() {
 }
 
 std::vector<GuiThreadRecord> EndedGuiThreads(const GuiThreadList& start) {
-  const auto threads = native::ListThisProcessThreads();
-  if (!start || !threads) {
+  const GuiThreadList running = RunningThreads();
+  if (!start || !running) {
     return {};
   }
-  std::vector<GuiThreadRecord> running;
-  running.reserve(threads->size());
-  for (const native::ThreadEntry& thread : *threads) {
-    running.push_back({.id = thread.id, .name = thread.name, .start_module = {}});
-  }
-  return test_support::EndedThreads(*start, running);
+  return test_support::EndedThreads(*start, *running);
 }
 
-CountsGuard::CountsGuard() : threads_(GuiThreads()) {
+CountsGuard::CountsGuard() : threads_(GuiThreads()), running_(RunningThreads()) {
   for (int i = 1; i < kReadings && (counts_.UserDelta() != 0 || counts_.GdiDelta() != 0); ++i) {
     counts_ = test_support::GdiUserCountGuard();
     threads_ = GuiThreads();
+    running_ = RunningThreads();
   }
   at_ = std::chrono::steady_clock::now();
 }
@@ -265,26 +283,31 @@ void CountsGuard::ExpectFlat(const std::wstring& detail) const {
   std::optional<std::int64_t> user;
   GuiThreadList now;
   std::vector<GuiThreadRecord> ended;
+  std::vector<GuiThreadRecord> became;
+  std::vector<GuiThreadRecord> started;
   for (int i = 0; i < kReadings; ++i) {
     gdi = counts_.GdiDelta();
     user = counts_.UserDelta();
     now = GuiThreads();
     ended = EndedGuiThreads(threads_);
+    const bool read = threads_ && running_ && now;
+    became = read ? test_support::BecameGuiThreads(*threads_, *running_, *now)
+                  : std::vector<GuiThreadRecord>{};
+    started = read ? test_support::StartedGuiThreads(*threads_, *running_, *now)
+                   : std::vector<GuiThreadRecord>{};
     if (counts_.GdiDelta() == gdi && counts_.UserDelta() == user) {
       break;
     }
   }
   const std::wstring text = std::format(L"{} | {} | {}", detail, CountState(counts_),
-                                        GuiThreadsText(threads_, now, ended));
+                                        GuiThreadsText(threads_, now, ended, became, started));
   EXPECT_EQ(gdi, 0) << text;
   // Observed in Release runs: USER -1 while one GUI thread started in ntdll.dll ended. Assumed: a
-  // thread the system created, ended on an idle timeout.
-  EXPECT_TRUE(user == 0 || UserChangeFromEndedThreads(gdi, user, ended))
+  // thread the system created, ended on an idle timeout. Observed: USER +1 while a qi-io worker
+  // that ran before the guard became a GUI thread, or while the pool started one that was a GUI
+  // thread at its first sighting.
+  EXPECT_TRUE(user == 0 || UserChangeFromThreads(gdi, user, ended, became, started))
       << "USER " << user.value_or(0) << " | " << text;
-  // A GUI thread that ended released its USER object inside the window (Assumed: one each).
-  if (user && !ended.empty()) {
-    EXPECT_EQ(*user + static_cast<std::int64_t>(ended.size()), 0) << text;
-  }
 }
 
 }  // namespace qi::ui::test

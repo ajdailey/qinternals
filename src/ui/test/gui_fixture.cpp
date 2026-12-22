@@ -103,7 +103,9 @@ LRESULT CALLBACK OnMessageReturned(int code, WPARAM wparam, LPARAM lparam) {
   return text.empty() ? L"none" : text;
 }
 
-void PumpOnce() {
+// Dispatches the queued messages until the queue is empty or, after a message, `stop` holds. A
+// null `stop` dispatches them all.
+void PumpOnce(const std::function<bool()>& stop) {
   MSG message{};
   while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0) {
     if (message.message == WM_QUIT) {
@@ -112,6 +114,30 @@ void PumpOnce() {
     }
     static_cast<void>(TranslateMessage(&message));
     static_cast<void>(DispatchMessageW(&message));
+    if (stop && stop()) {
+      return;
+    }
+  }
+}
+
+// Pump, with `done` also checked after each message when `each`.
+bool PumpUntil(const std::function<bool()>& done, std::chrono::milliseconds bound, bool each) {
+  const auto deadline = std::chrono::steady_clock::now() + bound;
+  std::function<bool()> stop;
+  if (each) {
+    // The bound ends a queue that never empties too.
+    stop = [&done, deadline] { return done() || std::chrono::steady_clock::now() >= deadline; };
+  }
+  for (;;) {
+    PumpOnce(stop);
+    if (done()) {
+      return true;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    static_cast<void>(MsgWaitForMultipleObjectsEx(0, nullptr, static_cast<DWORD>(kPumpWait.count()),
+                                                  QS_ALLINPUT, MWMO_INPUTAVAILABLE));
   }
 }
 
@@ -209,18 +235,11 @@ std::vector<std::wstring> ModalStackingCheck::End() {
 }
 
 bool Pump(const std::function<bool()>& done, std::chrono::milliseconds bound) {
-  const auto deadline = std::chrono::steady_clock::now() + bound;
-  for (;;) {
-    PumpOnce();
-    if (done()) {
-      return true;
-    }
-    if (std::chrono::steady_clock::now() >= deadline) {
-      return false;
-    }
-    static_cast<void>(MsgWaitForMultipleObjectsEx(0, nullptr, static_cast<DWORD>(kPumpWait.count()),
-                                                  QS_ALLINPUT, MWMO_INPUTAVAILABLE));
-  }
+  return PumpUntil(done, bound, false);
+}
+
+bool PumpEach(const std::function<bool()>& done, std::chrono::milliseconds bound) {
+  return PumpUntil(done, bound, true);
 }
 
 void Spin(std::chrono::milliseconds duration) {
@@ -378,8 +397,6 @@ void GuiTest::Start(settings::ThemeSetting theme) {
   UiProbe probe = std::move(*probe_);
   start_icon_side_ = probe.icons ? probe.icons->side() : 0;
   ambient_ = MockAmbient(*workers_, *log_, mock_system_);
-  auto network = std::make_unique<CountingNetwork>(std::move(network_service_), *dispatcher_);
-  network_ = network.get();
   app_ = std::make_unique<App>(
       *dispatcher_, *workers_, services::MakeShellServices(context, initial),
       AppServices{
@@ -388,7 +405,9 @@ void GuiTest::Start(settings::ThemeSetting theme) {
           .modules = std::move(modules_),
           .dot_net = services::MakeDotNetService(MockDotNet(mock_system_), *workers_, *dispatcher_),
           .files = services::MakeFileFactsService(*enricher_, *workers_, *dispatcher_),
-          .network = std::move(network)},
+          .network = Kept(network_, std::make_unique<CountingNetwork>(std::move(network_service_))),
+          .counters = Kept(counters_, std::make_unique<CountingCounters>(*workers_, *dispatcher_,
+                                                                         *log_, elevated_))},
       colors_, std::move(probe),
       AppFacts{.own_sid = std::wstring(kMockOwnSid), .elevated = elevated_},
       [this](workers::Trigger trigger) {

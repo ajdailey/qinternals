@@ -78,14 +78,16 @@ class CountsGuard {
 
   [[nodiscard]] const test_support::GdiUserCountGuard& counts() const noexcept { return counts_; }
   [[nodiscard]] std::chrono::steady_clock::time_point at() const noexcept { return at_; }
-  // Expects no GDI change, and no USER change but -N when exactly N GUI threads ended, none named
-  // qi- and each started outside this executable (EndedThreadsAccountFor). A failure prints
+  // Expects no GDI change, and no USER change but the GUI threads that came and went
+  // (GuiThreadsAccountFor): +1 per pool thread that became a GUI thread or started as one, -1 per
+  // GUI thread that ended, not named qi- and started outside this executable. A failure prints
   // `detail`, the counts and the threads.
   void ExpectFlat(const std::wstring& detail) const;
 
  private:
   test_support::GdiUserCountGuard counts_;
   GuiThreadList threads_;
+  GuiThreadList running_;  // Every thread at construction.
   std::chrono::steady_clock::time_point at_;
 };
 

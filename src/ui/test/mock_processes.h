@@ -48,12 +48,19 @@ struct MockProcess {
   std::uint64_t io_per_second = 0;
 };
 
+// The disk's idle share of each snapshot's second at first: an active time of 50%.
+inline constexpr double kMockDiskIdle = 0.5;
+
 // The processes the next snapshot lists, beside Idle (PID 0), System (PID 4) and the Interrupts
-// row. One second passes between two snapshots. Thread-safe.
+// row, and one disk and one hardware network adapter. One second passes between two snapshots.
+// Thread-safe.
 class MockSystem {
  public:
   void Set(std::vector<MockProcess> processes);
   [[nodiscard]] std::vector<MockProcess> processes();
+  // The disk's idle share of the next snapshots' seconds, 0 to 1.
+  void SetDiskIdle(double share);
+  [[nodiscard]] double disk_idle();
   // Snapshots taken.
   [[nodiscard]] std::uint64_t takes();
   std::uint64_t CountTake();
@@ -62,6 +69,7 @@ class MockSystem {
   std::mutex mutex_;
   std::vector<MockProcess> processes_;
   std::uint64_t takes_ = 0;
+  double disk_idle_ = kMockDiskIdle;
 };
 
 // An ambient refresh over `system`, its timer not started.

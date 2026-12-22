@@ -12,6 +12,7 @@
 #include "qi/snapshot/heatmap.h"
 #include "qi/snapshot/highlight.h"
 #include "qi/snapshot/process_snapshot.h"
+#include "qi/snapshot/process_traffic.h"
 
 namespace qi::snapshot {
 
@@ -54,8 +55,13 @@ struct ArrangeRequest {
   // What a sort by a file's column compares, which can be older than `files`, so that rows do not
   // move at each answer; null: no row has a value.
   std::shared_ptr<const FileFactsMap> sort_files{};
-  bool heatmap = false;              // Computes ArrangedRow::heat.
-  std::uint64_t physical_bytes = 0;  // The memory cells' scale; 0 leaves them unshaded.
+  bool heatmap = false;  // Computes ArrangedRow::heat.
+  // Physical memory available to Windows: the memory cells' scale and Memory %'s 100 percent; 0
+  // leaves them unshaded and Memory % blank.
+  std::uint64_t physical_bytes = 0;
+  // The counters session's traffic, for the Network column's sort and shade; null: no row has a
+  // value.
+  std::shared_ptr<const ProcessTraffic> traffic{};
 };
 
 // One shown row.
@@ -75,9 +81,11 @@ struct ArrangedRows {
   std::shared_ptr<const ProcessSnapshot> processes;
   std::shared_ptr<const ProcessSnapshot> previous;  // The request's; holds the exiting rows.
   std::vector<ArrangedRow> rows;
-  std::size_t matches = 0;                         // Rows neither dimmed nor exiting.
-  std::wstring filter;                             // The request's.
-  std::shared_ptr<const DotNetResults> dot_net{};  // The request's.
+  std::size_t matches = 0;                          // Rows neither dimmed nor exiting.
+  std::wstring filter;                              // The request's.
+  std::shared_ptr<const DotNetResults> dot_net{};   // The request's.
+  std::uint64_t physical_bytes = 0;                 // The request's.
+  std::shared_ptr<const ProcessTraffic> traffic{};  // The request's.
 
   // The process `row`, one of `rows`, shows.
   [[nodiscard]] const ProcessRow& Process(const ArrangedRow& row) const {

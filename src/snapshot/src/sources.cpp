@@ -15,6 +15,8 @@
 #include "probe_choice.h"
 #include "qi/native/probes.h"
 #include "qi/native/processes.h"
+#include "qi/native/system_totals.h"
+#include "qi/native/values.h"
 
 namespace qi::snapshot {
 namespace {
@@ -55,6 +57,22 @@ class NativeOpenedProcess final : public OpenedProcess {
  private:
   native::ProcessHandle handle_;
 };
+
+// Logs `result`'s failure at WARN when the source was not failing, and its success at INFO when
+// it was; `failing` holds the state between calls.
+template <typename T>
+void LogChange(LogSink& log, bool& failing, const Result<T>& result, std::wstring_view what) {
+  if (result.has_value() == !failing) {
+    return;
+  }
+  failing = !result.has_value();
+  const LogLevel level = failing ? LogLevel::kWarn : LogLevel::kInfo;
+  if (log.Enabled(level)) {
+    log.Write(level, kComponent,
+              failing ? std::format(L"{}: {}", what, result.error().ToString())
+                      : std::format(L"{}: read again", what));
+  }
+}
 
 }  // namespace
 
@@ -121,6 +139,26 @@ Result<native::IoCounters> NtSystemIoSource::Io() { return native::QuerySystemIo
 
 Result<native::IoCounters> UnavailableSystemIoSource::Io() {
   return std::unexpected(Unavailable(L"system I/O counters", reason_));
+}
+
+Result<std::vector<native::DiskReading>> NativeDiskSource::Disks() {
+  Result<std::vector<native::DiskReading>> disks = counters_.Read(std::chrono::steady_clock::now());
+  LogChange(log_, failing_, disks, L"disk counters");
+  return disks;
+}
+
+Result<std::vector<native::DiskReading>> UnavailableDiskSource::Disks() {
+  return std::unexpected(Unavailable(L"disk counters", reason_));
+}
+
+Result<std::vector<native::AdapterReading>> NativeAdapterSource::Adapters() {
+  Result<std::vector<native::AdapterReading>> adapters = native::ReadAdapters();
+  LogChange(log_, failing_, adapters, L"network interface counters");
+  return adapters;
+}
+
+Result<std::vector<native::AdapterReading>> UnavailableAdapterSource::Adapters() {
+  return std::unexpected(Unavailable(L"network interface counters", reason_));
 }
 
 Result<GuiObjectCounts> UnavailableGuiResources::Counts(void* /*process*/,

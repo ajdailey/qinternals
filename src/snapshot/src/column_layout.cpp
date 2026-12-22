@@ -25,10 +25,10 @@ struct Definition {
 constexpr std::array<Definition, kProcessColumnCount> kDefinitions{{
     {.column = ProcessColumn::kName, .width = 260, .reads = std::nullopt},
     {.column = ProcessColumn::kPid, .width = 60, .reads = std::nullopt},
-    {.column = ProcessColumn::kCpu, .width = 55, .reads = std::nullopt},
+    {.column = ProcessColumn::kCpu, .width = 80, .reads = std::nullopt},
     {.column = ProcessColumn::kPrivateBytes, .width = 80, .reads = std::nullopt},
     {.column = ProcessColumn::kWorkingSet, .width = 80, .reads = std::nullopt},
-    {.column = ProcessColumn::kIo, .width = 75, .reads = std::nullopt},
+    {.column = ProcessColumn::kIo, .width = 115, .reads = std::nullopt},
     {.column = ProcessColumn::kUser, .width = 190, .reads = Column::kUser},
     {.column = ProcessColumn::kGdiObjects, .width = 85, .reads = Column::kGuiObjects},
     {.column = ProcessColumn::kUserObjects, .width = 90, .reads = Column::kGuiObjects},
@@ -60,6 +60,24 @@ constexpr std::array<Definition, kProcessColumnCount> kDefinitions{{
     {.column = ProcessColumn::kProtection, .width = 110, .reads = Column::kProtection},
     {.column = ProcessColumn::kServices, .width = 200, .reads = Column::kServices},
     {.column = ProcessColumn::kSuspended, .width = 80, .reads = std::nullopt},
+    {.column = ProcessColumn::kMemoryPercent, .width = 105, .reads = std::nullopt},
+    {.column = ProcessColumn::kNetwork, .width = 150, .reads = std::nullopt},
+}};
+
+// The columns a new layout shows, left to right.
+constexpr std::array<ProcessColumn, kDefaultColumnCount> kDefaultColumns{{
+    ProcessColumn::kName,
+    ProcessColumn::kPid,
+    ProcessColumn::kCpu,
+    ProcessColumn::kMemoryPercent,
+    ProcessColumn::kPrivateBytes,
+    ProcessColumn::kWorkingSet,
+    ProcessColumn::kIo,
+    ProcessColumn::kNetwork,
+    ProcessColumn::kUser,
+    ProcessColumn::kGdiObjects,
+    ProcessColumn::kUserObjects,
+    ProcessColumn::kDescription,
 }};
 
 [[nodiscard]] consteval bool DefinitionsFollowTheColumns() {
@@ -93,8 +111,8 @@ FileNeeds FileNeedsOf(ProcessColumn column) {
 }
 
 ColumnLayout::ColumnLayout() {
-  for (const Definition& definition : std::span(kDefinitions).first(kDefaultColumnCount)) {
-    columns_.push_back({.column = definition.column, .width = definition.width});
+  for (const ProcessColumn column : kDefaultColumns) {
+    columns_.push_back({.column = column, .width = DefinitionOf(column).width});
   }
 }
 

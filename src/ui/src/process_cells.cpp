@@ -14,6 +14,8 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/values.h"
+#include "qi/services/network_counters.h"
+#include "qi/services/network_text.h"
 #include "qi/services/time_text.h"
 #include "qi/snapshot/gui_resources.h"
 #include "qi/ui/strings.h"
@@ -66,15 +68,19 @@ constexpr double kSmallestShown = 0.05;  // What {:.1f} rounds up to 0.1.
   return row.open_error ? Reason(row, *row.open_error, words) : words.unavailable;
 }
 
+// A share above 0 with one decimal; one that rounds to 0.0 as words.below_tenth.
+[[nodiscard]] std::wstring TenthsText(double value, const CellWords& words) {
+  if (value <= 0) {
+    return {};
+  }
+  return value < kSmallestShown ? words.below_tenth : std::format(L"{:.1f}", value);
+}
+
 [[nodiscard]] std::wstring CpuText(const ProcessRow& row, const CellWords& words) {
   if (!row.cpu_percent) {
     return row.kernel_time ? std::wstring() : MissingCounter(row, words);
   }
-  if (*row.cpu_percent <= 0) {
-    return {};
-  }
-  return *row.cpu_percent < kSmallestShown ? words.below_tenth
-                                           : std::format(L"{:.1f}", *row.cpu_percent);
+  return TenthsText(*row.cpu_percent, words);
 }
 
 [[nodiscard]] std::wstring MemoryText(const ProcessRow& row,
@@ -176,6 +182,43 @@ template <typename T, typename ToText>
   return *file->version ? (**file->version).*text : Reason(row, file->version->error(), words);
 }
 
+[[nodiscard]] std::wstring MemoryPercentText(const ProcessRow& row, std::uint64_t physical_bytes,
+                                             const CellWords& words) {
+  constexpr double kPercent = 100.0;
+  if (physical_bytes == 0) {
+    return {};
+  }
+  if (!row.private_working_set) {
+    return MissingCounter(row, words);
+  }
+  return TenthsText(kPercent * static_cast<double>(*row.private_working_set) /
+                        static_cast<double>(physical_bytes),
+                    words);
+}
+
+[[nodiscard]] std::wstring NetworkText(const ProcessRow& row, const ProcessCellSource& source,
+                                       const CellWords& words) {
+  constexpr double kBytesPerMbps = 1'000'000.0 / 8;  // Bytes per second in 1 Mbps.
+  if (row.kind == RowKind::kIdle || row.kind == RowKind::kInterrupts) {
+    return {};
+  }
+  switch (services::CounterCellOf(source.traffic_status)) {
+    case services::CounterCell::kBlank:
+      return {};
+    case services::CounterCell::kAdministrator:
+      return words.counters_administrator;
+    case services::CounterCell::kUnavailable:
+      return words.counters_unavailable;
+    case services::CounterCell::kCounts:
+      break;
+  }
+  const std::optional<std::uint64_t> rate =
+      source.traffic != nullptr ? source.traffic->RateOf(row.key.pid) : std::nullopt;
+  const std::wstring mbps =
+      TenthsText(static_cast<double>(rate.value_or(0)) / kBytesPerMbps, words);
+  return mbps.empty() ? mbps : Filled(words.mbps, mbps);
+}
+
 [[nodiscard]] std::wstring Joined(const std::vector<std::wstring>& names) {
   std::wstring text;
   for (const std::wstring& name : names) {
@@ -244,7 +287,10 @@ CellWords CellWords::Load() {
       .signature_checking = Text(IDS_SIGNATURE_CHECKING),
       .signature_stopped = Text(IDS_SIGNATURE_STOPPED),
       .file_unread = Text(IDS_FILE_UNREAD),
-      .packed_rules = {}};
+      .packed_rules = {},
+      .mbps = Text(IDS_CELL_MBPS),
+      .counters_administrator = Text(IDS_ENDPOINT_ADMINISTRATOR),
+      .counters_unavailable = Text(IDS_ENDPOINT_UNAVAILABLE)};
   for (int id = IDS_STATE_EXITING; std::wstring& word : words.categories) {
     word = Text(id++);
   }
@@ -258,7 +304,8 @@ CellWords CellWords::Load() {
 }
 
 std::wstring CellText(const ProcessRow& row, ProcessColumn column, const CellWords& words,
-                      const enrich::FileFacts* file) {
+                      const ProcessCellSource& source) {
+  const enrich::FileFacts* file = source.file;
   switch (column) {
     case ProcessColumn::kName:
       return snapshot::ShownName(row, words.names);
@@ -344,6 +391,10 @@ std::wstring CellText(const ProcessRow& row, ProcessColumn column, const CellWor
         return row.kind == RowKind::kProcess ? words.unavailable : std::wstring();
       }
       return *row.suspended ? words.yes : std::wstring();
+    case ProcessColumn::kMemoryPercent:
+      return MemoryPercentText(row, source.physical_bytes, words);
+    case ProcessColumn::kNetwork:
+      return NetworkText(row, source, words);
   }
   return {};
 }

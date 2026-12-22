@@ -24,6 +24,7 @@
 #include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
 #include "qi/services/module_service.h"
+#include "qi/services/network_counters_service.h"
 #include "qi/services/network_service.h"
 #include "qi/services/process_service.h"
 #include "qi/services/shell_services.h"
@@ -79,9 +80,10 @@ struct AppServices {
   std::unique_ptr<services::ModuleService> modules;
   std::unique_ptr<services::DotNetService> dot_net;
   std::unique_ptr<services::FileFactsService> files;
-  // MakeNetworkService's; it goes after Workers' join and before the Workers object, which the
-  // App's place in RunProgram gives it.
+  // MakeNetworkService's and MakeNetworkCountersService's; they go after Workers' join and before
+  // the Workers object, which the App's place in RunProgram gives them.
   std::unique_ptr<services::NetworkService> network;
+  std::unique_ptr<services::NetworkCountersService> counters;  // The Processes and Network tabs'.
 };
 
 // The GUI of qinternals.exe: the theme, the modal register, the busy cursor, the main window and

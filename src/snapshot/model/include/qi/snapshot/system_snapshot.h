@@ -43,6 +43,8 @@ struct SystemSnapshot {
   Result<std::vector<native::ProcessorCounters>> processors;
   Result<native::PerformanceCounters> memory;  // GetPerformanceInfo.
   Result<native::IoCounters> io;
+  Result<std::vector<native::DiskReading>> disks;        // Each physical disk.
+  Result<std::vector<native::AdapterReading>> adapters;  // Each network interface.
   // Deltas against the previous snapshot; nullopt on the first, or when either lacks the input.
   // A processor whose times did not advance between the two has a nullopt entry. A time that moved
   // back by at most one clock tick per processor it sums reads as no change; a larger move leaves
@@ -50,6 +52,10 @@ struct SystemSnapshot {
   std::optional<CpuUsage> cpu;
   std::optional<std::vector<std::optional<CpuUsage>>> processor_usage;
   std::optional<IoRates> io_rates;
+  // The mean active time of the disks read in both (DiskActivePercent); nullopt with none.
+  std::optional<double> disk_active_percent;
+  // Bytes per second sent and received by the hardware adapters (NetworkBytesPerSecond).
+  std::optional<std::uint64_t> network_bytes_per_second;
 };
 
 }  // namespace qi::snapshot

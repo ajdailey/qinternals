@@ -81,7 +81,9 @@ class Harness {
                 std::make_unique<snapshot::NativeServiceList>()),
             std::make_unique<snapshot::SystemSnapshotter>(
                 std::make_unique<snapshot::NtProcessorSource>(),
-                std::make_unique<snapshot::NtSystemIoSource>())),
+                std::make_unique<snapshot::NtSystemIoSource>(),
+                std::make_unique<snapshot::UnavailableDiskSource>(L"mock"),
+                std::make_unique<snapshot::UnavailableAdapterSource>(L"mock"))),
         service_(MakeAmbientProcessService(ambient_, workers_, dispatcher_)) {
     ambient_.SetColumns(snapshot::ColumnSet());
   }

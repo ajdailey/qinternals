@@ -121,7 +121,11 @@ is saved before it is taken; the filter is not saved.
   than the newest received is ignored. Paused, the pair is frozen and the newest is kept for
   resume. Ambient updates never count as busy.
 - The figures are those of the pair shown; while the tab is hidden and updates are live, those of
-  the newest pair.
+  the newest pair. `cpu` and `commit` feed the status row; `cpu`, `memory` (physical memory in use
+  over `physical_total`), `disk` (the disks' mean active time) and `network` (a `SystemRate`: the
+  hardware adapters' bytes per second) feed the column headers. Each is unknown with no error while
+  its delta or denominator is missing, and carries the read's error when the read failed
+  (`src/system_figures.h`).
 - The snapshots read what the shown columns and the switched-on highlights need, and always the
   user and the image path, which the filter matches and the icons load from.
 - Refresh Now is busy: its pair is shown even while paused, and a failure other than
@@ -163,6 +167,14 @@ is saved before it is taken; the filter is not saved.
 - An exiting row keeps its facts while it shows, and asks for none.
 - While the .NET highlight is on, `ShowOnScreen` passes the processes on screen to the
   [DotNetTracker](#dotnettracker). A changed result arranges the pair shown again, continuous.
+- The Network column's traffic comes from a `NetworkCounterTracker` as
+  `CounterSubscriber::kProcessList` (`processes_traffic.cpp`): the list counts while the tab shows,
+  the window is not minimized and the Network column shows. An arrangement sorts and shades by the
+  traffic shown when it starts (`ArrangeRequest::traffic`), and its rows carry it. The first table
+  after a show or a restore arranges the pair shown again, continuous; a later table arranges
+  nothing by itself. The tracker's state is `ProcessesState::traffic`; its pause follows
+  Pause Updates, and an unavailable session sends its one notice per show. No command's enablement
+  reads it.
 
 `Stop` (shutdown step 1) disables every command and makes later results and input no-ops. It
 publishes last: the view and `state()` keep the busy count it published while a canceled operation's
@@ -425,14 +437,15 @@ It drives `qi network`, whose list never shows. The list starts hidden.
   only an abandoned one, one `Resolve` at a time; a changed set cancels the one in flight, which
   drops its queued lookups. Turning it off cancels the lookup. Under `kOnScreen` nothing is looked
   up while the list is hidden; a show looks up the rows on screen the view last passed.
-- The counts come from `NetworkCounterTracker` over `NetworkService::Count`, continuous. The session
-  runs only while the list is visible: a hide stops it, and each show starts a new one, so counts
-  run from that show (`CounterState::since`); an update of an earlier show is dropped. Paused, the
-  session runs on, the lost count follows it, and the table shown stays until the resume or until
-  the session stops counting, which shows no table. An unavailable session sends one
-  `kCountersUnavailable` notice per show, its error in the state; the next show tries again.
-  Unelevated the state is `kAdministrator` and no session is attempted (the service decides).
-  `SetInterval` keeps a running session.
+- The counts come from `NetworkCounterTracker` over `NetworkCountersService`, as
+  `CounterSubscriber::kNetworkList`, continuous. The list counts only while visible: a hide stops
+  its counting and drops an update of that show. The session it shares with the Processes tab runs
+  on while that tab counts, and a start after both stopped counts from zero
+  (`CounterState::since`). Paused, the session runs on, the lost count follows it, and the table
+  shown stays until the resume or until the session stops counting, which shows no table. An
+  unavailable session sends one `kCountersUnavailable` notice per show, its error in the state; the
+  next start tries again. Unelevated the state is `kAdministrator` and no session is attempted (the
+  service decides). `SetInterval` keeps a running session.
 
 | Command | Enabled when |
 |---|---|
@@ -448,7 +461,7 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 
 | Test | Guards |
 |---|---|
-| `ProcessesControllerTest` | The `ProcessesController` contract above, in three source files; also a submission that throws after its task was queued, a closed Dispatcher and a controller destroyed with results queued |
+| `ProcessesControllerTest` | The `ProcessesController` contract above, in three source files (the counting in `ProcessesTrafficTest`); also a submission that throws after its task was queued, a closed Dispatcher and a controller destroyed with results queued |
 | `HandlesControllerTest` | The `HandlesController` contract above: batches appended, a replaced search dropped, cancel, failure, a refused pattern, Refresh, Auto-refresh, the sort, a sort of replaced rows dropped, an Auto-refresh's rows shown with their order and leaving a sort running, hiding stopping an Auto-refresh, `Stop`, batches appended without moving the rows, a small result giving back its room |
 | `ModulesControllerTest` | The `ModulesController` contract above: rows and failures of a search, a replaced search dropped, cancel, failure, a refused pattern, the filters and Refresh, the sort, Auto-refresh with a stale result, `SearchFor`, the enablement table, `Stop` |
 | `ProcessModulesControllerTest` | The `ProcessModulesController` contract above: the virtual size as the change mark, a process change, a PID reuse, a canceled and a failed query, a hidden pane, the signatures of the rows on screen, another file at a base on screen and off, a check that ends after another file came, `Stop` |
@@ -459,7 +472,8 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | `SignaturesControllerTest`, `RunningTasksTest` | The options, their notice, a check and its ends, a check started again without the servers but not a canceled one; each task from its state and number |
 | `NetworkControllerTest` | The `NetworkController` contract above: live snapshots marked against the one shown, the pause and the resume, hidden and shown again, a filter change after shown again, live and paused, a list started hidden, an arrangement in flight or queued at a hide, one in flight across a hide and a show landing after the first snapshot shown again, a resume while hidden, no lookup while hidden, a failed arrangement, a stale arrangement, a filter keeping the marks, Refresh Now and its cancel, one in flight across a hide and a show, the lookups of the rows on screen and of every row, `Stop` |
 | `NetworkChoicesTest` | The start choice, the forwarded pause, the columns and the sort saved before they take effect, a sort arranged busy with the counts shown and reversed by a second click, Resolve Addresses saved first, one notice per new set of unread tables, Column Sets never enabled |
-| `NetworkCountersControllerTest` | The counters: the session while visible, a new one per show with the last one's update dropped, one notice per show and a retry, the unelevated state, the pause freezing the table and showing none once the session fails, the lost count, an interval change, a hidden list never counting, `Stop`. The fakes are in `test/network_fakes.h` |
+| `NetworkCountersControllerTest` | The counters: counting while visible, a new count per show with the last one's update dropped, one notice per show and a retry, the unelevated state, the pause freezing the table and showing none once the session fails, the lost count, an interval change, a hidden list never counting, a counters update arranging nothing between snapshots or during an arrangement, `Stop`. The fakes are in `test/network_fakes.h` and `test/counters_fakes.h` |
+| `ProcessesTrafficTest` | The Processes tab's counting: by tab, minimize and the Network column; an interval change; the traffic an arrangement reads, frozen by a pause; the first table after a show or a restore arranging; the unelevated status without a notice, enablement unchanged; `Stop` |
 | `ProcessHandlesControllerTest` | The `ProcessHandlesController` and `SelectionQuery` contracts above: a query per selection while visible, the handle-count condition and the rest as long as the query, a hidden pane querying the newest selection when shown, a process change canceling with the stale batch and result dropped by generation alone, a PID reuse left out, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |
 | `ShellControllerTest` | The elevated restart: nothing starts before the settings are written, and the window closes only once the new instance shows |

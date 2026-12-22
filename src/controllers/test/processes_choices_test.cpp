@@ -371,5 +371,52 @@ TEST_F(ProcessesControllerTest, TheFiguresFollowThePairAndFreezeWhilePaused) {
   EXPECT_NE(controller().state().commit.error.find(L"mock memory"), std::wstring::npos);
 }
 
+TEST_F(ProcessesControllerTest, TheHeaderTotalsFollowThePairAndFreezeWhilePaused) {
+  constexpr std::uint64_t kInstalled = 1000;
+  constexpr std::uint64_t kAvailable = 590;
+  constexpr double kInUse = 41.0;
+  constexpr double kDisk = 7.5;
+  constexpr std::uint64_t kRate = 400'000;
+  const auto with = [](std::uint64_t ticks, const snapshot::SystemSnapshot& system) {
+    history::Latest pair = Pair(ticks);
+    pair.system = std::make_shared<const snapshot::SystemSnapshot>(system);
+    return pair;
+  };
+  controller().Start();
+  snapshot::SystemSnapshot system;
+  ShowPair(with(1, system));
+  EXPECT_EQ(controller().state().memory, SystemFigure{}) << "no physical memory read";
+  EXPECT_EQ(controller().state().disk, SystemFigure{}) << "unknown in the first snapshot";
+  EXPECT_EQ(controller().state().network, SystemRate{});
+  system.memory =
+      native::PerformanceCounters{.physical_total = kInstalled, .physical_available = kAvailable};
+  system.disk_active_percent = kDisk;
+  system.network_bytes_per_second = kRate;
+  ShowPair(with(2, system));
+  EXPECT_DOUBLE_EQ(controller().state().memory.percent.value_or(-1), kInUse);
+  EXPECT_EQ(controller().state().disk.percent, kDisk);
+  EXPECT_EQ(controller().state().network.bytes_per_second, kRate);
+
+  controller().TogglePause();
+  snapshot::SystemSnapshot failed;
+  failed.memory = std::unexpected(Error::Win32(kErrorAccessDenied, L"mock memory"));
+  failed.disks = std::unexpected(Error::Win32(kErrorAccessDenied, L"mock disks"));
+  failed.adapters = std::unexpected(Error::Win32(kErrorAccessDenied, L"mock adapters"));
+  service().Publish(with(3, failed));
+  dispatcher().Drain();
+  EXPECT_DOUBLE_EQ(controller().state().memory.percent.value_or(-1), kInUse) << "frozen";
+  EXPECT_EQ(controller().state().disk.percent, kDisk) << "frozen";
+  EXPECT_EQ(controller().state().network.bytes_per_second, kRate) << "frozen";
+  controller().TogglePause();
+  service().CompleteArrange();
+  dispatcher().Drain();
+  EXPECT_FALSE(controller().state().memory.percent);
+  EXPECT_NE(controller().state().memory.error.find(L"mock memory"), std::wstring::npos);
+  EXPECT_FALSE(controller().state().disk.percent);
+  EXPECT_NE(controller().state().disk.error.find(L"mock disks"), std::wstring::npos);
+  EXPECT_FALSE(controller().state().network.bytes_per_second);
+  EXPECT_NE(controller().state().network.error.find(L"mock adapters"), std::wstring::npos);
+}
+
 }  // namespace
 }  // namespace qi::controllers

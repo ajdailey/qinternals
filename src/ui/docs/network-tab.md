@@ -1,9 +1,11 @@
 # Network tab
 
-`NetworkPage` renders `NetworkController` ([controllers README](../../controllers/README.md#networkcontroller)):
-the rows (`services::NetworkRows`), the names looked up so far, the counts of the counters session and
-the state. Every cell is a lookup in those while the list paints (`network_cells.h`); nothing loads
-then.
+`NetworkPage` renders `NetworkController` ([controllers
+README](../../controllers/README.md#networkcontroller)): the rows (`services::NetworkRows`), the
+names looked up so far, the counts of the counters session and the state. The session is shared with
+the Processes tab's Network column ([services README](../../services/README.md#network-counters)):
+switching between the two tabs keeps it and its counts, and "Counters since" names its start. Every
+cell is a lookup in those while the list paints (`network_cells.h`); nothing loads then.
 
 ## Columns
 

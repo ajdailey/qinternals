@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "counters_fakes.h"
 #include "dotnet_fakes.h"
 #include "fakes.h"
 #include "files_fakes.h"
@@ -60,12 +61,13 @@ class ProcessesControllerTest : public ::testing::Test {
   [[nodiscard]] FakeFileFactsService& files() noexcept { return files_; }
   [[nodiscard]] SignaturesController& signatures() noexcept { return signatures_; }
   [[nodiscard]] FakeNotices& notices() noexcept { return notices_; }
+  [[nodiscard]] FakeCountersService& counters() noexcept { return counters_; }
   // The controller under test, made on the first call.
   [[nodiscard]] ProcessesController& controller() {
     if (!controller_) {
-      controller_.emplace(service_, dot_net_, files_, settings_, signatures_, notices_, view_,
-                          snapshot::PseudoRowNames{.idle = L"mock idle", .interrupts = L"mock dpc"},
-                          kMockSid);
+      controller_.emplace(
+          service_, dot_net_, files_, counters_, settings_, signatures_, notices_, view_,
+          snapshot::PseudoRowNames{.idle = L"mock idle", .interrupts = L"mock dpc"}, kMockSid);
     }
     return *controller_;
   }
@@ -86,6 +88,7 @@ class ProcessesControllerTest : public ::testing::Test {
   FakeSettingsService settings_{check_, services::ThemeChoice::kLight};
   FakeNotices notices_{check_};
   FakeFileFactsService files_{check_, dispatcher_};
+  FakeCountersService counters_{check_, dispatcher_};
   FakeSignaturesView signatures_view_{check_};
   SignaturesController signatures_{files_, settings_, notices_, signatures_view_,
                                    MockVerdictWords()};
