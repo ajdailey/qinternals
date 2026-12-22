@@ -31,7 +31,8 @@
 namespace qi::snapshot {
 namespace {
 
-constexpr std::size_t kSourceCount = 7;  // The members of ModuleSources.
+constexpr const wchar_t* kViewsIncomplete = L"incomplete";  // ModuleProcess::views_failure
+constexpr std::size_t kSourceCount = 7;                     // The members of ModuleSources.
 // The DOS, file and optional headers and a full section table fit in 8 KiB.
 constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
 
@@ -66,17 +67,21 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
 }
 
 // System's named user-mode views: mapped views, in no loader list. A view the rundown names no
-// file for is left out, as a nameless view is for every process.
-[[nodiscard]] Result<std::vector<ModuleRow>> SystemViewRows(const ModuleProcess& process,
+// file for is left out, as a nameless view is for every process. Sets `process`'s views_failure
+// when the read lost events; the rows stand.
+[[nodiscard]] Result<std::vector<ModuleRow>> SystemViewRows(ModuleProcess& process,
                                                             SystemViews& source,
                                                             std::chrono::milliseconds reuse,
                                                             const std::stop_token& stop) {
-  Result<std::vector<etw::MappedView>> views = source.Read(stop, reuse);
-  if (!views) {
-    return std::unexpected(views.error());
+  Result<etw::RundownViews> read = source.Read(stop, reuse);
+  if (!read) {
+    return std::unexpected(read.error());
+  }
+  if (!read->counts.Complete()) {
+    process.views_failure = kViewsIncomplete;
   }
   std::vector<ModuleRow> rows;
-  for (etw::MappedView& view : *views) {
+  for (etw::MappedView& view : read->views) {
     if (view.nt_path.empty()) {
       continue;
     }
@@ -174,18 +179,18 @@ std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report) 
 RundownSystemViews::RundownSystemViews(workers::Workers& workers, LogSink& log)
     : rundown_(etw::MakeMapFileRundownRun(workers, log, etw::MakeSystemSessionBackend())) {}
 
-Result<std::vector<etw::MappedView>> RundownSystemViews::Read(const std::stop_token& stop,
-                                                              std::chrono::milliseconds reuse) {
-  Result<std::vector<etw::MappedView>> views = rundown_.Views(stop, reuse);
-  if (!views) {
-    return std::unexpected(views.error());
+Result<etw::RundownViews> RundownSystemViews::Read(const std::stop_token& stop,
+                                                   std::chrono::milliseconds reuse) {
+  Result<etw::RundownViews> read = rundown_.Views(stop, reuse);
+  if (!read) {
+    return std::unexpected(read.error());
   }
-  std::erase_if(*views, [](const etw::MappedView& view) { return view.pid != kSystemPid; });
-  return views;
+  std::erase_if(read->views, [](const etw::MappedView& view) { return view.pid != kSystemPid; });
+  return read;
 }
 
-Result<std::vector<etw::MappedView>> UnavailableSystemViews::Read(
-    const std::stop_token& /*stop*/, std::chrono::milliseconds /*reuse*/) {
+Result<etw::RundownViews> UnavailableSystemViews::Read(const std::stop_token& /*stop*/,
+                                                       std::chrono::milliseconds /*reuse*/) {
   return std::unexpected(detail::Unavailable(L"System's views", reason_));
 }
 

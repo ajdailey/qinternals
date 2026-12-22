@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/etw/session.h"
 #include "qi/etw/session_backend.h"
@@ -34,25 +36,76 @@ struct MappedView {
   std::uint32_t pid = 0;
   std::uint64_t base = 0;
   std::uint64_t size = 0;
-  std::wstring nt_path{};  // The NT path from the session's file names; empty when none named it.
+  std::uint64_t file_key = 0;
+  bool name_event = false;  // A name event had the file key, with a name or an empty one.
+  std::wstring nt_path{};   // The NT path from the session's file names; empty when none named it.
 
   friend bool operator==(const MappedView&, const MappedView&) = default;
 };
 
+inline constexpr std::size_t kOpcodes = 256;
+
+// The smallest and largest payload, in bytes, of the events of one kind; 0 without one.
+struct PayloadSizes {
+  std::size_t smallest = 0;
+  std::size_t largest = 0;
+};
+
+struct ProviderEvents {
+  native::Guid provider{};
+  std::uint64_t events = 0;
+};
+
+// What one rundown delivered and lost.
+struct RundownCounts {
+  // FileIo events by opcode: 39 (MapFileDCStart) one per view, 0, 32 and 36 the file names.
+  std::array<std::uint64_t, kOpcodes> file_io{};
+  PayloadSizes name_sizes{};             // Payloads of Name (0),
+  PayloadSizes file_create_sizes{};      // FileCreate (32),
+  PayloadSizes file_rundown_sizes{};     // and FileRundown (36) events.
+  std::vector<ProviderEvents> others{};  // Every other event class.
+  std::uint64_t view_keys = 0;           // Distinct file keys of the views,
+  std::uint64_t keys_without_name = 0;   // and those no name event names.
+  std::uint64_t decode_failures = 0;     // Map and name events whose payload did not decode,
+  std::optional<Error> first_failure{};  // and the first one's error.
+  std::uint64_t lost_notices = 0;        // RT_LostEvent events.
+  // The stop call's counters; nullopt when the stop did not return them.
+  std::optional<native::EtwLosses> losses{};
+  std::chrono::milliseconds start_to_stop{0};
+  std::chrono::milliseconds stop_to_drained{0};
+
+  // Nothing was lost or failed to decode, as far as the session reports it, and FileRundown events
+  // arrived. Views without a name are normal: they do not count.
+  [[nodiscard]] bool Complete() const;
+  [[nodiscard]] std::uint64_t FileIoEvents(std::uint8_t opcode) const { return file_io.at(opcode); }
+};
+
+// The counts and times on one line, for the log.
+[[nodiscard]] std::wstring ToText(const RundownCounts& counts);
+
+// A rundown's views, with what it lost: `views` is short or lacks names when `counts` is not
+// Complete.
+struct RundownViews {
+  std::vector<MappedView> views{};
+  RundownCounts counts{};
+};
+
 // The rundown session: kind "rundown", system logger, IMAGE_LOAD, VAMAP and FILE_IO_INIT for the
-// views, FILE_IO and DISK_FILE_IO for their file names (without them no name event arrives;
-// measured on 26300), 256 KiB buffers, 64 to 256 of them.
+// views; FILE_IO, DISK_FILE_IO and DISK_IO for their file names (without FILE_IO and DISK_FILE_IO
+// no name event arrives, measured on 26300; DISK_FILE_IO is documented as needing DISK_IO); 256 KiB
+// buffers, 64 to 256 of them.
 [[nodiscard]] SessionSpec MapFileRundownSession();
 
 // Collects one rundown's events on its consumer thread: MapFileDCStart (FileIo opcode 39) views,
-// and the FileIo name events, whose file object is the views' file key. Not thread-safe.
+// the FileIo name events, whose file object is the views' file key, and the RT_LostEvent events.
+// Not thread-safe.
 class RundownCollector {
  public:
   void Add(const native::EtwEvent& event);
   // Every view, named where a name event gave its file key a name.
   [[nodiscard]] std::vector<MappedView> Views() const;
-  // Map and name events whose payload did not decode.
-  [[nodiscard]] std::uint64_t failures() const noexcept { return failures_; }
+  // The counts of the events added; the losses and times are the run's to fill.
+  [[nodiscard]] RundownCounts Counts() const;
 
  private:
   struct View {
@@ -62,9 +115,14 @@ class RundownCollector {
     std::uint64_t file_key;
   };
 
+  void AddMap(const native::EtwEvent& event);
+  void AddName(const native::EtwEvent& event);
+  void Fail(const Error& error);
+  void CountOther(const native::Guid& provider);
+
   std::vector<View> views_;
-  std::map<std::uint64_t, std::wstring> names_;
-  std::uint64_t failures_ = 0;
+  std::map<std::uint64_t, std::wstring> names_;  // By file key; empty where only empty names came.
+  RundownCounts counts_;
 };
 
 // How long MapFileRundown keeps a result for later callers, at most.
@@ -75,26 +133,26 @@ inline constexpr std::chrono::seconds kMaxRundownReuse{60};
 // Thread-safe.
 class MapFileRundown {
  public:
-  using Run = std::function<Result<std::vector<MappedView>>(const std::stop_token& stop)>;
+  using Run = std::function<Result<RundownViews>(const std::stop_token& stop)>;
   using Clock = std::function<std::chrono::steady_clock::time_point()>;
 
   // `run` is MakeMapFileRundownRun's outside tests; `now` is steady_clock's when empty.
   explicit MapFileRundown(Run run, Clock now = {});
 
-  // The views of the running rundown, of the last one when it ended less than `reuse` ago (capped
-  // at kMaxRundownReuse; an older result is discarded), or of one this call starts.
+  // The views of the running rundown, of the last complete one when it ended less than `reuse` ago
+  // (capped at kMaxRundownReuse; an older result is discarded), or of one this call starts.
   // ERROR_CANCELLED when `stop` comes first, or when the run this call shares was canceled.
-  [[nodiscard]] Result<std::vector<MappedView>> Views(const std::stop_token& stop,
-                                                      std::chrono::milliseconds reuse = {});
+  [[nodiscard]] Result<RundownViews> Views(const std::stop_token& stop,
+                                           std::chrono::milliseconds reuse = {});
   // Callers waiting for the running rundown.
   [[nodiscard]] std::size_t waiting();
 
  private:
   struct Pending {
-    std::optional<Result<std::vector<MappedView>>> result;
+    std::optional<Result<RundownViews>> result;
   };
   struct Kept {
-    std::vector<MappedView> views;
+    RundownViews views;
     std::chrono::steady_clock::time_point ended;
   };
 
@@ -105,17 +163,18 @@ class MapFileRundown {
   std::condition_variable_any changed_;
   std::shared_ptr<Pending> running_;
   std::size_t waiting_ = 0;
-  std::optional<Kept> kept_;  // The last successful result.
+  std::optional<Kept> kept_;  // The last complete result.
 };
 
 // A map-file rundown on `backend`'s sessions, for MapFileRundown: the session starts
 // (MapFileDCStart for each view), its consumer opens on qi-etw-rundown, the first event arrives,
-// the session stops (the file names), and the views are read once the consumer has drained it.
-// Each wait is bounded at 10 s. The session calls run under a SessionLock, never the waits;
-// shutdown step 4 stops the session (1 s, then by name). Fails with ERROR_ACCESS_DENIED unelevated,
-// ERROR_CANCELLED on `stop`, ERROR_TIMEOUT when a wait does not end, or the consumer's error when
-// it ends other than by the session's stop; a failed run returns no views. The run blocks: call it
-// from a worker.
+// the session stops (which logs the file names, observed on 26300), and the views are read once the
+// consumer has drained it. Each wait is bounded at 10 s. The session calls run under a SessionLock,
+// never the waits; shutdown step 4 stops the session (1 s, then by name). Fails with
+// ERROR_ACCESS_DENIED unelevated, ERROR_CANCELLED on `stop` or when the shutdown closes the trace,
+// ERROR_TIMEOUT when a wait does not end, or the consumer's error when it ends other than by the
+// session's stop; a failed run returns no views. A run whose counts are not Complete returns what
+// arrived and logs one WARN with them. The run blocks: call it from a worker.
 [[nodiscard]] MapFileRundown::Run MakeMapFileRundownRun(workers::Workers& workers, LogSink& log,
                                                         std::unique_ptr<SessionBackend> backend);
 

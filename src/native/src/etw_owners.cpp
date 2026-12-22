@@ -7,7 +7,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <format>
+#include <string>
 #include <utility>
+
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
 
 namespace qi::native {
 namespace {
@@ -27,6 +33,14 @@ struct StopProperties {
   std::array<wchar_t, kNameChars> log_file_name;
 };
 
+[[nodiscard]] StopProperties MakeStopProperties() noexcept {
+  StopProperties stop{};
+  stop.properties.Wnode.BufferSize = sizeof(stop);
+  stop.properties.LoggerNameOffset = offsetof(StopProperties, session_name);
+  stop.properties.LogFileNameOffset = offsetof(StopProperties, log_file_name);
+  return stop;
+}
+
 }  // namespace
 
 EtwSession::EtwSession(std::uint64_t handle, std::wstring name) noexcept
@@ -37,25 +51,42 @@ EtwSession::EtwSession(EtwSession&& other) noexcept
 
 EtwSession& EtwSession::operator=(EtwSession&& other) noexcept {
   if (this != &other) {
-    Stop();
+    Close();
     handle_ = std::exchange(other.handle_, 0);
     name_ = std::move(other.name_);
   }
   return *this;
 }
 
-EtwSession::~EtwSession() { Stop(); }
+EtwSession::~EtwSession() { Close(); }
 
-void EtwSession::Stop() noexcept {
+Result<EtwLosses> EtwSession::Stop() {
+  if (handle_ == 0) {
+    return EtwLosses{};
+  }
+  StopProperties stop = MakeStopProperties();
+  const ULONG status = ControlTraceW(handle_, nullptr, &stop.properties, EVENT_TRACE_CONTROL_STOP);
+  if (status == ERROR_SUCCESS || status == ERROR_WMI_INSTANCE_NOT_FOUND) {
+    handle_ = 0;
+  }
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(Error::Win32(status, std::format(L"ControlTraceW(stop {})", name_)));
+  }
+  return EtwLosses{.events_lost = stop.properties.EventsLost,
+                   .real_time_buffers_lost = stop.properties.RealTimeBuffersLost};
+}
+
+void EtwSession::Close() noexcept {
   if (handle_ == 0) {
     return;
   }
-  StopProperties stop{};
-  stop.properties.Wnode.BufferSize = sizeof(stop);
-  stop.properties.LoggerNameOffset = offsetof(StopProperties, session_name);
-  stop.properties.LogFileNameOffset = offsetof(StopProperties, log_file_name);
-  // Nothing to report from a destructor; a session that fails to stop runs until stopped by name.
-  static_cast<void>(ControlTraceW(handle_, nullptr, &stop.properties, EVENT_TRACE_CONTROL_STOP));
+  StopProperties stop = MakeStopProperties();
+  const ULONG status = ControlTraceW(handle_, nullptr, &stop.properties, EVENT_TRACE_CONTROL_STOP);
+  if (status != ERROR_SUCCESS && status != ERROR_WMI_INSTANCE_NOT_FOUND) {
+    // Nothing to report from a destructor: a caller that needs the outcome calls Stop first.
+    stop = MakeStopProperties();
+    static_cast<void>(ControlTraceW(0, name_.c_str(), &stop.properties, EVENT_TRACE_CONTROL_STOP));
+  }
   handle_ = 0;
 }
 

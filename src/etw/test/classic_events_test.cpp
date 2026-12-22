@@ -1,6 +1,6 @@
 // The classic fixed layouts: a map event in its 44- and 36-byte forms (64-bit pointers) and its
 // 28- and 20-byte forms (32-bit), any other size refused; a name event's name up to its terminator,
-// a name without one refused.
+// or to the payload's end without one, and a payload without a name refused.
 
 #include "qi/etw/classic_events.h"
 
@@ -97,9 +97,27 @@ TEST(ClassicEventsTest, ANameEventReadsUpToItsTerminator) {
   ASSERT_TRUE(name.has_value());
   EXPECT_EQ(name->file_object, kFileObject);
   EXPECT_EQ(name->name.size(), kName.size() * kCharBytes);
+}
 
-  payload.resize(payload.size() - (2 * kCharBytes));  // No terminator.
-  EXPECT_FALSE(ReadFileName(payload, kPointer64).has_value());
+TEST(ClassicEventsTest, ANameEventWithoutATerminatorReadsToThePayloadsEnd) {
+  constexpr std::wstring_view kName = L"\\mock\\v.dat";
+  std::vector<std::byte> payload;
+  Append<kPointer64>(payload, kFileObject);
+  for (const wchar_t c : kName) {
+    Append<kCharBytes>(payload, static_cast<std::uint16_t>(c));
+  }
+  const Result<FileNameFields> name = ReadFileName(payload, kPointer64);
+  ASSERT_TRUE(name.has_value());
+  EXPECT_EQ(name->file_object, kFileObject);
+  EXPECT_EQ(name->name.size(), kName.size() * kCharBytes);
+
+  payload.push_back(std::byte{'x'});  // Half a character.
+  const Result<FileNameFields> odd = ReadFileName(payload, kPointer64);
+  ASSERT_TRUE(odd.has_value());
+  EXPECT_EQ(odd->name.size(), kName.size() * kCharBytes);
+
+  EXPECT_FALSE(ReadFileName(std::span(payload).first(kPointer64 + 1), kPointer64).has_value());
+  EXPECT_FALSE(ReadFileName(std::span(payload).first(kPointer64), kPointer64).has_value());
   EXPECT_FALSE(ReadFileName(std::span(payload).first(kPointer64 - 1), kPointer64).has_value());
 }
 

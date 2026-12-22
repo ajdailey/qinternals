@@ -71,14 +71,15 @@ Result<FileNameFields> ReadFileName(std::span<const std::byte> payload, std::siz
   FileNameFields fields;
   fields.file_object = Little(payload.first(pointer_size));
   const std::span<const std::byte> text = payload.subspan(pointer_size);
-  for (std::size_t i = 0; i + kCharBytes <= text.size(); i += kCharBytes) {
-    if (Little(text.subspan(i, kCharBytes)) == 0) {
-      fields.name = text.first(i);
-      return fields;
-    }
+  if (text.size() < kCharBytes) {
+    return std::unexpected(Error::Win32(kErrorInvalidData, L"FileIo name event: no name"));
   }
-  return std::unexpected(
-      Error::Win32(kErrorInvalidData, L"FileIo name event: the name has no terminator"));
+  std::size_t end = 0;
+  while (end + kCharBytes <= text.size() && Little(text.subspan(end, kCharBytes)) != 0) {
+    end += kCharBytes;
+  }
+  fields.name = text.first(end);  // Whole characters: a last odd byte is left out.
+  return fields;
 }
 
 }  // namespace qi::etw

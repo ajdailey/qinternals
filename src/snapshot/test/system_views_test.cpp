@@ -1,7 +1,8 @@
 // System's user-mode views in the module snapshot, over fake sources: named views join the kernel
 // drivers by base as mapped views, a view without a name is left out, a failed view source leaves
-// the drivers with views_failure set, the views are read only with System in scope and with the
-// scope's reuse, and a null source is refused.
+// the drivers with views_failure set, an incomplete read keeps its rows with views_failure
+// "incomplete", the views are read only with System in scope and with the scope's reuse, and a null
+// source is refused.
 
 #include <gtest/gtest.h>
 
@@ -19,7 +20,9 @@
 #include "fake_sources.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/etw/classic_events.h"
 #include "qi/etw/map_file_rundown.h"
+#include "qi/native/etw_owners.h"
 #include "qi/native/modules.h"
 #include "qi/pe/pe_image.h"
 #include "qi/snapshot/module_snapshot.h"
@@ -56,17 +59,24 @@ using Reads = std::vector<std::chrono::milliseconds>;
 
 class PlantedViews final : public SystemViews {
  public:
-  explicit PlantedViews(Result<std::vector<etw::MappedView>> views,
-                        std::shared_ptr<Reads> reads = std::make_shared<Reads>())
-      : views_(std::move(views)), reads_(std::move(reads)) {}
-  [[nodiscard]] Result<std::vector<etw::MappedView>> Read(
-      const std::stop_token& /*stop*/, std::chrono::milliseconds reuse) override {
+  // The views of a read that lost `events_lost` events.
+  explicit PlantedViews(std::vector<etw::MappedView> views,
+                        std::shared_ptr<Reads> reads = std::make_shared<Reads>(),
+                        std::uint32_t events_lost = 0)
+      : reads_(std::move(reads)) {
+    views_.views = std::move(views);
+    views_.counts.file_io.at(etw::file_io::kFileRundown) = 1;
+    views_.counts.losses =
+        native::EtwLosses{.events_lost = events_lost, .real_time_buffers_lost = 0};
+  }
+  [[nodiscard]] Result<etw::RundownViews> Read(const std::stop_token& /*stop*/,
+                                               std::chrono::milliseconds reuse) override {
     reads_->push_back(reuse);
     return views_;
   }
 
  private:
-  Result<std::vector<etw::MappedView>> views_;
+  etw::RundownViews views_;
   std::shared_ptr<Reads> reads_;
 };
 
@@ -128,6 +138,20 @@ TEST(SystemViewsTest, AFailedViewSourceKeepsTheDriversAndItsReason) {
   EXPECT_NE(snapshot.processes.front().views_failure.find(L"administrator rights needed"),
             std::wstring::npos);
   EXPECT_EQ(snapshot.rows.size(), 2U);
+}
+
+// A read that lost events keeps the rows it has and says so.
+TEST(SystemViewsTest, AnIncompleteReadKeepsItsRowsAndSaysSo) {
+  const ModuleSnapshot snapshot = TakeSystem(std::make_unique<PlantedViews>(
+      std::vector<etw::MappedView>{{.pid = kSystemPid,
+                                    .base = kLowView,
+                                    .size = kViewBytes,
+                                    .nt_path = L"\\Device\\HarddiskVolume9\\mock\\a.dll"}},
+      std::make_shared<Reads>(), 1));
+  ASSERT_EQ(snapshot.processes.size(), 1U);
+  EXPECT_EQ(snapshot.processes.front().views_failure, L"incomplete");
+  EXPECT_TRUE(snapshot.processes.front().failure.empty());
+  EXPECT_EQ(snapshot.rows.size(), 3U);
 }
 
 // The views are read only for a scope that includes System, with the scope's reuse.

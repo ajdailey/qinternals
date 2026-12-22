@@ -123,9 +123,14 @@ TEST(KernelDecoderTest, NameEventsDecodeBySchemaAndByTheFixedLayout) {
   }
   EventBuilder unterminated;
   unterminated.Pointer(L"FileObject", kFileObject).Utf16(L"FileName", u"\\mock").Cut(2);
-  EXPECT_FALSE(
-      Decode(unterminated, unterminated.Classic(etw::kFileIoClass, etw::file_io::kName), false)
-          .has_value());
+  EXPECT_EQ(PartText(Decoded(unterminated,
+                             unterminated.Classic(etw::kFileIoClass, etw::file_io::kName), false),
+                     Part::kName),
+            L"\\mock");
+  EventBuilder nameless;
+  nameless.Pointer(L"FileObject", kFileObject);
+  EXPECT_FALSE(Decode(nameless, nameless.Classic(etw::kFileIoClass, etw::file_io::kName), false)
+                   .has_value());
 }
 
 TEST(KernelDecoderTest, InitiationsTieTheFileObjectToItsKey) {

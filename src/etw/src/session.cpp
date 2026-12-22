@@ -52,7 +52,7 @@ Result<Session> Session::Start(const SessionSpec& spec, const ProcessKey& owner)
 Result<void> Session::EnableProviders() {
   for (const native::EtwProvider& provider : providers_) {
     if (Result<void> enabled = native::EnableProvider(session_, provider); !enabled) {
-      Stop();
+      session_ = native::EtwSession();
       return std::unexpected(enabled.error());
     }
   }
@@ -61,7 +61,7 @@ Result<void> Session::EnableProviders() {
 
 Result<native::EtwLosses> Session::Losses() const { return native::QueryLosses(session_); }
 
-void Session::Stop() noexcept { session_ = native::EtwSession(); }
+Result<native::EtwLosses> Session::Stop() { return session_.Stop(); }
 
 Result<ProcessKey> ThisProcessKey() {
   const Result<native::ProcessTimes> times = native::ProcessHandle::Current().Times();

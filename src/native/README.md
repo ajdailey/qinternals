@@ -333,6 +333,10 @@ settings, the system-logger mode, stacks and state requests are in [docs/etw.md]
   performance counter time stamps; `StartRealTimeSession` is the same with the system's buffer
   settings. Without administrator rights or Performance Log Users membership it fails with
   `ERROR_ACCESS_DENIED`.
+- `EtwSession::Stop` stops the session by its handle and returns the losses the stop call reports,
+  the session's final counts. It releases the handle on success and when the session is not running
+  (`ERROR_WMI_INSTANCE_NOT_FOUND`), and keeps it on any other failure. The destructor stops a
+  session still held, by its name when the handle fails.
 - `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its payload, its
   stack and its system record are valid during the callback only, and `QueryEventLayout`
   (`TdhGetEventInformation`) reads the record, so call it there.

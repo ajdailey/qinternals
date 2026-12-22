@@ -282,7 +282,10 @@ jobs:
           ctest --preset x64-release -L native-access --output-log build\native-access.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --preset x64-release-admin --output-log build\admin.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $code = $LASTEXITCODE
+          # ctest's own log has the output of the passing tests too.
+          Copy-Item build\x64-release\Testing\Temporary\LastTest.log build\admin-full.log -ErrorAction SilentlyContinue
+          if ($code -ne 0) { exit $code }
           # The shipped symbol DLLs, the symbol cache's hold, the cache-only signature checks and the
           # file identity on this Windows build. Verbose: some tests print what the file system or
           # Windows does here.

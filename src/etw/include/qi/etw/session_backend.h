@@ -1,11 +1,17 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include <string_view>
 
 #include "qi/common/expected.h"
 #include "qi/etw/consumer.h"
 #include "qi/etw/session.h"
 #include "qi/native/etw_calls.h"
+
+namespace qi {
+class LogSink;
+}  // namespace qi
 
 namespace qi::etw {
 
@@ -24,8 +30,9 @@ class TraceSession {
       std::shared_ptr<native::EtwEventSink> sink) = 0;
   [[nodiscard]] virtual Result<void> EnableProviders() = 0;
   [[nodiscard]] virtual Result<native::EtwLosses> Losses() = 0;
-  // ControlTraceW stop: the consumer receives the last buffers, then ProcessTrace returns.
-  virtual void Stop() noexcept = 0;
+  // ControlTraceW stop, with the session's final losses: the consumer receives the last buffers,
+  // then ProcessTrace returns. ERROR_WMI_INSTANCE_NOT_FOUND when the session no longer runs.
+  [[nodiscard]] virtual Result<native::EtwLosses> Stop() = 0;
 };
 
 // Where a component's sessions come from: this process's etw sessions outside tests.
@@ -44,6 +51,14 @@ class SessionBackend {
   // Stops this process's session of the spec's kind by its name, outside any TraceSession.
   [[nodiscard]] virtual Result<void> StopByName(const SessionSpec& spec) = 0;
 };
+
+// Stops `session`, which `backend` started from `spec`, and returns its final losses; nullopt when
+// the stop did not return them. A stop that fails while the session runs is made again by name,
+// with one WARN under `component`.
+[[nodiscard]] std::optional<native::EtwLosses> StopSession(TraceSession& session,
+                                                           SessionBackend& backend,
+                                                           const SessionSpec& spec, LogSink& log,
+                                                           std::wstring_view component) noexcept;
 
 // Session::Start under this process's key, its trace through OpenRealTimeSource.
 [[nodiscard]] std::unique_ptr<SessionBackend> MakeSystemSessionBackend();

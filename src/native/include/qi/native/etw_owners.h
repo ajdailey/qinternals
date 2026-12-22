@@ -3,15 +3,23 @@
 #include <cstdint>
 #include <string>
 
+#include "qi/common/expected.h"
+
 namespace qi::native {
 
 namespace detail {
 struct EtwOwnerAccess;
 }  // namespace detail
 
+// A session's loss counters (EVENT_TRACE_PROPERTIES, from a ControlTraceW query or stop).
+struct EtwLosses {
+  std::uint32_t events_lost = 0;
+  std::uint32_t real_time_buffers_lost = 0;
+};
+
 // Owns an ETW controller session (StartTraceW). The destructor stops it with
-// ControlTraceW(EVENT_TRACE_CONTROL_STOP): a real-time session otherwise outlives the process.
-// Handle 0 means no session.
+// ControlTraceW(EVENT_TRACE_CONTROL_STOP), by handle and, when that fails, by name: a real-time
+// session otherwise outlives the process. Handle 0 means no session.
 class EtwSession {
  public:
   EtwSession() noexcept = default;
@@ -25,10 +33,16 @@ class EtwSession {
   [[nodiscard]] std::uint64_t handle() const noexcept { return handle_; }
   [[nodiscard]] const std::wstring& name() const noexcept { return name_; }
 
+  // ControlTraceW(EVENT_TRACE_CONTROL_STOP) by handle, with the counters the call returns.
+  // ERROR_WMI_INSTANCE_NOT_FOUND when the session no longer runs. After either, this object holds
+  // no session; after any other failure it still does, and the destructor stops it again. Without
+  // a session: no losses.
+  [[nodiscard]] Result<EtwLosses> Stop();
+
  private:
   friend struct detail::EtwOwnerAccess;
   EtwSession(std::uint64_t handle, std::wstring name) noexcept;
-  void Stop() noexcept;
+  void Close() noexcept;
 
   std::uint64_t handle_ = 0;
   std::wstring name_;

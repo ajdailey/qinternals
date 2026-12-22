@@ -50,8 +50,9 @@ class Session {
   [[nodiscard]] const std::wstring& name() const noexcept { return session_.name(); }
   // EventsLost and RealTimeBuffersLost so far.
   [[nodiscard]] Result<native::EtwLosses> Losses() const;
-  // ControlTraceW stop. Idempotent.
-  void Stop() noexcept;
+  // ControlTraceW stop, with the session's final losses (native::EtwSession::Stop). Again after a
+  // stop: no losses.
+  [[nodiscard]] Result<native::EtwLosses> Stop();
 
  private:
   Session(native::EtwSession session, std::vector<native::EtwProvider> providers) noexcept

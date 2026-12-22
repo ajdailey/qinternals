@@ -30,40 +30,54 @@ bounded single-producer queue per consumer, and the loss accounting. A core libr
 and each channel's limits. The minifilter callback groups (the costly option) need an interface
 the SDK does not define and are not enabled ([native](../native/docs/etw.md)).
 
-`CaptureSessions::Start`, on a worker: the elevation probe (`ERROR_ACCESS_DENIED` without it), the
-open-handle snapshot, both sessions, both consumers, then the manifest providers, so the first
-buffers have a reader. A failed step stops the sessions and closes the traces at once. `Stop`,
-idempotent:
+`CaptureSessions::Start`, on a worker:
 
-1. Under the session lock: queries the sessions' losses (the WARNs), stops both sessions (each
-   consumer receives the last buffers, then `ProcessTrace` returns) and enters `kStopping`.
+1. Under the session lock: enters `kStarting` with a new generation and drops the last capture's
+   channels, open objects and losses.
+2. Without the lock: the elevation probe (`ERROR_ACCESS_DENIED` without it) and the open-handle
+   snapshot (up to 10 s). A `Stop`, the shutdown's stop or the destructor meanwhile returns at once
+   and cancels the start, which then fails with `ERROR_CANCELLED` and starts no session, also when
+   a later start has begun.
+3. Under the lock, while the state and generation are still its own: both sessions, both consumers,
+   then the manifest providers, so the first buffers have a reader. A failed step stops the sessions
+   and closes the traces at once.
+
+`Stop`:
+
+1. Under the lock: stops both sessions (each consumer receives the last buffers, then
+   `ProcessTrace` returns), keeps the losses the stop calls return and enters `kStopping`.
 2. Without the lock: waits for both consumers under one deadline (`CaptureOptions::stop_bound`,
    5 s).
-3. Under the lock: closes both traces, which ends a consumer still running past the deadline, and
-   enters `kStopped`.
+3. Under the lock: closes both traces, which ends a consumer still running past the deadline,
+   reports the losses (the WARNs) and enters `kStopped`.
 
-`Stop` returns true when both consumers ended: each channel's `TrailingGap` is then final, and
-otherwise unknown. From step 1 until the next `Start`, a consumer's end is expected and does not
-set `ended()`, so a consumer that outlived the last stop reports nothing into the next capture.
-During step 2:
+`Stop` returns true when both consumers had ended before their traces were closed: each channel's
+`TrailingGap` is then final, and otherwise unknown. A `Stop` of a stopped capture returns the last
+capture's result, so it stays false after a stop that timed out, and is false after a failed start
+or a shutdown's stop that closed the trace of a running consumer. Each consumer reports its end with
+its capture's generation: an end after the stop began, or of an earlier capture, does not set
+`ended()`. During step 2:
 
 - `Start` fails at once with `ERROR_BUSY`; nothing queues.
 - A second `Stop` runs no second sequence: it waits for the first and returns its result (false
   past the first one's deadline plus 1 s).
-- `PollLosses` returns at once with the channels' counts.
+- `PollLosses` returns at once with the channels' counts and the losses the stop returned.
 
 The session calls of `Start`, `Stop` and `PollLosses` run under an `etw::SessionLock`
-([etw](../etw/README.md#session-lock)), never the consumer wait. Shutdown step 4 and the destructor
-wait 1 s for it, then stop both sessions by name (`StopByName`) and log one WARN. With the lock,
-they stop both sessions and close both traces at once, with no consumer wait and no loss report;
-during a `Stop`'s step 2 they stop both sessions by name instead, and that `Stop` closes its traces
-at its deadline. Shutdown step 2 closes both traces through the consumer threads' stop tokens
-before step 4 stops the sessions, so a capture running at quit loses its last flush interval, and
-the losses that causes are not reported. The step holds the sessions weakly, so a destroyed
-`CaptureSessions` frees its channels. A worker still inside `StartTraceW` when step 4 stops by name
-can create its session afterwards; the process then ends with that session running, and the next
-start's `CleanStale` stops it. The destructor blocks up to 1 s: destroy `CaptureSessions` on a
-worker or after the shutdown.
+([etw](../etw/README.md#session-lock)), never the snapshot or the consumer wait. Shutdown step 4 and
+the destructor wait 1 s for it, then stop both sessions by name (`StopByName`) and log one WARN.
+With the lock, they stop both sessions and close both traces at once, with no consumer wait and no
+loss report; during a `Stop`'s step 2 they stop both sessions by name instead, and that `Stop`
+closes its traces when its wait ends. Shutdown step 2 closes both traces through the consumer
+threads' stop tokens before step 4 stops the sessions, so a capture running at quit loses its last
+flush interval, and the losses that causes are not reported. The step holds the sessions weakly, so
+a destroyed `CaptureSessions` frees its channels. A worker still inside `StartTraceW` when step 4
+stops by name can create its session afterwards; the process then ends with that session running,
+and the next start's `CleanStale` stops it. The destructor blocks up to 1 s: destroy
+`CaptureSessions` on a worker or after the shutdown.
+
+`capture_sessions.cpp` holds the start, `capture_stop.cpp` the stop sequence, a consumer's end and
+the losses, over the state in `capture_shared.h`.
 
 | State | When |
 |---|---|
@@ -133,11 +147,13 @@ stays exact. `TrailingGap` holds a run no record ended.
 | Decoder refused the event | `decode_failed`, first error kept | - |
 | Parts past `max_record_bytes` | `oversized` | - |
 | A decoder threw | `decoder_threw`, first text kept | - |
-| The session lost events or buffers | `events_lost`, `buffers_lost` (`ControlTraceW` query) | - |
+| The session lost events or buffers | `events_lost`, `buffers_lost` (`ControlTraceW` query, then the stop) | - |
 
 `CaptureSessions::PollLosses` sums both channels and both sessions and logs one WARN per reason per
-capture (`LossWarnings`), the first time its count is above 0; `Stop` reports once more before the
-sessions stop, and the shutdown's stop does not. No line is logged per event.
+capture (`LossWarnings`), the first time its count is above 0. `Stop` reports once more after its
+consumer wait, with the losses the stop calls returned, which include what was lost after the last
+query; the shutdown's stop does not report. `PollLosses` returns those counts until the next start.
+No line is logged per event.
 
 ## Bounds
 
@@ -170,6 +186,7 @@ seeds to the corpus.
 | `LossWarningsTest` | One WARN per reason per capture whatever the counts do after |
 | `ManifestDecodersTest`, `KernelDecoderTest` | Synthetic events for every operation each decoder reads, manifest and classic; cut payloads, missing fields and versions without a schema fail; other ids decode to nothing without a schema lookup |
 | `CaptureSinkTest` | A record with its stack, a refusal counted, a throw counted and the next event decoded, another provider ignored |
-| `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; two consumers that outlive the stop sharing one deadline; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence, the destructor's stop by name at once; no loss WARN from the shutdown's stop, one from the user's; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`), a quit during the open-handle snapshot |
+| `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; during the open-handle snapshot a `Stop` returning at once and canceling the start, a second start keeping its capture, a quit; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`) |
+| `CaptureStopTest` | Over the same backend: two consumers that outlive the stop sharing one deadline, and the later `Stop` still false, also after a failed start; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence and either result, the destructor's stop by name at once; the losses taken from the stop, reported by the user's stop, kept until the next start, and not reported by the shutdown's; a session that fails to stop stopped by name |
 | `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations |
-| `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. Each ends with no `qi-` thread after the shutdown. The first runs twice and counts handles over the second capture, after the first has started what the process keeps (Winsock, `qi-names`), and ends it with no consumer thread and the handle count it started with |
+| `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |

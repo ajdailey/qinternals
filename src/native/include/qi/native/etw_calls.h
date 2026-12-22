@@ -55,12 +55,6 @@ struct EtwSessionSettings {
   std::uint32_t classic_flags = 0;    // EnableFlags (EVENT_TRACE_FLAG_*); system logger only.
 };
 
-// A session's loss counters (ControlTraceW, EVENT_TRACE_CONTROL_QUERY).
-struct EtwLosses {
-  std::uint32_t events_lost = 0;
-  std::uint32_t real_time_buffers_lost = 0;
-};
-
 // One event, as the consumer callback receives it. Valid during the callback only.
 struct EtwEvent {
   Guid provider{};
@@ -167,6 +161,7 @@ struct EtwLayout {
 // EVENT_CONTROL_CODE_CAPTURE_STATE when it has rundown keywords.
 [[nodiscard]] Result<void> EnableProvider(const EtwSession& session, const EtwProvider& provider);
 
+// The session's losses so far (ControlTraceW, EVENT_TRACE_CONTROL_QUERY).
 [[nodiscard]] Result<EtwLosses> QueryLosses(const EtwSession& session);
 
 // The names of every session this token can see (QueryAllTracesW).

@@ -21,6 +21,7 @@ qi_add_test(
   test/clean_stale_test.cpp
   test/consumer_test.cpp
   test/kernel_network_test.cpp
+  test/map_file_rundown_run_test.cpp
   test/map_file_rundown_test.cpp
   test/payload_reader_test.cpp
   test/schema_cache_test.cpp

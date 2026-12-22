@@ -3,8 +3,9 @@
 // UDP each reach the channels, file and registry records with stacks; the open-handle snapshot
 // names a file and a key opened before the start; no QInternals- session of this process is left
 // after Stop, the destructor, the shutdown, or a quit while a start holds the session lock. Every
-// test ends with no qi- thread after the shutdown; a second capture after a first leaves no
-// consumer thread and the handle count it started with.
+// test ends with no qi- thread after the shutdown. Three captures, the second a restart of the
+// first's object, each leave no consumer thread; the handles the first one leaves are printed by
+// type, and the second and third leave none.
 
 #include <gtest/gtest.h>
 #include <wil/resource.h>
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -30,13 +32,17 @@
 #include <utility>
 #include <vector>
 
+#include "handle_types.h"
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/raw_record.h"
 #include "qi/capture/record_channel.h"
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
+#include "qi/etw/consumer.h"
+#include "qi/etw/kernel_network.h"
 #include "qi/etw/session.h"
 #include "qi/etw/session_backend.h"
 #include "qi/etw/session_name.h"
@@ -59,6 +65,8 @@ namespace qi::capture {
 namespace {
 
 using std::chrono::milliseconds;
+using test::HandleChanges;
+using test::HandlesByType;
 
 constexpr milliseconds kBound{30000};
 constexpr milliseconds kPoll{50};
@@ -141,6 +149,11 @@ struct Seen {
   bool kernel = false;
 };
 
+class IgnoringSink final : public native::EtwEventSink {
+ public:
+  void OnEvent(const native::EtwEvent& /*event*/) noexcept override {}
+};
+
 class CaptureAdminTest : public ::testing::Test {
  public:
   void TearDown() override {
@@ -187,10 +200,35 @@ class CaptureAdminTest : public ::testing::Test {
     }
   }
 
+  // What the process keeps from its first use of each part a capture run uses, without a capture:
+  // two sockets, a child process, the open-handle snapshot, and an ETW session with its consumer.
+  void WarmUp() {
+    const Result<native::testing::LoopbackSocket> receiver =
+        native::testing::LoopbackSocket::BindUdp(false);
+    const Result<native::testing::LoopbackSocket> sender =
+        native::testing::LoopbackSocket::BindUdp(false);
+    EXPECT_TRUE(receiver.has_value() && sender.has_value());
+    EXPECT_TRUE(test_support::SuspendedChild().started());
+    static_cast<void>(MakeSystemOpenObjects(names_, native::RunProbes(), log_)->Read({}));
+    etw::SessionSpec spec = etw::KernelNetworkSession();
+    spec.kind = L"warmup";
+    const std::unique_ptr<etw::SessionBackend> backend = etw::MakeSystemSessionBackend();
+    Result<std::unique_ptr<etw::TraceSession>> session = backend->Start(spec);
+    ASSERT_TRUE(session.has_value()) << session.error().ToString();
+    Result<std::shared_ptr<etw::TraceSource>> source =
+        (*session)->Open(std::make_shared<IgnoringSink>());
+    ASSERT_TRUE(source.has_value()) << source.error().ToString();
+    const Result<etw::Consumer> consumer = etw::Consumer::Start(
+        workers_, spec.kind, *std::move(source), [](const Error& /*error*/) {});
+    ASSERT_TRUE(consumer.has_value()) << consumer.error().ToString();
+    EXPECT_TRUE((*session)->EnableProviders().has_value());
+    EXPECT_TRUE((*session)->Stop().has_value());
+    EXPECT_TRUE(consumer->WaitEnded(kBound));
+  }
+
   // Starts a capture, has each source deliver a record, and stops it.
-  void DeliverEachSource() {
-    std::unique_ptr<CaptureSessions> sessions = Sessions();
-    const Result<void> started = sessions->Start(TestOptions(), std::stop_token());
+  void DeliverEachSource(CaptureSessions& sessions) {
+    const Result<void> started = sessions.Start(TestOptions(), std::stop_token());
     ASSERT_TRUE(started.has_value()) << started.error().ToString();
     EXPECT_EQ(OwnSessions().size(), 2U);
     const test_support::ScopedTempDir directory;
@@ -208,7 +246,7 @@ class CaptureAdminTest : public ::testing::Test {
              seen.network && seen.kernel;
     };
     int round = 0;
-    Drain(*sessions, seen, child.id(), [&] {
+    Drain(sessions, seen, child.id(), [&] {
       std::ofstream(directory.path() / std::format(L"mock-{}.txt", round)) << "mock";
       key.SetValue(static_cast<DWORD>(round));
       const std::vector<std::byte> datagram(100, std::byte{1});
@@ -225,10 +263,10 @@ class CaptureAdminTest : public ::testing::Test {
     EXPECT_TRUE(seen.process);
     EXPECT_TRUE(seen.network);
     EXPECT_TRUE(seen.kernel);
-    EXPECT_EQ(sessions->state(), CaptureState::kRunning);
-    const LossCounts losses = sessions->PollLosses();
+    EXPECT_EQ(sessions.state(), CaptureState::kRunning);
+    const LossCounts losses = sessions.PollLosses();
     EXPECT_EQ(losses.decoder_threw, 0U);
-    EXPECT_TRUE(sessions->Stop());
+    EXPECT_TRUE(sessions.Stop());
     EXPECT_TRUE(NoOwnSessionAfter(kBound));
   }
 
@@ -254,32 +292,49 @@ class CaptureAdminTest : public ::testing::Test {
   }
 }
 
-TEST_F(CaptureAdminTest, BothSessionsDeliverEachSourceWithStacks) {
-  // The first run starts what the process keeps until its end (Winsock, the qi-names worker and
-  // whatever ETW and the name queries load), so the second one is counted.
-  DeliverEachSource();
-  const test_support::HandleCountGuard handles;
-  DeliverEachSource();
+// The first capture's handles are printed, not asserted: their cause is not known. A leak per
+// capture shows in the second, a restart of the same object, and in the third, a new one.
+TEST_F(CaptureAdminTest, EachCaptureDeliversEverySourceAndLaterOnesLeaveNoHandle) {
+  WarmUp();
   EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
-  EXPECT_EQ(handles.Delta(), std::optional<std::int64_t>(0));
+  std::unique_ptr<CaptureSessions> first;
+  std::map<std::wstring, std::int64_t> before = HandlesByType();
+  {
+    const test_support::HandleCountGuard handles;
+    first = Sessions();
+    DeliverEachSource(*first);
+    EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
+    const std::int64_t delta = handles.Delta().value_or(0);
+    RecordProperty("first_capture_handles", static_cast<int>(delta));
+    std::fputws(std::format(L"first capture: {:+} handles by count, by type: {}\n", delta,
+                            HandleChanges(before))
+                    .c_str(),
+                stderr);
+    std::fflush(stderr);
+  }
+  before = HandlesByType();
+  {
+    const test_support::HandleCountGuard handles;
+    DeliverEachSource(*first);
+    EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
+    EXPECT_EQ(handles.Delta(), std::optional<std::int64_t>(0))
+        << "restart, by type: " << HandleChanges(before);
+  }
+  before = HandlesByType();
+  {
+    const test_support::HandleCountGuard handles;
+    DeliverEachSource(*Sessions());
+    EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
+    EXPECT_EQ(handles.Delta(), std::optional<std::int64_t>(0))
+        << "new object, by type: " << HandleChanges(before);
+  }
 }
 
-// The object addresses of this process's handle `handle`, from the handle table.
+// The object address of this process's handle `handle`, from the handle table.
 [[nodiscard]] std::uint64_t ObjectOf(HANDLE handle) {
-  snapshot::HandleSnapshotter snapshotter(std::make_unique<snapshot::NtHandleTable>(),
-                                          std::make_unique<snapshot::NtProcessList>(),
-                                          std::make_unique<snapshot::NativeProcessOpener>());
-  const Result<std::shared_ptr<const snapshot::HandleSnapshot>> taken =
-      snapshotter.Take(std::stop_token());
-  snapshotter.ReleaseHandles();
-  EXPECT_TRUE(taken.has_value());
-  if (!taken) {
-    return 0;
-  }
-  const auto self = static_cast<std::uint32_t>(GetCurrentProcessId());
   const auto value = static_cast<std::uint64_t>(std::bit_cast<std::uintptr_t>(handle));
-  for (const snapshot::HandleRow& row : (*taken)->rows) {
-    if (row.process.pid == self && row.handle == value) {
+  for (const snapshot::HandleRow& row : test::OwnHandles()) {
+    if (row.handle == value) {
       return row.object;
     }
   }

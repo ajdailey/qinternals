@@ -35,6 +35,7 @@
 #include "qi/native/windows_build.h"
 #include "qi/test_support/qi_threads.h"
 #include "qi/test_support/recording_log_sink.h"
+#include "qi/test_support/rundown_report.h"
 #include "qi/test_support/suspended_child.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
@@ -101,8 +102,23 @@ TEST(EtwAdminTest, ASessionStartsListsAndStops) {
   ASSERT_TRUE(losses.has_value());
   EXPECT_EQ(losses->events_lost, 0U);
   const std::wstring name = session->name();
-  session->Stop();
+  const Result<native::EtwLosses> stopped = session->Stop();
+  ASSERT_TRUE(stopped.has_value()) << stopped.error().ToString();
+  EXPECT_EQ(stopped->events_lost, 0U);
   EXPECT_TRUE(ListedBecomes(name, false));
+}
+
+// A session stopped by name reads as no longer running when its owner stops it.
+TEST(EtwAdminTest, AStopAfterAStopByNameReadsAsNotRunning) {
+  const Result<ProcessKey> self = ThisProcessKey();
+  ASSERT_TRUE(self.has_value());
+  Result<Session> session = Session::Start({.kind = L"admintest"}, *self);
+  ASSERT_TRUE(session.has_value()) << session.error().ToString();
+  ASSERT_TRUE(native::StopSessionByName(session->name()).has_value());
+  const Result<native::EtwLosses> stopped = session->Stop();
+  ASSERT_FALSE(stopped.has_value());
+  EXPECT_EQ(stopped.error().code(), static_cast<std::uint32_t>(ERROR_WMI_INSTANCE_NOT_FOUND));
+  EXPECT_FALSE(session->IsOpen());
 }
 
 TEST(EtwAdminTest, AConsumerReceivesLoopbackTrafficAndCloseEndsItsThread) {
@@ -137,7 +153,7 @@ TEST(EtwAdminTest, AConsumerReceivesLoopbackTrafficAndCloseEndsItsThread) {
   consumer->Close();
   EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
   const std::wstring name = session->name();
-  session->Stop();
+  EXPECT_TRUE(session->Stop().has_value());
   EXPECT_TRUE(ListedBecomes(name, false));
   workers.Shutdown(workers::Trigger::kRunEnd);
 }
@@ -209,21 +225,17 @@ TEST(EtwAdminTest, TheMapFileRundownListsSystemsNamedViews) {
   test_support::RecordingLogSink log;
   workers::Workers workers({}, log);
   const MapFileRundown::Run run = MakeMapFileRundownRun(workers, log, MakeSystemSessionBackend());
-  const Result<std::vector<MappedView>> views = run(std::stop_token());
-  ASSERT_TRUE(views.has_value()) << views.error().ToString();
+  const Result<RundownViews> rundown = run(std::stop_token());
+  ASSERT_TRUE(rundown.has_value()) << rundown.error().ToString();
+  EXPECT_TRUE(rundown->counts.Complete()) << test_support::RundownReport(*rundown, 4);
   std::vector<std::wstring> named;
-  std::size_t system_views = 0;
-  std::size_t all_named = 0;
-  for (const MappedView& view : *views) {
-    system_views += view.pid == 4 ? 1 : 0;
-    all_named += view.nt_path.empty() ? 0 : 1;
+  for (const MappedView& view : rundown->views) {
     if (view.pid == 4 && !view.nt_path.empty()) {
       named.push_back(view.nt_path);
     }
   }
   RecordProperty("system_named_views", static_cast<int>(named.size()));
-  ASSERT_FALSE(named.empty()) << "views " << views->size() << ", named " << all_named
-                              << ", System's " << system_views;
+  ASSERT_FALSE(named.empty()) << test_support::RundownReport(*rundown, 4);
   const auto has = [&named](std::wstring_view tail) {
     return std::ranges::any_of(named, [tail](const std::wstring& path) {
       return path.size() >= tail.size() &&
@@ -263,8 +275,8 @@ TEST(EtwAdminTest, TwoCallersShareOneRundown) {
   std::atomic<std::size_t> second{0};
   const auto caller = [&rundown](std::atomic<std::size_t>& out) {
     return [&rundown, &out](const std::stop_token& stop) {
-      const Result<std::vector<MappedView>> views = rundown.Views(stop);
-      out.store(views ? views->size() + 1 : 1);
+      const Result<RundownViews> shared = rundown.Views(stop);
+      out.store(shared ? shared->views.size() + 1 : 1);
     };
   };
   static_cast<void>(workers.Submit(workers::Pool::kIo, L"first rundown", caller(first)));

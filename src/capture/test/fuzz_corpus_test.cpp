@@ -194,10 +194,14 @@ class SeedBuilder {
     return *this;
   }
   SeedBuilder& Text(std::u16string_view text) {
+    Unterminated(text);
+    Little<sizeof(char16_t)>(0);
+    return *this;
+  }
+  SeedBuilder& Unterminated(std::u16string_view text) {
     for (const char16_t c : text) {
       Little<sizeof(c)>(c);
     }
-    Little<sizeof(char16_t)>(0);
     return *this;
   }
 
@@ -305,6 +309,12 @@ struct ClassicSeed {
                    .bytes = SeedBuilder(file_io::kFileRundown, PayloadSource::kKernelFile, true)
                                 .RawPointer(kKey)
                                 .Text(u"\\Device\\HarddiskVolume9\\mock\\v.dat")
+                                .Bytes(),
+                   .operation = Operation::kKernelFileName});
+  seeds.push_back({.name = L"classic_fileio_rundown_36_no_terminator.bin",
+                   .bytes = SeedBuilder(file_io::kFileRundown, PayloadSource::kKernelFile, true)
+                                .RawPointer(kKey)
+                                .Unterminated(u"\\Device\\HarddiskVolume9\\mock\\v.dat")
                                 .Bytes(),
                    .operation = Operation::kKernelFileName});
   seeds.push_back({.name = L"classic_fileio_mapfile_37.bin",

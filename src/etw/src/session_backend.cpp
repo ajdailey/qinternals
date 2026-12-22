@@ -1,10 +1,17 @@
 #include "qi/etw/session_backend.h"
 
+#include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 #include "qi/common/process_key.h"
 #include "qi/etw/consumer.h"
 #include "qi/etw/session.h"
@@ -15,6 +22,8 @@
 namespace qi::etw {
 namespace {
 
+constexpr std::uint32_t kErrorNotRunning = 4201;  // ERROR_WMI_INSTANCE_NOT_FOUND
+
 class SystemTraceSession final : public TraceSession {
  public:
   explicit SystemTraceSession(Session session) : session_(std::move(session)) {}
@@ -24,7 +33,7 @@ class SystemTraceSession final : public TraceSession {
   }
   Result<void> EnableProviders() override { return session_.EnableProviders(); }
   Result<native::EtwLosses> Losses() override { return session_.Losses(); }
-  void Stop() noexcept override { session_.Stop(); }
+  Result<native::EtwLosses> Stop() override { return session_.Stop(); }
 
  private:
   Session session_;
@@ -59,6 +68,27 @@ class SystemSessionBackend final : public SessionBackend {
 };
 
 }  // namespace
+
+std::optional<native::EtwLosses> StopSession(TraceSession& session, SessionBackend& backend,
+                                             const SessionSpec& spec, LogSink& log,
+                                             std::wstring_view component) noexcept {
+  try {
+    const Result<native::EtwLosses> stopped = session.Stop();
+    if (stopped) {
+      return *stopped;
+    }
+    if (stopped.error().code() != kErrorNotRunning) {
+      const Result<void> by_name = backend.StopByName(spec);
+      log.Write(
+          LogLevel::kWarn, component,
+          std::format(L"{} session: {}; stop by name: {}", spec.kind, stopped.error().ToString(),
+                      by_name ? std::wstring(L"done") : by_name.error().ToString()));
+    }
+    return std::nullopt;
+  } catch (...) {
+    return std::nullopt;  // Out of memory in the texts: the session's destructor stops it.
+  }
+}
 
 std::unique_ptr<SessionBackend> MakeSystemSessionBackend() {
   return std::make_unique<SystemSessionBackend>();

@@ -4,6 +4,7 @@ qi_add_core_library(
   src/capture_sessions.cpp
   src/capture_sink.cpp
   src/capture_specs.cpp
+  src/capture_stop.cpp
   src/decode_support.cpp
   src/kernel_decoder.cpp
   src/losses.cpp
@@ -23,6 +24,7 @@ qi_add_test(
   capture
   test/capture_sessions_test.cpp
   test/capture_sink_test.cpp
+  test/capture_stop_test.cpp
   test/fuzz_corpus_test.cpp
   test/kernel_decoder_test.cpp
   test/losses_test.cpp
@@ -39,5 +41,6 @@ target_link_libraries(qi_capture_test PRIVATE qi::test_support)
 
 # Elevated: both capture sessions on this system, the open-handle snapshot and every stop path.
 qi_add_test(capture LANE admin test/admin_test.cpp)
+target_include_directories(qi_capture_admin_test PRIVATE test)
 target_link_libraries(qi_capture_admin_test PRIVATE qi::test_support qi::native_testing qi::snapshot
-                                                    qi::wil)
+                                                    qi::names qi::wil)

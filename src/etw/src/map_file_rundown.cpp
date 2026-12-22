@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -21,6 +22,7 @@
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 #include "qi/etw/classic_events.h"
 #include "qi/etw/consumer.h"
 #include "qi/etw/session.h"
@@ -31,6 +33,7 @@
 namespace qi::etw {
 namespace {
 
+constexpr std::wstring_view kComponent = L"etw";
 constexpr std::uint32_t kErrorAccessDenied = 5;  // ERROR_ACCESS_DENIED
 constexpr std::uint32_t kErrorOutOfMemory = 14;  // ERROR_OUTOFMEMORY: an exception's stand-in.
 constexpr std::uint32_t kErrorOperationAborted = 995;  // ERROR_OPERATION_ABORTED
@@ -81,7 +84,7 @@ class CollectingSink final : public native::EtwEventSink {
         ended_ = error;
       }
     } catch (...) {
-      return;  // Out of memory copying the text: the end reads as no event arrived.
+      return;  // Out of memory copying the text: the end reads as canceled.
     }
   }
   [[nodiscard]] std::optional<Error> ended() {
@@ -100,27 +103,35 @@ class CollectingSink final : public native::EtwEventSink {
 // The rundown's session, set under its SessionLock, which is held across the session calls only:
 // the waits for the first event and for the drain run without it.
 struct RundownSessions {
-  RundownSessions(workers::Workers& pool, LogSink& log, std::unique_ptr<SessionBackend> sessions)
+  RundownSessions(workers::Workers& pool, LogSink& sink, std::unique_ptr<SessionBackend> sessions)
       : workers(&pool),
+        log(&sink),
         backend(std::move(sessions)),
-        session_lock(log, L"etw", L"map-file rundown",
-                     {.locked = [this] { StopLocked(); },
+        session_lock(sink, std::wstring(kComponent), L"map-file rundown",
+                     {.locked = [this] { static_cast<void>(StopLocked()); },
                       .by_name = [this] { return backend->StopByName(MapFileRundownSession()); }}) {
   }
 
-  // Under session_lock.
-  void StopLocked() noexcept {
-    if (session) {
-      session->Stop();
-      session.reset();
+  // The session's final losses; nullopt when its stop did not return them, or none runs. Under
+  // session_lock.
+  std::optional<native::EtwLosses> StopLocked() noexcept {
+    const std::unique_ptr<TraceSession> stopping = std::move(session);
+    if (!stopping) {
+      return std::nullopt;
+    }
+    try {
+      return StopSession(*stopping, *backend, MapFileRundownSession(), *log, kComponent);
+    } catch (...) {
+      return std::nullopt;  // Out of memory building the spec: the session's destructor stops it.
     }
   }
-  void Stop() {
+  std::optional<native::EtwLosses> Stop() {
     const std::unique_lock lock = session_lock.Lock();
-    StopLocked();
+    return StopLocked();
   }
 
   workers::Workers* workers;
+  LogSink* log;
   std::unique_ptr<SessionBackend> backend;
   std::unique_ptr<TraceSession> session;
   SessionLock session_lock;
@@ -143,6 +154,11 @@ template <typename Done>
   return {};
 }
 
+[[nodiscard]] std::chrono::milliseconds Between(std::chrono::steady_clock::time_point from,
+                                                std::chrono::steady_clock::time_point to) {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(to - from);
+}
+
 }  // namespace
 
 SessionSpec MapFileRundownSession() {
@@ -151,7 +167,7 @@ SessionSpec MapFileRundownSession() {
           .providers = {},
           .classic_flags = classic_flag::kImageLoad | classic_flag::kVaMap |
                            classic_flag::kFileIoInit | classic_flag::kFileIo |
-                           classic_flag::kDiskFileIo,
+                           classic_flag::kDiskFileIo | classic_flag::kDiskIo,
           .buffer_kib = kRundownBufferKib,
           .minimum_buffers = kRundownMinimumBuffers,
           .maximum_buffers = kRundownMaximumBuffers,
@@ -159,39 +175,115 @@ SessionSpec MapFileRundownSession() {
           .stacks = false};
 }
 
-void RundownCollector::Add(const native::EtwEvent& event) {
-  if (event.provider != kFileIoClass) {
+bool RundownCounts::Complete() const {
+  return losses && losses->events_lost == 0 && losses->real_time_buffers_lost == 0 &&
+         lost_notices == 0 && decode_failures == 0 && FileIoEvents(file_io::kFileRundown) != 0;
+}
+
+std::wstring ToText(const RundownCounts& counts) {
+  std::wstring text = std::format(
+      L"{} map events, name events {} (0), {} (32), {} (36), {} of {} file keys without a name, "
+      L"{} events not decoded, {} loss events, ",
+      counts.FileIoEvents(file_io::kMapFileRundownStart), counts.FileIoEvents(file_io::kName),
+      counts.FileIoEvents(file_io::kFileCreate), counts.FileIoEvents(file_io::kFileRundown),
+      counts.keys_without_name, counts.view_keys, counts.decode_failures, counts.lost_notices);
+  text += counts.losses ? std::format(L"{} events and {} buffers lost", counts.losses->events_lost,
+                                      counts.losses->real_time_buffers_lost)
+                        : std::wstring(L"events and buffers lost unknown");
+  text += std::format(L", start to stop {} ms, stop to drained {} ms", counts.start_to_stop.count(),
+                      counts.stop_to_drained.count());
+  if (counts.first_failure) {
+    text += L"; first not decoded: " + counts.first_failure->ToString();
+  }
+  return text;
+}
+
+void RundownCollector::Fail(const Error& error) {
+  ++counts_.decode_failures;
+  if (!counts_.first_failure) {
+    counts_.first_failure = error;
+  }
+}
+
+void RundownCollector::AddMap(const native::EtwEvent& event) {
+  const Result<MapFileFields> map = ReadMapFile(event.payload, event.pointer_size);
+  if (!map) {
+    Fail(map.error());
     return;
   }
+  views_.push_back(View{
+      .pid = map->pid, .base = map->view_base, .size = map->view_size, .file_key = map->file_key});
+}
+
+void RundownCollector::AddName(const native::EtwEvent& event) {
+  const Result<FileNameFields> name = ReadFileName(event.payload, event.pointer_size);
+  if (!name) {
+    Fail(name.error());
+    return;
+  }
+  std::wstring& kept = names_[name->file_object];
+  if (!name->name.empty()) {
+    kept = Utf16(name->name);
+  }
+}
+
+void RundownCollector::CountOther(const native::Guid& provider) {
+  const auto found = std::ranges::find(counts_.others, provider, &ProviderEvents::provider);
+  if (found != counts_.others.end()) {
+    ++found->events;
+  } else {
+    counts_.others.push_back(ProviderEvents{.provider = provider, .events = 1});
+  }
+}
+
+void RundownCollector::Add(const native::EtwEvent& event) {
+  if (event.provider == kLostEventClass) {
+    if (event.opcode >= lost_event::kEvent && event.opcode <= lost_event::kFile) {
+      ++counts_.lost_notices;
+    }
+  }
+  if (event.provider != kFileIoClass) {
+    CountOther(event.provider);
+    return;
+  }
+  std::uint64_t& events = counts_.file_io.at(event.opcode);
+  ++events;
+  const auto measure = [&event, first = events == 1](PayloadSizes& sizes) {
+    sizes.smallest = first ? event.payload.size() : std::min(sizes.smallest, event.payload.size());
+    sizes.largest = std::max(sizes.largest, event.payload.size());
+  };
   switch (event.opcode) {
-    case file_io::kMapFileRundownStart: {
-      const Result<MapFileFields> map = ReadMapFile(event.payload, event.pointer_size);
-      if (!map) {
-        ++failures_;
-        return;
-      }
-      views_.push_back(View{.pid = map->pid,
-                            .base = map->view_base,
-                            .size = map->view_size,
-                            .file_key = map->file_key});
+    case file_io::kMapFileRundownStart:
+      AddMap(event);
       return;
-    }
     case file_io::kName:
+      measure(counts_.name_sizes);
+      break;
     case file_io::kFileCreate:
-    case file_io::kFileRundown: {
-      const Result<FileNameFields> name = ReadFileName(event.payload, event.pointer_size);
-      if (!name) {
-        ++failures_;
-        return;
-      }
-      if (!name->name.empty()) {
-        names_.insert_or_assign(name->file_object, Utf16(name->name));
-      }
-      return;
-    }
+      measure(counts_.file_create_sizes);
+      break;
+    case file_io::kFileRundown:
+      measure(counts_.file_rundown_sizes);
+      break;
     default:
       return;
   }
+  AddName(event);
+}
+
+RundownCounts RundownCollector::Counts() const {
+  RundownCounts counts = counts_;
+  std::set<std::uint64_t> keys;
+  for (const View& view : views_) {
+    keys.insert(view.file_key);
+  }
+  counts.view_keys = keys.size();
+  counts.keys_without_name =
+      static_cast<std::uint64_t>(std::ranges::count_if(keys, [this](std::uint64_t key) {
+        const auto name = names_.find(key);
+        return name == names_.end() || name->second.empty();
+      }));
+  return counts;
 }
 
 std::vector<MappedView> RundownCollector::Views() const {
@@ -202,6 +294,8 @@ std::vector<MappedView> RundownCollector::Views() const {
     views.push_back(MappedView{.pid = view.pid,
                                .base = view.base,
                                .size = view.size,
+                               .file_key = view.file_key,
+                               .name_event = name != names_.end(),
                                .nt_path = name != names_.end() ? name->second : std::wstring()});
   }
   return views;
@@ -209,8 +303,8 @@ std::vector<MappedView> RundownCollector::Views() const {
 
 namespace {
 
-[[nodiscard]] Result<std::vector<MappedView>> RunRundown(RundownSessions& sessions,
-                                                         const std::stop_token& stop) {
+[[nodiscard]] Result<RundownViews> RunRundown(RundownSessions& sessions,
+                                              const std::stop_token& stop) {
   if (!sessions.backend->Elevated()) {
     return std::unexpected(
         Error::Win32(kErrorAccessDenied, L"map-file rundown: administrator rights needed"));
@@ -227,16 +321,17 @@ namespace {
     sessions.session = *std::move(started);
     Result<std::shared_ptr<TraceSource>> opened = sessions.session->Open(sink);
     if (!opened) {
-      sessions.StopLocked();
+      static_cast<void>(sessions.StopLocked());
       return std::unexpected(opened.error());
     }
     source = *std::move(opened);
   }
+  const auto session_started = std::chrono::steady_clock::now();
   // The session's stop ends ProcessTrace once the last buffer is delivered: that end is expected.
   Result<Consumer> consumer = Consumer::Start(*sessions.workers, spec.kind, std::move(source),
                                               [sink](const Error& error) { sink->Ended(error); });
   if (!consumer) {
-    sessions.Stop();
+    static_cast<void>(sessions.Stop());
     return std::unexpected(consumer.error());
   }
   // A session stopped before ProcessTrace runs is assumed (not measured) to deliver nothing.
@@ -244,7 +339,7 @@ namespace {
       WaitFor([&sink, &consumer] { return sink->delivering() || consumer->WaitEnded(kStopPoll); },
               stop, L"no event arrived");
   if (!started || !sink->delivering()) {
-    sessions.Stop();
+    static_cast<void>(sessions.Stop());
     consumer->Close();
     if (!started) {
       return std::unexpected(started.error());
@@ -253,7 +348,8 @@ namespace {
     return std::unexpected(
         sink->ended().value_or(Error::Win32(kErrorCancelled, L"map-file rundown canceled")));
   }
-  sessions.Stop();
+  const auto stopping = std::chrono::steady_clock::now();
+  const std::optional<native::EtwLosses> losses = sessions.Stop();
   const Result<void> drained = WaitFor([&consumer] { return consumer->WaitEnded(kStopPoll); }, stop,
                                        L"the consumer did not drain");
   if (!drained) {
@@ -264,11 +360,21 @@ namespace {
     return std::unexpected(Error::Win32(kErrorOutOfMemory, L"map-file rundown: out of memory"));
   }
   // The stop ends ProcessTrace with ERROR_OPERATION_ABORTED; any other end lost the views after it.
-  if (const std::optional<Error> ended = sink->ended();
-      ended && ended->code() != kErrorOperationAborted) {
-    return std::unexpected(*ended);
+  // No end at all is a trace closed during the drain: shutdown step 2.
+  const Error ended = sink->ended().value_or(
+      Error::Win32(kErrorCancelled, L"map-file rundown canceled: the trace was closed"));
+  if (ended.code() != kErrorOperationAborted) {
+    return std::unexpected(ended);
   }
-  return sink->collector().Views();
+  RundownViews result{.views = sink->collector().Views(), .counts = sink->collector().Counts()};
+  result.counts.losses = losses;
+  result.counts.start_to_stop = Between(session_started, stopping);
+  result.counts.stop_to_drained = Between(stopping, std::chrono::steady_clock::now());
+  if (!result.counts.Complete()) {
+    sessions.log->Write(LogLevel::kWarn, kComponent,
+                        L"map-file rundown incomplete: " + ToText(result.counts));
+  }
+  return result;
 }
 
 }  // namespace
@@ -291,8 +397,8 @@ std::size_t MapFileRundown::waiting() {
   return waiting_;
 }
 
-Result<std::vector<MappedView>> MapFileRundown::Views(const std::stop_token& stop,
-                                                      std::chrono::milliseconds reuse) {
+Result<RundownViews> MapFileRundown::Views(const std::stop_token& stop,
+                                           std::chrono::milliseconds reuse) {
   std::unique_lock lock(mutex_);
   if (kept_) {
     const auto age = now_() - kept_->ended;
@@ -315,7 +421,7 @@ Result<std::vector<MappedView>> MapFileRundown::Views(const std::stop_token& sto
   const auto mine = std::make_shared<Pending>();
   running_ = mine;
   lock.unlock();
-  Result<std::vector<MappedView>> result =
+  Result<RundownViews> result =
       std::unexpected(Error::Win32(kErrorOutOfMemory, L"map-file rundown"));
   try {
     result = run_(stop);
@@ -326,7 +432,7 @@ Result<std::vector<MappedView>> MapFileRundown::Views(const std::stop_token& sto
   lock.lock();
   mine->result = result;
   running_.reset();
-  if (result) {
+  if (result && result->counts.Complete()) {
     kept_ = Kept{.views = *result, .ended = now_()};
   }
   lock.unlock();

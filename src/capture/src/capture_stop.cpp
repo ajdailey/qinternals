@@ -1,0 +1,240 @@
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "capture_shared.h"
+#include "qi/capture/capture_sessions.h"
+#include "qi/capture/capture_specs.h"
+#include "qi/capture/losses.h"
+#include "qi/capture/record_channel.h"
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
+#include "qi/etw/consumer.h"
+#include "qi/etw/session.h"
+#include "qi/etw/session_backend.h"
+#include "qi/etw/session_lock.h"
+#include "qi/native/etw_owners.h"
+
+namespace qi::capture {
+namespace {
+
+constexpr std::wstring_view kComponent = L"capture";
+
+// Whether both consumers' tasks have returned by `deadline`; false when the wait fails.
+[[nodiscard]] bool BothEnded(const std::optional<etw::Consumer>& manifest,
+                             const std::optional<etw::Consumer>& kernel,
+                             std::chrono::steady_clock::time_point deadline) noexcept {
+  try {
+    bool ended = true;
+    for (const std::optional<etw::Consumer>* consumer : {&manifest, &kernel}) {
+      if (*consumer) {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now());
+        ended = (*consumer)->WaitEnded(std::max(left, std::chrono::milliseconds{0})) && ended;
+      }
+    }
+    return ended;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Stops `session`, if there is one, keeps its final losses in `losses`, and releases it.
+void Release(std::unique_ptr<etw::TraceSession> session, etw::SessionBackend& backend,
+             etw::SessionSpec (*spec)(const CaptureOptions&), LogSink& log,
+             native::EtwLosses& losses) noexcept {
+  if (!session) {
+    return;
+  }
+  try {
+    losses = etw::StopSession(*session, backend, spec(CaptureOptions{}), log, kComponent)
+                 .value_or(losses);
+  } catch (...) {
+    return;  // Out of memory building the spec: the session's destructor stops it.
+  }
+}
+
+// `lock`'s mutex held, or nothing held when locking fails.
+[[nodiscard]] std::unique_lock<std::timed_mutex> LockIfPossible(etw::SessionLock& lock) noexcept {
+  try {
+    return lock.Lock();
+  } catch (...) {
+    return {};
+  }
+}
+
+}  // namespace
+
+CaptureSessions::Shared::Shared(workers::Workers& pool, LogSink& sink,
+                                std::unique_ptr<CaptureBackend> capture_backend)
+    : workers(&pool),
+      log(&sink),
+      backend(std::move(capture_backend)),
+      session_lock(sink, std::wstring(kComponent), L"capture",
+                   {.locked = [this] { ShutdownStopLocked(); },
+                    .by_name = [this] { return StopByName(); }}) {}
+
+void CaptureSessions::Shared::MarkEnded(std::uint64_t mine, const Error& error) noexcept {
+  try {
+    // BeginStartLocked takes the same mutex: the generation cannot advance to a new start between
+    // the check and the exchange.
+    const std::scoped_lock lock(view_mutex);
+    if (mine != generation.load()) {
+      return;
+    }
+    CaptureState current = state.load();
+    while ((current == CaptureState::kStarting || current == CaptureState::kRunning) &&
+           !state.compare_exchange_weak(current, CaptureState::kEnded)) {
+    }
+    if (!ended) {
+      ended = error;
+    }
+  } catch (...) {
+    return;  // Out of memory copying the text: the state has moved.
+  }
+}
+
+void CaptureSessions::Shared::StopSessionsLocked() noexcept {
+  generation.fetch_add(1);
+  start_canceler.request_stop();
+  Release(std::move(manifest), *backend, ManifestSessionSpec, *log, manifest_losses);
+  Release(std::move(kernel), *backend, KernelSessionSpec, *log, kernel_losses);
+  manifest.reset();
+  kernel.reset();
+}
+
+void CaptureSessions::Shared::CloseLocked(Report report) noexcept {
+  StopSessionsLocked();
+  last_drained.store(
+      BothEnded(manifest_consumer, kernel_consumer, std::chrono::steady_clock::now()));
+  manifest_consumer.reset();
+  kernel_consumer.reset();
+  if (report == Report::kYes) {
+    ReportLossesLocked();
+  }
+  state.store(CaptureState::kStopped);
+}
+
+void CaptureSessions::Shared::ShutdownStopLocked() noexcept {
+  switch (state.load()) {
+    case CaptureState::kStopped:
+      return;
+    case CaptureState::kStopping:
+      try {
+        // The sessions are stopped already: a failure here needs no action.
+        const Result<void> again = StopByName();
+        static_cast<void>(again);
+      } catch (...) {
+        return;  // Out of memory building a name: that Stop stopped the sessions.
+      }
+      return;
+    default:
+      CloseLocked(Report::kNo);
+      return;
+  }
+}
+
+CaptureSessions::Shared::Draining CaptureSessions::Shared::BeginStopLocked() {
+  Draining draining{.manifest = std::nullopt,
+                    .kernel = std::nullopt,
+                    .run = std::make_shared<StopRun>(
+                        StopRun{.deadline = std::chrono::steady_clock::now() + options.stop_bound,
+                                .drained = std::nullopt})};
+  {
+    const std::scoped_lock view(view_mutex);
+    stop_run = draining.run;
+  }
+  StopSessionsLocked();
+  draining.manifest = std::move(manifest_consumer);
+  draining.kernel = std::move(kernel_consumer);
+  manifest_consumer.reset();
+  kernel_consumer.reset();
+  state.store(CaptureState::kStopping);
+  return draining;
+}
+
+bool CaptureSessions::Shared::FinishStop(Draining draining) noexcept {
+  const bool drained = BothEnded(draining.manifest, draining.kernel, draining.run->deadline);
+  {
+    const std::unique_lock<std::timed_mutex> lock = LockIfPossible(session_lock);
+    // A consumer past the deadline still delivers: closing its trace ends it.
+    draining.manifest.reset();
+    draining.kernel.reset();
+    if (lock.owns_lock()) {
+      ReportLossesLocked();
+    }
+    // The result before the state: a Stop that finds kStopped returns it.
+    last_drained.store(drained);
+    try {
+      const std::scoped_lock view(view_mutex);
+      draining.run->drained = drained;
+    } catch (...) {
+      last_drained.store(false);  // A joined Stop then returns false at its bound.
+    }
+    state.store(CaptureState::kStopped);
+  }
+  stop_done.notify_all();
+  return drained;
+}
+
+bool CaptureSessions::Shared::WaitForStop(const std::shared_ptr<StopRun>& run) {
+  std::unique_lock view(view_mutex);
+  const bool done = stop_done.wait_until(view, run->deadline + etw::kStopLockBound,
+                                         [&run] { return run->drained.has_value(); });
+  return done && *run->drained;
+}
+
+Result<void> CaptureSessions::Shared::StopByName() {
+  const CaptureOptions defaults;
+  Result<void> first;
+  for (const etw::SessionSpec& spec :
+       {ManifestSessionSpec(defaults), KernelSessionSpec(defaults)}) {
+    Result<void> stopped = backend->StopByName(spec);
+    if (!stopped && first) {
+      first = std::move(stopped);
+    }
+  }
+  return first;
+}
+
+LossCounts CaptureSessions::Shared::LossesLocked() {
+  LossCounts counts;
+  LossTexts texts;
+  for (const std::shared_ptr<RecordChannel>& channel : {manifest_channel, kernel_channel}) {
+    if (channel) {
+      counts += channel->Losses();
+      const LossTexts more = channel->Texts();
+      texts.decode_failed = texts.decode_failed ? texts.decode_failed : more.decode_failed;
+      texts.decoder_threw = texts.decoder_threw ? texts.decoder_threw : more.decoder_threw;
+    }
+  }
+  if (manifest) {
+    manifest_losses = manifest->Losses().value_or(manifest_losses);
+  }
+  if (kernel) {
+    kernel_losses = kernel->Losses().value_or(kernel_losses);
+  }
+  for (const native::EtwLosses& lost : {manifest_losses, kernel_losses}) {
+    counts.events_lost += lost.events_lost;
+    counts.buffers_lost += lost.real_time_buffers_lost;
+  }
+  warnings.Report(counts, texts, *log);
+  return counts;
+}
+
+void CaptureSessions::Shared::ReportLossesLocked() noexcept {
+  try {
+    static_cast<void>(LossesLocked());
+  } catch (...) {
+    return;  // Out of memory in a WARN: the counts stay readable.
+  }
+}
+
+}  // namespace qi::capture

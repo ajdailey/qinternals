@@ -1,0 +1,208 @@
+// CaptureSessions' stops over a fake backend: consumers that outlive the sessions' stop share one
+// deadline, and every later Stop returns that same result; the consumer wait runs outside the
+// session lock (a Start, a second Stop and the shutdown's stop during it); a failed start with a
+// live consumer reads as not drained; the losses come from the stop itself, are reported by the
+// user's stop only and are kept; and a session that fails to stop is stopped by name.
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "fake_capture_backend.h"
+#include "qi/capture/capture_sessions.h"
+#include "qi/capture/capture_specs.h"
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/test_support/qi_threads.h"
+#include "qi/workers/shutdown.h"
+#include "qi/workers/workers.h"
+
+namespace qi::capture {
+namespace {
+
+using test::ConsumerThreadsAfter;
+using test::CountOf;
+using test::FakeBackend;
+using test::FakeSource;
+using test::kBound;
+using test::kErrorBadLength;
+using test::kErrorBusy;
+using test::SmallOptions;
+using test::StopResult;
+
+constexpr std::chrono::seconds kShortWait{1};     // A stop bound the test lets pass.
+constexpr std::uint32_t kErrorNotRunning = 4201;  // ERROR_WMI_INSTANCE_NOT_FOUND
+
+class CaptureStopTest : public test::CaptureFixture {};
+
+// Two consumers that outlive their sessions' stop share one deadline, then their traces close. A
+// later Stop returns the same result.
+TEST_F(CaptureStopTest, ConsumersThatOutliveTheStopShareOneDeadline) {
+  CaptureSessions sessions(workers_, log_, OutlivingBackend());
+  CaptureOptions options = SmallOptions();
+  options.stop_bound = std::chrono::seconds{1};
+  ASSERT_TRUE(sessions.Start(options, std::stop_token()).has_value());
+  const auto before = std::chrono::steady_clock::now();
+  EXPECT_FALSE(sessions.Stop());
+  const auto took = std::chrono::steady_clock::now() - before;
+  EXPECT_GE(took, options.stop_bound * 9 / 10);
+  EXPECT_LT(took, options.stop_bound * 3 / 2) << "one deadline for both, not one each";
+  EXPECT_EQ(sessions.state(), CaptureState::kStopped);
+  EXPECT_FALSE(sessions.Stop()) << "the last stop's result, not the state's";
+  EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+}
+
+// A failed start closes the trace of a consumer still running: no channel is final.
+TEST_F(CaptureStopTest, AStopAfterAFailedStartWithALiveConsumerIsNotDrained) {
+  std::unique_ptr<FakeBackend> backend = OutlivingBackend();
+  backend->faults.enable = Error::Win32(kErrorBadLength, L"EnableTraceEx2");
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  const Result<void> started = sessions.Start(SmallOptions(), std::stop_token());
+  ASSERT_FALSE(started.has_value());
+  EXPECT_EQ(started.error().code(), kErrorBadLength);
+  EXPECT_EQ(sessions.state(), CaptureState::kStopped);
+  EXPECT_FALSE(sessions.Stop());
+  EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+}
+
+// The consumer wait runs without the session lock: a Start and a loss poll return while the
+// consumers are still held.
+TEST_F(CaptureStopTest, AStartDuringTheConsumerWaitFailsAtOnce) {
+  std::unique_ptr<FakeBackend> backend = OutlivingBackend();
+  const std::shared_ptr<FakeSource> manifest = backend->manifest_source;
+  const std::shared_ptr<FakeSource> kernel = backend->kernel_source;
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  auto stopped = std::make_shared<StopResult>();
+  StopIntoTheWait(sessions, stopped);
+  const Result<void> started = sessions.Start(SmallOptions(), std::stop_token());
+  static_cast<void>(sessions.PollLosses());
+  EXPECT_EQ(sessions.state(), CaptureState::kStopping) << "both returned during the wait";
+  ASSERT_FALSE(started.has_value());
+  EXPECT_EQ(started.error().code(), kErrorBusy);
+  manifest->Drain();
+  kernel->Drain();
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(true));
+  EXPECT_EQ(sessions.state(), CaptureState::kStopped);
+  EXPECT_TRUE(ConsumerThreadsAfter().empty());
+}
+
+// A Stop during another's consumer wait runs no second sequence and returns the first's result.
+TEST_F(CaptureStopTest, TwoConcurrentStopsRunOneSequence) {
+  CaptureSessions sessions(workers_, log_, OutlivingBackend());
+  auto stopped = std::make_shared<StopResult>();
+  StopIntoTheWait(sessions, stopped, kShortWait);
+  EXPECT_FALSE(sessions.Stop()) << "the first stop's result: its consumers outlived the deadline";
+  EXPECT_EQ(sessions.state(), CaptureState::kStopped);
+  const std::vector<std::wstring> calls = calls_->Taken();
+  for (const wchar_t* call : {L"stop capture", L"stop kernel", L"close capture", L"close kernel"}) {
+    EXPECT_EQ(CountOf(calls, call), 1U) << call;
+  }
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(false));
+  EXPECT_TRUE(ConsumerThreadsAfter().empty());
+}
+
+// Two Stops whose consumers drain both return true.
+TEST_F(CaptureStopTest, AJoinedStopReturnsTheFirstOnesSuccess) {
+  std::unique_ptr<FakeBackend> backend = OutlivingBackend();
+  const std::shared_ptr<FakeSource> manifest = backend->manifest_source;
+  const std::shared_ptr<FakeSource> kernel = backend->kernel_source;
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  auto first = std::make_shared<StopResult>();
+  StopIntoTheWait(sessions, first);
+  auto second = std::make_shared<StopResult>();
+  StopOnAWorker(sessions, second);
+  manifest->Drain();
+  kernel->Drain();
+  EXPECT_EQ(first->Wait(), std::optional<bool>(true));
+  EXPECT_EQ(second->Wait(), std::optional<bool>(true));
+  EXPECT_EQ(CountOf(calls_->Taken(), L"stop capture"), 1U);
+}
+
+// The shutdown's stop, here the destructor's, during a Stop's consumer wait finds the lock free:
+// it stops both sessions by name while the consumers are still held, with no WARN, and the Stop
+// closes its traces when its wait ends.
+TEST_F(CaptureStopTest, TheShutdownStopDuringTheConsumerWaitStopsByNameAtOnce) {
+  std::unique_ptr<FakeBackend> backend = OutlivingBackend();
+  const std::shared_ptr<FakeSource> manifest = backend->manifest_source;
+  const std::shared_ptr<FakeSource> kernel = backend->kernel_source;
+  auto sessions = std::make_unique<CaptureSessions>(workers_, log_, std::move(backend));
+  auto stopped = std::make_shared<StopResult>();
+  StopIntoTheWait(*sessions, stopped);
+  sessions.reset();
+  const std::vector<std::wstring> calls = calls_->Taken();
+  EXPECT_EQ(CountOf(calls, L"stop by name capture"), 1U);
+  EXPECT_EQ(CountOf(calls, L"stop by name kernel"), 1U);
+  EXPECT_EQ(CountOf(calls, L"close capture"), 0U) << "the Stop closes its traces";
+  EXPECT_EQ(log_.Count(L"WARN"), 0U);
+  manifest->Drain();
+  kernel->Drain();
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(true));
+  EXPECT_EQ(CountOf(calls_->Taken(), L"close capture"), 1U);
+  EXPECT_TRUE(ConsumerThreadsAfter().empty());
+}
+
+// Shutdown step 4 stops a running capture without the loss report; the user's Stop reports.
+TEST_F(CaptureStopTest, TheShutdownStopReportsNoLosses) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->faults = {.lost = 3, .lost_at_stop = 3, .stop = {}, .enable = {}};
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+  workers_.Shutdown(workers::Trigger::kWindowClose);
+  EXPECT_EQ(sessions.state(), CaptureState::kStopped);
+  EXPECT_EQ(CountOf(calls_->Taken(), L"stop kernel"), 1U);
+  EXPECT_EQ(log_.Count(L"WARN"), 0U);
+}
+
+// The report and the counts kept come from the stop: they hold what was lost after the last query.
+TEST_F(CaptureStopTest, TheUsersStopReportsTheLossesTheStopReturns) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->faults.lost_at_stop = 3;
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+  EXPECT_EQ(sessions.PollLosses().events_lost, 0U);
+  EXPECT_TRUE(sessions.Stop());
+  EXPECT_EQ(log_.Count(L"events lost by the sessions: 6 events"), 1U);
+  EXPECT_EQ(sessions.PollLosses().events_lost, 6U) << "kept until the next start";
+  std::stop_source canceled;
+  canceled.request_stop();
+  EXPECT_FALSE(sessions.Start(SmallOptions(), canceled.get_token()).has_value());
+  EXPECT_EQ(sessions.PollLosses().events_lost, 0U) << "dropped by a start that ran no session";
+}
+
+// A stop that fails is made again by name with a WARN, and the last losses polled stand.
+TEST_F(CaptureStopTest, ASessionThatFailsToStopIsStoppedByName) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->faults.lost = 2;
+  backend->faults.stop = Error::Win32(kErrorBadLength, L"ControlTraceW");
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+  EXPECT_EQ(sessions.PollLosses().events_lost, 4U);
+  EXPECT_TRUE(sessions.Stop());
+  const std::vector<std::wstring> calls = calls_->Taken();
+  EXPECT_EQ(CountOf(calls, L"stop by name capture"), 1U);
+  EXPECT_EQ(CountOf(calls, L"stop by name kernel"), 1U);
+  EXPECT_EQ(log_.Count(L"; stop by name: done"), 2U);
+  EXPECT_EQ(sessions.PollLosses().events_lost, 4U);
+}
+
+// A session something else stopped needs no second stop.
+TEST_F(CaptureStopTest, ASessionThatNoLongerRunsIsNotStoppedByName) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->faults.stop = Error::Win32(kErrorNotRunning, L"ControlTraceW");
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+  EXPECT_TRUE(sessions.Stop());
+  EXPECT_EQ(CountOf(calls_->Taken(), L"stop by name capture"), 0U);
+  EXPECT_EQ(log_.Count(L"WARN"), 0U);
+}
+
+}  // namespace
+}  // namespace qi::capture
