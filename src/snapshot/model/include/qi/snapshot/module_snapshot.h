@@ -97,6 +97,8 @@ struct ModuleProcess {
   // System only: the driver list failed because every driver address is withheld (a token
   // without administrator rights).
   bool drivers_withheld = false;
+  // System only: why its user-mode views are not listed; empty when they are.
+  std::wstring views_failure{};
 
   friend bool operator==(const ModuleProcess&, const ModuleProcess&) = default;
 };

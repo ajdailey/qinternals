@@ -135,7 +135,8 @@ name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows kee
 ## ModuleService
 
 `MakeModuleService` builds the service over the process list, loader walk and image flags the probe
-report allows (`snapshot::ModuleSnapshotter`), the path map, the upper-case table and the program's
+report allows (`snapshot::ModuleSnapshotter`), System's views (`snapshot::ChooseSystemViews`: the
+map-file rundown when elevated), the path map, the upper-case table and the program's
 `enrich::Enricher`; it blocks, so a program calls it from a worker.
 
 | Method | Pool | Busy | Delivers |
@@ -546,7 +547,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `network counters join` | Continuous | `NetworkCountersService::Count`: a subscriber joining a running session |
 | `network counters` | Continuous | `NetworkCountersService::Count`: the interval |
 | `network counters stop` | Continuous | `NetworkCountersService::Stop`: the last one's posted stop |
-| `etw-{}` | Continuous | `etw::Consumer`'s `qi-etw-<kind>` thread: `qi-etw-network` |
+| `etw-{}` | Continuous | `etw::Consumer`'s `qi-etw-<kind>` thread: `qi-etw-network`; `qi-etw-rundown`, inside a module snapshot's task; `qi-etw-manifest` and `qi-etw-kernel`, started by `capture::CaptureSessions` |
 
 ## Testing
 

@@ -1,0 +1,84 @@
+#include "qi/etw/classic_events.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <ranges>
+#include <span>
+
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
+
+namespace qi::etw {
+namespace {
+
+constexpr std::uint32_t kErrorInvalidData = 13;  // ERROR_INVALID_DATA
+constexpr std::size_t kPointer32 = 4;
+constexpr std::size_t kPointer64 = 8;
+constexpr std::size_t kMapPointers = 4;  // ViewBase, FileKey, MiscInfo, ViewSize.
+constexpr std::size_t kOffsetBytes = 8;
+constexpr std::size_t kPidBytes = 4;
+constexpr std::size_t kCharBytes = 2;
+constexpr unsigned kByteBits = 8;
+
+// The little-endian integer of `bytes` (at most 8).
+[[nodiscard]] std::uint64_t Little(std::span<const std::byte> bytes) {
+  std::uint64_t value = 0;
+  for (const std::byte byte : bytes | std::views::reverse) {
+    value = (value << kByteBits) | static_cast<std::uint64_t>(byte);
+  }
+  return value;
+}
+
+[[nodiscard]] bool KnownPointerSize(std::size_t pointer_size) {
+  return pointer_size == kPointer32 || pointer_size == kPointer64;
+}
+
+}  // namespace
+
+Result<MapFileFields> ReadMapFile(std::span<const std::byte> payload, std::size_t pointer_size) {
+  const std::size_t short_form = (kMapPointers * pointer_size) + kPidBytes;
+  const std::size_t long_form = short_form + kOffsetBytes;
+  if (!KnownPointerSize(pointer_size) ||
+      (payload.size() != short_form && payload.size() != long_form)) {
+    return std::unexpected(Error::Win32(
+        kErrorInvalidData, std::format(L"FileIo map event: {} bytes with {}-byte pointers",
+                                       payload.size(), pointer_size)));
+  }
+  MapFileFields fields;
+  const auto pointer = [&](std::size_t index) {
+    return Little(payload.subspan(index * pointer_size, pointer_size));
+  };
+  fields.view_base = pointer(0);
+  fields.file_key = pointer(1);
+  fields.misc = pointer(2);
+  fields.view_size = pointer(3);
+  std::size_t at = kMapPointers * pointer_size;
+  if (payload.size() == long_form) {
+    fields.byte_offset = Little(payload.subspan(at, kOffsetBytes));
+    at += kOffsetBytes;
+  }
+  fields.pid = static_cast<std::uint32_t>(Little(payload.subspan(at, kPidBytes)));
+  return fields;
+}
+
+Result<FileNameFields> ReadFileName(std::span<const std::byte> payload, std::size_t pointer_size) {
+  if (!KnownPointerSize(pointer_size) || payload.size() < pointer_size) {
+    return std::unexpected(Error::Win32(
+        kErrorInvalidData, std::format(L"FileIo name event: {} bytes", payload.size())));
+  }
+  FileNameFields fields;
+  fields.file_object = Little(payload.first(pointer_size));
+  const std::span<const std::byte> text = payload.subspan(pointer_size);
+  for (std::size_t i = 0; i + kCharBytes <= text.size(); i += kCharBytes) {
+    if (Little(text.subspan(i, kCharBytes)) == 0) {
+      fields.name = text.first(i);
+      return fields;
+    }
+  }
+  return std::unexpected(
+      Error::Win32(kErrorInvalidData, L"FileIo name event: the name has no terminator"));
+}
+
+}  // namespace qi::etw

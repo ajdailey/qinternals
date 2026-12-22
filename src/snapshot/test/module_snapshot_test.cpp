@@ -35,12 +35,14 @@ using native::testing::LoadAs;
 using native::testing::LoadedModule;
 
 [[nodiscard]] ModuleSnapshotter MakeSnapshotter() {
-  return ModuleSnapshotter(ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                                         .opener = std::make_unique<NativeProcessOpener>(),
-                                         .loader = std::make_unique<PebLoaderWalk>(),
-                                         .image_flags = std::make_unique<NtImageFlags>(),
-                                         .drivers = std::make_unique<NativeKernelDriverList>(),
-                                         .headers = std::make_unique<FileHeaderReader>()});
+  return ModuleSnapshotter(
+      ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                    .opener = std::make_unique<NativeProcessOpener>(),
+                    .loader = std::make_unique<PebLoaderWalk>(),
+                    .image_flags = std::make_unique<NtImageFlags>(),
+                    .drivers = std::make_unique<NativeKernelDriverList>(),
+                    .headers = std::make_unique<FileHeaderReader>(),
+                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
 }
 
 [[nodiscard]] std::shared_ptr<const ModuleSnapshot> Take(const ModuleScope& scope) {
@@ -114,7 +116,8 @@ TEST(ModuleSnapshotTest, AReusedPidReadsNoOtherProcess) {
                     .loader = std::make_unique<PebLoaderWalk>(),
                     .image_flags = std::make_unique<NtImageFlags>(),
                     .drivers = std::make_unique<NativeKernelDriverList>(),
-                    .headers = std::make_unique<FileHeaderReader>()});
+                    .headers = std::make_unique<FileHeaderReader>(),
+                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   const Result<std::shared_ptr<const ModuleSnapshot>> snapshot =
       snapshotter.TakeModules(ModuleScope{}, std::stop_token());
   ASSERT_TRUE(snapshot) << snapshot.error().ToString();
@@ -144,12 +147,14 @@ class RecordingWalk final : public LoaderWalk {
 TEST(ModuleSnapshotTest, TheLoaderWalkIsGivenTheStopToken) {
   const auto tokens = std::make_shared<std::vector<std::stop_token>>();
   const std::stop_source stop;
-  ModuleSnapshotter snapshotter(ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                                              .opener = std::make_unique<NativeProcessOpener>(),
-                                              .loader = std::make_unique<RecordingWalk>(tokens),
-                                              .image_flags = std::make_unique<NtImageFlags>(),
-                                              .drivers = std::make_unique<NativeKernelDriverList>(),
-                                              .headers = std::make_unique<FileHeaderReader>()});
+  ModuleSnapshotter snapshotter(
+      ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                    .opener = std::make_unique<NativeProcessOpener>(),
+                    .loader = std::make_unique<RecordingWalk>(tokens),
+                    .image_flags = std::make_unique<NtImageFlags>(),
+                    .drivers = std::make_unique<NativeKernelDriverList>(),
+                    .headers = std::make_unique<FileHeaderReader>(),
+                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   ASSERT_TRUE(snapshotter.TakeModules(ModuleScope{.pid = GetCurrentProcessId(), .process = {}},
                                       stop.get_token()));
   EXPECT_EQ(*tokens, std::vector<std::stop_token>{stop.get_token()});
@@ -175,7 +180,8 @@ TEST(ModuleSnapshotTest, WithheldDriverAddressesFailTheSystemProcess) {
                     .loader = std::make_unique<PebLoaderWalk>(),
                     .image_flags = std::make_unique<NtImageFlags>(),
                     .drivers = std::make_unique<WithheldDrivers>(),
-                    .headers = std::make_unique<FileHeaderReader>()});
+                    .headers = std::make_unique<FileHeaderReader>(),
+                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   const Result<std::shared_ptr<const ModuleSnapshot>> snapshot =
       snapshotter.TakeModules(ModuleScope{}, std::stop_token());
   ASSERT_TRUE(snapshot) << snapshot.error().ToString();

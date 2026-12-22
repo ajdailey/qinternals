@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -105,9 +106,18 @@ constexpr std::size_t kFixedFieldCount = 6;
 
 SessionSpec KernelNetworkSession() {
   return {.kind = L"network",
+          .mode = native::EtwLoggerMode::kRealTime,
           .providers = {{.id = kKernelNetworkProvider,
                          .level = kTraceLevelVerbose,
-                         .keywords = kKernelNetworkKeywords}}};
+                         .keywords = kKernelNetworkKeywords,
+                         .stacks = false,
+                         .rundown_keywords = 0}},
+          .classic_flags = 0,
+          .buffer_kib = 0,
+          .minimum_buffers = 0,
+          .maximum_buffers = 0,
+          .flush_timer = std::chrono::seconds{0},
+          .stacks = false};
 }
 
 Result<std::optional<NetworkEvent>> KernelNetworkDecoder::Decode(const native::EtwEvent& event) {

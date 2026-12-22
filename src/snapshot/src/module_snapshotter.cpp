@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -15,6 +16,8 @@
 #include "header_cache.h"
 #include "module_join.h"
 #include "probe_choice.h"
+#include "qi/etw/map_file_rundown.h"
+#include "qi/native/elevation.h"
 #include "qi/native/files.h"
 #include "qi/native/processes.h"
 #include "qi/native/text.h"
@@ -38,6 +41,32 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
           (row.name.size() >= scope.process.size() &&
            native::EqualsIgnoringCase(std::wstring_view(row.name).substr(0, scope.process.size()),
                                       scope.process)));
+}
+
+// System's named user-mode views: mapped views, in no loader list. A view the rundown names no
+// file for is left out, as a nameless view is for every process.
+[[nodiscard]] Result<std::vector<ModuleRow>> SystemViewRows(const ModuleProcess& process,
+                                                            SystemViews& source,
+                                                            const std::stop_token& stop) {
+  Result<std::vector<etw::MappedView>> views = source.Read(stop);
+  if (!views) {
+    return std::unexpected(views.error());
+  }
+  std::vector<ModuleRow> rows;
+  for (etw::MappedView& view : *views) {
+    if (view.nt_path.empty()) {
+      continue;
+    }
+    ModuleRow row;
+    row.process = process.key;
+    row.base = view.base;
+    row.size = view.size;
+    row.kind = ModuleKind::kMapped;
+    row.nt_path = std::move(view.nt_path);
+    row.loader_reason = LoaderReason::kNotListed;
+    rows.push_back(std::move(row));
+  }
+  return rows;
 }
 
 // The rows of one process other than System, from its region walk on `handle` (a HANDLE with
@@ -119,6 +148,33 @@ std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report) 
   return std::make_unique<NtImageFlags>();
 }
 
+RundownSystemViews::RundownSystemViews(workers::Workers& workers)
+    : rundown_([&workers](const std::stop_token& stop) {
+        return etw::RunMapFileRundown(workers, stop);
+      }) {}
+
+Result<std::vector<etw::MappedView>> RundownSystemViews::Read(const std::stop_token& stop) {
+  Result<std::vector<etw::MappedView>> views = rundown_.Views(stop);
+  if (!views) {
+    return std::unexpected(views.error());
+  }
+  std::erase_if(*views, [](const etw::MappedView& view) { return view.pid != kSystemPid; });
+  return views;
+}
+
+Result<std::vector<etw::MappedView>> UnavailableSystemViews::Read(const std::stop_token& /*stop*/) {
+  return std::unexpected(detail::Unavailable(L"System's views", reason_));
+}
+
+std::unique_ptr<SystemViews> ChooseSystemViews(workers::Workers& workers) {
+  const Result<native::Elevation> elevation = native::QueryElevation();
+  if (!elevation || !elevation->elevated) {
+    return std::make_unique<UnavailableSystemViews>(
+        L"administrator rights needed for the map-file rundown");
+  }
+  return std::make_unique<RundownSystemViews>(workers);
+}
+
 Result<pe::ImageHeaders> FileHeaderReader::Read(const std::wstring& path) {
   const Result<std::vector<std::byte>> bytes = native::ReadFileHead(path, kHeaderBytes);
   return bytes ? pe::ParseHeaders(*bytes) : std::unexpected(bytes.error());
@@ -144,7 +200,8 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
                                                   .name = std::move(row.name),
                                                   .protected_process = false,
                                                   .failure = {},
-                                                  .drivers_withheld = false});
+                                                  .drivers_withheld = false,
+                                                  .views_failure = {}});
     }
   }
   std::ranges::sort(live);
@@ -165,6 +222,13 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
     const bool system = process.key.pid == kSystemPid;
     if (system) {
       process.protected_process = true;
+      Result<std::vector<ModuleRow>> views = SystemViewRows(process, *sources_.system_views, stop);
+      if (!views) {
+        if (stop.stop_requested()) {
+          return std::unexpected(Canceled());
+        }
+        process.views_failure = views.error().ToString();
+      }
       Result<std::vector<native::KernelDriver>> drivers = sources_.drivers->Read();
       if (!drivers) {
         process.failure = drivers.error().ToString();
@@ -173,6 +237,10 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
         continue;
       }
       rows = detail::DriverRows(process.key, *drivers);
+      if (views) {
+        std::ranges::move(*views, std::back_inserter(rows));
+        std::ranges::stable_sort(rows, {}, &ModuleRow::base);
+      }
     } else {
       // The cache checks the open against the listed create time.
       Result<std::shared_ptr<OpenedProcess>> opened =

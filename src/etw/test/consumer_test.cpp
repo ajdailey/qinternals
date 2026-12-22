@@ -1,6 +1,7 @@
 // Consumer on Workers over a fake source that blocks in Process until closed: Close ends the
-// thread without `ended`; a source that returns by itself runs `ended` once; Workers' shutdown
-// closes the source and leaves no qi-etw thread; a start after the shutdown began is refused.
+// thread without `ended`; a source that returns by itself runs `ended` once; WaitEnded returns once
+// the thread's task has; Workers' shutdown closes the source and leaves no qi-etw thread; a start
+// after the shutdown began is refused.
 
 #include "qi/etw/consumer.h"
 
@@ -145,6 +146,25 @@ TEST(ConsumerTest, TheShutdownClosesTheSourceAndLeavesNoThread) {
   EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
   EXPECT_EQ(log.Count(L"WARN"), 0U);
   consumer.reset();
+}
+
+TEST(ConsumerTest, WaitEndedWaitsForTheThreadToReturn) {
+  test_support::RecordingLogSink log;
+  EndedCalls ended;
+  workers::Workers workers({}, log);
+  auto source = std::make_shared<FakeSource>();
+  Result<Consumer> consumer = Consumer::Start(workers, L"test", source, ended.Callback());
+  ASSERT_TRUE(consumer.has_value());
+  ASSERT_TRUE(source->WaitProcessing());
+  EXPECT_FALSE(consumer->WaitEnded(std::chrono::milliseconds(50)));
+  consumer->Close();
+  EXPECT_TRUE(consumer->WaitEnded(kBound));
+  EXPECT_TRUE(Consumer::Start(workers, L"test",
+                              std::make_shared<FakeSource>(Result<void>(
+                                  std::unexpected(Error::Win32(kErrorBadLength, L"ProcessTrace")))),
+                              ended.Callback())
+                  ->WaitEnded(kBound));
+  workers.Shutdown(workers::Trigger::kRunEnd);
 }
 
 TEST(ConsumerTest, AStartAfterTheShutdownBeganIsRefusedAndClosesTheSource) {

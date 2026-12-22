@@ -326,13 +326,15 @@ calls, with no elevation and no probe (`cfgmgr32` and `iphlpapi` imports).
 ## ETW calls
 
 `etw_calls.h` wraps the documented controller, consumer and TDH calls that
-[`etw`](../etw/README.md) builds on: static imports (`advapi32`, `tdh`), no probe.
+[`etw`](../etw/README.md) builds on: static imports (`advapi32`, `tdh`), no probe. The session
+settings, the system-logger mode, stacks and state requests are in [docs/etw.md](docs/etw.md).
 
-- `StartRealTimeSession` passes zero buffer sizes and counts, so the system chooses them, and asks
-  for query performance counter time stamps. Without administrator rights or Performance Log Users
-  membership it fails with `ERROR_ACCESS_DENIED`.
-- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its payload and its
-  system record are valid during the callback only, and `QueryEventLayout`
+- `StartSession` starts a real-time session, in system-logger mode when asked, with query
+  performance counter time stamps; `StartRealTimeSession` is the same with the system's buffer
+  settings. Without administrator rights or Performance Log Users membership it fails with
+  `ERROR_ACCESS_DENIED`.
+- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its payload, its
+  stack and its system record are valid during the callback only, and `QueryEventLayout`
   (`TdhGetEventInformation`) reads the record, so call it there.
 - `ProcessRealTimeTrace` blocks until its `EtwTrace` closes or the session stops.
 - `ListSessionNames` doubles its `QueryAllTracesW` array on `ERROR_MORE_DATA`, up to 1,024 sessions.

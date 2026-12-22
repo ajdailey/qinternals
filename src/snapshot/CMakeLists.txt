@@ -28,7 +28,7 @@ qi_add_core_library(
   src/system_snapshot.cpp
   src/toolhelp_process_list.cpp)
 target_link_libraries(qi_snapshot PUBLIC qi::snapshot_model qi::common qi::native qi::workers
-                                         qi::paths qi::pe PRIVATE qi::wil)
+                                         qi::paths qi::pe qi::etw PRIVATE qi::wil)
 
 qi_add_test(
   snapshot
@@ -51,6 +51,7 @@ qi_add_test(
   test/system_snapshot_test.cpp
   test/system_totals_live_test.cpp
   test/system_totals_test.cpp
+  test/system_views_test.cpp
   test/toolhelp_list_test.cpp)
 # header_cache_test.cpp, module_join_test.cpp and endpoint_diff_test.cpp reach src/header_cache.h,
 # src/module_join.h and src/endpoint_join.h.

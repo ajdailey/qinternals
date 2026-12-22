@@ -8,6 +8,7 @@
 
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
+#include "qi/etw/map_file_rundown.h"
 #include "qi/native/modules.h"
 #include "qi/native/probes.h"
 #include "qi/native/processes.h"
@@ -15,6 +16,10 @@
 #include "qi/snapshot/module_snapshot.h"
 #include "qi/snapshot/process_handle_cache.h"
 #include "qi/snapshot/sources.h"
+
+namespace qi::workers {
+class Workers;
+}  // namespace qi::workers
 
 namespace qi::snapshot {
 
@@ -104,6 +109,44 @@ class NativeKernelDriverList final : public KernelDriverList {
   }
 };
 
+// The user-mode file views mapped in the System process, which its region walk cannot read.
+class SystemViews {
+ public:
+  SystemViews() = default;
+  SystemViews(const SystemViews&) = delete;
+  SystemViews& operator=(const SystemViews&) = delete;
+  SystemViews(SystemViews&&) = delete;
+  SystemViews& operator=(SystemViews&&) = delete;
+  virtual ~SystemViews() = default;
+
+  // Every view of PID 4, named or not. Blocks: call it from a worker.
+  [[nodiscard]] virtual Result<std::vector<etw::MappedView>> Read(const std::stop_token& stop) = 0;
+};
+
+// The views from etw's map-file rundown, one at a time and shared by concurrent snapshots.
+class RundownSystemViews final : public SystemViews {
+ public:
+  explicit RundownSystemViews(workers::Workers& workers);
+  [[nodiscard]] Result<std::vector<etw::MappedView>> Read(const std::stop_token& stop) override;
+
+ private:
+  etw::MapFileRundown rundown_;
+};
+
+// Fails every Read with ERROR_NOT_SUPPORTED and the reason (unelevated: the rundown session needs
+// administrator rights).
+class UnavailableSystemViews final : public SystemViews {
+ public:
+  explicit UnavailableSystemViews(std::wstring reason) : reason_(std::move(reason)) {}
+  [[nodiscard]] Result<std::vector<etw::MappedView>> Read(const std::stop_token& stop) override;
+
+ private:
+  std::wstring reason_;
+};
+
+// RundownSystemViews when this process is elevated.
+[[nodiscard]] std::unique_ptr<SystemViews> ChooseSystemViews(workers::Workers& workers);
+
 // The headers of an image file.
 class HeaderReader {
  public:
@@ -135,6 +178,7 @@ struct ModuleSources {
   std::unique_ptr<ImageFlags> image_flags;
   std::unique_ptr<KernelDriverList> drivers;
   std::unique_ptr<HeaderReader> headers;
+  std::unique_ptr<SystemViews> system_views;
 };
 
 // Takes module snapshots. Per process: the region walk (native::ReadMappedRegions) on a handle
@@ -145,7 +189,8 @@ struct ModuleSources {
 // relocation and architecture, read once per file per snapshot, and for a file on a share only with
 // ModuleScope::share_headers. A protected process keeps its region rows, with the loader fields
 // LoaderReason::kProtected. The System process lists the kernel drivers (KernelDriverList), each
-// sized by its file's SizeOfImage. A process whose region walk fails keeps no rows and its
+// sized by its file's SizeOfImage, and its named user-mode views (SystemViews), whose failure is
+// its views_failure. A process whose region walk fails keeps no rows and its
 // ModuleProcess::failure. TakeModules may run on several threads at once, and ReleaseHandles beside
 // it.
 class ModuleSnapshotter {

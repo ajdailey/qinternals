@@ -27,11 +27,32 @@ struct Guid {
 };
 
 // One provider a session enables (EnableTraceEx2): events at `level` or below whose keywords
-// match any bit of `keywords`.
+// match any bit of `keywords`. `stacks` adds each event's stack
+// (EVENT_ENABLE_PROPERTY_STACK_TRACE); `rundown_keywords`, when not 0, then asks the provider for
+// its state events (EVENT_CONTROL_CODE_CAPTURE_STATE) with those keywords.
 struct EtwProvider {
   Guid id{};
   std::uint8_t level = 0;
   std::uint64_t keywords = 0;
+  bool stacks = false;
+  std::uint64_t rundown_keywords = 0;
+};
+
+enum class EtwLoggerMode : std::uint8_t {
+  kRealTime,      // Manifest and TraceLogging providers.
+  kSystemLogger,  // The SystemTraceProvider's classic kernel events
+                  // (EVENT_TRACE_SYSTEM_LOGGER_MODE).
+};
+
+// How StartSession starts a real-time session. A buffer size or count of 0 is the system's choice,
+// as is a flush timer of 0 seconds.
+struct EtwSessionSettings {
+  EtwLoggerMode mode = EtwLoggerMode::kRealTime;
+  std::uint32_t buffer_kib = 0;       // BufferSize.
+  std::uint32_t minimum_buffers = 0;  // MinimumBuffers.
+  std::uint32_t maximum_buffers = 0;  // MaximumBuffers.
+  std::uint32_t flush_seconds = 0;    // FlushTimer.
+  std::uint32_t classic_flags = 0;    // EnableFlags (EVENT_TRACE_FLAG_*); system logger only.
 };
 
 // A session's loss counters (ControlTraceW, EVENT_TRACE_CONTROL_QUERY).
@@ -51,6 +72,11 @@ struct EtwEvent {
   std::int64_t timestamp = 0;                        // Query performance counter units.
   std::size_t pointer_size = sizeof(std::uint64_t);  // 4 for an event a 32-bit process logged.
   std::span<const std::byte> payload{};
+  // The stack the session captured for the event (EVENT_HEADER_EXT_TYPE_STACK_TRACE64 or 32): the
+  // return addresses after the 8-byte match id, `stack_frame_bytes` (8 or 4) each, innermost
+  // first. Empty, with 0, when the event has none.
+  std::span<const std::byte> stack{};
+  std::size_t stack_frame_bytes = 0;
   void* record = nullptr;  // The system's EVENT_RECORD, for QueryEventLayout.
 };
 
@@ -129,11 +155,16 @@ struct EtwLayout {
 // them on a worker. Starting a session needs an administrator or a Performance Log Users member:
 // otherwise ERROR_ACCESS_DENIED.
 
-// Starts real-time session `name` with the system's buffer settings (StartTraceW with zero buffer
-// sizes and counts) and query performance counter time stamps.
+// Starts real-time session `name` (StartTraceW) with `settings` and query performance counter time
+// stamps. A system-logger session takes one of the eight SystemTraceProvider slots.
+[[nodiscard]] Result<EtwSession> StartSession(const std::wstring& name,
+                                              const EtwSessionSettings& settings);
+
+// StartSession with the system's buffer settings.
 [[nodiscard]] Result<EtwSession> StartRealTimeSession(const std::wstring& name);
 
-// EnableTraceEx2 with EVENT_CONTROL_CODE_ENABLE_PROVIDER.
+// EnableTraceEx2 with EVENT_CONTROL_CODE_ENABLE_PROVIDER, the provider's stacks property, then
+// EVENT_CONTROL_CODE_CAPTURE_STATE when it has rundown keywords.
 [[nodiscard]] Result<void> EnableProvider(const EtwSession& session, const EtwProvider& provider);
 
 [[nodiscard]] Result<EtwLosses> QueryLosses(const EtwSession& session);

@@ -36,6 +36,7 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | `ImageFlags` | `NtImageFlags` (`MemoryImageInformation`), `UnavailableImageFlags` | `kImageInformationProbe` |
 | `HeaderReader` | `FileHeaderReader` (`pe::ParseHeaders` over the first 8 KiB) | - |
 | `KernelDriverList` | `NativeKernelDriverList` (`native::ReadKernelDrivers`) | - |
+| `SystemViews` | `RundownSystemViews` (`etw::MapFileRundown` over `etw::RunMapFileRundown`), `UnavailableSystemViews` | - (`ChooseSystemViews`: the rundown when this process is elevated) |
 | `ImageExports` | `FileImageExports` (the headers and export directory of a file on a local drive) | - |
 
 `NativeDiskSource` and `NativeAdapterSource` log a failed read at WARN and the next successful one
@@ -218,9 +219,15 @@ list that `ImageFlags` reports mapped not executable is an image-resource mappin
 | `kFailed` | Any other failure, or `PROCESS_VM_READ` refused with the protection level unread; the error in `loader_detail` |
 
 A protected process lists the images and views of its region walk. System (PID 4) lists the
-kernel drivers (`KernelDriverList`), each sized by its file's `SizeOfImage`. Its region walk is
-refused, so its user-mode views (`ntdll.dll`, the 32-bit `ntdll.dll` and `vertdll.dll` on 26300) are
-not listed. Under a token without administrator
+kernel drivers (`KernelDriverList`), each sized by its file's `SizeOfImage`, and its named user-mode
+views (`SystemViews`): its region walk is refused, so they come from the
+[map-file rundown](../etw/README.md#map-file-rundown), whose session is stopped and drained before
+the snapshot uses its result. Each named view is a `kMapped` row, `kNotListed`, sorted with the
+drivers by base; a view without a name is left out, as for every process (on 26300: `ntdll.dll`
+and `vertdll.dll` under `System32`, `ntdll.dll` under `SysWOW64`, and 24 views without a name).
+Concurrent snapshots share one rundown. A rundown that fails, or `UnavailableSystemViews` when the
+process is not elevated, leaves the drivers and sets `ModuleProcess::views_failure`. Under a token
+without administrator
 rights every base is 0 (242 of 242 under a UAC limited token, measured on 26300):
 `native::ReadKernelDrivers` fails with `ERROR_PRIVILEGE_NOT_HELD`, and System has no rows, its
 failure and `drivers_withheld`. A single base of 0 among others gives a row without a path or a
@@ -447,8 +454,9 @@ every group.
 | `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error |
 | `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked; a loader path that can lead to a server or a pipe never, and a device name or a last dot read as named |
 | `ModuleJoinTest` | The join on made-up regions and lists: the main image by the kernel's image path, not the loader list, and none after a rename during the walk, away and back, or with one read failing, the read's file found by identity, a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
+| `SystemViewsTest` | Through fakes: named views join the drivers by base as mapped rows, a nameless view is left out, and a failed view source keeps the drivers with `views_failure` |
 | `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; a module mapped raises the process's virtual size; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
 | `EndpointDiffTest`, `EndpointJoinTest`, `EndpointAddressTest` | The key rule (no PID for a connection), an active close to `TIME_WAIT` over IPv4 and IPv6 as one changed row, a new connection after `TIME_WAIT` as closed plus new, its creation time known or not, a state change, another creation time under a key, two sockets under one key in either order and one of them closing, UDP rows never changed, a failed table; the owner join (an exited owner, PID 0, a reused PID); `AddressText` in the RFC 5952 form, the addresses never looked up, and `IsLoopback` |
 | `EndpointSnapshotterTest` | Over a fake source: two sockets under one key in creation order whichever order the table gives, an owner lookup per socket, kept while it stays; a `TIME_WAIT` row with the owner of the connection it follows, and PID 0 with no earlier row, after `ForgetConnections`, after a `Take` across it and with its owner gone; a failed table keeping its connections |
 | `EndpointLifecycleTest` | On this process's loopback sockets, no administrator rights: a TCP connection new once connected, changed once half closed, and once both ends close the client's row changed to `TIME_WAIT` under this process, every process list read and no row on the server's four-tuple, of any PID, over IPv4 and IPv6 (skipped with the reason where `::1` cannot be bound); a UDP socket new, then closed |
-| `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads. With `SeDebugPrivilege` enabled, `ntoskrnl.exe` has a base, a size and a relocation, and `csrss.exe` (protected) lists region rows marked `kProtected` |
+| `SnapshotAdminTest` (`admin`) | Needs an elevated token with `SeDebugPrivilege`: no process Toolhelp32 lists is missing from the class 5 list. It compares only processes listed both before and after, since others can start or exit between the reads. With `SeDebugPrivilege` enabled, `ntoskrnl.exe` has a base, a size and a relocation, and `csrss.exe` (protected) lists region rows marked `kProtected`. Through `ChooseSystemViews`, System lists named mapped views sorted with its drivers and no `views_failure` |

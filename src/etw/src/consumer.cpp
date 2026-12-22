@@ -1,6 +1,8 @@
 #include "qi/etw/consumer.h"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -70,10 +72,21 @@ struct Consumer::State {
   std::shared_ptr<TraceSource> source;
   ConsumerEnded ended;
   std::atomic<bool> closed{false};
+  std::mutex mutex;  // Guards finished; held for no call.
+  std::condition_variable changed;
+  bool finished = false;  // The thread's task has returned, or never runs.
 
   void Close() noexcept {
     closed.store(true);
     source->Close();
+  }
+
+  void Finish() noexcept {
+    {
+      const std::scoped_lock lock(mutex);
+      finished = true;
+    }
+    changed.notify_all();
   }
 };
 
@@ -100,11 +113,25 @@ Consumer::~Consumer() { Close(); }
 
 Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view kind,
                                  std::shared_ptr<TraceSource> source, ConsumerEnded ended) {
+  // Marks the task returned on every exit path, a throw included.
+  class FinishOnExit {
+   public:
+    explicit FinishOnExit(State& finishing) noexcept : state_(&finishing) {}
+    FinishOnExit(const FinishOnExit&) = delete;
+    FinishOnExit& operator=(const FinishOnExit&) = delete;
+    FinishOnExit(FinishOnExit&&) = delete;
+    FinishOnExit& operator=(FinishOnExit&&) = delete;
+    ~FinishOnExit() { state_->Finish(); }
+
+   private:
+    State* state_;
+  };
   auto state = std::make_shared<State>();
   state->source = std::move(source);
   state->ended = std::move(ended);
   const workers::OperationHandle thread =
       workers.Dedicated(std::format(L"etw-{}", kind), [state](const std::stop_token& stop) {
+        const FinishOnExit finish(*state);
         // Shutdown step 2 stops the token: closing the source ends ProcessTrace.
         const std::stop_callback on_stop(stop, [&state]() noexcept { state->Close(); });
         const Result<void> processed = state->source->Process();
@@ -116,6 +143,7 @@ Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view ki
                                : processed.error());
       });
   if (thread.status() == workers::OperationStatus::kRefused) {
+    state->Finish();
     state->Close();
     return std::unexpected(
         Error::Win32(kErrorCancelled, std::format(L"qi-etw-{}: shutdown has begun", kind)));
@@ -127,6 +155,14 @@ void Consumer::Close() noexcept {
   if (state_) {
     state_->Close();
   }
+}
+
+bool Consumer::WaitEnded(std::chrono::milliseconds bound) const {
+  if (!state_) {
+    return true;
+  }
+  std::unique_lock lock(state_->mutex);
+  return state_->changed.wait_for(lock, bound, [this] { return state_->finished; });
 }
 
 }  // namespace qi::etw
