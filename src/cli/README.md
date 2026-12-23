@@ -30,7 +30,8 @@ completes, then each process whose regions could not be read on stderr. The exit
 `qi handles`. The path is `FoundModule::path` ([services
 README](../services/README.md#moduleservice)), and a text row has no load count. Its words are in
 the same string table (`LoadModuleTexts`): the row layout, the CSV header, the kinds, architectures,
-relocations, loader lists, loader reasons, load reasons and verdicts.
+relocations, loader lists, loader reasons, load reasons and verdicts. What the rows leave out of
+System's mapped files (`SystemViewsLine`) follows the failures on stderr and changes no exit code.
 
 `-s` and `-u` give the query a `services::ModuleCheck`, `-c` its cache-only mode. Each row then ends
 with the facts of its file (`WithModuleFacts`, `WithModuleFactsCsv`): verdict, signer, company,
@@ -67,23 +68,44 @@ shares; `network_output.h` holds only the line and CSV forms. Its words are in t
 (`LoadNetworkTexts`): the row layout, the CSV header, the failure lines, the process words, the
 protocols and the TCP states.
 
-The commands write CSV fields through `CsvField` (`csv.h`), which puts a `'` before a field that
-starts with `=`, `+`, `-`, `@`, a tab or a carriage return, then quotes a field holding a comma,
-quote or line break.
+## qi capture
+
+`CaptureCommand` runs `qi capture` over a `controllers::CaptureController`: it starts the capture,
+stops it after `--seconds` of recording or at Ctrl+C, and then exports it to the `-o` file. It
+prints to stderr only: a line once recording has started, a progress line every 10 s, and at the end
+the counts, what was lost or discarded, and the file. Its words are in the string table
+(`LoadCaptureTexts`).
+
+| Event | Effect |
+|---|---|
+| Ctrl+C or Ctrl+Break before recording has started | The start is canceled; exit code 1 |
+| The first one while recording | The recording stops and the file is written |
+| One during the write, the first | A line states that another one cancels the write |
+| A second one; the console closes; logoff | `Workers::Shutdown`: the sessions end, no file is written, exit code 1 |
+| The capture ends by itself, or its stop is incomplete | A line with the reason; the file is written; exit code 0 |
+| The stop fails | A line with the error; the file is written; exit code 0 |
+
+`qi.exe` takes the first Ctrl+C from the console handler (`CaptureRun::TakeEvent`,
+`apps/qi/capture_run.h`) and posts it to the dispatcher; every other event starts the shutdown.
+
+The commands write CSV fields through `CsvField` (`common` `csv.h`), which puts a `'` before a field
+that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, then quotes a field holding a
+comma, quote or line break.
 
 ## Testing
 
 | Test | Covers |
 |---|---|
-| `CsvTest` | Quoting and the formula escape |
 | `HandlesOutputTest` | Text and CSV rows, an escaped formula name, reasons in the name column, the refusal and failure lines |
-| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, a mapped file of another name, the failure lines |
-| `ModulesCommandTest` | The arguments reaching the query, the signature options among them, rows then process failures, the exit codes |
+| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, a mapped file of another name, the failure lines, the line of each state of System's mapped files |
+| `ModulesCommandTest` | The arguments reaching the query, the signature options among them, rows then process failures then System's missing files, the exit codes |
+| `CaptureOutputTest`, `CaptureCommandTest` | Each line's numbers; over a fake service: `--seconds`, Ctrl+C before, during and after recording, a shutdown during the write, the capture's own end, a failed start, stop and write, the costly option's reason, the exit codes |
+| `CaptureProcessTest` (`admin`) | `qi.exe` as a process, elevated: `--seconds` writes this process's file, registry and UDP actions; one Ctrl+C writes the file, a second one and a closed console leave none; no session is left, and the next run stops those of a killed one |
 | `NetworkOutputTest` | Text and CSV rows with names and port names and numeric under `-n`, the local address as numbers though it has a name, IPv6 in brackets, a UDP row, an escaped field, the creation time, the process column for PID 0 and an exited owner, the failure lines |
 | `NetworkCommandTest` | Over a fake service: the `-p` filter, no watch, rows printed once every name has its answer, `-n` with no lookup, an abandoned lookup printing the address, a failed snapshot, a failed arrangement, a table that could not be read, a stop before the snapshot; in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 | `HandlesCommandTest` | The arguments reaching the query, the exit codes, a failed write canceling the search, and, in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 
-Three ctest scripts run `qi.exe` itself:
+Four ctest scripts run `qi.exe` itself:
 
 - `cmake/QiCheckHandles.cmake` (`qi_handles`): its own handles as CSV, a refused pattern and an
   option without its value.
@@ -96,3 +118,5 @@ Three ctest scripts run `qi.exe` itself:
 - `cmake/QiCheckNetwork.cmake` (`qi_network`): `qi network -n -v -p <PID>` run by a PowerShell child
   lists that child's loopback listener after the header line, and `-p` without its value is
   refused.
+- `cmake/QiCheckCapture.cmake` (`qi_capture`): the refused values of `-o` and `--seconds`, and
+  `-o` without its value.

@@ -57,6 +57,10 @@ class ModulesCommand::Output final : public controllers::ModulesView {
     for (const services::ModuleFailure& failure : state.failures) {
       static_cast<void>(err_(ModuleProcessFailure(failure, texts_)));
     }
+    if (std::wstring note = SystemViewsLine(state.system_views, texts_);
+        state.search == controllers::SearchState::kDone && !note.empty()) {
+      static_cast<void>(err_(std::move(note)));
+    }
     if (finished_) {
       finished_();
     }

@@ -1,0 +1,59 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <stop_token>
+#include <string>
+#include <string_view>
+
+#include "qi/capture/event_store.h"
+#include "qi/common/expected.h"
+#include "qi/native/performance_clock.h"
+
+namespace qi::capture {
+
+// How a capture's rows read as CSV.
+struct CsvFormat {
+  native::PerformanceClock clock{};  // CaptureView::clock.
+  std::int32_t offset_minutes = 0;   // Local time, in minutes east of UTC, for every row.
+  bool stacks = true;                // Whether there is a Stack column.
+  // The form of an NT path or key name to write; empty keeps it.
+  std::function<std::wstring(std::wstring_view nt_path)> path_text{};
+};
+
+// A capture's rows as a CSV file: UTF-8 without a byte order mark, CRLF, one header row, each field
+// through CsvField. The columns and their words are fixed data, the same in every language:
+//
+//   Time (UTC+01:00), Process, PID, TID, Operation, Path, Result, Detail, Duration, Parent PID,
+//   Command Line, Stack
+//
+// The time has 100 ns digits and the zone's offset is in its header alone. Duration is in seconds,
+// empty without one. Parent PID and Command Line are those of the row's process, on process rows
+// only. Stack has the innermost frame first, as module+0xoffset or an address without a module,
+// "; " between frames. A gap marker is a row with a time and its text in Detail.
+class CsvExporter {
+ public:
+  // Rows written so far, and of how many; called after each chunk written to the file.
+  using Progress = std::function<void(std::uint64_t written, std::uint64_t total)>;
+
+  explicit CsvExporter(CsvFormat format);
+
+  [[nodiscard]] std::wstring Header() const;
+  [[nodiscard]] std::wstring Row(const EventRow& row) const;
+
+  // Writes `rows` to a native::ReplacingFile and puts it at `path` last; returns the rows written.
+  // Fails with ERROR_CANCELLED once `stop` is requested, looked at every 1,024 rows and before the
+  // replace, or with the file's error; `path` is then as it was, with no file of ours beside it.
+  // Blocks: call it from a worker.
+  [[nodiscard]] Result<std::uint64_t> Write(const StoreView& rows, const std::wstring& path,
+                                            const std::stop_token& stop,
+                                            const Progress& progress) const;
+
+ private:
+  [[nodiscard]] std::wstring Shown(std::wstring_view nt_path) const;
+  [[nodiscard]] std::wstring TimeText(std::int64_t counter) const;
+
+  CsvFormat format_;
+};
+
+}  // namespace qi::capture

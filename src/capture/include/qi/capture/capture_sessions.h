@@ -82,7 +82,7 @@ class CaptureSessions {
   ~CaptureSessions();
 
   // Fails at once with ERROR_BUSY while a Stop waits for the consumers. Otherwise fails with
-  // ERROR_INVALID_STATE unless stopped, ERROR_ACCESS_DENIED unelevated, ERROR_CANCELLED when
+  // ERROR_INVALID_STATE unless stopped, ERROR_ELEVATION_REQUIRED unelevated, ERROR_CANCELLED when
   // `stop`, a Stop, the shutdown or the destructor comes during the open-handle snapshot, or the
   // first failed call; a failed start leaves nothing running. Blocks: call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const std::stop_token& stop);

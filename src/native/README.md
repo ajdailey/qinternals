@@ -48,7 +48,7 @@ zeros.
 | `open_file.h` | `OpenFile`: one open of a file that others can still write, replace and delete, or only read (`Sharing::kRead`), for its bytes, its identity, its name on the volume and its signature |
 | `process_image.h` | A process's main image base (`PEB.ImageBaseAddress`), reads of its memory, the region at an address (`VirtualQueryEx`) and its secure and ending flags (`QueryProcessFlags`), for the image comparison. `QueryProcessFlags` fails on a short reply or one whose process ID is not the handle's |
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
-| `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
+| `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
 
@@ -209,9 +209,10 @@ verified on a OneDrive folder).
 
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
-- `WriteFileReplacing` writes a temporary file, flushes it and moves it over the target; the move is
-  tried 10 times 25 ms apart on a sharing violation or access denied. The temporary file is created
-  new, never written through a link.
+- `ReplacingFile` writes a temporary file in parts, flushes it and moves it over the target; the
+  move is tried 10 times 25 ms apart on a sharing violation or access denied. The temporary file is
+  created new, never written through a link, and deleted when the object goes without a move.
+  `WriteFileReplacing` is one write of it.
 - `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point
   and checks the final path; `FinalPath::kFollow` follows a junction, for the executable's own
   folder. `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL

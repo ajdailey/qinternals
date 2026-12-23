@@ -74,8 +74,8 @@ struct Capture::Shared {
   void FlushUntilStopped(const std::stop_token& stop);
 
   // Stores what is held, then the trailing gaps; false when `deadline` or `stop` came first.
-  [[nodiscard]] static bool FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
-                                        const std::stop_token& stop);
+  [[nodiscard]] bool FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
+                                 const std::stop_token& stop) const;
   void ReplaceStore(Run& run, detail::Merger& merger, std::int64_t from);
   // The next view's store; the last one goes to `replaced`. Under mutex.
   void SetStoreLocked(std::shared_ptr<const EventStore> store);

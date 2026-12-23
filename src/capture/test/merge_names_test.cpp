@@ -267,23 +267,23 @@ TEST(MergeNamesTest, ARenameWithoutItsCompletionIsDroppedByAnotherName) {
   EXPECT_EQ(LastPath(rig), kPathA) << "the key was used again: the rename may have failed";
 }
 
-// The rename failed: the name's second delete is the file's.
-TEST(MergeNamesTest, ASecondDeleteOfALostRenamesOldNameEndsIt) {
-  std::vector<Rec> recs = LostRename(kPathB);
-  recs.pop_back();  // The key's next name.
-  MergeRig rig;
-  rig.AddAll(recs);
-  rig.Add(Map(kT + kInside + 1));
-  EXPECT_EQ(LastPath(rig), kPathA) << "the first can be the rename's own";
-  MergeRig deleted;
-  deleted.AddAll(recs);
-  deleted.Add(Name(Operation::kFileNameDelete, kT + kInside + 1, kPathA));
-  deleted.Add(Map(kT + kLater));
-  EXPECT_EQ(LastPath(deleted), L"");
-  // The key is another file's now.
-  deleted.Add(Name(Operation::kFileName, kT + kLater + 1, kPathB));
-  deleted.AddAll(Write(kT + (2 * kLater), kOther));
-  EXPECT_EQ(LastPath(deleted), kPathA) << "the rename that failed names no handle";
+// Both sessions report the old name's delete and the new name.
+TEST(MergeNamesTest, ARenameWithoutItsCompletionOutlastsBothSessionsDeletes) {
+  for (const std::uint64_t object : {kObject, kOther}) {
+    std::vector<Rec> recs = LostRename(kPathB);
+    Rec name = Make(Operation::kKernelFileName, Source::kKernelFile, kT + kInside + 1);
+    name.record.object = kKey;
+    name.name = kPathB;
+    Rec deleted = Make(Operation::kKernelFileNameDelete, Source::kKernelFile, kT + kInside);
+    deleted.record.object = kKey;
+    deleted.name = kPathA;
+    recs.insert(recs.end() - 1, deleted);
+    recs.push_back(name);
+    MergeRig rig;
+    rig.AddAll(recs);
+    rig.AddAll(Write(kT + kLater, object));
+    EXPECT_EQ(LastPath(rig), kPathB) << object;
+  }
 }
 
 [[nodiscard]] detail::Name Text(const std::wstring& text) {
@@ -322,7 +322,7 @@ TEST(UnconfirmedRenamesTest, OneRenameAKeyAndPastTheirLimitTheOldestGoesAndIsCou
   EXPECT_EQ(*last.value_or(detail::FileRename{.from = {}, .to = Text(L"none")}).to, L"new");
   EXPECT_FALSE(renames.Take(kKeys).has_value());
   EXPECT_EQ(renames.RetainedBytes(),
-            (kKeys - 2) * (sizeof(detail::UnconfirmedRenames::Entry) + (3 * sizeof(wchar_t))));
+            (kKeys - 2) * (sizeof(detail::FileRename) + (3 * sizeof(wchar_t))));
 }
 
 }  // namespace

@@ -26,18 +26,20 @@ session first, then the order their channel delivered, whichever channel arrived
 | Process | PID and time | An instance per start. A record goes to the instance that ran at its time, so a reused PID never takes the earlier process's name |
 | Command line | PID, both sessions' start records in either order | The kernel record's. Windows cuts it at 512 or 1,024 characters by build, so one of 511 or more is read from the process, and kept when it continues the record's text and the process has the create time of the start or of the start's process list. Otherwise the record's text stays, and at a length that can be a cut one (511, 512, 1,023, 1,024) the process's rows carry `kCutCommandLine` and the rows with it in their detail `kCutDetail` |
 | User part of a stack | Match id, in either order | The addresses of the user part, behind the kernel part's ([below](#stacks-in-two-parts)) |
-| Stack module | Address, in the modules loaded at the row's time | The images and drivers of the start's rundown, whatever the time of its record, then each load and unload. Kernel addresses use the drivers |
+| Stack module | Address, in the modules loaded at the row's time | The images and drivers of the start's rundown, whatever the time of its record, then each load and unload. A kernel session's load or unload that comes late changes nothing. Kernel addresses use the drivers |
 
 A name ends with its object: a file object at its close or a failed create, a file key at its name's
 delete, a key object at its close or a failed open, a KCB at its delete. A rename logs the old
 name's delete inside the operation, which ends nothing: a delete between the rename and its
 completion, or of the name the rename took from the key. Any other delete ends the key's name
 whatever its spelling, as a file opened by its short name is deleted by its long one. A rename whose
-completion was lost takes the first delete of its old name as its own; a second one ends the name. A
+completion was lost takes every delete of its old name as its own, since both sessions report one. A
 rename without a path removes the old name from every object that had it. A name learned before a
 gap stays in use, and its rows carry `kNameBeforeGap`: the gap can hold the event that ended it. An
 ended process takes no record after a gap.
 
+- A rename that failed and whose completion was lost keeps the file's name past the file's own
+  delete, until the key's next name.
 - Two hard links share a file key. The key has one name, the newest, so a map row, which has the key
   alone, can show the other link's. The delete of the link whose name the key has leaves the key
   without a name until the next open, although the other link stays.

@@ -2,6 +2,9 @@
 
 #pragma once
 
+#include <gtest/gtest.h>
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -255,5 +258,25 @@ class MergeRig {
   EventStore store_{StoreLimits{}};
   detail::Merger merger_;
 };
+
+// The rows of `recs` arriving as given and in reverse, which must agree.
+[[nodiscard]] inline std::vector<Row> BothOrders(std::vector<Rec> recs) {
+  MergeRig forward;
+  forward.AddAll(recs);
+  std::vector<Row> rows = forward.Finish();
+  std::ranges::reverse(recs);
+  MergeRig backward;
+  backward.AddAll(recs);
+  const std::vector<Row> reversed = backward.Finish();
+  EXPECT_EQ(rows.size(), reversed.size());
+  for (std::size_t i = 0; i < std::min(rows.size(), reversed.size()); ++i) {
+    EXPECT_EQ(rows.at(i).event.kind, reversed.at(i).event.kind) << i;
+    EXPECT_EQ(rows.at(i).path, reversed.at(i).path) << i;
+    EXPECT_EQ(rows.at(i).event.flags, reversed.at(i).event.flags) << i;
+    EXPECT_EQ(rows.at(i).process.create_time, reversed.at(i).process.create_time) << i;
+    EXPECT_EQ(rows.at(i).command_line, reversed.at(i).command_line) << i;
+  }
+  return rows;
+}
 
 }  // namespace qi::capture::test

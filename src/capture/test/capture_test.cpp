@@ -39,6 +39,8 @@ using test::kBound;
 
 // A generous bound for an effect of another thread; only a defect reaches it.
 constexpr std::chrono::seconds kEffect{30};
+// The stop bound of a stop that stores a long queue: a loaded sanitizer run took over 30 s.
+constexpr std::chrono::minutes kStopHangGuard{5};
 
 [[nodiscard]] bool Eventually(const std::function<bool()>& holds) {
   const auto deadline = std::chrono::steady_clock::now() + kEffect;
@@ -202,6 +204,17 @@ TEST_F(CaptureTest, ASessionThatEndsByItselfShowsUntilTheStop) {
   EXPECT_FALSE(capture->view()->complete);
 }
 
+TEST_F(CaptureTest, OpenObjectsWhoseNameWasGivenUpAreCountedAndLoggedOnceAStart) {
+  constexpr std::size_t kGivenUp = 13;
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->names_given_up = kGivenUp;
+  const std::unique_ptr<Capture> capture = Make(std::move(backend));
+  ASSERT_TRUE(Start(*capture).has_value());
+  EXPECT_EQ(capture->view()->open_names_given_up, kGivenUp);
+  EXPECT_TRUE(capture->Stop());
+  EXPECT_EQ(log_.Count(L"INFO open files and keys: 13 name queries given up after 50 ms"), 1U);
+}
+
 // The clock is the first call of each turn: a throw there is a merge that failed.
 TEST_F(CaptureTest, AMergeThatFailsStopsTheSessionsAndNeverReadsRunning) {
   CaptureEnvironment environment = Environment();
@@ -284,7 +297,7 @@ struct FullStop {
   Capture capture(test.workers_, test.log_, std::move(backend), environment);
   CaptureOptions options = test::SmallOptions();
   options.kernel_channel = stop.channel;
-  options.stop_bound = test::kHeld;
+  options.stop_bound = kStopHangGuard;
   EXPECT_TRUE(CaptureTest::Start(capture, options).has_value());
   hold->store(true);
   EXPECT_TRUE(Eventually([&] { return held->load(); }));

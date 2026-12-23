@@ -1,7 +1,7 @@
 // System's user-mode views in the module snapshot, over fake sources: named views join the kernel
 // drivers by base as mapped views, a view without a name is left out, a failed view source leaves
-// the drivers with views_failure set, an incomplete read keeps its rows with views_failure
-// "incomplete", one that names no view, or has none, sets "no view named" and logs its counts once,
+// the drivers and says kFailed, an incomplete read keeps its rows and says kIncomplete, one that
+// names no view, or has none, says kNoneNamed and logs its counts once,
 // the views left out are counted, the views are read only with System in scope and with the scope's
 // reuse, and a null source is refused.
 
@@ -125,7 +125,7 @@ TEST(SystemViewsTest, NamedViewsJoinTheDriversByBaseAndNamelessOnesAreLeftOut) {
            .size = kViewBytes,
            .nt_path = L"\\Device\\HarddiskVolume9\\mock\\System32\\a.dll"}}));
   ASSERT_EQ(snapshot.processes.size(), 1U);
-  EXPECT_TRUE(snapshot.processes.front().views_failure.empty());
+  EXPECT_EQ(snapshot.processes.front().views, SystemViewsRead::kRead);
   EXPECT_EQ(snapshot.processes.front().unnamed_views, 1U);
   ASSERT_EQ(snapshot.rows.size(), 4U);
   EXPECT_EQ(snapshot.rows.at(0).base, kLowView);
@@ -146,6 +146,7 @@ TEST(SystemViewsTest, AFailedViewSourceKeepsTheDriversAndItsReason) {
       TakeSystem(std::make_unique<UnavailableSystemViews>(L"administrator rights needed"));
   ASSERT_EQ(snapshot.processes.size(), 1U);
   EXPECT_TRUE(snapshot.processes.front().failure.empty());
+  EXPECT_EQ(snapshot.processes.front().views, SystemViewsRead::kFailed);
   EXPECT_NE(snapshot.processes.front().views_failure.find(L"administrator rights needed"),
             std::wstring::npos);
   EXPECT_EQ(snapshot.rows.size(), 2U);
@@ -160,7 +161,7 @@ TEST(SystemViewsTest, AnIncompleteReadKeepsItsRowsAndSaysSo) {
                                     .nt_path = L"\\Device\\HarddiskVolume9\\mock\\a.dll"}},
       std::make_shared<Reads>(), 1));
   ASSERT_EQ(snapshot.processes.size(), 1U);
-  EXPECT_EQ(snapshot.processes.front().views_failure, L"incomplete");
+  EXPECT_EQ(snapshot.processes.front().views, SystemViewsRead::kIncomplete);
   EXPECT_TRUE(snapshot.processes.front().failure.empty());
   EXPECT_EQ(snapshot.rows.size(), 3U);
 }
@@ -181,16 +182,16 @@ constexpr const wchar_t* kMockPath = L"\\Device\\HarddiskVolume9\\mock\\a.dll";
 TEST(SystemViewsTest, AReadThatNamesNoViewSaysSo) {
   const ModuleSnapshot none = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(2, false)));
   ASSERT_EQ(none.processes.size(), 1U);
-  EXPECT_EQ(none.processes.front().views_failure, L"no view named");
+  EXPECT_EQ(none.processes.front().views, SystemViewsRead::kNoneNamed);
   EXPECT_EQ(none.processes.front().unnamed_views, 2U);
   EXPECT_EQ(none.rows.size(), 2U) << "the drivers";
   const ModuleSnapshot one = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(2, true)));
   ASSERT_EQ(one.processes.size(), 1U);
-  EXPECT_TRUE(one.processes.front().views_failure.empty());
+  EXPECT_EQ(one.processes.front().views, SystemViewsRead::kRead);
   EXPECT_EQ(one.processes.front().unnamed_views, 1U);
   const ModuleSnapshot empty = TakeSystem(std::make_unique<PlantedViews>(ViewsOfSystem(0, false)));
   ASSERT_EQ(empty.processes.size(), 1U);
-  EXPECT_EQ(empty.processes.front().views_failure, L"no view named");
+  EXPECT_EQ(empty.processes.front().views, SystemViewsRead::kNoneNamed);
   EXPECT_EQ(empty.processes.front().unnamed_views, 0U);
 }
 

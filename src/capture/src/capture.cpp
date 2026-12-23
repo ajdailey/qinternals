@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -99,6 +100,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
     shared.SetPhaseLocked(CapturePhase::kStarting);
   }
   Result<void> started;
+  std::size_t names_given_up = 0;
   try {
     const std::stop_callback forward(stop, [&start_stop] { start_stop.request_stop(); });
     CaptureOptions with = options;
@@ -111,6 +113,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
       run->manifest = shared.sessions->manifest_channel();
       run->kernel = shared.sessions->kernel_channel();
       run->open = shared.sessions->open_objects();
+      names_given_up = run->open->given_up;
       started = shared.StartThreads(shared_, run);
     }
   } catch (...) {
@@ -138,6 +141,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
                                                              : shared.next.reason));
   }
   shared.next.filter = shared.sessions->filter_rows();
+  shared.next.open_names_given_up = names_given_up;
   shared.SetPhaseLocked(CapturePhase::kRunning);
   return {};
 }
@@ -145,7 +149,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
 bool Capture::Stop() {
   Shared& shared = *shared_;
   std::unique_lock lock(shared.mutex);
-  const steady_clock::time_point deadline = steady_clock::now() + shared.stop_bound;
+  const steady_clock::time_point deadline = shared.environment.stop_clock() + shared.stop_bound;
   while (shared.phase.load() == CapturePhase::kStarting ||
          shared.phase.load() == CapturePhase::kStopping) {
     const CapturePhase seen = shared.phase.load();

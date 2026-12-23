@@ -128,6 +128,18 @@ TEST(ModulesOutputTest, FailuresAsLines) {
             L"qi: System (4): drivers not listed; run as administrator to list them");
 }
 
+TEST(ModulesOutputTest, WhatIsMissingOfSystemsMappedFilesIsALine) {
+  using snapshot::SystemViewsRead;
+  const ModuleTexts texts = test::MockModuleTexts();
+  EXPECT_EQ(SystemViewsLine({}, texts), L"");
+  EXPECT_EQ(SystemViewsLine({.unnamed = 37}, texts), L"unnamed: 37");
+  EXPECT_EQ(SystemViewsLine({.read = SystemViewsRead::kIncomplete, .unnamed = 37}, texts),
+            L"views incomplete");
+  EXPECT_EQ(SystemViewsLine({.read = SystemViewsRead::kNoneNamed}, texts), L"no view named");
+  EXPECT_EQ(SystemViewsLine({.read = SystemViewsRead::kFailed, .error = L"mock"}, texts),
+            L"views failed: mock");
+}
+
 [[nodiscard]] services::FoundModule WithSignature(enrich::Signature signature) {
   services::FoundModule module = MockModule();
   module.facts = std::make_shared<const enrich::FileFacts>(

@@ -1,10 +1,10 @@
 // The shared CSV field: quoting, and the escape of a field a spreadsheet would read as a formula.
 
-#include "qi/cli/csv.h"
+#include "qi/common/csv.h"
 
 #include <gtest/gtest.h>
 
-namespace qi::cli {
+namespace qi {
 namespace {
 
 TEST(CsvTest, QuotesWhatNeedsIt) {
@@ -27,4 +27,4 @@ TEST(CsvTest, AFormulaStartGetsAQuoteMark) {
 }
 
 }  // namespace
-}  // namespace qi::cli
+}  // namespace qi

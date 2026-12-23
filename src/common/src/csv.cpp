@@ -1,9 +1,9 @@
-#include "qi/cli/csv.h"
+#include "qi/common/csv.h"
 
 #include <string>
 #include <string_view>
 
-namespace qi::cli {
+namespace qi {
 
 std::wstring CsvField(std::wstring_view text) {
   std::wstring escaped;
@@ -26,4 +26,4 @@ std::wstring CsvField(std::wstring_view text) {
   return field;
 }
 
-}  // namespace qi::cli
+}  // namespace qi

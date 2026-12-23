@@ -96,6 +96,7 @@ class FakeService final : public services::ModuleService {
       .failures = {services::ModuleFailure{.process = {.pid = 1, .create_time = 1},
                                            .process_name = L"mock.exe",
                                            .error = L"mock error"}},
+      .system_views = {.unnamed = 2},
       .taken = {}};
 }
 
@@ -139,7 +140,8 @@ TEST(ModulesCommandTest, PrintsCsvRowsThenTheFailuresAndExitsZero) {
   EXPECT_EQ(printed->out.front(), test::MockModuleTexts().csv_header);
   EXPECT_EQ(printed->out.back(),
             L"System,4,0x1000,0x0,image,,,,,,,\\SystemRoot\\system32\\ntoskrnl.exe");
-  EXPECT_EQ(printed->err, std::vector<std::wstring>{L"qi: mock.exe (1): mock error"});
+  EXPECT_EQ(printed->err,
+            (std::vector<std::wstring>{L"qi: mock.exe (1): mock error", L"unnamed: 2"}));
 }
 
 TEST(ModulesCommandTest, AProcessNameIsAPrefixAndAFailureExitsOne) {

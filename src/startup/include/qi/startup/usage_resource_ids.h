@@ -10,6 +10,8 @@
 #define IDS_MISSING_LEVEL 3
 #define IDS_UNKNOWN_LEVEL 4  // {}: the level given.
 #define IDS_MISSING_VALUE 5  // {}: the option.
+#define IDS_NOT_CSV 6        // {}: the file name given. qi.exe only.
+#define IDS_BAD_SECONDS 7    // {}: the value given. qi.exe only.
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

@@ -200,7 +200,7 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
       ReplaceStore(run, merger, *now_ordered.clear_from);
     }
     const detail::MergePump::Turn turn = pump.Run();
-    if (now_ordered.finish && (turn.emptied || steady_clock::now() >= now_ordered.deadline)) {
+    if (now_ordered.finish && (turn.emptied || environment.stop_clock() >= now_ordered.deadline)) {
       const bool complete = turn.emptied && FinishStore(run, merger, now_ordered, stop);
       Measure(run, merger);
       MergeEnded(run.id, complete, complete ? L"" : L"the stop's bound came before every row");
@@ -222,9 +222,9 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
 }
 
 bool Capture::Shared::FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
-                                  const std::stop_token& stop) {
+                                  const std::stop_token& stop) const {
   while (merger.Flush(kFlushRecords)) {
-    if (stop.stop_requested() || steady_clock::now() >= ordered.deadline) {
+    if (stop.stop_requested() || environment.stop_clock() >= ordered.deadline) {
       return false;
     }
   }

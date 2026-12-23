@@ -9,7 +9,7 @@
 
 #include "format_text.h"
 #include "qi/cli/cli_resource_ids.h"
-#include "qi/cli/csv.h"
+#include "qi/common/csv.h"
 
 namespace qi::cli {
 using detail::FormatText;

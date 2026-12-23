@@ -17,14 +17,13 @@
 #include "file_handles.h"
 #include "qi/native/folders.h"
 #include "qi/native/open_file.h"
+#include "qi/native/replacing_file.h"
 #include "qi/native/text.h"
 
 namespace qi::native {
 namespace {
 
 constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-constexpr int kMoveTries = 10;
-constexpr DWORD kMoveRetryMilliseconds = 25;
 constexpr unsigned kFileTimeHighShift = 32;
 
 [[nodiscard]] Error LastError(const std::wstring& operation) {
@@ -224,49 +223,11 @@ Result<FileStamp> QueryFileStamp(const std::wstring& path) {
 }
 
 Result<void> WriteFileReplacing(const std::wstring& path, std::span<const std::byte> bytes) {
-  if (bytes.size() > std::numeric_limits<DWORD>::max()) {
-    return std::unexpected(Error::Win32(ERROR_FILE_TOO_LARGE, std::format(L"write {}", path)));
+  Result<ReplacingFile> file = ReplacingFile::Create(path);
+  if (!file) {
+    return std::unexpected(file.error());
   }
-  const std::wstring temporary = std::format(L"{}.{}.tmp", path, GetCurrentProcessId());
-  {
-    // CREATE_NEW, the name itself: a planted link at the temporary name is removed, never
-    // written through.
-    static_cast<void>(DeleteFileW(temporary.c_str()));
-    const wil::unique_hfile file(
-        CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (!file) {
-      return std::unexpected(LastError(std::format(L"CreateFileW({}, write)", temporary)));
-    }
-    const auto count = static_cast<DWORD>(bytes.size());
-    DWORD written = 0;
-    std::optional<Error> error;
-    if (count != 0 && WriteFile(file.get(), bytes.data(), count, &written, nullptr) == 0) {
-      error = LastError(std::format(L"WriteFile({})", temporary));
-    } else if (written != count) {
-      error = Error::Win32(ERROR_WRITE_FAULT, std::format(L"WriteFile({}): {} of {} bytes",
-                                                          temporary, written, count));
-    } else if (FlushFileBuffers(file.get()) == 0) {
-      error = LastError(std::format(L"FlushFileBuffers({})", temporary));
-    }
-    if (error) {
-      static_cast<void>(DeleteFileW(temporary.c_str()));
-      return std::unexpected(*error);
-    }
-  }
-  constexpr DWORD kFlags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
-  for (int attempt = 1;; ++attempt) {
-    if (MoveFileExW(temporary.c_str(), path.c_str(), kFlags) != 0) {
-      return {};
-    }
-    const DWORD error = GetLastError();
-    if ((error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) ||
-        attempt == kMoveTries) {
-      static_cast<void>(DeleteFileW(temporary.c_str()));
-      return std::unexpected(Error::Win32(error, std::format(L"MoveFileExW({})", path)));
-    }
-    Sleep(kMoveRetryMilliseconds);
-  }
+  return file->Write(bytes).and_then([&file] { return file->Commit(); });
 }
 
 Result<void> MoveFileReplacing(const std::wstring& from, const std::wstring& to) {

@@ -37,9 +37,9 @@ using test::CountOf;
 using test::FakeBackend;
 using test::FakeSource;
 using test::kBound;
-using test::kErrorAccessDenied;
 using test::kErrorBadLength;
 using test::kErrorCancelled;
+using test::kErrorElevation;
 using test::kErrorInvalidState;
 using test::SmallOptions;
 using test::SnapshotGate;
@@ -275,7 +275,7 @@ TEST_F(CaptureSessionsTest, AnUnelevatedStartStartsNothing) {
   CaptureSessions sessions(workers_, log_, std::move(backend));
   const Result<void> started = sessions.Start(SmallOptions(), std::stop_token());
   ASSERT_FALSE(started.has_value());
-  EXPECT_EQ(started.error().code(), kErrorAccessDenied);
+  EXPECT_EQ(started.error().code(), kErrorElevation);
   EXPECT_TRUE(calls_->Taken().empty());
   EXPECT_EQ(sessions.state(), CaptureState::kStopped);
 }

@@ -20,6 +20,7 @@
 #include "qi/services/checked_file.h"
 #include "qi/services/module_service.h"
 #include "qi/snapshot/file_facts_map.h"
+#include "qi/snapshot/module_snapshot.h"
 #include "qi/ui/module_cells.h"
 #include "qi/ui/report_list.h"
 #include "qi/ui/strings.h"
@@ -33,6 +34,25 @@ using controllers::SearchState;
 using detail::Checked;
 using services::FoundModule;
 using services::ModuleColumn;
+
+// What the list leaves out of System's mapped files; empty when nothing.
+[[nodiscard]] std::wstring SystemViewsText(const services::SystemViewsNote& note) {
+  switch (note.read) {
+    case snapshot::SystemViewsRead::kFailed:
+      return Format(IDS_MODULES_VIEWS_FAILED, note.error);
+    case snapshot::SystemViewsRead::kIncomplete:
+      return Text(IDS_MODULES_VIEWS_INCOMPLETE);
+    case snapshot::SystemViewsRead::kNoneNamed:
+      return Text(IDS_MODULES_VIEWS_NONE_NAMED);
+    case snapshot::SystemViewsRead::kRead:
+      break;
+  }
+  if (note.unnamed == 0) {
+    return {};
+  }
+  return note.unnamed == 1 ? Text(IDS_MODULES_VIEWS_UNNAMED_ONE)
+                           : Format(IDS_MODULES_VIEWS_UNNAMED, note.unnamed);
+}
 
 }  // namespace
 
@@ -121,6 +141,9 @@ SearchShown ModulesPage::Shown() const {
       if (const std::size_t failed = state_.failures.size(); failed > 0) {
         shown.status =
             failed == 1 ? Text(IDS_MODULES_NOT_READ_ONE) : Format(IDS_MODULES_NOT_READ, failed);
+      }
+      if (const std::wstring note = SystemViewsText(state_.system_views); !note.empty()) {
+        shown.status += (shown.status.empty() ? L"" : L"; ") + note;
       }
       break;
     case SearchState::kIdle:

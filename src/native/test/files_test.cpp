@@ -26,6 +26,7 @@
 #include "qi/common/expected.h"
 #include "qi/native/devices.h"
 #include "qi/native/open_file.h"
+#include "qi/native/replacing_file.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/remote_spellings.h"
 #include "qi/test_support/result_value.h"
@@ -102,6 +103,47 @@ TEST(FilesTest, WriteFileReplacingReplacesAndLeavesNoTemporaryFile) {
   EXPECT_EQ(entries->front().name, L"s.conf");
   EXPECT_FALSE(entries->front().directory);
   EXPECT_EQ(guard.Delta(), kUnchanged);
+}
+
+// The target stays as it was until the commit, and a file that is not committed leaves nothing.
+TEST(FilesTest, AFileWrittenInPartsReplacesAtItsCommitOnly) {
+  const ScopedTempDir dir;
+  const std::wstring path = (dir.path() / L"rows.csv").wstring();
+  const HandleCountGuard guard;
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
+  for (const bool commit : {false, true}) {
+    {
+      Result<ReplacingFile> file = ReplacingFile::Create(path);
+      ASSERT_TRUE(file);
+      EXPECT_TRUE(file->Write(Bytes("first ")));
+      EXPECT_TRUE(file->Write(Bytes("second")));
+      EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
+      if (commit) {
+        EXPECT_TRUE(file->Commit());
+      }
+    }
+    EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), commit ? "first second" : "old");
+    const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
+    ASSERT_TRUE(entries);
+    EXPECT_EQ(entries->size(), 1U);
+  }
+  EXPECT_EQ(guard.Delta(), kUnchanged);
+}
+
+TEST(FilesTest, ACommitThatFailsLeavesTheTargetAndNoTemporaryFile) {
+  const ScopedTempDir dir;
+  const std::wstring path = (dir.path() / L"rows.csv").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
+  const wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  ASSERT_TRUE(reader);
+  Result<ReplacingFile> file = ReplacingFile::Create(path);
+  ASSERT_TRUE(file);
+  EXPECT_TRUE(file->Write(Bytes("new")));
+  EXPECT_FALSE(file->Commit());
+  const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
+  ASSERT_TRUE(entries);
+  EXPECT_EQ(entries->size(), 1U);
 }
 
 TEST(FilesTest, MoveFailsWhileAReaderLacksDeleteSharing) {

@@ -402,6 +402,8 @@ rows under the elevation banner. `WindowMoves` places the controls in one step (
 - Processes not read: their rows show while neither a pattern nor Relocated only filters the list,
   since they have no path to match; the progress row counts them after every search. System's reason
   in a run without administrator rights is that the driver list needs them.
+- System's mapped files: after a search that lists mapped views, the progress row also states why
+  some are missing, or how many have no name (`ModulesState::system_views`).
 - Modules, on the Handles tab's Find bar, takes Find's pattern and the `.*` toggle to the Modules tab
   and searches there, so Find Handle or DLL reaches both.
 - Accessible names: Find, the `.*` toggle, Type, the Modules button, Auto-refresh, the progress bar

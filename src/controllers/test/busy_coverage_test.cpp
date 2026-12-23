@@ -103,6 +103,13 @@ const Table& CoverageTable() {
       {"capture-merge", Busy::kContinuous},          // Capture::Start: the merge.
       {"capture-flush", Busy::kContinuous},          // Capture::Start: the sessions' flushes.
       {"capture release", Busy::kContinuous},        // Capture: a replaced store's memory.
+      {"capture-names", Busy::kContinuous},    // CaptureService's name queries of the open handles.
+      {"capture start", Busy::kBusy},          // CaptureService::Start.
+      {"capture updates", Busy::kContinuous},  // Start: the running capture's state.
+      {"capture stop", Busy::kBusy},           // CaptureService::Stop, the user's.
+      {"capture end", Busy::kContinuous},      // Stop of a capture that ended by itself.
+      {"capture export", Busy::kBusy},         // CaptureService::Export.
+      {"qi capture startup", Busy::kContinuous},  // qi capture: Start, probes, the service.
   };
   return kTable;
 }

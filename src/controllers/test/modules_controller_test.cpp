@@ -79,6 +79,7 @@ class FakeModulesView final : public ModulesView {
       .failures = {services::ModuleFailure{.process = {.pid = kMockPid, .create_time = 1},
                                            .process_name = L"mock.exe",
                                            .error = L"mock error"}},
+      .system_views = {.unnamed = 2},
       .taken = std::chrono::system_clock::time_point(std::chrono::seconds(1))};
 }
 
@@ -144,6 +145,7 @@ TEST_F(ModulesControllerTest, ASearchShowsItsRowsAndFailures) {
   EXPECT_EQ(state.processes, 2U);
   ASSERT_EQ(state.failures.size(), 1U);
   EXPECT_EQ(state.failures.front().error, L"mock error");
+  EXPECT_EQ(state.system_views.unnamed, 2U);
   EXPECT_EQ(state.busy_count, 0U);
   EXPECT_FALSE(state.enablement.enabled(ModuleCommand::kCancel));
 }

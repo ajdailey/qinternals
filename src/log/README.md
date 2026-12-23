@@ -83,14 +83,16 @@ same portable copy cannot write a debug log file or open the folder (not verifie
 ## Command line
 
 `ParseCommandLine` serves both programs: `-d error|warn|info|debug|trace` (ASCII case ignored) and
-`-l`. `qi.exe` also takes `--version`, the `handles`, `modules` or `network` command; the
+`-l`. `qi.exe` also takes `--version`, the `handles`, `modules`, `network` or `capture` command; the
 arguments after the command are its options (`HandlesArguments`, `ModulesArguments`,
-`NetworkArguments`), with `-d` and `-l` still taken, and for `handles` and `modules` one pattern
-([root README](../../README.md#command-line)). `qinternals.exe` takes `--restart-event <name>`, which an
-[elevated restart](../services/README.md#elevated-restart) passes to the new instance and the usage
-line leaves out. A repeated option takes its last value. Anything else, or an option without its
-value, is refused: the program prints the refusal and its usage line to stderr and exits 2. A
-command's option without its value is `kMissingValue`.
+`NetworkArguments`, `CaptureArguments`), with `-d` and `-l` still taken, and for `handles` and
+`modules` one pattern ([root README](../../README.md#command-line)). `qinternals.exe` takes
+`--restart-event <name>`, which an [elevated restart](../services/README.md#elevated-restart) passes
+to the new instance and the usage line leaves out. A repeated option takes its last value. Anything
+else, or an option without its value, is refused: the program prints the refusal and its usage line
+to stderr and exits 2. A command's option without its value is `kMissingValue`, a `capture -o` name
+that does not end in `.csv` `kNotCsv`, and a `--seconds` value that is no whole number from 1 to
+4,294,967,295 `kBadSeconds`.
 
 ## Diagnostics bundle
 

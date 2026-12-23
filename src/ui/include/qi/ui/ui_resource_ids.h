@@ -354,6 +354,12 @@
 #define IDS_MODULES_VERIFY 2570
 #define IDS_MODULES_UNVERIFIED_ONLY 2571
 #define IDS_MODULES_CHECKING 2572  // {0} files checked, {1} files.
+// What the list leaves out of System's mapped files.
+#define IDS_MODULES_VIEWS_FAILED 2573  // {}: the error.
+#define IDS_MODULES_VIEWS_INCOMPLETE 2574
+#define IDS_MODULES_VIEWS_NONE_NAMED 2575
+#define IDS_MODULES_VIEWS_UNNAMED 2576  // {}: files.
+#define IDS_MODULES_VIEWS_UNNAMED_ONE 2577
 
 // Signatures: the Options menu, Verify Signature, the notices, the reasons in a row's description;
 // {} is a std::format field.

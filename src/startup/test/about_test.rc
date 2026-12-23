@@ -14,4 +14,6 @@ BEGIN
     IDS_MISSING_LEVEL "test: -d needs a level"
     IDS_UNKNOWN_LEVEL "test: unknown level {}"
     IDS_MISSING_VALUE "test: {} needs a value"
+    IDS_NOT_CSV "test: {} is not .csv"
+    IDS_BAD_SECONDS "test: {} is not seconds"
 END

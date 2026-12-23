@@ -178,7 +178,10 @@ void Merger::Join(HeldRecord& held, std::uint32_t slot) {
       }
       return;
     case Operation::kKernelImageUnload:
-      processes_.KernelUnloaded(processes_.At(held.record.pid, held.record.time), held.record.key);
+      if (!held.late) {  // A newer image may be at its base already.
+        processes_.KernelUnloaded(processes_.At(held.record.pid, held.record.time),
+                                  held.record.key);
+      }
       return;
     case Operation::kMapFile:
     case Operation::kUnmapFile:

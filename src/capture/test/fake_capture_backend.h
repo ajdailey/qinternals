@@ -45,7 +45,7 @@ namespace qi::capture::test {
 inline constexpr std::chrono::seconds kBound{5};
 // The stop bound of a stop the test ends by draining the sources: only a defect reaches it.
 inline constexpr std::chrono::seconds kHeld{30};
-inline constexpr std::uint32_t kErrorAccessDenied = 5;
+inline constexpr std::uint32_t kErrorElevation = 740;
 inline constexpr std::uint32_t kErrorBadLength = 24;
 inline constexpr std::uint32_t kErrorBusy = 170;
 inline constexpr std::uint32_t kErrorCancelled = 1223;
@@ -284,6 +284,7 @@ class FakeBackend final : public CaptureBackend {
   std::shared_ptr<Calls> calls;
   bool elevated = true;
   bool fail_kernel = false;
+  std::size_t names_given_up = 0;        // ReadOpenObjects' given_up.
   bool wait_for_stop = false;            // ReadOpenObjects returns only once its stop is requested.
   std::shared_ptr<SnapshotGate> gate{};  // ReadOpenObjects passes it, when set.
   std::function<void()> at_kernel_start{};  // Called by the kernel session's start, when set.
@@ -306,11 +307,13 @@ class FakeBackend final : public CaptureBackend {
       changed.wait(lock, stop, [] { return false; });
     }
     OpenObjects open;
+    open.given_up = names_given_up;
     open.files.push_back({.object = 1, .name = L"\\Device\\HarddiskVolume9\\mock\\open.txt"});
     return open;
   }
   Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
-    calls->Add(L"start " + spec.kind);
+    const bool plain = spec.kind == L"capture" && !spec.stacks;
+    calls->Add(L"start " + spec.kind + (plain ? L" without stacks" : L""));
     if (spec.kind == L"kernel" && at_kernel_start) {
       at_kernel_start();
     }

@@ -199,34 +199,48 @@ TEST_F(CaptureStoreTest, ReleasedChannelsAreFreedAndTheirLossesStay) {
 
 // The merge stops short of the stop's bound, so that what it left out is told and not its lateness.
 TEST_F(CaptureStoreTest, AMergeThatRunsOutOfTimeTellsTheRowsItLeftOut) {
-  constexpr std::chrono::milliseconds kStopBound{5000};
-  constexpr std::chrono::milliseconds kUntilLate{4600};  // Past the merge's part of the bound.
-  constexpr int kDelivered = 40'000;                     // More than two turns take.
-  constexpr int kTries = 3;  // The host can hold the merge past the bound.
-  std::wstring reason;
-  for (int i = 0; i < kTries && reason != L"the stop's bound came before every row"; ++i) {
-    const auto held_until = std::make_shared<std::atomic<std::chrono::steady_clock::time_point>>(
-        std::chrono::steady_clock::time_point());
-    CaptureEnvironment environment = Environment(std::make_shared<Gate>());
-    environment.now = [held_until, test = std::this_thread::get_id()] {
-      if (std::this_thread::get_id() != test) {
-        std::this_thread::sleep_until(held_until->load());
-      }
-      return kNow;
-    };
-    std::unique_ptr<FakeBackend> backend = Backend();
-    DeliverAtStop(*backend, kDelivered);
-    Capture capture(workers_, log_, std::move(backend), std::move(environment));
-    CaptureOptions options = test::SmallOptions();
-    options.kernel_channel.records = std::size_t{2} * kDelivered;
-    options.stop_bound = kStopBound;
-    ASSERT_TRUE(Start(capture, options).has_value());
-    held_until->store(std::chrono::steady_clock::now() + kUntilLate);
-    EXPECT_FALSE(capture.Stop());
-    EXPECT_LT(capture.view()->events, std::uint64_t{kDelivered});
-    reason = capture.view()->reason;
-  }
-  EXPECT_EQ(reason, L"the stop's bound came before every row");
+  constexpr std::chrono::milliseconds kBeforeTheBound{400};  // Past the merge's part of it.
+  constexpr int kDelivered = 40'000;                         // More than a flush stores at once.
+  CaptureOptions options = test::SmallOptions();
+  options.kernel_channel.records = std::size_t{2} * kDelivered;
+  options.stop_bound = test::kHeld;
+  CaptureEnvironment environment = Environment(std::make_shared<Gate>());
+  const auto began = std::chrono::steady_clock::now();
+  environment.stop_clock = [began, late = began + options.stop_bound - kBeforeTheBound,
+                            test = std::this_thread::get_id()] {
+    return std::this_thread::get_id() == test ? began : late;
+  };
+  std::unique_ptr<FakeBackend> backend = Backend();
+  DeliverAtStop(*backend, kDelivered);
+  Capture capture(workers_, log_, std::move(backend), std::move(environment));
+  ASSERT_TRUE(Start(capture, options).has_value());
+  EXPECT_FALSE(capture.Stop());
+  EXPECT_LT(capture.view()->events, std::uint64_t{kDelivered});
+  EXPECT_EQ(capture.view()->reason, L"the stop's bound came before every row");
+}
+
+// The time runs out after the queue was read, during the store of the rows the window held.
+TEST_F(CaptureStoreTest, AMergeThatRunsOutOfTimeAtItsLastRowsTellsThatToo) {
+  constexpr int kDelivered = 40'000;  // More than a flush stores at once.
+  CaptureOptions options = test::SmallOptions();
+  options.kernel_channel.records = std::size_t{2} * kDelivered;
+  options.stop_bound = test::kHeld;
+  CaptureEnvironment environment = Environment(std::make_shared<Gate>());
+  const auto store = std::make_shared<std::shared_ptr<const EventStore>>();
+  environment.stop_clock = [store, began = std::chrono::steady_clock::now(),
+                            bound = options.stop_bound, test = std::this_thread::get_id()] {
+    const bool flushed = std::this_thread::get_id() != test && (*store)->Stored() != 0;
+    return flushed ? began + bound : began;
+  };
+  std::unique_ptr<FakeBackend> backend = Backend();
+  DeliverAtStop(*backend, kDelivered);
+  Capture capture(workers_, log_, std::move(backend), std::move(environment));
+  ASSERT_TRUE(Start(capture, options).has_value());
+  *store = capture.view()->store;  // Read by the merge from the stop's order on.
+  EXPECT_FALSE(capture.Stop());
+  EXPECT_GT(capture.view()->events, 0U);
+  EXPECT_LT(capture.view()->events, std::uint64_t{kDelivered});
+  EXPECT_EQ(capture.view()->reason, L"the stop's bound came before every row");
 }
 
 TEST_F(CaptureStoreTest, AStopEndsInItsBoundBesideAMergeThatDoesNot) {

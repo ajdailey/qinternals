@@ -120,6 +120,15 @@ struct ModuleFailure {
   friend bool operator==(const ModuleFailure&, const ModuleFailure&) = default;
 };
 
+// What a search's rows leave out of System's mapped files.
+struct SystemViewsNote {
+  snapshot::SystemViewsRead read = snapshot::SystemViewsRead::kRead;
+  std::wstring error{};     // Of kFailed.
+  std::size_t unnamed = 0;  // Left out for want of a name.
+
+  friend bool operator==(const SystemViewsNote&, const SystemViewsNote&) = default;
+};
+
 // A column of the module lists, for their sort.
 enum class ModuleColumn : std::uint8_t {
   kProcess,
@@ -163,6 +172,8 @@ struct ModuleSearchResult {
   std::vector<std::uint32_t> order{};                    // SortModules; empty without an order.
   std::size_t processes = 0;                             // Processes in the scope.
   std::vector<ModuleFailure> failures;
+  // Default where System is not in the scope or has a failure, or the query lists no mapped view.
+  SystemViewsNote system_views{};
   std::chrono::system_clock::time_point taken;
   // IndexByBase of `rows`, built on the search's worker: the controller finds a row by its process
   // and base without a pass over the rows on the UI thread.

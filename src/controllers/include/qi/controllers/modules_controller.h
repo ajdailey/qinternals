@@ -69,6 +69,7 @@ struct ModulesState {
   std::size_t found = 0;                          // Modules among the rows.
   std::size_t processes = 0;                      // Processes the last search read.
   std::vector<services::ModuleFailure> failures;  // Processes whose modules could not be read.
+  services::SystemViewsNote system_views;         // Of the last search.
   std::wstring failure;                           // Why the search failed.
   std::optional<std::chrono::system_clock::time_point> taken;  // The snapshot of the rows.
   std::chrono::seconds auto_refresh{0};                        // One of kAutoRefreshIntervals.
@@ -214,6 +215,7 @@ class ModulesController final : public ControllerBase {
   std::size_t found_ = 0;
   std::size_t processes_ = 0;
   std::vector<services::ModuleFailure> failures_;
+  services::SystemViewsNote system_views_;
   std::wstring failure_;
   std::optional<std::chrono::system_clock::time_point> taken_;
   services::ModuleQuery searching_;  // The query in flight.

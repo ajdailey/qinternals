@@ -40,6 +40,12 @@ std::vector<std::wstring> UsageLines(const std::optional<log::UsageError>& error
       case log::UsageProblem::kMissingValue:
         lines.push_back(Line(IDS_MISSING_VALUE, error->argument));
         break;
+      case log::UsageProblem::kNotCsv:
+        lines.push_back(Line(IDS_NOT_CSV, error->argument));
+        break;
+      case log::UsageProblem::kBadSeconds:
+        lines.push_back(Line(IDS_BAD_SECONDS, error->argument));
+        break;
     }
   }
   lines.push_back(Line(IDS_USAGE, {}));

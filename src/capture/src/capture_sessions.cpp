@@ -33,7 +33,7 @@
 namespace qi::capture {
 namespace {
 
-constexpr std::uint32_t kErrorAccessDenied = 5;     // ERROR_ACCESS_DENIED
+constexpr std::uint32_t kErrorElevation = 740;      // ERROR_ELEVATION_REQUIRED
 constexpr std::uint32_t kErrorOutOfMemory = 14;     // ERROR_OUTOFMEMORY: an exception's stand-in.
 constexpr std::uint32_t kErrorBusy = 170;           // ERROR_BUSY
 constexpr std::uint32_t kErrorCancelled = 1223;     // ERROR_CANCELLED
@@ -47,7 +47,7 @@ constexpr std::uint32_t kErrorInvalidState = 5023;  // ERROR_INVALID_STATE
   try {
     if (!backend.Elevated()) {
       return std::unexpected(
-          Error::Win32(kErrorAccessDenied, L"capture: administrator rights needed"));
+          Error::Win32(kErrorElevation, L"capture: administrator rights needed"));
     }
     auto open = std::make_shared<const OpenObjects>(backend.ReadOpenObjects(stop));
     if (stop.stop_requested()) {
@@ -216,6 +216,11 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
     const std::stop_callback forward(stop, [&canceler]() noexcept { canceler.request_stop(); });
     return ReadSnapshot(*shared.backend, canceler.get_token());
   }();
+  if (open && (*open)->given_up != 0 && shared.log->Enabled(LogLevel::kInfo)) {
+    shared.log->Write(LogLevel::kInfo, L"capture",
+                      std::format(L"open files and keys: {} name queries given up after {} ms",
+                                  (*open)->given_up, kOpenObjectNameWait.count()));
+  }
   const std::unique_lock lock = shared.session_lock.Lock();
   if (!shared.StartIsCurrentLocked(mine)) {
     abandon.release();  // Whoever ended this start owns the state.

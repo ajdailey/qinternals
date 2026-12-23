@@ -162,6 +162,7 @@ Result<ModuleSearchResult> RunModuleSearch(
                             .modules = rows->size(),
                             .processes = snapshot->processes.size(),
                             .failures = {},
+                            .system_views = {},
                             .taken = snapshot->taken};
   for (const snapshot::ModuleProcess& process : snapshot->processes) {
     if (!process.failure.empty()) {
@@ -169,6 +170,10 @@ Result<ModuleSearchResult> RunModuleSearch(
                                               .process_name = process.name,
                                               .error = process.failure,
                                               .drivers_withheld = process.drivers_withheld});
+    } else if (query.mapped_views && !query.relocated_only &&
+               (process.views != snapshot::SystemViewsRead::kRead || process.unnamed_views > 0)) {
+      result.system_views = {
+          .read = process.views, .error = process.views_failure, .unnamed = process.unnamed_views};
     }
   }
   if (filter->ShowsFailures()) {

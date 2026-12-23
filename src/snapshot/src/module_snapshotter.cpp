@@ -35,9 +35,6 @@ namespace qi::snapshot {
 namespace {
 
 constexpr std::wstring_view kComponent = L"snapshot";
-// ModuleProcess::views_failure of a read that was not Complete, and of one that named no view.
-constexpr const wchar_t* kViewsIncomplete = L"incomplete";
-constexpr const wchar_t* kNoViewNamed = L"no view named";
 constexpr std::size_t kSourceCount = 7;  // The members of ModuleSources.
 // The DOS, file and optional headers and a full section table fit in 8 KiB.
 constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
@@ -81,7 +78,7 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
 
 // System's named user-mode views: mapped views, in no loader list. A view the rundown names no
 // file for is left out, as a nameless view is for every process, and counted in `process`'s
-// unnamed_views. Sets its views_failure when the read was not Complete or named none of them; the
+// unnamed_views. Sets its `views` when the read was not Complete or named none of them; the
 // rows stand.
 [[nodiscard]] Result<std::vector<ModuleRow>> SystemViewRows(ModuleProcess& process,
                                                             SystemViews& source,
@@ -92,9 +89,9 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
     return std::unexpected(read.error());
   }
   if (!read->counts.Complete()) {
-    process.views_failure = kViewsIncomplete;
+    process.views = SystemViewsRead::kIncomplete;
   } else if (NoneNamed(read->views)) {
-    process.views_failure = kNoViewNamed;
+    process.views = SystemViewsRead::kNoneNamed;
   }
   std::vector<ModuleRow> rows;
   for (etw::MappedView& view : read->views) {
@@ -256,6 +253,7 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
                                                   .protected_process = false,
                                                   .failure = {},
                                                   .drivers_withheld = false,
+                                                  .views = SystemViewsRead::kRead,
                                                   .views_failure = {},
                                                   .unnamed_views = 0});
     }
@@ -284,6 +282,7 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
         if (stop.stop_requested()) {
           return std::unexpected(Canceled());
         }
+        process.views = SystemViewsRead::kFailed;
         process.views_failure = views.error().ToString();
       }
       Result<std::vector<native::KernelDriver>> drivers = sources_.drivers->Read();

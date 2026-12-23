@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -58,7 +59,8 @@ struct CaptureView {
   // least.
   std::chrono::milliseconds lag{0};
   FilterRows filter{};
-  native::PerformanceClock clock{};  // The start, for the rows' times.
+  std::size_t open_names_given_up = 0;  // OpenObjects::given_up of the start.
+  native::PerformanceClock clock{};     // The start, for the rows' times.
   // Why the phase is kEnded or kFailed, or what the last stop left out.
   std::wstring reason{};
   // Whether the last stop stored every record delivered; true before one.
@@ -71,6 +73,9 @@ struct CaptureEnvironment {
   std::function<std::int64_t()> now;  // Performance counter.
   // MergeOptions::read_command_line.
   std::function<std::optional<RunningCommandLine>(std::uint32_t pid)> read_command_line;
+  // The time by which a stop and the merge it ends keep to the stop's bound.
+  std::function<std::chrono::steady_clock::time_point()> stop_clock =
+      std::chrono::steady_clock::now;
 };
 [[nodiscard]] CaptureEnvironment SystemCaptureEnvironment();
 

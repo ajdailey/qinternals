@@ -11,7 +11,7 @@
 
 #include "format_text.h"
 #include "qi/cli/cli_resource_ids.h"
-#include "qi/cli/csv.h"
+#include "qi/common/csv.h"
 
 namespace qi::cli {
 namespace {
@@ -77,6 +77,10 @@ Result<ModuleTexts> LoadModuleTexts() {
           .and_then([&] { return load(IDS_MODULES_FAILED, texts.failed); })
           .and_then([&] { return load(IDS_MODULES_PROCESS_FAILED, texts.process_failed); })
           .and_then([&] { return load(IDS_MODULES_DRIVERS_WITHHELD, texts.drivers_withheld); })
+          .and_then([&] { return load(IDS_VIEWS_FAILED, texts.views_failed); })
+          .and_then([&] { return load(IDS_VIEWS_INCOMPLETE, texts.views_incomplete); })
+          .and_then([&] { return load(IDS_VIEWS_NONE_NAMED, texts.views_none_named); })
+          .and_then([&] { return load(IDS_VIEWS_UNNAMED, texts.views_unnamed); })
           .and_then([&] { return load(IDS_PATTERN_INVALID, texts.invalid_pattern); })
           .and_then([&] { return LoadRun(IDS_PATTERN_PARENTHESIS, texts.problems, 0); })
           .and_then([&] { return LoadRun(IDS_KIND_IMAGE, texts.kinds, 0); })
@@ -159,6 +163,20 @@ std::wstring ModuleProcessFailure(const services::ModuleFailure& failure,
     return FormatText(texts.drivers_withheld, failure.process_name, failure.process.pid);
   }
   return FormatText(texts.process_failed, failure.process_name, failure.process.pid, failure.error);
+}
+
+std::wstring SystemViewsLine(const services::SystemViewsNote& note, const ModuleTexts& texts) {
+  switch (note.read) {
+    case snapshot::SystemViewsRead::kFailed:
+      return FormatText(texts.views_failed, note.error);
+    case snapshot::SystemViewsRead::kIncomplete:
+      return texts.views_incomplete;
+    case snapshot::SystemViewsRead::kNoneNamed:
+      return texts.views_none_named;
+    case snapshot::SystemViewsRead::kRead:
+      break;
+  }
+  return note.unnamed == 0 ? std::wstring() : FormatText(texts.views_unnamed, note.unnamed);
 }
 
 }  // namespace qi::cli

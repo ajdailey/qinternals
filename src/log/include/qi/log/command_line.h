@@ -54,6 +54,16 @@ struct NetworkArguments {
   friend bool operator==(const NetworkArguments&, const NetworkArguments&) = default;
 };
 
+// qi capture [-o <file.csv>] [--seconds <n>] [--costly] [--no-stacks].
+struct CaptureArguments {
+  std::wstring output{};      // -o: the file to write; empty prints the counts only.
+  std::uint32_t seconds = 0;  // --seconds: how long to record; 0 until Ctrl+C.
+  bool costly = false;        // --costly: also volume queries and device I/O control.
+  bool no_stacks = false;     // --no-stacks
+
+  friend bool operator==(const CaptureArguments&, const CaptureArguments&) = default;
+};
+
 struct CommandLine {
   std::optional<LogLevel> debug_level{};  // -d <level>
   bool log_file = false;                  // -l: attach the debug log file for this run.
@@ -64,6 +74,8 @@ struct CommandLine {
   std::optional<ModulesArguments> modules{};
   // The network command and its options (qi.exe only).
   std::optional<NetworkArguments> network{};
+  // The capture command and its options (qi.exe only).
+  std::optional<CaptureArguments> capture{};
   // --restart-event <name> (qinternals.exe only): the instance given it sets the event of that name
   // once its window shows (native::SignalRestart). The one it replaces, which passed it, waits for
   // the event and then closes.
@@ -75,6 +87,8 @@ enum class UsageProblem : std::uint8_t {
   kMissingLevel,     // -d last, without its level.
   kUnknownLevel,     // -d followed by a word ParseLevel does not know.
   kMissingValue,     // A command's option last, without its value; `argument` is it.
+  kNotCsv,           // capture's -o without the extension .csv.
+  kBadSeconds,       // --seconds without a whole number from 1.
 };
 
 struct UsageError {
@@ -91,7 +105,7 @@ inline constexpr std::wstring_view kRestartEventOption = L"--restart-event";
 [[nodiscard]] std::wstring JoinArguments(std::span<const std::wstring> arguments);
 
 // Parses the arguments after the program name. Both programs take -d <level> and -l; qi.exe
-// also takes --version, the handles, modules or network command, and qinternals.exe
+// also takes --version, the handles, modules, network or capture command, and qinternals.exe
 // --restart-event <name>, any name. After the command come its options, then -d and -l still, and
 // for handles and modules one pattern. A repeated option takes its last value.
 [[nodiscard]] std::expected<CommandLine, UsageError> ParseCommandLine(
