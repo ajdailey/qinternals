@@ -174,14 +174,20 @@ TEST_F(CaptureControllerTest, AFailedStartSaysWhyAndKeepsWhatWasRecorded) {
   EXPECT_EQ(state().failure.code, services::kErrorCancelled);
 }
 
-TEST_F(CaptureControllerTest, AFailedStopLeavesStopEnabled) {
+TEST_F(CaptureControllerTest, AFailedStopLeavesARunningCaptureCountedAndStopEnabled) {
   Record();
   service_.current() = Running();
   controller_->StopCapture();
   service_.Stopped(std::unexpected(Error::Win32(kErrorAccessDenied, L"mock stop")));
   EXPECT_EQ(state().failure.code, kErrorAccessDenied);
   EXPECT_EQ(Commands(), "-TCE");
-  StopRecording();
+  EXPECT_EQ(controller_->background_count(), 1U);
+  service_.Update(Running(kMoreEvents));
+  EXPECT_EQ(state().capture.events, kMoreEvents);
+  service_.current() = Stopped();
+  controller_->StopCapture();
+  service_.Stopped(std::unexpected(Error::Win32(kErrorAccessDenied, L"mock stop")));
+  EXPECT_EQ(controller_->background_count(), 0U) << "it stopped all the same";
 }
 
 TEST_F(CaptureControllerTest, AnUpdateOfAnEarlierCaptureIsDropped) {
@@ -203,6 +209,22 @@ TEST_F(CaptureControllerTest, ClearWhileRunningShowsTheStateItLeaves) {
   EXPECT_EQ(service_.clears(), 1);
   EXPECT_EQ(state().capture.events, 0U);
   EXPECT_EQ(state().capture.status, CaptureStatus::kRunning);
+  StopRecording();
+}
+
+// The rows a running capture still has are those the clear drops.
+TEST_F(CaptureControllerTest, ExportWaitsForAClearToShow) {
+  Record();
+  service_.current() = Running();
+  service_.current().clearing = true;
+  controller_->ClearCapture();
+  EXPECT_EQ(Commands(), "-TC-");
+  controller_->ExportCapture(L"mock.csv");
+  EXPECT_TRUE(service_.exports().empty());
+  service_.Update(service_.current());
+  EXPECT_EQ(Commands(), "-TC-");
+  service_.Update(Running(0));
+  EXPECT_EQ(Commands(), "-TCE");
   StopRecording();
 }
 

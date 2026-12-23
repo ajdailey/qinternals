@@ -40,6 +40,12 @@ class CaptureCommand::Output final : public controllers::CaptureView {
       ShowExport(state.exported);
       return;
     }
+    // A failure before anything was recorded is the start's, whatever the capture shows.
+    if (!recorded_ && !state.failure.text.empty()) {
+      Print(CaptureStartFailure(state.failure, path_, texts_));
+      End(false);
+      return;
+    }
     switch (state.capture.status) {
       case CaptureStatus::kStarting:
         starting_ = true;
@@ -52,8 +58,7 @@ class CaptureCommand::Output final : public controllers::CaptureView {
         break;
       case CaptureStatus::kStopped:
         if (starting_ && !recorded_) {
-          Print(state.failure.text.empty() ? texts_.canceled
-                                           : CaptureStartFailure(state.failure, path_, texts_));
+          Print(texts_.canceled);
           End(false);
           return;
         }

@@ -110,7 +110,7 @@ TEST_F(CaptureCommandTest, WithoutAFileCtrlCPrintsTheCountsAndEnds) {
   EXPECT_TRUE(service_.exports().empty());
   EXPECT_EQ(Finish(), kHandlesOk);
   EXPECT_EQ(err_, (Lines{L"recording", L"incomplete: mock reason", L"70 events in 0 s",
-                         L"9 discarded", L"lost 1, 0, 0, 0 buffers"}));
+                         L"9 discarded", L"lost: 1 dropped"}));
 }
 
 TEST_F(CaptureCommandTest, CtrlCBeforeRecordingWritesNoFile) {
@@ -167,6 +167,21 @@ TEST_F(CaptureCommandTest, AFailedStartAndAFailedWriteExitOne) {
   EXPECT_EQ(Finish(), kHandlesFailed);
   ASSERT_FALSE(err_.empty());
   EXPECT_TRUE(err_.back().starts_with(L"mock.csv failed: mock write")) << err_.back().size();
+}
+
+// The merge failed during the start: whatever state the service shows, nothing was recorded.
+TEST_F(CaptureCommandTest, AFailedStartEndsTheCommandInEveryState) {
+  for (const CaptureStatus status : {CaptureStatus::kStopped, CaptureStatus::kEnded}) {
+    finished_ = 0;
+    err_.clear();
+    Start({.output = L"mock.csv", .seconds = kSeconds});
+    service_.current() = At(0ms, status);
+    service_.Started(std::unexpected(Error::Win32(services::kErrorCancelled, L"mock merge")));
+    EXPECT_EQ(finished_, 1);
+    EXPECT_EQ(Finish(), kHandlesFailed);
+    ASSERT_EQ(err_.size(), 1U);
+    EXPECT_TRUE(err_.front().starts_with(L"no start: mock merge"));
+  }
 }
 
 TEST_F(CaptureCommandTest, CostlyRowsThatAreNotThereAreSaidOnce) {

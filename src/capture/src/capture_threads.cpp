@@ -110,13 +110,15 @@ class Capture::Shared::ThreadMark {
   void EndMergeLocked() const noexcept {
     try {
       shared_->next.merge_bytes = left_;
-      if (std::exchange(shared_->orders.clear_from, std::nullopt)) {
+      // Not taken, or taken by a merge that failed before it had the new store.
+      const bool ordered = std::exchange(shared_->orders.clear_from, std::nullopt).has_value();
+      if (ordered || shared_->next.clearing) {
         shared_->ClearLocked();
       } else {
         shared_->PublishLocked();
       }
     } catch (...) {
-      return;  // Without memory for an empty store the rows stay.
+      shared_->next.clearing = false;  // Without memory for an empty store the rows stay.
     }
   }
 
@@ -249,6 +251,7 @@ void Capture::Shared::SetStoreLocked(std::shared_ptr<const EventStore> store) {
   replaced.push_back(next.store);
   next.store = std::move(store);
   ++next.generation;
+  next.clearing = orders.clear_from.has_value();  // Another Clear came meanwhile.
 }
 
 void Capture::Shared::ClearLocked() {
@@ -320,7 +323,7 @@ void Capture::Shared::MergeEnded(std::uint64_t id, bool complete, std::wstring r
 
 void Capture::Shared::MergeEndedLocked(bool complete, std::wstring reason) noexcept {
   next.complete = complete;
-  if (!complete) {
+  if (!complete && next.reason.empty()) {  // Else why the capture ended before this.
     next.reason = std::move(reason);
   }
   if (phase.load() != CapturePhase::kStopping) {
@@ -345,7 +348,9 @@ void Capture::Shared::MergeFailed(std::uint64_t id) noexcept {
       return;
     }
     next.complete = false;
-    next.reason = std::move(text);
+    if (next.reason.empty()) {
+      next.reason = std::move(text);
+    }
     stop_sessions = phase.load() != CapturePhase::kStopping;
     if (stop_sessions) {
       SetPhaseLocked(CapturePhase::kFailed);

@@ -13,16 +13,25 @@ namespace qi::cli {
 // The words of qi capture's messages, from qi.exe's string table (cli_resource_ids.h).
 struct CaptureTexts {
   std::wstring recording;
-  std::wstring recording_for;       // {}: seconds.
+  std::wstring recording_for;       // {}: seconds,
+  std::wstring recording_for_one;   // or one.
   std::wstring costly_unavailable;  // {}: the reason.
-  std::wstring progress;            // {0} seconds, {1} events, {2} lost.
-  std::wstring counts;              // {0} seconds, {1} events.
-  std::wstring discarded;           // {}: events.
-  std::wstring losses;         // {0} dropped, {1} unreadable, {2} events_lost, {3} buffers_lost.
+  std::wstring events;              // {}: how many,
+  std::wstring event;               // or one.
+  std::wstring progress;            // {0} seconds, {1} `events`, {2} lost.
+  std::wstring counts;              // {0} seconds, {1} `events`.
+  std::wstring discarded;           // {}: events,
+  std::wstring discarded_one;       // or one.
+  std::wstring losses;              // {}: those of the next four that apply.
+  std::wstring dropped;             // {}: CaptureLosses::dropped,
+  std::wstring unreadable;          // unreadable,
+  std::wstring events_lost;         // events_lost,
+  std::wstring buffers_lost;   // or, when Windows lost buffers and counted no event in them, this.
   std::wstring ended;          // {}: the reason.
   std::wstring incomplete;     // {}: the reason.
   std::wstring writing;        // {}: the path.
   std::wstring written;        // {0} rows, {1} the path.
+  std::wstring written_one;    // One row. {}: the path.
   std::wstring export_failed;  // {0} the path, {1} the error.
   std::wstring not_written;    // {}: the path.
   std::wstring cancel_hint;
@@ -30,7 +39,9 @@ struct CaptureTexts {
   std::wstring failed;       // {}: the error.
   std::wstring stop_failed;  // {}: the error.
   std::wstring administrator;
-  std::wstring folder;  // {}: the path.
+  std::wstring folder;     // {}: the path.
+  std::wstring read_only;  // {}: the path.
+  std::wstring in_use;     // {}: the path.
 };
 
 // Every string of CaptureTexts from the running executable; fails with the first that cannot be
@@ -49,6 +60,7 @@ struct CaptureTexts {
                                             const CaptureTexts& texts);
 [[nodiscard]] std::wstring CaptureWritten(std::uint64_t rows, std::wstring_view path,
                                           const CaptureTexts& texts);
+// The reasons that lost an event.
 [[nodiscard]] std::wstring CaptureLossLine(const services::CaptureLosses& losses,
                                            const CaptureTexts& texts);
 // Why a start failed; `path` is the -o file.

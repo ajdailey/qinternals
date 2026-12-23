@@ -8,7 +8,8 @@
 
 namespace qi::native {
 
-// The console control events a console program receives.
+// The console control events a console program receives. Windows sends kLogoff and kShutdown to
+// services only (Documented, HandlerRoutine) and ends an interactive program without them.
 enum class ConsoleEvent : std::uint8_t {
   kCtrlC,
   kCtrlBreak,

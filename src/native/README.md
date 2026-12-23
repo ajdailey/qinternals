@@ -210,9 +210,13 @@ verified on a OneDrive folder).
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
 - `ReplacingFile` writes a temporary file in parts, flushes it and moves it over the target; the
-  move is tried 10 times 25 ms apart on a sharing violation or access denied. The temporary file is
-  created new, never written through a link, and deleted when the object goes without a move.
+  move is tried 10 times 25 ms apart on a sharing violation or access denied. It flushes every
+  16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
+  before each try. The temporary file, `<path>.<pid>.tmp`, is created new, never written through a
+  link, and deleted when the object goes without a move; a process ended first leaves it.
   `WriteFileReplacing` is one write of it.
+- `CheckReplaceable` finds a target that is read-only or that another program holds open without
+  delete sharing.
 - `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point
   and checks the final path; `FinalPath::kFollow` follows a junction, for the executable's own
   folder. `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL

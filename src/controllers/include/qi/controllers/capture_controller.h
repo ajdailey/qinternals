@@ -98,6 +98,7 @@ class CaptureController final : public ControllerBase {
     bool stopped = false;
     services::CaptureStatus status = services::CaptureStatus::kStopped;  // The service's.
     bool captured = false;                                               // A start has succeeded.
+    bool clearing = false;      // A Clear has not shown yet.
     bool canceling = false;     // The start in flight was canceled.
     std::size_t starting = 0;   // Starts in flight,
     std::size_t stopping = 0;   // stops

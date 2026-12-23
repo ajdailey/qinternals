@@ -29,6 +29,11 @@ constexpr int kEndPart = 10;
 
 using std::chrono::steady_clock;
 
+// Of a start whose merge failed, or that the program's end cut, for `reason`.
+[[nodiscard]] Error StartCut(const std::wstring& reason) {
+  return Error::Win32(kErrorCancelled, reason.empty() ? L"start of the capture" : reason);
+}
+
 }  // namespace
 
 Capture::Shared::Shared(workers::Workers& pool, LogSink& sink,
@@ -124,27 +129,35 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
     shared.SetPhaseLocked(CapturePhase::kStopped);
     throw;
   }
-  if (!started) {
-    shared.CancelThreads();
-    static_cast<void>(shared.sessions->Stop());
-    shared.sessions->ReleaseRecords();
+  if (started) {
     const std::scoped_lock lock(shared.mutex);
-    shared.next.reason = started.error().ToString();
-    shared.SetPhaseLocked(CapturePhase::kStopped);
-    return started;
+    const CapturePhase phase = shared.phase.load();
+    if (phase == CapturePhase::kStarting) {
+      shared.next.filter = shared.sessions->filter_rows();
+      shared.next.open_names_given_up = names_given_up;
+      shared.SetPhaseLocked(CapturePhase::kRunning);
+      return {};
+    }
+    // The merge failed, or the program closes: that end set the phase and the reason.
+    if (phase == CapturePhase::kStopping) {
+      return std::unexpected(StartCut(shared.next.reason));  // A Stop found it first and ends it.
+    }
+    shared.SetPhaseLocked(CapturePhase::kStopping);  // A Stop from here on waits for kStopped.
   }
+  shared.CancelThreads();
+  static_cast<void>(shared.sessions->Stop());
+  shared.sessions->ReleaseRecords();
   const std::scoped_lock lock(shared.mutex);
-  if (shared.phase.load() != CapturePhase::kStarting) {
-    // The merge failed, or the program closes: that end set the phase.
-    return std::unexpected(Error::Win32(kErrorCancelled, shared.next.reason.empty()
-                                                             ? L"start of the capture"
-                                                             : shared.next.reason));
+  if (started) {
+    shared.SetPhaseLocked(CapturePhase::kStopped);
+    return std::unexpected(StartCut(shared.next.reason));
   }
-  shared.next.filter = shared.sessions->filter_rows();
-  shared.next.open_names_given_up = names_given_up;
-  shared.SetPhaseLocked(CapturePhase::kRunning);
-  return {};
+  shared.next.reason = started.error().ToString();
+  shared.SetPhaseLocked(CapturePhase::kStopped);
+  return started;
 }
+
+Result<void> Capture::CheckElevated() const { return shared_->sessions->CheckElevated(); }
 
 bool Capture::Stop() {
   Shared& shared = *shared_;
@@ -195,11 +208,19 @@ bool Capture::Stop() {
     if (shared.merge_task) {
       shared.merge_task->Cancel();
     }
-    ++shared.run_id;  // What that merge still reports is of no run.
-    shared.next.reason = L"the merge did not end in time";
-  } else if (!drained && shared.next.reason.empty() && shared.run_id == id) {
-    const std::optional<Error> error = shared.sessions->drain_error();
-    shared.next.reason = error ? error->ToString() : L"a session's last buffers were not delivered";
+    ++shared.run_id;               // What that merge still reports is of no run,
+    shared.next.clearing = false;  // and a Clear it had to do is dropped.
+  }
+  try {
+    if (!ended && shared.next.reason.empty()) {
+      shared.next.reason = L"the merge did not end in time";
+    } else if (!drained && shared.next.reason.empty() && shared.run_id == id) {
+      const std::optional<Error> error = shared.sessions->drain_error();
+      shared.next.reason =
+          error ? error->ToString() : L"a session's last buffers were not delivered";
+    }
+  } catch (...) {
+    shared.next.reason.clear();  // No memory for the text: `complete` tells it.
   }
   shared.next.complete = shared.next.complete && ended && drained && !failed;
   shared.SetPhaseLocked(CapturePhase::kStopped);
@@ -213,7 +234,9 @@ void Capture::Clear() {
   const std::scoped_lock lock(shared.mutex);
   if (shared.merge_running) {
     shared.orders.clear_from = from;
+    shared.next.clearing = true;
     shared.changed.notify_all();
+    shared.PublishLocked();
     return;
   }
   if (shared.phase.load() != CapturePhase::kStarting) {

@@ -40,17 +40,20 @@ from a worker.
   what the channels hold, store the whole window and add the trailing gaps. `stop_bound` (10 s)
   covers all of it: the sessions get it less 2.5 s, and the merge stops storing 500 ms (at most a
   tenth of the bound) before its end, so that its thread ends in time. It returns true when every
-  record delivered is stored; otherwise `CaptureView::reason` says what is missing.
+  record delivered is stored; otherwise `CaptureView::reason` says what is missing, unless it has
+  the reason the capture ended before the stop.
 - `CaptureView::losses` has the losses polled while running, then those the stop returned.
 - `Start` waits up to 1 s for the last run's threads to end, then fails with `ERROR_INVALID_STATE`.
 - `Stop` during a start cancels the start. A second `Stop` waits for the first and has its result.
 - `TryFlush` and `TryPollLosses` take the session lock only when no call holds it, and skip that turn
   otherwise, so they never queue before a stop. A stop, `PollLosses` or shutdown step 4 can wait for
   one flush of both sessions in progress. A flush that fails logs one WARN per capture.
-- A merge that throws (out of memory) logs an ERROR, stops the sessions and leaves `kFailed`.
-- `Clear` puts an empty store in place at the merge's next turn and advances the generation. Names,
-  processes and `dropped` stay; rows of events before the call are left out. A `Clear` after the
-  merge's last turn takes effect when its thread ends.
+- A merge that throws (out of memory) logs an ERROR, stops the sessions and leaves `kFailed`. One
+  that throws before `Start` returns fails that start, which leaves `kStopped`.
+- `Clear` puts an empty store in place at the merge's next turn and advances the generation;
+  `CaptureView::clearing` is set until then. Names, processes and `dropped` stay; rows of events
+  before the call are left out. A `Clear` after the merge's last turn takes effect when its thread
+  ends.
 - The store that a start or a `Clear` replaces is freed on the I/O pool (`capture release`), outside
   the capture's lock. A `CaptureView` or `StoreView` holds its store too: the last holder frees up
   to the store's limit, so release an old one on a worker.
@@ -201,8 +204,8 @@ fixed data, as `event_text.h`'s are.
 - NT paths and key names go through `CsvFormat::path_text`, `paths::PathMap::ToDisplay` in the
   programs.
 - The rows go to a `native::ReplacingFile` in the target's folder, which replaces the target last. A
-  stop request, looked at every 1,024 rows and before the replace, or a failed write leaves the
-  target as it was and no other file.
+  stop request, looked at every 1,024 rows and before each try of the replace, or a failed write
+  leaves the target as it was and no other file.
 
 ## Records
 

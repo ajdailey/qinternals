@@ -73,15 +73,17 @@ protocols and the TCP states.
 `CaptureCommand` runs `qi capture` over a `controllers::CaptureController`: it starts the capture,
 stops it after `--seconds` of recording or at Ctrl+C, and then exports it to the `-o` file. It
 prints to stderr only: a line once recording has started, a progress line every 10 s, and at the end
-the counts, what was lost or discarded, and the file. Its words are in the string table
-(`LoadCaptureTexts`).
+the counts, what was discarded, the events lost with each reason that lost any, and the file. Its
+words are in the string table (`LoadCaptureTexts`).
 
 | Event | Effect |
 |---|---|
 | Ctrl+C or Ctrl+Break before recording has started | The start is canceled; exit code 1 |
 | The first one while recording | The recording stops and the file is written |
 | One during the write, the first | A line states that another one cancels the write |
-| A second one; the console closes; logoff | `Workers::Shutdown`: the sessions end, no file is written, exit code 1 |
+| A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written, exit code 1 |
+| Logoff, system shutdown | Windows ends `qi.exe` without an event (Documented, `HandlerRoutine`: only services receive one). The sessions outlive it until the next `etw::CleanStale` |
+| The start fails | A line with the reason; exit code 1 |
 | The capture ends by itself, or its stop is incomplete | A line with the reason; the file is written; exit code 0 |
 | The stop fails | A line with the error; the file is written; exit code 0 |
 
@@ -99,7 +101,7 @@ comma, quote or line break.
 | `HandlesOutputTest` | Text and CSV rows, an escaped formula name, reasons in the name column, the refusal and failure lines |
 | `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, a mapped file of another name, the failure lines, the line of each state of System's mapped files |
 | `ModulesCommandTest` | The arguments reaching the query, the signature options among them, rows then process failures then System's missing files, the exit codes |
-| `CaptureOutputTest`, `CaptureCommandTest` | Each line's numbers; over a fake service: `--seconds`, Ctrl+C before, during and after recording, a shutdown during the write, the capture's own end, a failed start, stop and write, the costly option's reason, the exit codes |
+| `CaptureOutputTest`, `CaptureCommandTest` | Each line's numbers and singular form, the loss reasons; over a fake service: `--seconds`, Ctrl+C before, during and after recording, a shutdown during the write, the capture's own end, a failed start, stop and write, the costly option's reason, the exit codes |
 | `CaptureProcessTest` (`admin`) | `qi.exe` as a process, elevated: `--seconds` writes this process's file, registry and UDP actions; one Ctrl+C writes the file, a second one and a closed console leave none; no session is left, and the next run stops those of a killed one |
 | `NetworkOutputTest` | Text and CSV rows with names and port names and numeric under `-n`, the local address as numbers though it has a name, IPv6 in brackets, a UDP row, an escaped field, the creation time, the process column for PID 0 and an exited owner, the failure lines |
 | `NetworkCommandTest` | Over a fake service: the `-p` filter, no watch, rows printed once every name has its answer, `-n` with no lookup, an abandoned lookup printing the address, a failed snapshot, a failed arrangement, a table that could not be read, a stop before the snapshot; in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |

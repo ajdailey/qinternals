@@ -11,12 +11,15 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -83,6 +86,12 @@ class ExportGate {
   std::atomic<bool> entered_{false};
 };
 
+// The clocks a test sets; one left empty stands, or is the system's.
+struct Clocks {
+  std::function<std::int64_t()> now{};
+  std::function<std::chrono::steady_clock::time_point()> stop{};
+};
+
 class CaptureServiceTest : public capture::test::CaptureFixture {
  public:
   void TearDown() override {
@@ -92,7 +101,7 @@ class CaptureServiceTest : public capture::test::CaptureFixture {
   }
 
   void Make(std::unique_ptr<FakeBackend> backend,
-            std::function<std::wstring(std::wstring_view)> path_text = {}) {
+            std::function<std::wstring(std::wstring_view)> path_text = {}, Clocks clocks = {}) {
     service_ = detail::MakeCaptureService(
         {.workers = &workers_, .dispatcher = &dispatcher_, .log = &log_},
         {.backend = std::move(backend),
@@ -102,8 +111,11 @@ class CaptureServiceTest : public capture::test::CaptureFixture {
                                return native::PerformanceClock{
                                    .frequency = kMilliseconds, .counter = kNow, .system_time = 1};
                              },
-                         .now = [] { return kNow; },
-                         .read_command_line = {}},
+                         .now = clocks.now ? std::move(clocks.now)
+                                           : std::function<std::int64_t()>([] { return kNow; }),
+                         .read_command_line = {},
+                         .stop_clock = clocks.stop ? std::move(clocks.stop)
+                                                   : &std::chrono::steady_clock::now},
          .options = capture::test::SmallOptions(),
          .path_text = std::move(path_text)});
   }
@@ -241,6 +253,102 @@ TEST_F(CaptureServiceTest, AFileThatCannotBeWrittenFailsTheStartBeforeAnySession
   ASSERT_TRUE(Done(started_));
   EXPECT_TRUE(started_->result.has_value());
   EXPECT_EQ(FilesIn(folder), 0) << "the check leaves nothing";
+  Stop();
+  EXPECT_TRUE(Done(stopped_));
+}
+
+TEST_F(CaptureServiceTest, AReadOnlyFileFailsTheStartBeforeAnySession) {
+  constexpr auto kWrite = std::filesystem::perms::owner_write;
+  const test_support::ScopedTempDir folder;
+  const std::filesystem::path file = folder.path() / L"mock.csv";
+  std::ofstream(file) << "old";
+  std::filesystem::permissions(file, kWrite, std::filesystem::perm_options::remove);
+  Make(Backend());
+  static_cast<void>(Start({.file = file.wstring()}));
+  ASSERT_TRUE(Done(started_));
+  std::filesystem::permissions(file, kWrite, std::filesystem::perm_options::add);
+  ASSERT_FALSE(started_->result.has_value());
+  EXPECT_EQ(started_->result.error().code(), kErrorFileReadOnly);
+  EXPECT_TRUE(calls_->Taken().empty());
+  EXPECT_EQ(FilesIn(folder), 1);
+}
+
+// The file cannot be written either: the rights are what the user has to know.
+TEST_F(CaptureServiceTest, AnUnelevatedStartIsRefusedBeforeItsFileIsLookedAt) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->elevated = false;
+  Make(std::move(backend));
+  const test_support::ScopedTempDir folder;
+  static_cast<void>(Start({.file = (folder.path() / L"none" / L"mock.csv").wstring()}));
+  ASSERT_TRUE(Done(started_));
+  ASSERT_FALSE(started_->result.has_value());
+  EXPECT_EQ(started_->result.error().code(), kErrorElevationRequired);
+}
+
+// The merge's first turn fails. Whether that comes before the start's end is a race: it starts
+// again until it did once.
+TEST_F(CaptureServiceTest, AMergeThatFailsDuringTheStartLeavesNothingRunning) {
+  Make(Backend(), {}, {.now = []() -> std::int64_t { throw std::bad_alloc(); }});
+  const auto deadline = std::chrono::steady_clock::now() + kEffect;
+  bool failed = false;
+  while (!failed && std::chrono::steady_clock::now() < deadline) {
+    static_cast<void>(Start());
+    ASSERT_TRUE(Done(started_));
+    failed = !started_->result.has_value();
+    if (!failed) {
+      Stop();
+      ASSERT_TRUE(Done(stopped_));
+    }
+    ASSERT_EQ(service_->Current().status, CaptureStatus::kStopped);
+  }
+  ASSERT_TRUE(failed) << "no start lost the race";
+  EXPECT_TRUE(service_->Current().reason.contains(L"the merge failed"));
+  updates_.clear();
+  ASSERT_TRUE(TwoMorePeriods());
+  EXPECT_TRUE(updates_.empty());
+}
+
+// The first stop fails before it changes anything.
+TEST_F(CaptureServiceTest, AStopThatFailsLeavesTheUpdatesOfTheRunningCapture) {
+  const auto failures = std::make_shared<std::atomic<int>>(1);
+  Make(Backend(), {}, {.stop = [failures] {
+         if (failures->fetch_sub(1) > 0) {
+           throw std::bad_alloc();
+         }
+         return std::chrono::steady_clock::now();
+       }});
+  static_cast<void>(Start());
+  ASSERT_TRUE(Done(started_));
+  Stop();
+  ASSERT_TRUE(Done(stopped_));
+  EXPECT_FALSE(stopped_->result.has_value());
+  EXPECT_EQ(service_->Current().status, CaptureStatus::kRunning);
+  const std::chrono::milliseconds elapsed = service_->Current().elapsed;
+  updates_.clear();
+  EXPECT_TRUE(Until(
+      [this, elapsed] { return !updates_.empty() && updates_.back().second.elapsed > elapsed; }));
+  Stop();
+  ASSERT_TRUE(Done(stopped_));
+  ASSERT_TRUE(stopped_->result.has_value());
+  EXPECT_EQ(stopped_->result->status, CaptureStatus::kStopped);
+}
+
+TEST_F(CaptureServiceTest, AClearOfARunningCaptureIsPendingUntilAnUpdateShowsIt) {
+  const auto held = std::make_shared<std::atomic<bool>>(false);
+  Make(Backend(), {}, {.now = [held, test = std::this_thread::get_id()] {
+         while (std::this_thread::get_id() != test && held->load()) {
+           std::this_thread::yield();
+         }
+         return kNow;
+       }});
+  static_cast<void>(Start());
+  ASSERT_TRUE(Done(started_));
+  held->store(true);
+  const CaptureUpdate cleared = service_->Clear();
+  held->store(false);
+  EXPECT_TRUE(cleared.clearing);
+  updates_.clear();
+  EXPECT_TRUE(Until([this] { return !updates_.empty() && !updates_.back().second.clearing; }));
   Stop();
   EXPECT_TRUE(Done(stopped_));
 }

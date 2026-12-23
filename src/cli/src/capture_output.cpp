@@ -21,6 +21,10 @@ using detail::FormatText;
   return std::chrono::duration_cast<std::chrono::seconds>(capture.elapsed).count();
 }
 
+[[nodiscard]] std::wstring Events(std::uint64_t count, const CaptureTexts& texts) {
+  return count == 1 ? texts.event : FormatText(texts.events, count);
+}
+
 }  // namespace
 
 Result<CaptureTexts> LoadCaptureTexts() {
@@ -29,15 +33,24 @@ Result<CaptureTexts> LoadCaptureTexts() {
   Result<void> loaded =
       load(IDS_CAPTURE_RECORDING, texts.recording)
           .and_then([&] { return load(IDS_CAPTURE_RECORDING_FOR, texts.recording_for); })
+          .and_then([&] { return load(IDS_CAPTURE_RECORDING_FOR_ONE, texts.recording_for_one); })
           .and_then([&] { return load(IDS_CAPTURE_COSTLY, texts.costly_unavailable); })
+          .and_then([&] { return load(IDS_CAPTURE_EVENTS, texts.events); })
+          .and_then([&] { return load(IDS_CAPTURE_EVENT, texts.event); })
           .and_then([&] { return load(IDS_CAPTURE_PROGRESS, texts.progress); })
           .and_then([&] { return load(IDS_CAPTURE_COUNTS, texts.counts); })
           .and_then([&] { return load(IDS_CAPTURE_DISCARDED, texts.discarded); })
+          .and_then([&] { return load(IDS_CAPTURE_DISCARDED_ONE, texts.discarded_one); })
           .and_then([&] { return load(IDS_CAPTURE_LOSSES, texts.losses); })
+          .and_then([&] { return load(IDS_CAPTURE_LOST_DROPPED, texts.dropped); })
+          .and_then([&] { return load(IDS_CAPTURE_LOST_UNREADABLE, texts.unreadable); })
+          .and_then([&] { return load(IDS_CAPTURE_LOST_EVENTS, texts.events_lost); })
+          .and_then([&] { return load(IDS_CAPTURE_LOST_BUFFERS, texts.buffers_lost); })
           .and_then([&] { return load(IDS_CAPTURE_ENDED, texts.ended); })
           .and_then([&] { return load(IDS_CAPTURE_INCOMPLETE, texts.incomplete); })
           .and_then([&] { return load(IDS_CAPTURE_WRITING, texts.writing); })
           .and_then([&] { return load(IDS_CAPTURE_WRITTEN, texts.written); })
+          .and_then([&] { return load(IDS_CAPTURE_WRITTEN_ONE, texts.written_one); })
           .and_then([&] { return load(IDS_CAPTURE_EXPORT_FAILED, texts.export_failed); })
           .and_then([&] { return load(IDS_CAPTURE_NOT_WRITTEN, texts.not_written); })
           .and_then([&] { return load(IDS_CAPTURE_CANCEL_HINT, texts.cancel_hint); })
@@ -45,7 +58,9 @@ Result<CaptureTexts> LoadCaptureTexts() {
           .and_then([&] { return load(IDS_CAPTURE_FAILED, texts.failed); })
           .and_then([&] { return load(IDS_CAPTURE_STOP_FAILED, texts.stop_failed); })
           .and_then([&] { return load(IDS_CAPTURE_ADMINISTRATOR, texts.administrator); })
-          .and_then([&] { return load(IDS_CAPTURE_FOLDER, texts.folder); });
+          .and_then([&] { return load(IDS_CAPTURE_FOLDER, texts.folder); })
+          .and_then([&] { return load(IDS_CAPTURE_READ_ONLY, texts.read_only); })
+          .and_then([&] { return load(IDS_CAPTURE_IN_USE, texts.in_use); });
   if (!loaded) {
     return std::unexpected(loaded.error());
   }
@@ -57,30 +72,52 @@ bool LostAny(const services::CaptureLosses& losses) noexcept {
 }
 
 std::wstring CaptureStarted(std::uint32_t seconds, const CaptureTexts& texts) {
-  return seconds == 0 ? texts.recording : FormatText(texts.recording_for, seconds);
+  switch (seconds) {
+    case 0:
+      return texts.recording;
+    case 1:
+      return texts.recording_for_one;
+    default:
+      return FormatText(texts.recording_for, seconds);
+  }
 }
 
 std::wstring CaptureProgress(const services::CaptureUpdate& capture, const CaptureTexts& texts) {
   const services::CaptureLosses& losses = capture.losses;
-  return FormatText(texts.progress, Seconds(capture), capture.events,
+  return FormatText(texts.progress, Seconds(capture), Events(capture.events, texts),
                     losses.dropped + losses.unreadable + losses.events_lost);
 }
 
 std::wstring CaptureCounts(const services::CaptureUpdate& capture, const CaptureTexts& texts) {
-  return FormatText(texts.counts, Seconds(capture), capture.events);
+  return FormatText(texts.counts, Seconds(capture), Events(capture.events, texts));
 }
 
 std::wstring CaptureDiscarded(const services::CaptureUpdate& capture, const CaptureTexts& texts) {
-  return FormatText(texts.discarded, capture.discarded);
+  return capture.discarded == 1 ? texts.discarded_one
+                                : FormatText(texts.discarded, capture.discarded);
 }
 
 std::wstring CaptureWritten(std::uint64_t rows, std::wstring_view path, const CaptureTexts& texts) {
-  return FormatText(texts.written, rows, path);
+  return rows == 1 ? FormatText(texts.written_one, path) : FormatText(texts.written, rows, path);
 }
 
 std::wstring CaptureLossLine(const services::CaptureLosses& losses, const CaptureTexts& texts) {
-  return FormatText(texts.losses, losses.dropped, losses.unreadable, losses.events_lost,
-                    losses.buffers_lost);
+  std::wstring reasons;
+  const auto add = [&reasons](const std::wstring& reason) {
+    reasons += (reasons.empty() ? L"" : L", ") + reason;
+  };
+  if (losses.dropped != 0) {
+    add(FormatText(texts.dropped, losses.dropped));
+  }
+  if (losses.unreadable != 0) {
+    add(FormatText(texts.unreadable, losses.unreadable));
+  }
+  if (losses.events_lost != 0) {
+    add(FormatText(texts.events_lost, losses.events_lost));
+  } else if (losses.buffers_lost != 0) {
+    add(texts.buffers_lost);
+  }
+  return FormatText(texts.losses, reasons);
 }
 
 std::wstring CaptureStartFailure(const controllers::CaptureFailure& failure, std::wstring_view path,
@@ -90,6 +127,10 @@ std::wstring CaptureStartFailure(const controllers::CaptureFailure& failure, std
       return texts.administrator;
     case services::kErrorDirectoryNotSupported:
       return CaptureLine(texts.folder, path);
+    case services::kErrorFileReadOnly:
+      return CaptureLine(texts.read_only, path);
+    case services::kErrorSharingViolation:
+      return CaptureLine(texts.in_use, path);
     default:
       return CaptureLine(texts.failed, failure.text);
   }

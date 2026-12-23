@@ -45,6 +45,7 @@ enum class AtStop : std::uint8_t {
 };
 
 inline constexpr std::chrono::milliseconds kDefaultJoinBound{5000};
+inline constexpr std::chrono::milliseconds kDefaultSystemEndJoinBound{3000};
 inline constexpr std::chrono::milliseconds kDefaultCallDeadline{250};
 inline constexpr std::chrono::milliseconds kDefaultReleaseBound{500};
 
@@ -52,6 +53,9 @@ struct Config {
   std::size_t cpu_threads = 0;  // 0: std::thread::hardware_concurrency(), at least 1.
   std::size_t io_threads = 4;
   std::chrono::milliseconds join_bound = kDefaultJoinBound;
+  // The whole of step 3 for kConsoleClose, kLogoff and kSystemShutdown, whose process Windows ends
+  // about 5 s after the event: steps 4 and 5 need the rest.
+  std::chrono::milliseconds system_end_join_bound = kDefaultSystemEndJoinBound;
   // How long the shutdown waits, after step 5, for the DedicatedAbandonable threads and then for
   // the DedicatedUntilRelease threads to end.
   std::chrono::milliseconds release_bound = kDefaultReleaseBound;
@@ -89,14 +93,15 @@ class TimerHandle {
 //
 // Shutdown(trigger) is the one stop path. The first call runs the steps in order: 1 stop new
 // operations, 2 cancel, 3 join every thread within Config::join_bound plus the longest
-// terminable deadline, 4 stop sessions, 5 release; steps 1, 2, 4 and 5 also run the steps
-// components registered for them, in reverse order of registration. A later call on the thread
-// running the shutdown returns at once; a later call on another thread waits until the first has
-// finished, so a console handler does not return (and let the system end the process)
-// mid-shutdown. Past the join bound, each thread that has not exited is logged at WARN with its
-// task and stack, steps 4 and 5 run, and the process ends with kShutdownIncompleteExitCode. After
-// step 5, on both paths, the DedicatedAbandonable threads and then the DedicatedUntilRelease
-// threads are stopped and waited for, each at most Config::release_bound.
+// terminable deadline (Config::system_end_join_bound where Windows ends the process), 4 stop
+// sessions, 5 release; steps 1, 2, 4 and 5 also run the steps components registered for them, in
+// reverse order of registration. A later call on the thread running the shutdown returns at once; a
+// later call on another thread waits until the first has finished, so a console handler does not
+// return (and let the system end the process) mid-shutdown. Past the join bound, each thread that
+// has not exited is logged at WARN with its task and stack, steps 4 and 5 run, and the process ends
+// with kShutdownIncompleteExitCode. After step 5, on both paths, the DedicatedAbandonable threads
+// and then the DedicatedUntilRelease threads are stopped and waited for, each at most
+// Config::release_bound.
 class Workers {
  public:
   Workers(const Config& config, LogSink& log);

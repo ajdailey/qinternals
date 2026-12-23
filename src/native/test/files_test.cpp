@@ -18,6 +18,7 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -144,6 +145,52 @@ TEST(FilesTest, ACommitThatFailsLeavesTheTargetAndNoTemporaryFile) {
   const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
   ASSERT_TRUE(entries);
   EXPECT_EQ(entries->size(), 1U);
+}
+
+// More than Write leaves unflushed, and a stop requested before the commit.
+TEST(FilesTest, ACanceledCommitLeavesTheTargetAndNoTemporaryFile) {
+  constexpr std::size_t kBytes = std::size_t{17} << 20;
+  const ScopedTempDir dir;
+  const std::wstring path = (dir.path() / L"rows.csv").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
+  Result<ReplacingFile> file = ReplacingFile::Create(path);
+  ASSERT_TRUE(file);
+  EXPECT_TRUE(file->Write(std::vector<std::byte>(kBytes)));
+  std::stop_source stop;
+  stop.request_stop();
+  const Result<void> committed = file->Commit(stop.get_token());
+  ASSERT_FALSE(committed);
+  EXPECT_EQ(committed.error().code(), static_cast<std::uint32_t>(ERROR_CANCELLED));
+  EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
+  const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
+  ASSERT_TRUE(entries);
+  EXPECT_EQ(entries->size(), 1U);
+}
+
+TEST(FilesTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
+  const ScopedTempDir dir;
+  const std::wstring path = (dir.path() / L"rows.csv").wstring();
+  const auto code = [&path] {
+    const Result<void> checked = CheckReplaceable(path);
+    return checked ? DWORD{ERROR_SUCCESS} : checked.error().code();
+  };
+  const HandleCountGuard guard;
+  EXPECT_EQ(code(), DWORD{ERROR_SUCCESS}) << "nothing is there";
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
+  EXPECT_EQ(code(), DWORD{ERROR_SUCCESS});
+  ASSERT_NE(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY), FALSE);
+  EXPECT_EQ(code(), DWORD{ERROR_FILE_READ_ONLY});
+  ASSERT_NE(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL), FALSE);
+  {
+    const wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ,
+                                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    ASSERT_TRUE(reader);
+    EXPECT_EQ(code(), DWORD{ERROR_SHARING_VIOLATION});
+  }
+  EXPECT_EQ(code(), DWORD{ERROR_SUCCESS});
+  EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
+  EXPECT_EQ(guard.Delta(), kUnchanged);
 }
 
 TEST(FilesTest, MoveFailsWhileAReaderLacksDeleteSharing) {

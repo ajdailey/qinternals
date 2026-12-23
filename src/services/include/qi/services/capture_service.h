@@ -26,7 +26,9 @@ namespace qi::services {
 
 // The errors of a capture's start that a caller tells apart.
 inline constexpr std::uint32_t kErrorElevationRequired = 740;      // Not an administrator.
-inline constexpr std::uint32_t kErrorDirectoryNotSupported = 336;  // The file is a folder.
+inline constexpr std::uint32_t kErrorDirectoryNotSupported = 336;  // The file is a folder,
+inline constexpr std::uint32_t kErrorFileReadOnly = 6009;          // read-only,
+inline constexpr std::uint32_t kErrorSharingViolation = 32;        // or open in another program.
 
 enum class CaptureStatus : std::uint8_t {
   kStopped,
@@ -53,6 +55,7 @@ struct CaptureUpdate {
   CaptureStatus status = CaptureStatus::kStopped;
   std::uint64_t events = 0;     // Rows stored since the start or the last clear,
   std::uint64_t discarded = 0;  // and the oldest of them released to make room.
+  bool clearing = false;        // A Clear is still to take effect: an export has the old rows.
   CaptureLosses losses{};
   std::chrono::milliseconds elapsed{0};  // While recording; it stands from the stop on.
   std::chrono::milliseconds lag{0};      // How far the last row is behind.
@@ -67,7 +70,8 @@ struct CaptureUpdate {
 struct CaptureStart {
   bool stacks = true;   // Stacks on file and registry events.
   bool costly = false;  // CostlyRows: many more events.
-  // Where the capture is to be exported: the start fails when no file can be written there now.
+  // Where the capture is to be exported: the start fails when no file can be written there, or the
+  // one there cannot be replaced, now.
   std::wstring file{};
 
   friend bool operator==(const CaptureStart&, const CaptureStart&) = default;
@@ -94,7 +98,8 @@ class CaptureService {
 
   // Busy: starts a capture into an empty store, on the I/O pool. `updates` receives the state every
   // 100 ms, coalesced, until the completion of a Start that failed or of a Stop, and nothing after
-  // it. Fails with kErrorElevationRequired, kErrorDirectoryNotSupported, ERROR_CANCELLED after
+  // it; a failed Stop that leaves the capture running leaves them too. Fails with
+  // kErrorElevationRequired, kErrorDirectoryNotSupported, kErrorFileReadOnly, ERROR_CANCELLED after
   // Cancel, or the first failed call; nothing then runs, and Current has what is left of the last
   // capture.
   [[nodiscard]] virtual Ticket Start(CaptureStart start, std::uint64_t generation, BusyGuard busy,
@@ -108,8 +113,8 @@ class CaptureService {
   // The state now. Does not block.
   [[nodiscard]] virtual CaptureUpdate Current() const = 0;
   // Drops the rows, those of events before the call that are still on their way included, and
-  // returns the state. A running capture does so at its next turn, and an update shows it. Does not
-  // block.
+  // returns the state. A running capture does so at its next turn: `clearing` until an update shows
+  // it. Does not block.
   [[nodiscard]] virtual CaptureUpdate Clear() = 0;
   // Busy: writes the rows stored by now to a CSV file at `path` (capture::CsvExporter), on the I/O
   // pool; the capture runs on. `progress` at most every 100 ms, before `done`, which has the number

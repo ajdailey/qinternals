@@ -267,6 +267,16 @@ TEST(MergeNamesTest, ARenameWithoutItsCompletionIsDroppedByAnotherName) {
   EXPECT_EQ(LastPath(rig), kPathA) << "the key was used again: the rename may have failed";
 }
 
+// Until the key's next name the rename is open: its old name's delete is its own.
+TEST(MergeNamesTest, ALostRenamesOldNameStaysWithTheKeyPastItsDelete) {
+  std::vector<Rec> recs = LostRename(kPathB);
+  recs.pop_back();  // The key's next name.
+  MergeRig rig;
+  rig.AddAll(recs);
+  rig.Add(Map(kT + kInside + 1));
+  EXPECT_EQ(LastPath(rig), kPathA);
+}
+
 // Both sessions report the old name's delete and the new name.
 TEST(MergeNamesTest, ARenameWithoutItsCompletionOutlastsBothSessionsDeletes) {
   for (const std::uint64_t object : {kObject, kOther}) {

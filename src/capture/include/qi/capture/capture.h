@@ -48,6 +48,7 @@ struct CaptureView {
   // Advanced by each start and each clear: a new store.
   std::uint64_t generation = 0;
   std::shared_ptr<const EventStore> store;  // Null before the first start.
+  bool clearing = false;                    // A Clear is still to replace `store`.
   std::uint64_t events = 0;                 // Rows stored since the start or the last clear,
   std::uint64_t discarded = 0;              // and those the ring released.
   std::uint64_t dropped = 0;  // Records the channels had no room for, since the start.
@@ -61,7 +62,7 @@ struct CaptureView {
   FilterRows filter{};
   std::size_t open_names_given_up = 0;  // OpenObjects::given_up of the start.
   native::PerformanceClock clock{};     // The start, for the rows' times.
-  // Why the phase is kEnded or kFailed, or what the last stop left out.
+  // Why the phase is kEnded or kFailed, or what the last stop left out: the first of them.
   std::wstring reason{};
   // Whether the last stop stored every record delivered; true before one.
   bool complete = true;
@@ -98,16 +99,19 @@ class Capture {
 
   // Starts a capture into a new store. Fails with ERROR_INVALID_STATE unless stopped or failed and
   // the last run's threads end within 1 s, with ERROR_CANCELLED when `stop` or a Stop comes during
-  // it, or as CaptureSessions::Start. Blocks (the open-handle snapshot): call it from a worker.
+  // it, or as CaptureSessions::Start, or when the merge fails meanwhile; it is then stopped. Blocks
+  // (the open-handle snapshot): call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const StoreLimits& limits,
                                    const std::stop_token& stop);
+  // ERROR_ELEVATION_REQUIRED when Start would fail with it. Changes nothing.
+  [[nodiscard]] Result<void> CheckElevated() const;
   // Stops the sessions, then stores what they delivered, within CaptureOptions::stop_bound; true
   // when every record delivered is stored. Otherwise view()->reason says what is missing. During a
   // start it cancels the start; during another Stop it waits for that one's result. Blocks: call it
   // from a worker.
   [[nodiscard]] bool Stop();
-  // Replaces the store with an empty one, at the merge's next turn when it runs; view()'s
-  // generation then advances. Rows of events before the call are left out.
+  // Replaces the store with an empty one, at the merge's next turn when it runs: view()->clearing
+  // until then, and its generation then advances. Rows of events before the call are left out.
   void Clear();
 
   [[nodiscard]] CapturePhase phase() const noexcept;

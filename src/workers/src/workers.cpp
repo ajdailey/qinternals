@@ -37,6 +37,12 @@ struct Repeating {
   std::atomic<bool> in_flight{false};
 };
 
+// Whether Windows ends the process a few seconds after this event (HandlerRoutine).
+[[nodiscard]] bool SystemEndsProcess(Trigger trigger) noexcept {
+  return trigger == Trigger::kConsoleClose || trigger == Trigger::kLogoff ||
+         trigger == Trigger::kSystemShutdown;
+}
+
 }  // namespace
 
 void TimerHandle::Cancel() const {
@@ -288,6 +294,9 @@ void Workers::Shutdown(Trigger trigger) {
     // A terminable call blocked at the bound is ended by its caller at its own deadline.
     for (const std::unique_ptr<TerminableWorker>& terminable : terminables_) {
       bound = std::max(bound, config_.join_bound + terminable->deadline());
+    }
+    if (SystemEndsProcess(trigger)) {
+      bound = std::min(bound, config_.system_end_join_bound);
     }
   }
   // Later callers wait for kDone, so it is set on every exit, an exception included.

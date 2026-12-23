@@ -41,13 +41,18 @@ constexpr std::uint32_t kErrorInvalidState = 5023;  // ERROR_INVALID_STATE
 
 [[nodiscard]] Error Canceled() { return Error::Win32(kErrorCancelled, L"capture start canceled"); }
 
+[[nodiscard]] Result<void> ElevatedFor(CaptureBackend& backend) {
+  return backend.Elevated() ? Result<void>()
+                            : std::unexpected(Error::Win32(
+                                  kErrorElevation, L"capture: administrator rights needed"));
+}
+
 // The open-handle snapshot of a start, or why there is none. Without session_lock.
 [[nodiscard]] Result<std::shared_ptr<const OpenObjects>> ReadSnapshot(CaptureBackend& backend,
                                                                       const std::stop_token& stop) {
   try {
-    if (!backend.Elevated()) {
-      return std::unexpected(
-          Error::Win32(kErrorElevation, L"capture: administrator rights needed"));
+    if (const Result<void> elevated = ElevatedFor(backend); !elevated) {
+      return std::unexpected(elevated.error());
     }
     auto open = std::make_shared<const OpenObjects>(backend.ReadOpenObjects(stop));
     if (stop.stop_requested()) {
@@ -240,6 +245,8 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
   abandon.release();
   return started;
 }
+
+Result<void> CaptureSessions::CheckElevated() const { return ElevatedFor(*shared_->backend); }
 
 bool CaptureSessions::Stop() {
   const std::shared_ptr<Shared> owner = shared_;

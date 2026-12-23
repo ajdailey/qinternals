@@ -80,8 +80,11 @@ class CaptureCore {
   // On a worker.
   [[nodiscard]] Result<CaptureUpdate> Start(const CaptureStart& start,
                                             const std::stop_token& stop) {
-    if (const Result<void> writable = CheckFile(start.file); !writable) {
-      return std::unexpected(writable.error());
+    // The rights first: without them a file error would hide what is missing.
+    if (const Result<void> ready =
+            capture_.CheckElevated().and_then([&start] { return CheckFile(start.file); });
+        !ready) {
+      return std::unexpected(ready.error());
     }
     {
       const std::scoped_lock lock(mutex_);
@@ -108,7 +111,13 @@ class CaptureCore {
       const std::scoped_lock lock(mutex_);
       until_ = steady_clock::now();
     }
-    static_cast<void>(capture_.Stop());  // The update has the result.
+    try {
+      static_cast<void>(capture_.Stop());  // The update has the result.
+    } catch (...) {
+      const std::scoped_lock lock(mutex_);
+      until_.reset();  // It still records.
+      throw;
+    }
     return Update();
   }
 
@@ -119,6 +128,7 @@ class CaptureCore {
         .status = StatusOf(view->phase),
         .events = view->events,
         .discarded = view->discarded,
+        .clearing = view->clearing,
         .losses = {.dropped = std::max(view->dropped, view->losses.dropped),
                    .unreadable = view->losses.decode_failed + view->losses.oversized +
                                  view->losses.decoder_threw,
@@ -169,8 +179,7 @@ class CaptureCore {
   }
 
  private:
-  // Whether a file can be put at `path` now; an empty one is not looked at. A file that is
-  // read-only or in use is not seen here.
+  // Whether a file can be put at `path` now; an empty one is not looked at.
   [[nodiscard]] static Result<void> CheckFile(const std::wstring& path) {
     if (path.empty()) {
       return {};
@@ -178,6 +187,9 @@ class CaptureCore {
     const Result<native::PathKind> kind = native::QueryPathKind(path);
     if (kind && *kind == native::PathKind::kDirectory) {
       return std::unexpected(Error::Win32(kErrorDirectoryNotSupported, path));
+    }
+    if (Result<void> replaceable = native::CheckReplaceable(path); !replaceable) {
+      return replaceable;
     }
     const Result<native::ReplacingFile> tried = native::ReplacingFile::Create(path);
     return tried ? Result<void>() : std::unexpected(tried.error());
@@ -253,7 +265,10 @@ class SystemCaptureService final : public CaptureService {
     Completion<CaptureUpdate> ending = [core = core_, wrapped = std::move(done)](
                                            std::uint64_t stopped,
                                            Result<CaptureUpdate> result) mutable {
-      core->EndUpdates();
+      // A stop that failed can leave the capture running.
+      if (result || core->Update().status != CaptureStatus::kRunning) {
+        core->EndUpdates();
+      }
       wrapped(stopped, std::move(result));
     };
     auto work = [core = core_](const std::stop_token& /*stop*/) { return core->Stop(); };

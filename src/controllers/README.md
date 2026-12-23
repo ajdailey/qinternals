@@ -469,15 +469,18 @@ or stop, and the last export.
 | `kStopped` | The program's start; a stop's result; a failed start | A start |
 | `kStarting` | `StartCapture`. No event is recorded yet | The start's result |
 | `kRunning` | The start's result | A stop, or the capture's own end |
-| `kStopping` | `StopCapture`, or the capture's own end | The stop's result |
-| `kEnded` | The result of the stop that followed the capture's own end, with the reason | The next start |
+| `kStopping` | `StopCapture` | The stop's result |
+| `kEnded` | The capture's own end, with the reason; it stays during and after the stop that follows | The next start |
 
 - A stop while starting cancels the start. When the start won, the controller stops the capture at
   the start's result.
 - A capture that ends by itself is stopped here, once and not busy, which stores its last events.
-- A failed stop leaves the capture running, with the failure, and Stop enabled.
+- A failed stop that leaves the capture running keeps its updates and its background count, shows
+  the failure and leaves Stop enabled.
 - A running capture raises the background count; a start, the user's stop and an export are busy.
-- An update or a result of an earlier start is dropped. Clear shows the state it leaves at once.
+- An update or a result of an earlier start is dropped.
+- Clear empties a stopped capture at once. A running one drops its rows at the merge's next turn: the
+  old counts show, and Export is disabled, until an update without `CaptureUpdate::clearing`.
 - An export runs beside a capture, one at a time. `CancelExport` gives `kCanceled`, another error
   `kFailed`.
 - `Stop` cancels a start and an export. The program's shutdown stops a running capture.
@@ -486,7 +489,7 @@ or stop, and the last export.
 |---|---|
 | Start | Not stopped, no capture, no start or stop in flight |
 | Stop | Not stopped, a start not yet canceled or a running capture, no stop in flight |
-| Clear, Export | Not stopped, a start has succeeded, no start or stop in flight; Export also with no export in flight |
+| Clear, Export | Not stopped, a start has succeeded, no start or stop in flight; Export also with no export in flight and no clear still to show |
 
 ## Testing
 
@@ -499,7 +502,7 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | `ProcessesControllerTest` | The `ProcessesController` contract above, in three source files (the counting in `ProcessesTrafficTest`); also a submission that throws after its task was queued, a closed Dispatcher and a controller destroyed with results queued |
 | `HandlesControllerTest` | The `HandlesController` contract above: batches appended, a replaced search dropped, cancel, failure, a refused pattern, Refresh, Auto-refresh, the sort, a sort of replaced rows dropped, an Auto-refresh's rows shown with their order and leaving a sort running, hiding stopping an Auto-refresh, `Stop`, batches appended without moving the rows, a small result giving back its room |
 | `ModulesControllerTest` | The `ModulesController` contract above: rows and failures of a search, a replaced search dropped, cancel, failure, a refused pattern, the filters and Refresh, the sort, Auto-refresh with its views reuse and a stale result, `SearchFor`, the enablement table, `Stop` |
-| `CaptureControllerTest` | The `CaptureController` contract above, over a fake service: each state with its commands and counts, a canceled start that won, the capture's own end, a stale update, an export beside a capture, `Stop` in every state |
+| `CaptureControllerTest` | The `CaptureController` contract above, over a fake service: each state with its commands and counts, a canceled start that won, the capture's own end, a failed stop, a stale update, a clear that has not shown yet, an export beside a capture, `Stop` in every state |
 | `ProcessModulesControllerTest` | The `ProcessModulesController` contract above: the virtual size as the change mark, the update interval as `views_reuse`, a process change, a PID reuse, a canceled and a failed query, a hidden pane, the signatures of the rows on screen, another file at a base on screen and off, a check that ends after another file came, `Stop` |
 | `DotNetTrackerTest` | The `DotNetTracker` contract above |
 | `FileFactsTrackerTest` | The `FileFactsTracker` contract above, on a clock the test moves |

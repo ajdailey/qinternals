@@ -19,12 +19,14 @@ while no start runs: a start empties the store. `CaptureController` keeps this o
 
 ## Start
 
-- `CaptureStart::file` is where the capture is to be exported. The start creates and deletes a
-  temporary file in its folder, and fails before any session when it cannot, or when the path is a
-  folder (`kErrorDirectoryNotSupported`). A target that is read-only or in use is found only by the
-  export.
-- A process without administrator rights gets `kErrorElevationRequired`. A failure of one session
-  stops the other.
+- A process without administrator rights gets `kErrorElevationRequired`, before the file is looked
+  at. A failure of one session stops the other.
+- `CaptureStart::file` is where the capture is to be exported. The start fails before any session
+  when the path is a folder (`kErrorDirectoryNotSupported`), when the file there is read-only
+  (`kErrorFileReadOnly`) or cannot be opened to be replaced (`native::CheckReplaceable`), or when no
+  temporary file can be created in its folder. A program that opens the file later makes the export
+  fail.
+- A merge that fails before the start's end fails the start; the capture is then stopped.
 - `Ticket::Cancel` reaches the open-handle snapshot between two names. A cancel that comes after the
   snapshot loses: the completion then has a running capture, which the controller stops.
 - A failed or canceled start delivers no update after its completion.
@@ -36,17 +38,22 @@ while no start runs: a start empties the store. `CaptureController` keeps this o
 | Field | Meaning |
 |---|---|
 | `status` | `kEnded`: the capture stopped recording by itself, for `reason`. It keeps its sessions until `Stop`, which stores the last events |
+| `clearing` | A `Clear` of a running capture is still to take effect: `events` and an export have the old rows |
 | `events`, `discarded` | The rows stored since the start or the last clear, and the oldest of them released to make room |
 | `losses` | Events with no row: `dropped` (QInternals' buffers full), `unreadable` (not decoded), `events_lost` and `buffers_lost` (reported by Windows) |
 | `elapsed` | From the start's end to the stop's begin |
 | `costly` | Whether volume query and device control rows are recorded; `kUnavailable` with `costly_reason` |
 | `complete` | False when the stop reached its 10 s bound or was cut by the shutdown: the last events are missing, for `reason` |
+| `reason` | The first cause: a stop that is cut short does not replace why the capture ended |
+
+A `Stop` that fails (out of memory) and leaves the capture running ends no update.
 
 ## Export
 
 An export writes the store view taken when it is called ([CSV
 export](../../capture/README.md#csv-export)), so a running capture, a clear and a stop leave its
-rows as they were. A canceled or failed one leaves the target as it was.
+rows as they were. A canceled or failed one leaves the target as it was and no temporary file; a
+process that Windows ends first leaves `<file>.<pid>.tmp`.
 
 ## Shutdown
 

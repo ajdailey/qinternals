@@ -8,15 +8,24 @@ namespace qi::cli::test {
 [[nodiscard]] inline CaptureTexts MockCaptureTexts() {
   return {.recording = L"recording",
           .recording_for = L"recording {} s",
+          .recording_for_one = L"recording a second",
           .costly_unavailable = L"no costly rows: {}",
-          .progress = L"at {0} s: {1} events, {2} lost",
-          .counts = L"{1} events in {0} s",
+          .events = L"{} events",
+          .event = L"an event",
+          .progress = L"at {0} s: {1}, {2} lost",
+          .counts = L"{1} in {0} s",
           .discarded = L"{} discarded",
-          .losses = L"lost {0}, {1}, {2}, {3} buffers",
+          .discarded_one = L"one discarded",
+          .losses = L"lost: {}",
+          .dropped = L"{} dropped",
+          .unreadable = L"{} unreadable",
+          .events_lost = L"{} by Windows",
+          .buffers_lost = L"some by Windows",
           .ended = L"ended: {}",
           .incomplete = L"incomplete: {}",
           .writing = L"writing {}",
           .written = L"{0} rows in {1}",
+          .written_one = L"a row in {}",
           .export_failed = L"{0} failed: {1}",
           .not_written = L"{} not written",
           .cancel_hint = L"again to cancel",
@@ -24,7 +33,9 @@ namespace qi::cli::test {
           .failed = L"no start: {}",
           .stop_failed = L"no stop: {}",
           .administrator = L"administrator",
-          .folder = L"{} is a folder"};
+          .folder = L"{} is a folder",
+          .read_only = L"{} is read-only",
+          .in_use = L"{} is open"};
 }
 
 }  // namespace qi::cli::test

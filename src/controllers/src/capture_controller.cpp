@@ -51,7 +51,10 @@ constexpr std::array<Rule, kCaptureCommandCount> kRules{{
     {.command = CaptureCommand::kClear,
      .enabled = [](const Inputs& in) { return Settled(in) && in.captured; }},
     {.command = CaptureCommand::kExport,
-     .enabled = [](const Inputs& in) { return Settled(in) && in.captured && in.exporting == 0; }},
+     .enabled =
+         [](const Inputs& in) {
+           return Settled(in) && in.captured && !in.clearing && in.exporting == 0;
+         }},
 }};
 
 [[nodiscard]] consteval bool RulesFollowTheCommands() {
@@ -198,12 +201,16 @@ void CaptureController::OnStopped(std::uint64_t generation,
   if (!IsCurrent(KindOf(Operation::kStop), generation)) {
     return;
   }
-  running_.Release();
+  bool running = false;
   if (result) {
     update_ = *std::move(result);
   } else {
     update_ = service_.Current();
     failure_ = FailureOf(result.error());
+    running = update_.status == CaptureStatus::kRunning;
+  }
+  if (!running) {
+    running_.Release();
   }
   Publish();
 }
@@ -265,6 +272,7 @@ bool CaptureController::Enabled(CaptureCommand command) const {
   const Inputs inputs{.stopped = stopped(),
                       .status = update_.status,
                       .captured = captured_,
+                      .clearing = update_.clearing,
                       .canceling = canceling_,
                       .starting = in_flight(KindOf(Operation::kStart)),
                       .stopping = in_flight(KindOf(Operation::kStop)),

@@ -42,9 +42,9 @@ class CsvExporter {
   [[nodiscard]] std::wstring Row(const EventRow& row) const;
 
   // Writes `rows` to a native::ReplacingFile and puts it at `path` last; returns the rows written.
-  // Fails with ERROR_CANCELLED once `stop` is requested, looked at every 1,024 rows and before the
-  // replace, or with the file's error; `path` is then as it was, with no file of ours beside it.
-  // Blocks: call it from a worker.
+  // Fails with ERROR_CANCELLED once `stop` is requested, looked at every 1,024 rows and by
+  // ReplacingFile::Commit, or with the file's error; `path` is then as it was, with no file of ours
+  // beside it. Blocks: call it from a worker.
   [[nodiscard]] Result<std::uint64_t> Write(const StoreView& rows, const std::wstring& path,
                                             const std::stop_token& stop,
                                             const Progress& progress) const;

@@ -163,10 +163,7 @@ Result<std::uint64_t> CsvExporter::Write(const StoreView& rows, const std::wstri
     return std::unexpected(done.error());
   }
   progress(total, total);
-  if (stop.stop_requested()) {
-    return canceled();
-  }
-  if (const Result<void> replaced = file->Commit(); !replaced) {
+  if (const Result<void> replaced = file->Commit(stop); !replaced) {
     return std::unexpected(replaced.error());
   }
   return total;

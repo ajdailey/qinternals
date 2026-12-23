@@ -101,7 +101,7 @@ the trigger at INFO and runs:
 |---|---|---|
 | 1 Stop new operations | Refuse submissions and new threads; stop the timer | `Phase::kStopNew`: disable commands, close dispatchers |
 | 2 Cancel | Stop every token but the `DedicatedUntilRelease`, `DedicatedAbandonable` and `AtStop::kRun` ones; queued tasks end `kCanceled`, but for the `AtStop::kRun` ones, which run before the join ends | `Phase::kCancel`: close what a worker blocks on (an ETW trace, a pipe) |
-| 3 Join | Wait on the handle of every thread but the `DedicatedUntilRelease` and `DedicatedAbandonable` ones, one bound for all: `Config::join_bound` (5 s) plus the longest terminable deadline | - |
+| 3 Join | Wait on the handle of every thread but the `DedicatedUntilRelease` and `DedicatedAbandonable` ones, one bound for all: `Config::join_bound` (5 s) plus the longest terminable deadline; at most `Config::system_end_join_bound` (3 s) for a console close, logoff or system shutdown | - |
 | 4 Stop sessions | - | `Phase::kStopSessions` |
 | 5 Release | - | `Phase::kRelease`; the log, registered first, runs last |
 
@@ -162,8 +162,11 @@ The bound is the sum: `Config::join_bound` (5 s), the longest terminable deadlin
 each part, not the total.
 
 On `CTRL_CLOSE_EVENT` the system ends the process about 5 s after the event (Documented,
-`HandlerRoutine`; not measured), so a join expiry under console close can end before its WARN
-and steps 4 and 5.
+`HandlerRoutine`; not measured). `Config::system_end_join_bound` (3 s) leaves 2 s for the stack
+captures and step 4, whose wait for a session call in progress takes up to 1 s. When a console close
+comes during a shutdown another trigger began, that shutdown keeps its own bound.
+`CTRL_LOGOFF_EVENT` and `CTRL_SHUTDOWN_EVENT` reach services only (Documented, `HandlerRoutine`):
+Windows ends an interactive `qi.exe` at logoff without an event.
 
 ### Survivor stacks
 
@@ -199,7 +202,7 @@ the test instead of hanging it.
 | `TaskWrapperTest` | A task whose stop came first is skipped, or runs as a `DedicatedUntilRelease` task does |
 | `PoolTest` | A task still queued at the stop runs only with `AtStop::kRun`; a thread that cannot start neither runs a refused task later nor stops an `Every` entry |
 | `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended; a call shortens its deadline and does not lengthen it. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
-| `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, and join expiry with exit code 70 within 6 s, also with the loader lock held |
+| `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, join expiry with exit code 70 within 6 s, also with the loader lock held, and the sessions stopped within 5 s of a console close |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
 | `StackCaptureLockTest` | The walker does not wait on a heap lock another thread holds, the module list and capture not on a held loader lock, nor `Submit` on the loader lock. Allocations are counted in Debug only |
 | `DispatchWatchdogTest` | One stall gives one report, with the stack and the delay; a dispatcher drained in time gives none |

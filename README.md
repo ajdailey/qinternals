@@ -281,11 +281,14 @@ To record activity to a file:
 5. Press Ctrl+C once. `qi` stops recording, prints the number of events and writes the file. Press
    Ctrl+C again only to cancel: no file is then written.
 
+Do not open the file in another program while `qi` records: `qi` cannot replace an open file, and the
+recording is then lost.
+
 The file is complete when `qi` prints the number of rows written.
 
 | Option | Effect |
 |---|---|
-| `-o <file.csv>` | Writes the events to this file, replacing an existing one. The name must end in `.csv`. Without `-o`, `qi` prints only the counts |
+| `-o <file.csv>` | Writes the events to this file, replacing an existing one. The name must end in `.csv`. Recording does not start when the existing file is read-only or open in a program that prevents replacing it. Without `-o`, `qi` prints only the counts |
 | `--seconds <n>` | Stops after `n` seconds of recording, a whole number from 1; Ctrl+C stops sooner |
 | `--costly` | Also records volume queries and device control requests, which adds many events. Where Windows does not allow it, stderr reports the reason and the rest is recorded |
 | `--no-stacks` | Records no call stacks. The file is smaller and has no **Stack** column |
@@ -310,7 +313,11 @@ The CSV file has one row for each event, with these columns:
   the recording.
 - When memory use reaches its limit, `qi` discards the oldest events and reports how many.
 - At the end, stderr reports the events lost and whether the last events are missing.
-- Closing the console window or signing out ends the recording without writing the file.
+- Closing the console window ends the recording without writing the file.
+- Signing out or shutting down Windows ends `qi` without writing the file. After a sign-out, Windows
+  can continue to record in the background. To stop it, run `qi --version` as administrator.
+- If Windows ends `qi` while it writes the file, an incomplete file named `<file.csv>.<number>.tmp`
+  can stay in the same folder. Delete it.
 
 | Exit code | Meaning |
 |---|---|

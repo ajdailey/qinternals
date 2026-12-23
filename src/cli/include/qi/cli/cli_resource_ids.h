@@ -110,11 +110,10 @@
 #define IDS_CAPTURE_RECORDING 460
 #define IDS_CAPTURE_RECORDING_FOR 461  // {}: --seconds.
 #define IDS_CAPTURE_COSTLY 462         // {}: why --costly has no effect.
-#define IDS_CAPTURE_PROGRESS 463       // {0} seconds, {1} events, {2} lost.
-#define IDS_CAPTURE_COUNTS 464         // {0} seconds, {1} events.
+#define IDS_CAPTURE_PROGRESS 463       // {0} seconds, {1} IDS_CAPTURE_EVENTS, {2} lost.
+#define IDS_CAPTURE_COUNTS 464         // {0} seconds, {1} IDS_CAPTURE_EVENTS.
 #define IDS_CAPTURE_DISCARDED 465      // {}: events.
-// {0} no room, {1} not decoded, {2} lost by Windows, {3} buffers lost by Windows.
-#define IDS_CAPTURE_LOSSES 466
+#define IDS_CAPTURE_LOSSES 466         // {}: IDS_CAPTURE_LOST_*, separated by commas.
 #define IDS_CAPTURE_ENDED 467          // {}: the reason.
 #define IDS_CAPTURE_INCOMPLETE 468     // {}: the reason.
 #define IDS_CAPTURE_WRITING 469        // {}: the file.
@@ -126,7 +125,18 @@
 #define IDS_CAPTURE_FAILED 475       // {}: the error.
 #define IDS_CAPTURE_STOP_FAILED 476  // {}: the error.
 #define IDS_CAPTURE_ADMINISTRATOR 477
-#define IDS_CAPTURE_FOLDER 478  // {}: the -o value.
+#define IDS_CAPTURE_FOLDER 478             // {}: the -o value.
+#define IDS_CAPTURE_READ_ONLY 490          // {}: the -o value.
+#define IDS_CAPTURE_IN_USE 491             // {}: the -o value.
+#define IDS_CAPTURE_EVENTS 492             // {}: events.
+#define IDS_CAPTURE_LOST_DROPPED 493       // {}: events.
+#define IDS_CAPTURE_LOST_UNREADABLE 494    // {}: events.
+#define IDS_CAPTURE_LOST_EVENTS 495        // {}: events.
+#define IDS_CAPTURE_LOST_BUFFERS 496       // Buffers lost, with no count of their events.
+#define IDS_CAPTURE_RECORDING_FOR_ONE 497  // The singular forms.
+#define IDS_CAPTURE_EVENT 498
+#define IDS_CAPTURE_DISCARDED_ONE 499
+#define IDS_CAPTURE_WRITTEN_ONE 500  // {}: the file.
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)
