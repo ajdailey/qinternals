@@ -41,6 +41,7 @@ std::ptrdiff_t ModuleList::Load(std::uint64_t id, std::uint64_t base, std::uint6
   const auto at = modules_.erase(first, last);
   modules_.insert(at, std::make_unique<const ModuleInfo>(ModuleInfo{
                           .id = id, .base = base, .size = size, .path = std::move(path)}));
+  version_ = id;
   return 1 - replaced;
 }
 
@@ -54,13 +55,14 @@ bool ModuleList::Has(std::uint64_t base, std::uint64_t size) const {
   return module != nullptr && module->base == base && module->size == size;
 }
 
-bool ModuleList::Unload(std::uint64_t base) {
-  const auto at = std::ranges::lower_bound(modules_, base, {}, BaseOf);
-  if (at == modules_.end() || (*at)->base != base) {
+bool ModuleList::Unload(const ModuleUnload& unload) {
+  const auto at = std::ranges::lower_bound(modules_, unload.base, {}, BaseOf);
+  if (at == modules_.end() || (*at)->base != unload.base) {
     return false;
   }
   text_bytes_ -= TextBytes(*at);
   modules_.erase(at);
+  version_ = unload.id;
   return true;
 }
 

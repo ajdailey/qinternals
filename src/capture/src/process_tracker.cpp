@@ -14,7 +14,6 @@
 namespace qi::capture::detail {
 namespace {
 
-constexpr std::uint64_t kKernelHalf = std::uint64_t{1} << 63;
 constexpr wchar_t kLastAscii = 0x7F;
 
 [[nodiscard]] constexpr wchar_t Lower(wchar_t c) noexcept {
@@ -219,14 +218,14 @@ void ProcessTracker::Loaded(ProcessInstance& process, std::uint64_t base, std::u
     ++modules_refused_;
     return;
   }
-  ModuleList& list = base >= kKernelHalf ? kernel_modules_ : process.modules;
+  ModuleList& list = IsKernelAddress(base) ? kernel_modules_ : process.modules;
   module_text_bytes_ -= list.text_bytes();
   modules_ += static_cast<std::size_t>(list.Load(next_module_++, base, size, std::move(path)));
   module_text_bytes_ += list.text_bytes();
 }
 
 void ProcessTracker::Listed(ProcessInstance& process, ListedImage image) {
-  if ((image.base >= kKernelHalf ? kernel_modules_ : process.modules)
+  if ((IsKernelAddress(image.base) ? kernel_modules_ : process.modules)
           .Overlaps(image.base, image.size)) {
     return;
   }
@@ -244,7 +243,8 @@ bool ProcessTracker::ListedAtStart(std::uint32_t pid, ListedImage image) {
 }
 
 void ProcessTracker::KernelLoaded(ProcessInstance& process, ListedImage image) {
-  if ((image.base >= kKernelHalf ? kernel_modules_ : process.modules).Has(image.base, image.size)) {
+  if ((IsKernelAddress(image.base) ? kernel_modules_ : process.modules)
+          .Has(image.base, image.size)) {
     return;
   }
   CompleteImage(process, image.path);
@@ -260,14 +260,14 @@ void ProcessTracker::CompleteImage(ProcessInstance& process, std::wstring_view p
 }
 
 void ProcessTracker::Unloaded(ProcessInstance& process, std::uint64_t base) {
-  ModuleList& list = base >= kKernelHalf ? kernel_modules_ : process.modules;
+  ModuleList& list = IsKernelAddress(base) ? kernel_modules_ : process.modules;
   module_text_bytes_ -= list.text_bytes();
-  modules_ -= list.Unload(base) ? 1U : 0U;
+  modules_ -= list.Unload({.id = next_module_++, .base = base}) ? 1U : 0U;
   module_text_bytes_ += list.text_bytes();
 }
 
 std::uint32_t ProcessTracker::OwnerOf(const ProcessInstance& process, std::uint64_t base) noexcept {
-  return base >= kKernelHalf ? 0 : process.info.id;
+  return IsKernelAddress(base) ? 0 : process.info.id;
 }
 
 void ProcessTracker::KernelUnloaded(ProcessInstance& process, std::uint64_t base) {
@@ -296,7 +296,7 @@ std::wstring ProcessTracker::UnloadPath(const ProcessInstance& process, std::uin
 
 const ModuleInfo* ProcessTracker::ModuleAt(const ProcessInstance& process,
                                            std::uint64_t address) const {
-  return (address >= kKernelHalf ? kernel_modules_ : process.modules).Find(address);
+  return (IsKernelAddress(address) ? kernel_modules_ : process.modules).Find(address);
 }
 
 std::size_t ProcessTracker::RetainedBytes() const noexcept {

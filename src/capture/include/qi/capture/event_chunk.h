@@ -27,7 +27,8 @@ class EventChunk {
   }
   // Row `index`, below published().
   [[nodiscard]] StoredEvent At(std::uint32_t index) const;
-  [[nodiscard]] std::vector<std::uint32_t> FramesOf(const StoredEvent& event) const;
+  // Sets `to` to the frames of a row of this chunk.
+  void FramesOf(const StoredEvent& event, std::vector<std::uint32_t>& to) const;
   [[nodiscard]] std::size_t bytes() const noexcept { return bytes_.size(); }
 
  private:

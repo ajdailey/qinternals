@@ -45,7 +45,6 @@ class CsvExporter {
   explicit CsvExporter(CsvFormat format);
 
   [[nodiscard]] std::wstring Header() const;
-  [[nodiscard]] std::wstring Row(const EventRow& row) const;
 
   // Writes `rows` to a native::ReplacingFile and puts it at `path` last, or beside a file there
   // that cannot be replaced (ReplacingFile::CommitOrKeep). Fails with ERROR_CANCELLED once `stop`
@@ -55,9 +54,6 @@ class CsvExporter {
                                       const std::stop_token& stop, const Progress& progress) const;
 
  private:
-  [[nodiscard]] std::wstring Shown(std::wstring_view nt_path) const;
-  [[nodiscard]] std::wstring TimeText(std::int64_t counter) const;
-
   CsvFormat format_;
 };
 

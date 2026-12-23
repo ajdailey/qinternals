@@ -228,7 +228,7 @@ class CaptureCore {
   capture::CsvFormat format = rows.format;
   format.offset_minutes = native::LocalTimeAt(format.clock.system_time).offset_minutes;
   steady_clock::time_point next = steady_clock::now();
-  Result<capture::CsvFile> written =
+  Result<capture::CsvFile> file =
       capture::CsvExporter(std::move(format))
           .Write(rows.view, path, stop, [&](std::uint64_t written, std::uint64_t total) {
             if (steady_clock::now() < next) {
@@ -240,10 +240,10 @@ class CaptureCore {
                                      (*progress)(generation, {.written = written, .total = total});
                                    });
           });
-  if (!written) {
-    return std::unexpected(written.error());
+  if (!file) {
+    return std::unexpected(file.error());
   }
-  return ExportedFile{.rows = written->rows, .path = std::move(written->path)};
+  return ExportedFile{.rows = file->rows, .path = std::move(file->path)};
 }
 
 class SystemCaptureService final : public CaptureService {

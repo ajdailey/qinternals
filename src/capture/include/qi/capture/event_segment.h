@@ -3,10 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <vector>
 
 #include "qi/capture/append_table.h"
 #include "qi/capture/event.h"
 #include "qi/capture/hash_index.h"
+#include "qi/capture/stack_index.h"
 #include "qi/capture/string_pool.h"
 
 namespace qi::capture {
@@ -45,21 +48,29 @@ struct StoreBytes {
 };
 
 // The appender's side of the segment being filled: adds each string, process, module and frame
-// once. Dropped when the next segment starts.
+// once, and looks a known stack part up as a whole. Dropped when the next segment starts.
 class SegmentWriter {
  public:
+  struct IndexLimits {
+    std::size_t reserved = 0;     // The bytes to allocate ahead for the index of frames, at most.
+    std::size_t stack_parts = 0;  // The bytes of the index of stack parts, at most.
+  };
+
   // `frames`: the frames to expect, whose index is allocated here and not grown to when it takes at
-  // most `most_bytes`.
-  SegmentWriter(std::size_t frames, std::size_t most_bytes)
-      : segment_(std::make_shared<EventSegment>()), strings_(segment_->strings) {
-    if (decltype(frames_)::BytesFor(frames) <= most_bytes) {
+  // most `limits.reserved` bytes.
+  SegmentWriter(std::size_t frames, const IndexLimits& limits)
+      : segment_(std::make_shared<EventSegment>()),
+        strings_(segment_->strings),
+        stacks_(limits.stack_parts) {
+    if (decltype(frames_)::BytesFor(frames) <= limits.reserved) {
       frames_.Reserve(frames);
     }
   }
 
   // `draft` as a row of this segment, but for its frames.
   [[nodiscard]] StoredEvent Row(const EventDraft& draft);
-  [[nodiscard]] std::uint32_t Frame(const DraftFrame& frame);
+  // The frame rows of `stack`, valid until the next call.
+  [[nodiscard]] std::span<const std::uint32_t> Stack(const DraftStack& stack);
 
   [[nodiscard]] std::size_t frames() const noexcept { return segment_->frames.size(); }
   // Whether every table has room for one more row with `frames` frames.
@@ -81,6 +92,9 @@ class SegmentWriter {
     }
   };
 
+  // Appends the frame rows of a part to stack_.
+  void AddPart(const StackIndex::Key& part, const ModuleSource* modules);
+  [[nodiscard]] std::uint32_t Frame(std::uint64_t address, const ModuleInfo* module);
   [[nodiscard]] std::uint32_t Process(const ProcessInfo& process);
   [[nodiscard]] std::uint32_t Module(const ModuleInfo& module);
 
@@ -89,6 +103,8 @@ class SegmentWriter {
   HashIndex<std::uint64_t> processes_;  // By instance and revision.
   HashIndex<std::uint64_t> modules_;    // By ModuleInfo::id.
   HashIndex<FrameKey, HashFrame> frames_;
+  StackIndex stacks_;
+  std::vector<std::uint32_t> stack_;  // Stack's result.
 };
 
 }  // namespace qi::capture

@@ -128,7 +128,6 @@ class Merger {
   std::deque<std::uint32_t> cut_;  // Held records whose command line ReadCommandLines has to read.
 
   std::vector<std::uint64_t> addresses_;
-  std::vector<DraftFrame> frames_;
 };
 
 }  // namespace qi::capture::detail

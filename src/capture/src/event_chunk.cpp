@@ -35,13 +35,12 @@ StoredEvent EventChunk::At(std::uint32_t index) const {
   return event;
 }
 
-std::vector<std::uint32_t> EventChunk::FramesOf(const StoredEvent& event) const {
-  std::vector<std::uint32_t> frames(event.frames);
-  if (!frames.empty()) {
-    const std::size_t size = std::span(frames).size_bytes();
-    std::memcpy(frames.data(), std::span(bytes_).subspan(event.frame_offset, size).data(), size);
+void EventChunk::FramesOf(const StoredEvent& event, std::vector<std::uint32_t>& to) const {
+  to.resize(event.frames);
+  if (!to.empty()) {
+    const std::size_t size = std::span(to).size_bytes();
+    std::memcpy(to.data(), std::span(bytes_).subspan(event.frame_offset, size).data(), size);
   }
-  return frames;
 }
 
 }  // namespace qi::capture

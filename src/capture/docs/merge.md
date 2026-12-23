@@ -134,6 +134,11 @@ waits for the other.
 | `EventSegment` | What the rows of up to 32 consecutive chunks name: strings, processes, modules, frames, each once |
 | `StoreView` | The chunks of the ring at one moment and the end of the rows then |
 
+- A stack is looked up as its kernel and its user part before its frames are. `StackIndex` knows a
+  part of the segment by its addresses and the version of its half's module list
+  (`ModuleVersions`): each load, unload and replacement gives a list a number that no other list
+  has. So a part with a module loaded, unloaded or replaced since, or of another process, is
+  another one, and its frames are looked up one by one.
 - Past the limit the oldest chunk is released. Its segment is freed with its last chunk, so a string
   only released rows name does not stay; one that a later segment also names is stored again there. A
   segment ends early when its tables pass a quarter of the limit.

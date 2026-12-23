@@ -21,6 +21,8 @@ constexpr std::size_t kTableShare = 4;
 // A segment starts with the last one's index size within this share of the limit: past it the index
 // would take the room of rows.
 constexpr std::size_t kIndexShare = 16;
+// The index of stack parts takes at most this share of the limit.
+constexpr std::size_t kStackIndexShare = 32;
 
 void Add(StoreBytes& to, const StoreBytes& bytes) noexcept {
   to.strings += bytes.strings;
@@ -50,13 +52,19 @@ ProcessRow EventRow::Process() const {
 }
 
 std::vector<FrameRow> EventRow::Frames() const {
+  std::vector<std::uint32_t> numbers;
+  FrameNumbers(numbers);
   std::vector<FrameRow> rows;
-  rows.reserve(event_.frames);
-  for (const std::uint32_t index : chunk_->FramesOf(event_)) {
-    const FrameRow* row = segment_->frames.Find(index);
-    rows.push_back(row != nullptr ? *row : FrameRow{});
+  rows.reserve(numbers.size());
+  for (const std::uint32_t number : numbers) {
+    rows.push_back(Frame(number));
   }
   return rows;
+}
+
+FrameRow EventRow::Frame(std::uint32_t number) const {
+  const FrameRow* row = segment_->frames.Find(number);
+  return row != nullptr ? *row : FrameRow{};
 }
 
 std::optional<ModuleRow> EventRow::Module(std::uint32_t module) const {
@@ -95,12 +103,12 @@ EventStore::EventStore(const StoreLimits& limits) : limits_(limits) {
 }
 
 void EventStore::Append(const EventDraft& draft) {
-  const std::span<const DraftFrame> stack =
-      draft.frames.first(std::min(draft.frames.size(), kMaxFrames));
-  if (!writer_->HasRoom(stack.size()) ||
+  DraftStack stack = draft.stack;
+  stack.addresses = stack.addresses.first(std::min(stack.addresses.size(), kMaxFrames));
+  if (!writer_->HasRoom(stack.addresses.size()) ||
       writer_->RetainedBytes().Total() > limits_.bytes / kTableShare) {
     StartSegment();
-  } else if (!chunks_.back().chunk->Fits(stack.size())) {
+  } else if (!chunks_.back().chunk->Fits(stack.addresses.size())) {
     if (segments_.back().chunks >= limits_.segment_chunks) {
       StartSegment();
     } else {
@@ -108,10 +116,7 @@ void EventStore::Append(const EventDraft& draft) {
     }
   }
   const StoredEvent row = writer_->Row(draft);
-  frames_.clear();
-  for (const DraftFrame& frame : stack) {
-    frames_.push_back(writer_->Frame(frame));
-  }
+  const std::span<const std::uint32_t> frames = writer_->Stack(stack);
   const bool released = RetainedBytes().Total() > limits_.bytes && chunks_.size() > 1;
   while (RetainedBytes().Total() > limits_.bytes && chunks_.size() > 1) {
     ReleaseOldest();
@@ -119,7 +124,7 @@ void EventStore::Append(const EventDraft& draft) {
   if (released) {
     Publish();
   }
-  chunks_.back().chunk->Append(row, frames_);
+  chunks_.back().chunk->Append(row, frames);
   ++next_;
   if (row.kind == EventKind::kDropped) {
     ++chunks_.back().markers;
@@ -145,7 +150,9 @@ void EventStore::StartSegment() {
     segments_.back().bytes = writer_->RetainedBytes();
     Add(full_, segments_.back().bytes);
   }
-  writer_ = std::make_unique<SegmentWriter>(frames, limits_.bytes / kIndexShare);
+  writer_ = std::make_unique<SegmentWriter>(
+      frames, SegmentWriter::IndexLimits{.reserved = limits_.bytes / kIndexShare,
+                                         .stack_parts = limits_.bytes / kStackIndexShare});
   segments_.emplace_back();
   StartChunk();
 }

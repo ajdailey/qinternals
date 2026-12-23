@@ -44,7 +44,12 @@ class EventRow {
   [[nodiscard]] std::wstring_view Text(StringId id) const { return segment_->strings.Text(id); }
   // A row with PID 0 and no names for a marker.
   [[nodiscard]] ProcessRow Process() const;
+  // The segment's tables, whose rows have one meaning for every row of the segment.
+  [[nodiscard]] const EventSegment& segment() const noexcept { return *segment_; }
   [[nodiscard]] std::vector<FrameRow> Frames() const;
+  // Sets `to` to the frame rows of the stack.
+  void FrameNumbers(std::vector<std::uint32_t>& to) const { chunk_->FramesOf(event_, to); }
+  [[nodiscard]] FrameRow Frame(std::uint32_t number) const;
   // nullopt for kNoModule.
   [[nodiscard]] std::optional<ModuleRow> Module(std::uint32_t module) const;
 
@@ -129,7 +134,6 @@ class EventStore {
   std::deque<Chunk> chunks_;               // The last is being filled.
   StoreBytes full_;                        // The tables of the full segments in the ring.
   std::uint64_t next_ = 0;
-  std::vector<std::uint32_t> frames_;
 
   std::atomic<std::uint64_t> stored_{0};
   std::atomic<std::uint64_t> discarded_{0};

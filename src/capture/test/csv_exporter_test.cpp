@@ -18,6 +18,8 @@
 #include <string_view>
 #include <vector>
 
+#include "csv_rows.h"
+#include "mock_modules.h"
 #include "qi/capture/event.h"
 #include "qi/capture/event_store.h"
 #include "qi/common/expected.h"
@@ -88,8 +90,8 @@ TEST(CsvExporterTest, TheFileHasTheseBytes) {
   constexpr std::uint32_t kLength = 5;
   const ModuleInfo module{
       .id = 1, .base = 0x1000, .size = 0x1000, .path = L"\\Device\\Mock\\m,1.dll"};
-  const std::array frames{DraftFrame{.address = 0x1A2B, .module = &module},
-                          DraftFrame{.address = 0xFFFF'F800'0000'0010}};
+  constexpr std::array<std::uint64_t, 2> kStack{0x1A2B, 0xFFFF'F800'0000'0010};
+  const test::OneModule modules(module);
   EventStore store{StoreLimits{}};
   store.Append({.fields = {.time = kStartCounter + 1,
                            .duration = kDuration,
@@ -101,7 +103,7 @@ TEST(CsvExporterTest, TheFileHasTheseBytes) {
                            .flags = event_flag::kHasStatus},
                 .process = &process,
                 .path = L"\\Device\\Mock\\line\nbreak \u4e2d.txt",
-                .frames = frames});
+                .stack = {.addresses = kStack, .modules = &modules}});
   store.Append({.fields = {.time = kStartCounter + 2, .value = 3, .kind = EventKind::kDropped}});
   store.Append({.fields = {.time = kStartCounter + kFrequency,
                            .tid = kTid,
@@ -147,11 +149,15 @@ TEST(CsvExporterTest, TheFileHasTheseBytes) {
       "mock \xC3\xA9 (cut short),\r\n");
 }
 
-[[nodiscard]] std::wstring OneRow(const CsvFormat& format, const EventDraft& draft) {
+[[nodiscard]] std::string OneRow(const CsvFormat& format, const EventDraft& draft) {
   EventStore store{StoreLimits{}};
   store.Append(draft);
   const std::optional<EventRow> row = store.View().At(0);
-  return row ? CsvExporter(format).Row(*row) : std::wstring(L"no row");
+  std::string line = row ? "" : "no row";
+  if (row) {
+    detail::CsvRows(format).Append(*row, line);
+  }
+  return line;
 }
 
 TEST(CsvExporterTest, ACaptureWithoutStacksHasNoStackColumn) {
@@ -166,10 +172,10 @@ TEST(CsvExporterTest, ACaptureWithoutStacksHasNoStackColumn) {
   EXPECT_EQ(OneRow(format,
                    {.fields = {.time = kStartCounter, .value = 7, .kind = EventKind::kThreadCreate},
                     .process = &process}),
-            L"2026-12-22 00:30:00.0000000,\"a,b.exe\",4000,0,Thread Create,,(not captured),"
-            L"Thread ID: 7,,,");
+            "2026-12-22 00:30:00.0000000,\"a,b.exe\",4000,0,Thread Create,,(not captured),"
+            "Thread ID: 7,,,");
   EXPECT_EQ(OneRow(format, {.fields = {.time = kStartCounter, .value = 1}}),
-            L"2026-12-22 00:30:00.0000000,,,,,,,1 event dropped (buffer full),,,");
+            "2026-12-22 00:30:00.0000000,,,,,,,1 event dropped (buffer full),,,");
 }
 
 // Days after the clock was read, where the counts times 10,000,000 pass 64 bits, and before it.
@@ -183,8 +189,8 @@ TEST(CsvExporterTest, ATimeIsRightFarFromTheClockAndBeforeIt) {
   const auto time_of = [&format](std::int64_t counter) {
     return OneRow(format, {.fields = {.time = counter, .value = 1}}).substr(0, kTimeLength);
   };
-  EXPECT_EQ(time_of(kStartCounter + kThreeDays + 300), L"2026-12-25 10:00:00.0000001");
-  EXPECT_EQ(time_of(kStartCounter - 300), L"2026-12-22 09:59:59.9999999");
+  EXPECT_EQ(time_of(kStartCounter + kThreeDays + 300), "2026-12-25 10:00:00.0000001");
+  EXPECT_EQ(time_of(kStartCounter - 300), "2026-12-22 09:59:59.9999999");
 }
 
 // The path and a rename's new path are shown as the caller gives them, a command line is not a
@@ -200,14 +206,14 @@ TEST(CsvExporterTest, PathsTakeTheCallersForm) {
                             .process = &process,
                             .path = L"\\Device\\a",
                             .detail = L"\\Device\\b"}),
-            L"2026-12-22 11:00:00.0000000,\"a,b.exe\",4000,0,RenameFile,<\\Device\\a>,SUCCESS,"
-            L"New path: <\\Device\\b>,,,");
-  const std::wstring started = OneRow(
+            "2026-12-22 11:00:00.0000000,\"a,b.exe\",4000,0,RenameFile,<\\Device\\a>,SUCCESS,"
+            "New path: <\\Device\\b>,,,");
+  const std::string started = OneRow(
       format, {.fields = {.time = kStartCounter, .info2 = 4, .kind = EventKind::kProcessStart},
                .process = &process,
                .path = L"\\Device\\a",
                .detail = L"\\Device\\a -x"});
-  EXPECT_TRUE(started.contains(L"Command line: \\Device\\a -x")) << started;
+  EXPECT_TRUE(started.contains("Command line: \\Device\\a -x")) << started;
 }
 
 // Rows of many chunks and segments, each with its number as its thread.

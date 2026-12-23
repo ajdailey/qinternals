@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+
 namespace qi {
 namespace {
 
@@ -24,6 +26,16 @@ TEST(CsvTest, AFormulaStartGetsAQuoteMark) {
   EXPECT_EQ(CsvField(L"\rmock"), L"\"'\rmock\"");
   EXPECT_EQ(CsvField(L"=a,b"), L"\"'=a,b\"");
   EXPECT_EQ(CsvField(L"a=b"), L"a=b");
+}
+
+TEST(CsvTest, Utf8TextBecomesTheSameField) {
+  std::string line = "mock,";
+  AppendCsvField("plain", line);
+  line.push_back(',');
+  AppendCsvField("", line);
+  line.push_back(',');
+  AppendCsvField("=say \"\xC3\xA9\", b", line);
+  EXPECT_EQ(line, "mock,plain,,\"'=say \"\"\xC3\xA9\"\", b\"");
 }
 
 }  // namespace
