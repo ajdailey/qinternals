@@ -154,8 +154,8 @@ void CaptureController::ExportCapture(std::wstring path) {
       WhileAlive([this](std::uint64_t generation, const services::ExportProgress& progress) {
         OnProgress(generation, progress);
       }),
-      WhileAlive([this](std::uint64_t generation, Result<std::uint64_t> rows) {
-        OnExported(generation, std::move(rows));
+      WhileAlive([this](std::uint64_t generation, Result<services::ExportedFile> result) {
+        OnExported(generation, std::move(result));
       }));
   Publish();
 }
@@ -224,19 +224,21 @@ void CaptureController::OnProgress(std::uint64_t generation,
   Publish();
 }
 
-void CaptureController::OnExported(std::uint64_t generation, Result<std::uint64_t> rows) {
+void CaptureController::OnExported(std::uint64_t generation,
+                                   Result<services::ExportedFile> result) {
   if (!IsCurrent(KindOf(Operation::kExport), generation)) {
     return;
   }
   export_ticket_ = services::Ticket();
-  if (rows) {
+  if (result) {
     export_.status = ExportStatus::kWritten;
-    export_.progress = {.written = *rows, .total = *rows};
-  } else if (rows.error().code() == services::kErrorCancelled) {
+    export_.progress = {.written = result->rows, .total = result->rows};
+    export_.path = std::move(result->path);
+  } else if (result.error().code() == services::kErrorCancelled) {
     export_.status = ExportStatus::kCanceled;
   } else {
     export_.status = ExportStatus::kFailed;
-    export_.failure = FailureOf(rows.error());
+    export_.failure = FailureOf(result.error());
   }
   Publish();
 }

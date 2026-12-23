@@ -75,6 +75,7 @@ Result<CaptureTexts> LoadCaptureTexts() {
           .and_then([&] { return load(IDS_CAPTURE_WRITING, texts.writing); })
           .and_then([&] { return load(IDS_CAPTURE_WRITTEN, texts.written); })
           .and_then([&] { return load(IDS_CAPTURE_WRITTEN_ONE, texts.written_one); })
+          .and_then([&] { return load(IDS_CAPTURE_KEPT, texts.kept); })
           .and_then([&] { return load(IDS_CAPTURE_EXPORT_FAILED, texts.export_failed); })
           .and_then([&] { return load(IDS_CAPTURE_NOT_WRITTEN, texts.not_written); })
           .and_then([&] { return load(IDS_CAPTURE_CANCEL_HINT, texts.cancel_hint); })

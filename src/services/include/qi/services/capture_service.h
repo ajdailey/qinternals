@@ -85,6 +85,13 @@ struct ExportProgress {
   friend bool operator==(const ExportProgress&, const ExportProgress&) = default;
 };
 
+struct ExportedFile {
+  std::uint64_t rows = 0;
+  std::wstring path{};  // Another than the one asked for when that could not be replaced.
+
+  friend bool operator==(const ExportedFile&, const ExportedFile&) = default;
+};
+
 // The activity capture, one per process, for the controllers. Called on the controller thread;
 // every result arrives there through the Dispatcher. The caller keeps the order: one
 // operation at a time of Start and Stop, a Start when stopped, and an Export while no Start runs.
@@ -118,12 +125,12 @@ class CaptureService {
   // it. Does not block.
   [[nodiscard]] virtual CaptureUpdate Clear() = 0;
   // Busy: writes the rows stored by now to a CSV file at `path` (capture::CsvExporter), on the I/O
-  // pool; the capture runs on. `progress` at most every 100 ms, before `done`, which has the number
-  // of rows written. Fails with ERROR_CANCELLED after Cancel or the file's error; `path` then has
-  // what it had.
+  // pool; the capture runs on. `progress` at most every 100 ms, before `done`. A file at `path`
+  // that cannot be replaced stays, and the rows go to a free name beside it. Fails with
+  // ERROR_CANCELLED after Cancel or the file's error; `path` then has what it had.
   [[nodiscard]] virtual Ticket Export(std::wstring path, std::uint64_t generation, BusyGuard busy,
                                       Updates<ExportProgress> progress,
-                                      Completion<std::uint64_t> done) = 0;
+                                      Completion<ExportedFile> done) = 0;
 };
 
 // What the capture service uses; each pointer outlives the service.

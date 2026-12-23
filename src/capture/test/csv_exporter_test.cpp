@@ -68,9 +68,8 @@ constexpr std::int32_t kOneHour = 60;
       std::distance(std::filesystem::directory_iterator(folder.path()), {}));
 }
 
-[[nodiscard]] Result<std::uint64_t> Write(const CsvFormat& format, const StoreView& rows,
-                                          const std::wstring& path,
-                                          const std::stop_token& stop = {}) {
+[[nodiscard]] Result<CsvFile> Write(const CsvFormat& format, const StoreView& rows,
+                                    const std::wstring& path, const std::stop_token& stop = {}) {
   return CsvExporter(format).Write(rows, path, stop,
                                    [](std::uint64_t /*written*/, std::uint64_t /*total*/) {});
 }
@@ -125,9 +124,10 @@ TEST(CsvExporterTest, TheFileHasTheseBytes) {
                 .detail = L"mock \u00e9"});
   const ScopedTempDir folder;
   const std::wstring path = (folder.path() / L"rows.csv").wstring();
-  const Result<std::uint64_t> written = Write(Format(), store.View(), path);
+  const Result<CsvFile> written = Write(Format(), store.View(), path);
   ASSERT_TRUE(written.has_value()) << written.error().ToString();
-  EXPECT_EQ(*written, 5U);
+  EXPECT_EQ(written->rows, 5U);
+  EXPECT_EQ(written->path, path);
   EXPECT_EQ(
       BytesAt(path),
       "Time (UTC+01:00),Process,PID,TID,Operation,Path,Result,Detail,Duration,Parent PID,"
@@ -247,7 +247,7 @@ TEST_F(CsvExporterRingTest, EveryRowOfTheStartIsWrittenWhileTheRingReleases) {
   const ScopedTempDir folder;
   const std::wstring path = (folder.path() / L"rows.csv").wstring();
   std::uint32_t calls = 0;
-  const Result<std::uint64_t> written =
+  const Result<CsvFile> written =
       CsvExporter(Format()).Write(rows, path, {}, [&](std::uint64_t done, std::uint64_t total) {
         EXPECT_LE(done, total);
         ++calls;
@@ -260,7 +260,7 @@ TEST_F(CsvExporterRingTest, EveryRowOfTheStartIsWrittenWhileTheRingReleases) {
   EXPECT_GT(store_.View().first(), rows.end()) << "the ring released every row of the view";
   const std::vector<std::uint32_t> tids = TidsOf(BytesAt(path));
   ASSERT_EQ(tids.size(), rows.end() - rows.first());
-  EXPECT_EQ(*written, tids.size());
+  EXPECT_EQ(written->rows, tids.size());
   EXPECT_EQ(tids.front(), rows.first());
   EXPECT_EQ(tids.back(), kRows - 1);
   EXPECT_TRUE(std::ranges::is_sorted(tids));
@@ -281,7 +281,7 @@ TEST_F(CsvExporterRingTest, ACanceledExportLeavesTheTargetAndNoFileOfItsOwn) {
       stop.request_stop();
     }
     std::uint64_t last = 0;
-    const Result<std::uint64_t> written = CsvExporter(Format()).Write(
+    const Result<CsvFile> written = CsvExporter(Format()).Write(
         rows, path, stop.get_token(),
         [&stop, &last, at](std::uint64_t done, std::uint64_t /*total*/) {
           last = done;
@@ -297,16 +297,26 @@ TEST_F(CsvExporterRingTest, ACanceledExportLeavesTheTargetAndNoFileOfItsOwn) {
   }
 }
 
-// The target is a folder, so the last step fails; and its folder is missing, so the first does.
-TEST_F(CsvExporterRingTest, AFailedExportLeavesNoFile) {
+// A folder cannot be replaced, as a file open in another program.
+TEST_F(CsvExporterRingTest, ATargetThatCannotBeReplacedKeepsTheFileBesideIt) {
   Fill(0);
   const ScopedTempDir folder;
   const std::filesystem::path target = folder.path() / L"rows.csv";
   ASSERT_TRUE(std::filesystem::create_directory(target));
-  EXPECT_FALSE(Write(Format(), store_.View(), target.wstring()).has_value());
+  const Result<CsvFile> written = Write(Format(), store_.View(), target.wstring());
+  ASSERT_TRUE(written.has_value()) << written.error().ToString();
+  EXPECT_EQ(written->path, (folder.path() / L"rows (2).csv").wstring());
+  EXPECT_EQ(TidsOf(BytesAt(written->path)).size(), written->rows);
+  EXPECT_TRUE(std::filesystem::is_directory(target));
+  EXPECT_EQ(FilesIn(folder), 2U);
+}
+
+TEST_F(CsvExporterRingTest, AFailedExportLeavesNoFile) {
+  Fill(0);
+  const ScopedTempDir folder;
   EXPECT_FALSE(Write(Format(), store_.View(), (folder.path() / L"none" / L"rows.csv").wstring())
                    .has_value());
-  EXPECT_EQ(FilesIn(folder), 1U) << "the folder alone";
+  EXPECT_EQ(FilesIn(folder), 0U);
 }
 
 }  // namespace

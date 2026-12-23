@@ -34,10 +34,17 @@ class ReplacingFile {
   // `stop` is looked at after the flush and before each try: ERROR_CANCELLED once requested. The
   // last call: after a failure `path` is unchanged and the temporary file is deleted.
   [[nodiscard]] Result<void> Commit(const std::stop_token& stop = {});
+  // Commit, but a file that cannot be replaced after those tries does not lose this one: it is
+  // moved to the first free name of `<name> (2)<extension>` to `<name> (999)<extension>` in the
+  // same folder, each move tried as Commit's and never over an existing file. Returns the path the
+  // file has. When that fails too, the error is the replace's; ERROR_CANCELLED as in Commit.
+  [[nodiscard]] Result<std::wstring> CommitOrKeep(const std::stop_token& stop = {});
 
  private:
   struct State;
   explicit ReplacingFile(std::unique_ptr<State> state) noexcept;
+  // Flushes and closes the file; what the moves work on. Its destructor deletes the file.
+  [[nodiscard]] Result<std::unique_ptr<State>> Finish();
 
   std::unique_ptr<State> state_;
 };

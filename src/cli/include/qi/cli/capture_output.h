@@ -32,6 +32,7 @@ struct CaptureTexts {
   std::wstring writing;        // {}: the path.
   std::wstring written;        // {0} rows, {1} the path.
   std::wstring written_one;    // One row. {}: the path.
+  std::wstring kept;           // {0} the path, {1} the path written instead.
   std::wstring export_failed;  // {0} the path, {1} the error.
   std::wstring not_written;    // {}: the path.
   std::wstring cancel_hint;

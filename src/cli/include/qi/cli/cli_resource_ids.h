@@ -141,6 +141,7 @@
 #define IDS_CAPTURE_ACCESS_DENIED 502  // {}: the Windows error code.
 #define IDS_CAPTURE_DISK_FULL 503      // {}: the Windows error code.
 #define IDS_CAPTURE_FILE_REFUSED 504   // {0} the -o value, {1} one of the five problems.
+#define IDS_CAPTURE_KEPT 505           // {0} the -o value, {1} the file written instead.
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

@@ -12,7 +12,7 @@ which the open-handle snapshot names files on; each start adds the capture's own
 | `Start` | I/O | Busy | `CaptureUpdate` once events are recorded; before it and until the stop's result, the state every 100 ms, coalesced |
 | `Stop` | I/O | Busy for a user's stop (`capture stop`), continuous for a capture that ended by itself (`capture end`) | The final state |
 | `Current`, `Clear` | The caller's thread | - | The state; `Clear` also drops the rows recorded so far |
-| `Export` | I/O | Busy | The rows written; before it, the progress at most every 100 ms |
+| `Export` | I/O | Busy | The rows written and the file's path (`ExportedFile`); before it, the progress at most every 100 ms |
 
 The caller runs one of `Start` and `Stop` at a time, starts only when stopped, and exports only
 while no start runs: a start empties the store. `CaptureController` keeps this order.
@@ -25,7 +25,7 @@ while no start runs: a start empties the store. `CaptureController` keeps this o
   when the path is a folder (`kErrorDirectoryNotSupported`), when the file there is read-only
   (`kErrorFileReadOnly`) or open in another program, whatever it shares (`kErrorSharingViolation`
   after 250 ms of tries, `native::CheckReplaceable`), or when no temporary file can be created in its
-  folder. A program that opens the file later makes the export fail.
+  folder. A program that opens the file later makes the export take another name.
 - A merge that fails before the start's end fails the start with the merge's error; the capture is
   then stopped.
 - `Ticket::Cancel` reaches the open-handle snapshot between two names. A cancel that comes after the
@@ -54,8 +54,10 @@ A `Stop` that fails (out of memory) and leaves the capture running ends no updat
 
 An export writes the store view taken when it is called ([CSV
 export](../../capture/README.md#csv-export)), so a running capture, a clear and a stop leave its
-rows as they were. A canceled or failed one leaves the target as it was and no temporary file; a
-process that Windows ends first leaves `<file>.<pid>.tmp`.
+rows as they were. When the target cannot be replaced, the file is kept beside it as `<name>
+(2).csv` or the next free name, and `ExportedFile::path` has that name. A canceled or failed export
+leaves the target as it was and no temporary file; a process that Windows ends first leaves
+`<file>.<pid>.tmp`.
 
 ## Shutdown
 

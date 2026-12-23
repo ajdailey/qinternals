@@ -281,10 +281,11 @@ To record activity to a file:
 5. Press Ctrl+C once. `qi` stops recording, prints the number of events and writes the file. Press
    Ctrl+C again only to cancel: no file is then written.
 
-Do not open the file in another program while `qi` records: `qi` cannot replace an open file, and the
-recording is then lost.
-
 The file is complete when `qi` prints the number of rows written.
+
+If you open the existing file in another program while `qi` records, `qi` cannot replace it. The file
+then stays as it was, and `qi` writes the events to a new file in the same folder and prints its name,
+for example `mock (2).csv`. The exit code is 0.
 
 | Option | Effect |
 |---|---|
@@ -321,7 +322,7 @@ The CSV file has one row for each event, with these columns:
 
 | Exit code | Meaning |
 |---|---|
-| 0 | The recording ended and the file, if requested, was written. Check stderr for lost or missing events |
+| 0 | The recording ended and the file, if requested, was written. Check stderr for lost or missing events and for the file's name if the existing file could not be replaced |
 | 1 | The recording could not start, for example without administrator rights; the file could not be written; or the command was canceled |
 | 2 | The command line was rejected |
 | 0xC000013A | The console window was closed. Windows sets this code |

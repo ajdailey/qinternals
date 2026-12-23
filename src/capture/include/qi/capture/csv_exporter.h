@@ -21,6 +21,12 @@ struct CsvFormat {
   std::function<std::wstring(std::wstring_view nt_path)> path_text{};
 };
 
+// A file CsvExporter wrote.
+struct CsvFile {
+  std::uint64_t rows = 0;
+  std::wstring path{};  // Another than the one asked for when that could not be replaced.
+};
+
 // A capture's rows as a CSV file: UTF-8 without a byte order mark, CRLF, one header row, each field
 // through CsvField. The columns and their words are fixed data, the same in every language:
 //
@@ -41,13 +47,12 @@ class CsvExporter {
   [[nodiscard]] std::wstring Header() const;
   [[nodiscard]] std::wstring Row(const EventRow& row) const;
 
-  // Writes `rows` to a native::ReplacingFile and puts it at `path` last; returns the rows written.
-  // Fails with ERROR_CANCELLED once `stop` is requested, looked at every 1,024 rows and by
-  // ReplacingFile::Commit, or with the file's error; `path` is then as it was, with no file of ours
-  // beside it. Blocks: call it from a worker.
-  [[nodiscard]] Result<std::uint64_t> Write(const StoreView& rows, const std::wstring& path,
-                                            const std::stop_token& stop,
-                                            const Progress& progress) const;
+  // Writes `rows` to a native::ReplacingFile and puts it at `path` last, or beside a file there
+  // that cannot be replaced (ReplacingFile::CommitOrKeep). Fails with ERROR_CANCELLED once `stop`
+  // is requested, looked at every 1,024 rows and by CommitOrKeep, or with the file's error; `path`
+  // is then as it was, with no file of ours beside it. Blocks: call it from a worker.
+  [[nodiscard]] Result<CsvFile> Write(const StoreView& rows, const std::wstring& path,
+                                      const std::stop_token& stop, const Progress& progress) const;
 
  private:
   [[nodiscard]] std::wstring Shown(std::wstring_view nt_path) const;

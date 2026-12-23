@@ -49,7 +49,7 @@ class FakeCaptureService final : public services::CaptureService {
   }
   services::Ticket Export(std::wstring path, std::uint64_t generation, services::BusyGuard busy,
                           services::Updates<services::ExportProgress> progress,
-                          services::Completion<std::uint64_t> done) override {
+                          services::Completion<services::ExportedFile> done) override {
     check_->Check("Export");
     exports_.push_back(std::move(path));
     export_generation_ = generation;
@@ -80,8 +80,8 @@ class FakeCaptureService final : public services::CaptureService {
                                          taken = progress] { (*updates)(generation, taken); });
     static_cast<void>(dispatcher_->Drain());
   }
-  void Exported(Result<std::uint64_t> rows) {
-    static_cast<void>(export_call_.Complete(*dispatcher_, std::move(rows)));
+  void Exported(Result<services::ExportedFile> result) {
+    static_cast<void>(export_call_.Complete(*dispatcher_, std::move(result)));
     static_cast<void>(dispatcher_->Drain());
   }
 
@@ -96,7 +96,7 @@ class FakeCaptureService final : public services::CaptureService {
   [[nodiscard]] int clears() const noexcept { return clears_; }
   [[nodiscard]] Pending<services::CaptureUpdate>& start_call() noexcept { return start_call_; }
   [[nodiscard]] Pending<services::CaptureUpdate>& stop_call() noexcept { return stop_call_; }
-  [[nodiscard]] Pending<std::uint64_t>& export_call() noexcept { return export_call_; }
+  [[nodiscard]] Pending<services::ExportedFile>& export_call() noexcept { return export_call_; }
 
  private:
   ThreadCheck* check_;
@@ -107,7 +107,7 @@ class FakeCaptureService final : public services::CaptureService {
   int clears_ = 0;
   Pending<services::CaptureUpdate> start_call_;
   Pending<services::CaptureUpdate> stop_call_;
-  Pending<std::uint64_t> export_call_;
+  Pending<services::ExportedFile> export_call_;
   std::shared_ptr<services::Updates<services::CaptureUpdate>> updates_;
   std::shared_ptr<services::Updates<services::ExportProgress>> progress_;
   std::uint64_t update_generation_ = 0;

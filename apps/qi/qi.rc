@@ -127,6 +127,7 @@ BEGIN
     IDS_CAPTURE_WRITING "Writing {}"
     IDS_CAPTURE_WRITTEN "{0} rows written to {1}"
     IDS_CAPTURE_WRITTEN_ONE "1 row written to {}"
+    IDS_CAPTURE_KEPT "qi: {0} could not be replaced. It is open in another program, or Windows denied access to it. The events are in {1} instead."
     IDS_CAPTURE_EXPORT_FAILED "qi: {0} was not written: {1}"
     IDS_CAPTURE_NOT_WRITTEN "qi: {} was not written: the command was canceled"
     IDS_CAPTURE_CANCEL_HINT "Press Ctrl+C again to cancel writing the file."

@@ -15,15 +15,14 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
-#include <iterator>
 #include <optional>
 #include <span>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "file_handles.h"
+#include "file_text.h"
 #include "qi/common/expected.h"
 #include "qi/native/devices.h"
 #include "qi/native/open_file.h"
@@ -40,21 +39,6 @@ using test_support::HandleCountGuard;
 using test_support::ScopedTempDir;
 
 constexpr std::optional<std::int64_t> kUnchanged = 0;
-
-[[nodiscard]] std::span<const std::byte> Bytes(std::string_view text) {
-  return std::as_bytes(std::span(text.data(), text.size()));
-}
-
-[[nodiscard]] std::string Text(const std::vector<std::byte>& bytes) {
-  std::string text(bytes.size(), '\0');
-  std::ranges::transform(bytes, text.begin(), [](std::byte b) { return static_cast<char>(b); });
-  return text;
-}
-
-// The text `read` holds; a failed read is a test failure with its error, and an empty text.
-[[nodiscard]] std::string TextOf(Result<std::vector<std::byte>> read) {
-  return Text(test_support::ValueOf(std::move(read)).value_or(std::vector<std::byte>{}));
-}
 
 TEST(FilesTest, AppendFileAppendsAndRefusesASecondWriter) {
   const ScopedTempDir dir;
@@ -104,115 +88,6 @@ TEST(FilesTest, WriteFileReplacingReplacesAndLeavesNoTemporaryFile) {
   EXPECT_EQ(entries->front().name, L"s.conf");
   EXPECT_FALSE(entries->front().directory);
   EXPECT_EQ(guard.Delta(), kUnchanged);
-}
-
-// The target stays as it was until the commit, and a file that is not committed leaves nothing.
-TEST(FilesTest, AFileWrittenInPartsReplacesAtItsCommitOnly) {
-  const ScopedTempDir dir;
-  const std::wstring path = (dir.path() / L"rows.csv").wstring();
-  const HandleCountGuard guard;
-  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
-  for (const bool commit : {false, true}) {
-    {
-      Result<ReplacingFile> file = ReplacingFile::Create(path);
-      ASSERT_TRUE(file);
-      EXPECT_TRUE(file->Write(Bytes("first ")));
-      EXPECT_TRUE(file->Write(Bytes("second")));
-      EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
-      if (commit) {
-        EXPECT_TRUE(file->Commit());
-      }
-    }
-    EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), commit ? "first second" : "old");
-    const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
-    ASSERT_TRUE(entries);
-    EXPECT_EQ(entries->size(), 1U);
-  }
-  EXPECT_EQ(guard.Delta(), kUnchanged);
-}
-
-TEST(FilesTest, ACommitThatFailsLeavesTheTargetAndNoTemporaryFile) {
-  const ScopedTempDir dir;
-  const std::wstring path = (dir.path() / L"rows.csv").wstring();
-  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
-  const wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-                                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  ASSERT_TRUE(reader);
-  Result<ReplacingFile> file = ReplacingFile::Create(path);
-  ASSERT_TRUE(file);
-  EXPECT_TRUE(file->Write(Bytes("new")));
-  EXPECT_FALSE(file->Commit());
-  const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
-  ASSERT_TRUE(entries);
-  EXPECT_EQ(entries->size(), 1U);
-}
-
-// More than Write leaves unflushed, and a stop requested before the commit.
-TEST(FilesTest, ACanceledCommitLeavesTheTargetAndNoTemporaryFile) {
-  constexpr std::size_t kBytes = std::size_t{17} << 20;
-  const ScopedTempDir dir;
-  const std::wstring path = (dir.path() / L"rows.csv").wstring();
-  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
-  Result<ReplacingFile> file = ReplacingFile::Create(path);
-  ASSERT_TRUE(file);
-  EXPECT_TRUE(file->Write(std::vector<std::byte>(kBytes)));
-  std::stop_source stop;
-  stop.request_stop();
-  const Result<void> committed = file->Commit(stop.get_token());
-  ASSERT_FALSE(committed);
-  EXPECT_EQ(committed.error().code(), static_cast<std::uint32_t>(ERROR_CANCELLED));
-  EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
-  const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
-  ASSERT_TRUE(entries);
-  EXPECT_EQ(entries->size(), 1U);
-}
-
-TEST(FilesTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
-  const ScopedTempDir dir;
-  const std::wstring path = (dir.path() / L"rows.csv").wstring();
-  const auto code = [&path] {
-    const Result<void> checked = CheckReplaceable(path);
-    return checked ? DWORD{ERROR_SUCCESS} : checked.error().code();
-  };
-  const HandleCountGuard guard;
-  EXPECT_EQ(code(), DWORD{ERROR_SUCCESS}) << "nothing is there";
-  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
-  EXPECT_EQ(code(), DWORD{ERROR_SUCCESS});
-  ASSERT_NE(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY), FALSE);
-  EXPECT_EQ(code(), DWORD{ERROR_FILE_READ_ONLY});
-  ASSERT_NE(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL), FALSE);
-  {
-    const wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ,
-                                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    ASSERT_TRUE(reader);
-    EXPECT_EQ(code(), DWORD{ERROR_SHARING_VIOLATION});
-  }
-  EXPECT_EQ(code(), DWORD{ERROR_SUCCESS});
-  EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
-  EXPECT_EQ(guard.Delta(), kUnchanged);
-}
-
-// The move fails beside a reader that shares delete access too, and the check tells it first.
-TEST(FilesTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
-  const ScopedTempDir dir;
-  const std::wstring path = (dir.path() / L"rows.csv").wstring();
-  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
-  for (const DWORD sharing : {DWORD{FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE},
-                              DWORD{FILE_SHARE_DELETE}, DWORD{FILE_SHARE_READ}}) {
-    const wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ, sharing, nullptr,
-                                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    ASSERT_TRUE(reader) << sharing;
-    const Result<void> checked = CheckReplaceable(path);
-    ASSERT_FALSE(checked) << sharing;
-    EXPECT_EQ(checked.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
-    Result<ReplacingFile> file = ReplacingFile::Create(path);
-    ASSERT_TRUE(file);
-    EXPECT_TRUE(file->Write(Bytes("new")));
-    EXPECT_FALSE(file->Commit()) << sharing;
-  }
-  EXPECT_TRUE(CheckReplaceable(path)) << "the readers are closed";
-  EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
 }
 
 TEST(FilesTest, MoveFailsWhileAReaderLacksDeleteSharing) {

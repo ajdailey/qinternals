@@ -240,10 +240,11 @@ TEST_F(CaptureControllerTest, AnExportRunsBesideTheCaptureOneAtATime) {
   EXPECT_EQ(state().exported.progress, (services::ExportProgress{.written = 1, .total = kEvents}));
   StopRecording();
   EXPECT_EQ(Commands(), "S-C-");
-  service_.Exported(kEvents);
+  EXPECT_EQ(state().exported.path, L"mock.csv");
+  service_.Exported(services::ExportedFile{.rows = kEvents, .path = L"mock (2).csv"});
   EXPECT_EQ(state().exported.status, ExportStatus::kWritten);
   EXPECT_EQ(state().exported.progress.written, kEvents);
-  EXPECT_EQ(state().exported.path, L"mock.csv");
+  EXPECT_EQ(state().exported.path, L"mock (2).csv") << "where the file is";
   EXPECT_EQ(Commands(), "S-CE");
 }
 
@@ -283,7 +284,7 @@ TEST_F(CaptureControllerTest, StopCancelsWhatRunsAndAppliesNothingAfter) {
   EXPECT_EQ(controller_->background_count(), 0U);
   const std::size_t shown = view_.states().size();
   service_.Update(Running(kMoreEvents));
-  service_.Exported(kEvents);
+  service_.Exported(services::ExportedFile{.rows = kEvents, .path = L"mock.csv"});
   controller_->Stop();
   controller_->StartCapture({});
   EXPECT_EQ(view_.states().size(), shown);

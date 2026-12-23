@@ -31,8 +31,8 @@ enum class ExportStatus : std::uint8_t { kNone, kWriting, kWritten, kFailed, kCa
 struct ExportState {
   ExportStatus status = ExportStatus::kNone;
   services::ExportProgress progress{};  // The rows written, of kWritten all of them.
-  std::wstring path{};
-  CaptureFailure failure{};  // Of kFailed.
+  std::wstring path{};                  // As asked for; of kWritten where the file is.
+  CaptureFailure failure{};             // Of kFailed.
 
   friend bool operator==(const ExportState&, const ExportState&) = default;
 };
@@ -110,7 +110,7 @@ class CaptureController final : public ControllerBase {
   void OnStarted(std::uint64_t generation, Result<services::CaptureUpdate> result);
   void OnStopped(std::uint64_t generation, Result<services::CaptureUpdate> result);
   void OnProgress(std::uint64_t generation, const services::ExportProgress& progress);
-  void OnExported(std::uint64_t generation, Result<std::uint64_t> rows);
+  void OnExported(std::uint64_t generation, Result<services::ExportedFile> result);
   // Stops a capture the last state shows as ended.
   void StopIfEnded();
   void IssueStop(services::Busy busy);

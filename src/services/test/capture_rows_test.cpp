@@ -116,7 +116,7 @@ TEST_F(CaptureRowsTest, AnExportHasTheStoredRowsAndAClearLeavesNone) {
   const test_support::ScopedTempDir folder;
   RecordRows();
   const std::wstring path = (folder.path() / L"mock.csv").wstring();
-  const auto exported = std::make_shared<Outcome<std::uint64_t>>();
+  const auto exported = std::make_shared<Outcome<ExportedFile>>();
   std::vector<ExportProgress> progress;
   static_cast<void>(service_->Export(
       path, kExport, Enter(Busy::kBusy),
@@ -130,24 +130,26 @@ TEST_F(CaptureRowsTest, AnExportHasTheStoredRowsAndAClearLeavesNone) {
   EXPECT_EQ(service_->Clear().events, 0U);
   ASSERT_TRUE(Done(exported));
   ASSERT_TRUE(exported->result.has_value());
-  EXPECT_GE(exported->result.value(), rows_);
+  EXPECT_GE(exported->result->rows, rows_);
+  EXPECT_EQ(exported->result->path, path);
   ASSERT_FALSE(progress.empty());
-  EXPECT_EQ(progress.back().total, exported->result.value());
+  EXPECT_EQ(progress.back().total, exported->result->rows);
   EXPECT_EQ(FilesIn(folder), 1);
 
-  const auto empty = std::make_shared<Outcome<std::uint64_t>>();
+  const auto empty = std::make_shared<Outcome<ExportedFile>>();
   static_cast<void>(service_->Export(
       path, kExport + 1, Enter(Busy::kBusy), [](std::uint64_t, const ExportProgress&) {},
       Into(empty)));
   ASSERT_TRUE(Done(empty));
-  EXPECT_EQ(empty->result.value_or(1), 0U);
+  ASSERT_TRUE(empty->result.has_value());
+  EXPECT_EQ(empty->result->rows, 0U);
 }
 
 TEST_F(CaptureRowsTest, ACanceledExportCompletesOnceAndLeavesNoFile) {
   const test_support::ScopedTempDir folder;
   const auto gate = std::make_shared<ExportGate>();
   RecordRows([gate](std::wstring_view path) { return gate->Pass(path); });
-  const auto exported = std::make_shared<Outcome<std::uint64_t>>();
+  const auto exported = std::make_shared<Outcome<ExportedFile>>();
   Ticket ticket =
       service_->Export((folder.path() / L"mock.csv").wstring(), kExport, Enter(Busy::kBusy),
                        [](std::uint64_t, const ExportProgress&) {}, Into(exported));

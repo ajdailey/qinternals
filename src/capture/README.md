@@ -206,8 +206,9 @@ fixed data, as `event_text.h`'s are.
 - NT paths and key names go through `CsvFormat::path_text`, `paths::PathMap::ToDisplay` in the
   programs.
 - The rows go to a `native::ReplacingFile` in the target's folder, which replaces the target last. A
-  stop request, looked at every 1,024 rows and before each try of the replace, or a failed write
-  leaves the target as it was and no other file.
+  target that cannot be replaced stays, and the file takes a free name beside it (`CsvFile::path`,
+  [native](../native/README.md#files-and-folders)). A stop request, looked at every 1,024 rows and
+  before each try of a move, or a failed write leaves the target as it was and no other file.
 
 ## Records
 
@@ -369,7 +370,7 @@ seeds to the corpus.
 | `HashIndexTest`, `NameTableTest`, `ProcessTrackerTest`, `ModuleListTest` | The merge's tables, their bounds and counters |
 | `EventStoreTest`, `StringPoolTest` | A ring that wraps many times within its limit while a view keeps a released chunk; strings reclaimed; `RetainedBytes` against its formula; a segment that ends at its frames, and the next one's index; readers beside the appender |
 | `EventTextTest` | A name for each kind, results, partial and missing paths, cut command lines, fields no source reports |
-| `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a canceled and a failed export leave the target as it was and no other file |
+| `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a target that cannot be replaced; a canceled and a failed export leave the target as it was and no other file |
 | `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations, the Image seed also to its fields |
 | `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. 4 starts each stopped at once drain whole. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), printing the handles each part leaves by object type, then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |
 | `CaptureRowsAdminTest` (`admin`, `qi_capture_admin_test`) | The whole capture: a file write, a value set, a create, a child process with a 3,000-character command line and a UDP send are rows with path, result, process and stack, the write's with a frame in `ntdll.dll`, loaded long before, and with kernel and user frames, the file and key opened before the start; the write's time between two performance counter reads around it; the costly option starts or reports unavailable; no session or `qi-` thread after a stop, the destructor and the shutdown |

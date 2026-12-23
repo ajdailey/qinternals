@@ -91,7 +91,7 @@ TEST_F(CaptureCommandTest, SecondsEndTheRecordingAndTheFileFollows) {
   service_.Stopped(At(kBound + kTick, CaptureStatus::kStopped));
   EXPECT_EQ(service_.exports(), Lines{L"mock.csv"});
   EXPECT_EQ(finished_, 0);
-  service_.Exported(kEvents + 1);
+  service_.Exported(services::ExportedFile{.rows = kEvents + 1, .path = L"mock.csv"});
   EXPECT_EQ(finished_, 1);
   EXPECT_EQ(Finish(), kHandlesOk);
   EXPECT_EQ(err_, (Lines{L"recording 12 s", L"at 10 s: 70 events, 0 lost", L"70 events in 12 s",
@@ -146,7 +146,7 @@ TEST_F(CaptureCommandTest, ACaptureThatEndsByItselfIsWrittenAndSaidSo) {
   EXPECT_TRUE(service_.exports().empty());  // Its last events are not stored yet.
   ended.status = CaptureStatus::kStopped;
   service_.Stopped(ended);
-  service_.Exported(kEvents);
+  service_.Exported(services::ExportedFile{.rows = kEvents, .path = L"mock.csv"});
   EXPECT_EQ(Finish(), kHandlesOk);
   EXPECT_EQ(err_, (Lines{L"recording", L"ended: a session ended", L"70 events in 3 s",
                          L"writing mock.csv", L"70 rows in mock.csv"}));
@@ -168,6 +168,17 @@ TEST_F(CaptureCommandTest, AFailedStartAndAFailedWriteExitOne) {
   EXPECT_EQ(Finish(), kHandlesFailed);
   ASSERT_FALSE(err_.empty());
   EXPECT_EQ(err_.back(), L"mock.csv failed: full 112");
+}
+
+TEST_F(CaptureCommandTest, AFileWrittenBesideTheOldOneIsNamedAndExitsZero) {
+  Record({.output = L"mock.csv"});
+  command_->Interrupt();
+  service_.Stopped(At(1s, CaptureStatus::kStopped));
+  service_.Exported(services::ExportedFile{.rows = kEvents, .path = L"mock (2).csv"});
+  EXPECT_EQ(finished_, 1);
+  EXPECT_EQ(Finish(), kHandlesOk);
+  EXPECT_EQ(err_, (Lines{L"recording", L"70 events in 1 s", L"writing mock.csv",
+                         L"mock.csv stays, see mock (2).csv", L"70 rows in mock (2).csv"}));
 }
 
 TEST_F(CaptureCommandTest, AFileTheStartRefusedIsTheReasonGiven) {
@@ -212,7 +223,7 @@ TEST_F(CaptureCommandTest, AFailedStopIsSaidAndTheFileWritten) {
   command_->Interrupt();
   service_.Stopped(std::unexpected(Error::Win32(kErrorDiskFull, L"mock stop")));
   EXPECT_EQ(service_.exports(), Lines{L"mock.csv"});
-  service_.Exported(kEvents);
+  service_.Exported(services::ExportedFile{.rows = kEvents, .path = L"mock.csv"});
   EXPECT_EQ(finished_, 1);
   EXPECT_EQ(Finish(), kHandlesOk);
   ASSERT_GT(err_.size(), 1U);

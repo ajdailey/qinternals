@@ -129,9 +129,8 @@ std::wstring CsvExporter::Row(const EventRow& row) const {
                      format_.stacks ? CsvField(StackText(row)) : std::wstring());
 }
 
-Result<std::uint64_t> CsvExporter::Write(const StoreView& rows, const std::wstring& path,
-                                         const std::stop_token& stop,
-                                         const Progress& progress) const {
+Result<CsvFile> CsvExporter::Write(const StoreView& rows, const std::wstring& path,
+                                   const std::stop_token& stop, const Progress& progress) const {
   const auto canceled = [] {
     return std::unexpected(Error::Win32(kErrorCancelled, L"export of the capture canceled"));
   };
@@ -163,10 +162,11 @@ Result<std::uint64_t> CsvExporter::Write(const StoreView& rows, const std::wstri
     return std::unexpected(done.error());
   }
   progress(total, total);
-  if (const Result<void> replaced = file->Commit(stop); !replaced) {
-    return std::unexpected(replaced.error());
+  Result<std::wstring> put = file->CommitOrKeep(stop);
+  if (!put) {
+    return std::unexpected(put.error());
   }
-  return total;
+  return CsvFile{.rows = total, .path = *std::move(put)};
 }
 
 }  // namespace qi::capture

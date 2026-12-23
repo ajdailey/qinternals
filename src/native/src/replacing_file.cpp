@@ -22,6 +22,8 @@ namespace qi::native {
 namespace {
 
 constexpr DWORD kRetryMilliseconds = 25;
+constexpr int kFirstBeside = 2;
+constexpr int kLastBeside = 999;
 constexpr std::size_t kFlushBytes = std::size_t{16} << 20;
 
 [[nodiscard]] Error LastError(std::wstring operation) {
@@ -33,6 +35,28 @@ constexpr std::size_t kFlushBytes = std::size_t{16} << 20;
   return FlushFileBuffers(file) != FALSE
              ? Result<void>()
              : std::unexpected(LastError(std::format(L"FlushFileBuffers({})", path)));
+}
+
+// Moves `from` to `to`, tried while a file is in use. ERROR_SUCCESS or the last error.
+[[nodiscard]] std::uint32_t Move(const std::wstring& from, const std::wstring& to, DWORD flags,
+                                 const std::stop_token& stop) {
+  return TryWhileInUse(stop, [&from, &to, flags]() -> std::uint32_t {
+    return MoveFileExW(from.c_str(), to.c_str(), flags | MOVEFILE_WRITE_THROUGH) != FALSE
+               ? ERROR_SUCCESS
+               : GetLastError();
+  });
+}
+
+// `path` with " (number)" before its extension.
+[[nodiscard]] std::wstring Numbered(const std::wstring& path, int number) {
+  const std::size_t name = path.find_last_of(L"\\/") + 1;  // 0 without a folder.
+  const std::size_t dot = path.find_last_of(L'.');
+  const std::size_t end = dot == std::wstring::npos || dot <= name ? path.size() : dot;
+  return std::format(L"{} ({}){}", path.substr(0, end), number, path.substr(end));
+}
+
+[[nodiscard]] Error MoveError(std::uint32_t code, const std::wstring& path) {
+  return Error::Win32(code, std::format(L"MoveFileExW({})", path));
 }
 
 }  // namespace
@@ -117,23 +141,59 @@ Result<void> ReplacingFile::Write(std::span<const std::byte> bytes) {
   return Flush(state_->file.get(), state_->temporary);
 }
 
-Result<void> ReplacingFile::Commit(const std::stop_token& stop) {
-  const std::unique_ptr<State> state = std::move(state_);  // Deletes the file on a failure.
-  if (Result<void> flushed = Flush(state->file.get(), state->temporary); !flushed) {
-    return flushed;
+Result<std::unique_ptr<ReplacingFile::State>> ReplacingFile::Finish() {
+  std::unique_ptr<State> state = std::move(state_);
+  if (const Result<void> flushed = Flush(state->file.get(), state->temporary); !flushed) {
+    return std::unexpected(flushed.error());
   }
   state->file.reset();
-  constexpr DWORD kFlags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
-  const std::uint32_t moved = TryWhileInUse(stop, [&state]() -> std::uint32_t {
-    return MoveFileExW(state->temporary.c_str(), state->path.c_str(), kFlags) != FALSE
-               ? ERROR_SUCCESS
-               : GetLastError();
-  });
-  if (moved != ERROR_SUCCESS) {
-    return std::unexpected(Error::Win32(moved, std::format(L"MoveFileExW({})", state->path)));
+  return state;
+}
+
+Result<void> ReplacingFile::Commit(const std::stop_token& stop) {
+  const Result<std::unique_ptr<State>> finished = Finish();
+  if (!finished) {
+    return std::unexpected(finished.error());
   }
-  state->created = false;
+  State& state = **finished;
+  if (const std::uint32_t moved =
+          Move(state.temporary, state.path, MOVEFILE_REPLACE_EXISTING, stop);
+      moved != ERROR_SUCCESS) {
+    return std::unexpected(MoveError(moved, state.path));
+  }
+  state.created = false;
   return {};
+}
+
+Result<std::wstring> ReplacingFile::CommitOrKeep(const std::stop_token& stop) {
+  const Result<std::unique_ptr<State>> finished = Finish();
+  if (!finished) {
+    return std::unexpected(finished.error());
+  }
+  State& state = **finished;
+  const std::uint32_t refused = Move(state.temporary, state.path, MOVEFILE_REPLACE_EXISTING, stop);
+  if (refused == ERROR_SUCCESS) {
+    state.created = false;
+    return state.path;
+  }
+  if (refused != ERROR_SHARING_VIOLATION && refused != ERROR_ACCESS_DENIED) {
+    return std::unexpected(MoveError(refused, state.path));
+  }
+  for (int number = kFirstBeside; number <= kLastBeside; ++number) {
+    std::wstring beside = Numbered(state.path, number);
+    const std::uint32_t moved = Move(state.temporary, beside, 0, stop);
+    if (moved == ERROR_SUCCESS) {
+      state.created = false;
+      return beside;
+    }
+    if (moved == ERROR_CANCELLED) {
+      return std::unexpected(MoveError(moved, beside));
+    }
+    if (moved != ERROR_ALREADY_EXISTS && moved != ERROR_FILE_EXISTS) {
+      break;
+    }
+  }
+  return std::unexpected(MoveError(refused, state.path));
 }
 
 Result<void> CheckReplaceable(const std::wstring& path) {

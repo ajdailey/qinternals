@@ -30,7 +30,7 @@ name a component call: a component header does not compile in `controllers` (pla
 | `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
 | `handle_service.h` | `HandleService`, `HandleQuery`, `FoundHandle`, `HandleBatch`, `HandleSearchResult`, `MakeHandleService` |
 | `module_service.h` | `ModuleService`, `ModuleQuery`, `ModuleOrder`, `FoundModule`, `ModuleFailure`, `SystemViewsNote`, `ModuleSearchResult`, `MakeModuleService` |
-| `capture_service.h` | `CaptureService`, `CaptureStart`, `CaptureUpdate`, `CaptureStatus`, `CaptureLosses`, `CostlyRows`, `ExportProgress`, `MakeCaptureService` ([CaptureService](docs/capture.md)) |
+| `capture_service.h` | `CaptureService`, `CaptureStart`, `CaptureUpdate`, `CaptureStatus`, `CaptureLosses`, `CostlyRows`, `ExportProgress`, `ExportedFile`, `MakeCaptureService` ([CaptureService](docs/capture.md)) |
 | `checked_file.h`, `verdict_text.h` | `CheckedFile`, the file of a row; the words of a verdict and of a module's path ([Verdict words](#verdict-words)) |
 | `dotnet_service.h` | `DotNetService`, `MakeDotNetService` |
 | `file_facts_service.h` | `FileFactsService`, `FileFactsFeed`, `FileWants`, `FileAnswer`, `MakeFileFactsService` |

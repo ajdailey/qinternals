@@ -221,23 +221,29 @@ class CaptureCore {
 };
 
 // Writes the rows of an export and posts its progress.
-[[nodiscard]] Result<std::uint64_t> RunExport(
+[[nodiscard]] Result<ExportedFile> RunExport(
     const CaptureCore& core, const CaptureCore::Rows& rows, const std::wstring& path,
     std::uint64_t generation, const std::shared_ptr<Updates<ExportProgress>>& progress,
     const std::stop_token& stop) {
   capture::CsvFormat format = rows.format;
   format.offset_minutes = native::LocalTimeAt(format.clock.system_time).offset_minutes;
   steady_clock::time_point next = steady_clock::now();
-  return capture::CsvExporter(std::move(format))
-      .Write(rows.view, path, stop, [&](std::uint64_t written, std::uint64_t total) {
-        if (steady_clock::now() < next) {
-          return;
-        }
-        next = steady_clock::now() + kProgressPeriod;
-        core.dispatcher().Post(L"capture export progress", [progress, generation, written, total] {
-          (*progress)(generation, {.written = written, .total = total});
-        });
-      });
+  Result<capture::CsvFile> written =
+      capture::CsvExporter(std::move(format))
+          .Write(rows.view, path, stop, [&](std::uint64_t written, std::uint64_t total) {
+            if (steady_clock::now() < next) {
+              return;
+            }
+            next = steady_clock::now() + kProgressPeriod;
+            core.dispatcher().Post(L"capture export progress",
+                                   [progress, generation, written, total] {
+                                     (*progress)(generation, {.written = written, .total = total});
+                                   });
+          });
+  if (!written) {
+    return std::unexpected(written.error());
+  }
+  return ExportedFile{.rows = written->rows, .path = std::move(written->path)};
 }
 
 class SystemCaptureService final : public CaptureService {
@@ -301,7 +307,7 @@ class SystemCaptureService final : public CaptureService {
   }
 
   Ticket Export(std::wstring path, std::uint64_t generation, BusyGuard busy,
-                Updates<ExportProgress> progress, Completion<std::uint64_t> done) override {
+                Updates<ExportProgress> progress, Completion<ExportedFile> done) override {
     return detail::TicketOf(core_->workers().Submit(
         workers::Pool::kIo, L"capture export",
         detail::DeliveringTask(

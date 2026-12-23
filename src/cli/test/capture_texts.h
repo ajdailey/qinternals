@@ -26,6 +26,7 @@ namespace qi::cli::test {
           .writing = L"writing {}",
           .written = L"{0} rows in {1}",
           .written_one = L"a row in {}",
+          .kept = L"{0} stays, see {1}",
           .export_failed = L"{0} failed: {1}",
           .not_written = L"{} not written",
           .cancel_hint = L"again to cancel",

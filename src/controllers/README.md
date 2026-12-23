@@ -481,7 +481,8 @@ or stop, and the last export.
 - An update or a result of an earlier start is dropped.
 - Clear empties a stopped capture at once. A running one drops its rows at the merge's next turn: the
   old counts show, and Export is disabled, until an update without `CaptureUpdate::clearing`.
-- An export runs beside a capture, one at a time. `CancelExport` gives `kCanceled`, another error
+- An export runs beside a capture, one at a time. `ExportState::path` then has where the file is, which
+  can be a free name beside a target that could not be replaced. `CancelExport` gives `kCanceled`, another error
   `kFailed`.
 - `Stop` cancels a start and an export. The program's shutdown stops a running capture.
 
