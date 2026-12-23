@@ -147,6 +147,13 @@ bool ThreadHasExited(ThreadHandle thread) noexcept {
   return WaitForSingleObject(thread, 0) == WAIT_OBJECT_0;
 }
 
+Result<void> RaiseToNormalPriority(ThreadHandle thread) {
+  if (SetThreadPriority(thread, THREAD_PRIORITY_NORMAL) == 0) {
+    return std::unexpected(Error::Win32(GetLastError(), L"SetThreadPriority(thread)"));
+  }
+  return {};
+}
+
 Result<OwnedThreadHandle> OwnedThreadHandle::Duplicate(ThreadHandle thread) {
   HANDLE duplicate = nullptr;
   if (DuplicateHandle(GetCurrentProcess(), thread, GetCurrentProcess(), &duplicate, 0, FALSE,

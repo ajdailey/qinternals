@@ -42,7 +42,7 @@ class CaptureCommand::Output final : public controllers::CaptureView {
     }
     // A failure before anything was recorded is the start's, whatever the capture shows.
     if (!recorded_ && !state.failure.text.empty()) {
-      Print(CaptureStartFailure(state.failure, path_, texts_));
+      Print(CaptureStartFailure(state.failure, state.capture.file_refused, path_, texts_));
       End(false);
       return;
     }
@@ -158,7 +158,7 @@ class CaptureCommand::Output final : public controllers::CaptureView {
         Print(CaptureLine(texts_.not_written, path_));
         break;
       case ExportStatus::kFailed:
-        Print(CaptureLine(texts_.export_failed, path_, exported.failure.text));
+        Print(CaptureExportFailure(exported.failure, path_, texts_));
         break;
     }
     End(false);

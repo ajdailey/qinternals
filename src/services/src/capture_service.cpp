@@ -1,6 +1,7 @@
 #include "qi/services/capture_service.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -80,11 +81,14 @@ class CaptureCore {
   // On a worker.
   [[nodiscard]] Result<CaptureUpdate> Start(const CaptureStart& start,
                                             const std::stop_token& stop) {
+    file_refused_ = false;
     // The rights first: without them a file error would hide what is missing.
-    if (const Result<void> ready =
-            capture_.CheckElevated().and_then([&start] { return CheckFile(start.file); });
-        !ready) {
-      return std::unexpected(ready.error());
+    if (const Result<void> elevated = capture_.CheckElevated(); !elevated) {
+      return std::unexpected(elevated.error());
+    }
+    if (const Result<void> writable = CheckFile(start.file); !writable) {
+      file_refused_ = true;
+      return std::unexpected(writable.error());
     }
     {
       const std::scoped_lock lock(mutex_);
@@ -140,7 +144,8 @@ class CaptureCore {
                                                      : CostlyRows::kUnavailable,
         .costly_reason = view->filter.unavailable,
         .reason = view->reason,
-        .complete = view->complete};
+        .complete = view->complete,
+        .file_refused = file_refused_};
     const std::scoped_lock lock(mutex_);
     if (since_) {
       update.elapsed =
@@ -208,6 +213,7 @@ class CaptureCore {
   capture::Capture capture_;
   detail::CoalescedWatch<CaptureUpdate> updates_;
   workers::TimerHandle timer_;                     // The controller thread's.
+  std::atomic<bool> file_refused_{false};          // CaptureUpdate::file_refused.
   mutable std::mutex mutex_;                       // Guards the members below; held for no call.
   bool stacks_ = true;                             // The last start's.
   std::optional<steady_clock::time_point> since_;  // The capture runs from here

@@ -57,7 +57,17 @@ task wrapper sets the `OperationStatus`:
 | `kFailed` | The task threw: the exception text is in `failure()` and logged at ERROR. The thread keeps running |
 | `kRefused` | Submitted after the shutdown began |
 
-`Priority::kLazy` runs an I/O-pool task in `THREAD_MODE_BACKGROUND_BEGIN`, ended by the wrapper.
+`Priority::kLazy` runs an I/O-pool task in `THREAD_MODE_BACKGROUND_BEGIN`, ended by the wrapper. Such
+a thread has priority 4 and gets little processor time while other processes use every processor, so
+the shutdown's joins raise the threads they wait for to normal priority
+(`native::RaiseToNormalPriority`):
+
+- first when the wait begins, after the stop request, then every 50 ms: a task can enter background
+  mode after a raise;
+- not the `DedicatedAbandonable` threads, which no join has to see end;
+- a raise that fails is one DEBUG line a thread and changes nothing else.
+
+An `AtStop::kRun` task that starts after the stop does not enter background mode.
 `Every` skips a period while the previous run is queued or running.
 
 The pool queues and the `ConsoleDispatcher` queue have no bound: `Config` limits threads only, so a
@@ -199,8 +209,9 @@ the test instead of hanging it.
 | Test | Covers |
 |---|---|
 | `WorkersTest` | Task running: thread names, the wrapper, cancellation, pool size, refusal after shutdown, the timer |
+| `ThreadRegistryTest`, `ShutdownPriorityTest` | Over a counted raise: a join raises its threads before it waits and again while they run, not the abandonable ones; a failed raise is one DEBUG line; the first raise comes after the stop request |
 | `TaskWrapperTest` | A task whose stop came first is skipped, or runs as a `DedicatedUntilRelease` task does |
-| `PoolTest` | A task still queued at the stop runs only with `AtStop::kRun`; a thread that cannot start neither runs a refused task later nor stops an `Every` entry |
+| `PoolTest` | A task still queued at the stop runs only with `AtStop::kRun`, and not in background mode; a thread that cannot start neither runs a refused task later nor stops an `Every` entry |
 | `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended; a call shortens its deadline and does not lengthen it. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
 | `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, join expiry with exit code 70 within 6 s, also with the loader lock held, and the sessions stopped within 5 s of a console close |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |

@@ -25,9 +25,10 @@ qi_add_test(
   test/stack_capture_lock_test.cpp
   test/task_wrapper_test.cpp
   test/terminable_test.cpp
+  test/thread_registry_test.cpp
   test/workers_test.cpp)
 target_link_libraries(qi_workers_test PRIVATE qi::test_support qi::wil)
-# task_wrapper_test.cpp reaches src/task_wrapper.h.
+# task_wrapper_test.cpp and thread_registry_test.cpp reach src.
 target_include_directories(qi_workers_test PRIVATE src)
 
 add_subdirectory(testing)

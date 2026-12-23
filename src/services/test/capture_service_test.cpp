@@ -269,6 +269,7 @@ TEST_F(CaptureServiceTest, AReadOnlyFileFailsTheStartBeforeAnySession) {
   std::filesystem::permissions(file, kWrite, std::filesystem::perm_options::add);
   ASSERT_FALSE(started_->result.has_value());
   EXPECT_EQ(started_->result.error().code(), kErrorFileReadOnly);
+  EXPECT_TRUE(service_->Current().file_refused);
   EXPECT_TRUE(calls_->Taken().empty());
   EXPECT_EQ(FilesIn(folder), 1);
 }
@@ -283,6 +284,7 @@ TEST_F(CaptureServiceTest, AnUnelevatedStartIsRefusedBeforeItsFileIsLookedAt) {
   ASSERT_TRUE(Done(started_));
   ASSERT_FALSE(started_->result.has_value());
   EXPECT_EQ(started_->result.error().code(), kErrorElevationRequired);
+  EXPECT_FALSE(service_->Current().file_refused);
 }
 
 // The merge's first turn fails. Whether that comes before the start's end is a race: it starts

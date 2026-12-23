@@ -13,7 +13,9 @@
 #include <thread>
 #include <vector>
 
+#include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/native/threads.h"
 #include "qi/workers/operation.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/terminable.h"
@@ -33,7 +35,7 @@ enum class Pool : std::uint8_t {
 
 enum class Priority : std::uint8_t {
   kNormal,
-  kLazy,  // Enrichment for rows on screen: runs in THREAD_MODE_BACKGROUND.
+  kLazy,  // Enrichment for rows on screen: runs in THREAD_MODE_BACKGROUND until the shutdown.
 };
 
 // What becomes of a task still queued at shutdown step 2.
@@ -65,6 +67,9 @@ struct Config {
   // Runs first on each Dedicated, DedicatedUntilRelease and DedicatedAbandonable thread, before
   // its task's stop check and outside the task wrapper: it must not throw. Set by tests only.
   std::function<void()> before_dedicated_task{};
+  // How the joins raise a thread's priority. It runs under a lock of Workers and must not call it.
+  // Set by tests only.
+  std::function<Result<void>(native::ThreadHandle)> raise_priority = &native::RaiseToNormalPriority;
 };
 
 using Task = std::move_only_function<void(std::stop_token)>;

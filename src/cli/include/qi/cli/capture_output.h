@@ -39,9 +39,13 @@ struct CaptureTexts {
   std::wstring failed;       // {}: the error.
   std::wstring stop_failed;  // {}: the error.
   std::wstring administrator;
-  std::wstring folder;     // {}: the path.
-  std::wstring read_only;  // {}: the path.
-  std::wstring in_use;     // {}: the path.
+  std::wstring folder;        // {}: the path.
+  std::wstring file_refused;  // {0} the path, {1} one of the next five.
+  std::wstring no_folder;     // {}: the Windows error code, as in the four below.
+  std::wstring read_only;
+  std::wstring in_use;
+  std::wstring access_denied;
+  std::wstring disk_full;
 };
 
 // Every string of CaptureTexts from the running executable; fails with the first that cannot be
@@ -63,9 +67,14 @@ struct CaptureTexts {
 // The reasons that lost an event.
 [[nodiscard]] std::wstring CaptureLossLine(const services::CaptureLosses& losses,
                                            const CaptureTexts& texts);
-// Why a start failed; `path` is the -o file.
+// Why a start failed; `path` is the -o file, and `file_refused` CaptureUpdate::file_refused.
 [[nodiscard]] std::wstring CaptureStartFailure(const controllers::CaptureFailure& failure,
-                                               std::wstring_view path, const CaptureTexts& texts);
+                                               bool file_refused, std::wstring_view path,
+                                               const CaptureTexts& texts);
+// Why the file was not written. What the user can put right is told, there and for a file a start
+// refused, as what is wrong with `path` and what to do; the rest is Error::ToString.
+[[nodiscard]] std::wstring CaptureExportFailure(const controllers::CaptureFailure& failure,
+                                                std::wstring_view path, const CaptureTexts& texts);
 // `pattern`, one of CaptureTexts, with its one or two fields.
 [[nodiscard]] std::wstring CaptureLine(const std::wstring& pattern, std::wstring_view first,
                                        std::wstring_view second = {});

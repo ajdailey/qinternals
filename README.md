@@ -324,6 +324,7 @@ The CSV file has one row for each event, with these columns:
 | 0 | The recording ended and the file, if requested, was written. Check stderr for lost or missing events |
 | 1 | The recording could not start, for example without administrator rights; the file could not be written; or the command was canceled |
 | 2 | The command line was rejected |
+| 0xC000013A | The console window was closed. Windows sets this code |
 
 ### CSV output
 

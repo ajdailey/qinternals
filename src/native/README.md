@@ -27,7 +27,7 @@ zeros.
 | `performance_clock.h` | The performance counter, its frequency and the system time at one moment |
 | `probes.h` | The probe report ([below](#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
-| `threads.h` | Thread names, listing, start modules, waits and termination, kernel events. Only `src/workers` starts threads |
+| `threads.h` | Thread names, listing, start modules, priority, waits and termination, kernel events. Only `src/workers` starts threads |
 | `stack_capture.h` | Another thread's stack ([below](#stack-capture)) |
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |

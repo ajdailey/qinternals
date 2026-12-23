@@ -34,8 +34,12 @@ namespace qi::cli::test {
           .stop_failed = L"no stop: {}",
           .administrator = L"administrator",
           .folder = L"{} is a folder",
-          .read_only = L"{} is read-only",
-          .in_use = L"{} is open"};
+          .file_refused = L"no start for {0}: {1}",
+          .no_folder = L"no folder {}",
+          .read_only = L"read-only {}",
+          .in_use = L"open {}",
+          .access_denied = L"denied {}",
+          .disk_full = L"full {}"};
 }
 
 }  // namespace qi::cli::test

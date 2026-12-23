@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 
 #include "capture_texts.h"
 #include "qi/controllers/capture_controller.h"
@@ -14,6 +15,12 @@ namespace qi::cli {
 namespace {
 
 using namespace std::chrono_literals;
+
+constexpr std::uint32_t kErrorPathNotFound = 3;
+constexpr std::uint32_t kErrorAccessDenied = 5;
+constexpr std::uint32_t kErrorHandleDiskFull = 39;
+constexpr std::uint32_t kErrorDiskFull = 112;
+constexpr std::uint32_t kErrorInvalidName = 123;
 
 TEST(CaptureOutputTest, EachLineHasItsNumbersInPlace) {
   const CaptureTexts texts = test::MockCaptureTexts();
@@ -54,20 +61,29 @@ TEST(CaptureOutputTest, TheLossLineHasOnlyTheReasonsThatApply) {
 
 TEST(CaptureOutputTest, AStartFailureNamesTheRemedyWhereThereIsOne) {
   const CaptureTexts texts = test::MockCaptureTexts();
-  EXPECT_EQ(
-      CaptureStartFailure({.code = services::kErrorElevationRequired, .text = L"mock"}, L"", texts),
-      L"administrator");
-  EXPECT_EQ(CaptureStartFailure({.code = services::kErrorDirectoryNotSupported, .text = L"mock"},
-                                L"mock.csv", texts),
-            L"mock.csv is a folder");
-  EXPECT_EQ(CaptureStartFailure({.code = services::kErrorFileReadOnly, .text = L"mock"},
-                                L"mock.csv", texts),
-            L"mock.csv is read-only");
-  EXPECT_EQ(CaptureStartFailure({.code = services::kErrorSharingViolation, .text = L"mock"},
-                                L"mock.csv", texts),
-            L"mock.csv is open");
-  EXPECT_EQ(CaptureStartFailure({.code = 5, .text = L"StartTraceW: mock"}, L"mock.csv", texts),
-            L"no start: StartTraceW: mock");
+  const auto line = [&texts](std::uint32_t code, bool file_refused) {
+    return CaptureStartFailure({.code = code, .text = L"mock call"}, file_refused, L"mock.csv",
+                               texts);
+  };
+  EXPECT_EQ(line(services::kErrorElevationRequired, false), L"administrator");
+  EXPECT_EQ(line(services::kErrorDirectoryNotSupported, true), L"mock.csv is a folder");
+  EXPECT_EQ(line(kErrorAccessDenied, true), L"no start for mock.csv: denied 5");
+  EXPECT_EQ(line(kErrorAccessDenied, false), L"no start: mock call") << "a session's";
+  EXPECT_EQ(line(kErrorInvalidName, true), L"no start: mock call");
+}
+
+TEST(CaptureOutputTest, AFileThatIsNotWrittenHasItsProblemOrTheFailedCall) {
+  const CaptureTexts texts = test::MockCaptureTexts();
+  const auto line = [&texts](std::uint32_t code) {
+    return CaptureExportFailure({.code = code, .text = L"mock call"}, L"mock.csv", texts);
+  };
+  EXPECT_EQ(line(kErrorPathNotFound), L"mock.csv failed: no folder 3");
+  EXPECT_EQ(line(services::kErrorFileReadOnly), L"mock.csv failed: read-only 6009");
+  EXPECT_EQ(line(services::kErrorSharingViolation), L"mock.csv failed: open 32");
+  EXPECT_EQ(line(kErrorAccessDenied), L"mock.csv failed: denied 5");
+  EXPECT_EQ(line(kErrorHandleDiskFull), L"mock.csv failed: full 39");
+  EXPECT_EQ(line(kErrorDiskFull), L"mock.csv failed: full 112");
+  EXPECT_EQ(line(kErrorInvalidName), L"mock.csv failed: mock call");
 }
 
 }  // namespace

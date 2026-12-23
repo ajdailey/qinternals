@@ -166,7 +166,15 @@ TEST_F(CaptureCommandTest, AFailedStartAndAFailedWriteExitOne) {
   EXPECT_EQ(finished_, 2);
   EXPECT_EQ(Finish(), kHandlesFailed);
   ASSERT_FALSE(err_.empty());
-  EXPECT_TRUE(err_.back().starts_with(L"mock.csv failed: mock write")) << err_.back().size();
+  EXPECT_EQ(err_.back(), L"mock.csv failed: full 112");
+}
+
+TEST_F(CaptureCommandTest, AFileTheStartRefusedIsTheReasonGiven) {
+  Start({.output = L"mock.csv"});
+  service_.current().file_refused = true;
+  service_.Started(std::unexpected(Error::Win32(services::kErrorSharingViolation, L"mock open")));
+  EXPECT_EQ(Finish(), kHandlesFailed);
+  EXPECT_EQ(err_, Lines{L"no start for mock.csv: open 32"});
 }
 
 // The merge failed during the start: whatever state the service shows, nothing was recorded.

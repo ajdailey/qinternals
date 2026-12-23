@@ -63,6 +63,7 @@ struct CaptureUpdate {
   std::wstring costly_reason{};  // Of kUnavailable.
   std::wstring reason{};         // Of kEnded, or what the last stop left out.
   bool complete = true;          // The last stop stored every event delivered.
+  bool file_refused = false;     // The last start failed at CaptureStart::file, with its error.
 
   friend bool operator==(const CaptureUpdate&, const CaptureUpdate&) = default;
 };

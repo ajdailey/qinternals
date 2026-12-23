@@ -36,6 +36,10 @@ using ThreadHandle = std::jthread::native_handle_type;
 // Whether `thread` has exited (its handle is signaled): a join then returns at once.
 [[nodiscard]] bool ThreadHasExited(ThreadHandle thread) noexcept;
 
+// SetThreadPriority(THREAD_PRIORITY_NORMAL) on `thread`, which also raises one in background mode
+// (BackgroundModeScope); its I/O priority can stay low. `thread` can enter that mode again after.
+[[nodiscard]] Result<void> RaiseToNormalPriority(ThreadHandle thread);
+
 // A duplicate of a thread handle (DuplicateHandle), valid after the original closes.
 class OwnedThreadHandle {
  public:

@@ -44,6 +44,7 @@ while no start runs: a start empties the store. `CaptureController` keeps this o
 | `elapsed` | From the start's end to the stop's begin |
 | `costly` | Whether volume query and device control rows are recorded; `kUnavailable` with `costly_reason` |
 | `complete` | False when the stop reached its 10 s bound or was cut by the shutdown: the last events are missing, for `reason` |
+| `file_refused` | The last start failed at `CaptureStart::file`, with that error |
 | `reason` | The first cause: a stop that is cut short does not replace why the capture ended |
 
 A `Stop` that fails (out of memory) and leaves the capture running ends no update.

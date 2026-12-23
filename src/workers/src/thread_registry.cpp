@@ -1,6 +1,7 @@
 #include "thread_registry.h"
 
 #include <algorithm>
+#include <chrono>
 #include <expected>
 #include <format>
 #include <utility>
@@ -8,6 +9,11 @@
 #include "task_wrapper.h"
 
 namespace qi::workers::detail {
+namespace {
+
+constexpr std::chrono::milliseconds kRaisePeriod{50};
+
+}  // namespace
 
 ThreadEntry* ThreadRegistry::Start(std::wstring name, Body body, JoinGroup group) {
   std::list<ThreadEntry> exited;
@@ -107,13 +113,30 @@ void ThreadRegistry::Close() {
   closed_ = true;
 }
 
+void ThreadRegistry::Raise(std::vector<Waited>& waited) {
+  std::vector<std::wstring> failures;
+  {
+    const std::scoped_lock lock(mutex_);
+    for (ThreadEntry& entry : entries_) {
+      const auto it = std::ranges::find(waited, &entry, &Waited::entry);
+      if (it == waited.end() || it->exited || entry.ended) {
+        continue;
+      }
+      if (const Result<void> raised = raise_(entry.thread.native_handle());
+          !raised && !std::exchange(it->raise_failed, true)) {
+        failures.push_back(std::format(L"{}: {}", entry.name, raised.error().ToString()));
+      }
+    }
+  }
+  if (log_->Enabled(LogLevel::kDebug)) {
+    for (const std::wstring& failure : failures) {
+      log_->Write(LogLevel::kDebug, kLogComponent, failure);
+    }
+  }
+}
+
 std::vector<Survivor> ThreadRegistry::JoinUntil(std::chrono::steady_clock::time_point deadline,
                                                 JoinGroup group) {
-  // Duplicates, so a terminable worker's Terminate can close an entry's handle meanwhile.
-  struct Waited {
-    ThreadEntry* entry;
-    Result<native::OwnedThreadHandle> handle;
-  };
   std::vector<Waited> waited;
   {
     const std::scoped_lock lock(mutex_);
@@ -128,23 +151,31 @@ std::vector<Survivor> ThreadRegistry::JoinUntil(std::chrono::steady_clock::time_
   }
   // Waits on the handles: a thread past its body can still be in DLL_THREAD_DETACH, blocked on
   // the loader lock, and joining it would not return.
-  std::vector<bool> exited;
-  exited.reserve(waited.size());
-  for (const Waited& item : waited) {
-    exited.push_back(item.handle && item.handle->WaitForExitUntil(deadline));
+  for (bool waiting = !waited.empty(); waiting;) {
+    if (group != JoinGroup::kAbandonable) {
+      Raise(waited);
+    }
+    const auto until = std::min(deadline, std::chrono::steady_clock::now() + kRaisePeriod);
+    waiting = false;
+    for (Waited& item : waited) {
+      if (item.handle && !item.exited) {
+        item.exited = item.handle->WaitForExitUntil(until);
+        waiting = waiting || !item.exited;
+      }
+    }
+    waiting = waiting && until < deadline;
   }
   std::list<ThreadEntry> joined;
   std::vector<Survivor> survivors;
   {
     const std::scoped_lock lock(mutex_);
-    for (std::size_t index = 0; index < waited.size(); ++index) {
-      Waited& item = waited.at(index);
+    for (Waited& item : waited) {
       const auto it = std::ranges::find_if(
           entries_, [&item](const ThreadEntry& entry) { return &entry == item.entry; });
       if (it == entries_.end()) {
         continue;  // Terminated meanwhile.
       }
-      if (exited.at(index)) {
+      if (item.exited) {
         joined.splice(joined.end(), entries_, it);
         continue;
       }

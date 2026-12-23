@@ -126,8 +126,8 @@
 #define IDS_CAPTURE_STOP_FAILED 476  // {}: the error.
 #define IDS_CAPTURE_ADMINISTRATOR 477
 #define IDS_CAPTURE_FOLDER 478             // {}: the -o value.
-#define IDS_CAPTURE_READ_ONLY 490          // {}: the -o value.
-#define IDS_CAPTURE_IN_USE 491             // {}: the -o value.
+#define IDS_CAPTURE_READ_ONLY 490          // {}: the Windows error code.
+#define IDS_CAPTURE_IN_USE 491             // {}: the Windows error code.
 #define IDS_CAPTURE_EVENTS 492             // {}: events.
 #define IDS_CAPTURE_LOST_DROPPED 493       // {}: events.
 #define IDS_CAPTURE_LOST_UNREADABLE 494    // {}: events.
@@ -136,7 +136,11 @@
 #define IDS_CAPTURE_RECORDING_FOR_ONE 497  // The singular forms.
 #define IDS_CAPTURE_EVENT 498
 #define IDS_CAPTURE_DISCARDED_ONE 499
-#define IDS_CAPTURE_WRITTEN_ONE 500  // {}: the file.
+#define IDS_CAPTURE_WRITTEN_ONE 500    // {}: the file.
+#define IDS_CAPTURE_NO_FOLDER 501      // {}: the Windows error code.
+#define IDS_CAPTURE_ACCESS_DENIED 502  // {}: the Windows error code.
+#define IDS_CAPTURE_DISK_FULL 503      // {}: the Windows error code.
+#define IDS_CAPTURE_FILE_REFUSED 504   // {0} the -o value, {1} one of the five problems.
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

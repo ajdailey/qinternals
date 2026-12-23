@@ -135,8 +135,12 @@ BEGIN
     IDS_CAPTURE_STOP_FAILED "qi: recording did not stop as expected: {}"
     IDS_CAPTURE_ADMINISTRATOR "qi: capture needs administrator rights. Open a terminal with Run as administrator and run the command again."
     IDS_CAPTURE_FOLDER "qi: {} is a folder. Give -o a file name that ends in .csv."
-    IDS_CAPTURE_READ_ONLY "qi: {} is read-only. Clear its Read-only attribute or give -o another file name."
-    IDS_CAPTURE_IN_USE "qi: {} is open in another program. Close it there or give -o another file name."
+    IDS_CAPTURE_FILE_REFUSED "qi: recording did not start because {0} cannot be written: {1}"
+    IDS_CAPTURE_NO_FOLDER "its folder does not exist. Create the folder or give -o another file name. (Win32 error {})"
+    IDS_CAPTURE_READ_ONLY "the file is read-only. Clear its Read-only attribute or give -o another file name. (Win32 error {})"
+    IDS_CAPTURE_IN_USE "the file is open in another program. Close it there or give -o another file name. (Win32 error {})"
+    IDS_CAPTURE_ACCESS_DENIED "Windows denied access to it. Check that the file is not read-only or open in another program and that you can create files in its folder, or give -o another file name. (Win32 error {})"
+    IDS_CAPTURE_DISK_FULL "the disk is full. Free some space or give -o a file name on another disk. (Win32 error {})"
 END
 
 #include "../about_strings.rc"

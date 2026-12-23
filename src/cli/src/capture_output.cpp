@@ -17,8 +17,32 @@ namespace {
 
 using detail::FormatText;
 
+constexpr std::uint32_t kErrorPathNotFound = 3;
+constexpr std::uint32_t kErrorAccessDenied = 5;
+constexpr std::uint32_t kErrorHandleDiskFull = 39;
+constexpr std::uint32_t kErrorDiskFull = 112;
+
 [[nodiscard]] std::int64_t Seconds(const services::CaptureUpdate& capture) {
   return std::chrono::duration_cast<std::chrono::seconds>(capture.elapsed).count();
+}
+
+// What is wrong with the -o file and what to do, for a failure the user can put right; else null.
+[[nodiscard]] const std::wstring* FileProblem(std::uint32_t code, const CaptureTexts& texts) {
+  switch (code) {
+    case kErrorPathNotFound:
+      return &texts.no_folder;
+    case services::kErrorFileReadOnly:
+      return &texts.read_only;
+    case services::kErrorSharingViolation:
+      return &texts.in_use;
+    case kErrorAccessDenied:
+      return &texts.access_denied;
+    case kErrorHandleDiskFull:
+    case kErrorDiskFull:
+      return &texts.disk_full;
+    default:
+      return nullptr;
+  }
 }
 
 [[nodiscard]] std::wstring Events(std::uint64_t count, const CaptureTexts& texts) {
@@ -59,8 +83,12 @@ Result<CaptureTexts> LoadCaptureTexts() {
           .and_then([&] { return load(IDS_CAPTURE_STOP_FAILED, texts.stop_failed); })
           .and_then([&] { return load(IDS_CAPTURE_ADMINISTRATOR, texts.administrator); })
           .and_then([&] { return load(IDS_CAPTURE_FOLDER, texts.folder); })
+          .and_then([&] { return load(IDS_CAPTURE_FILE_REFUSED, texts.file_refused); })
+          .and_then([&] { return load(IDS_CAPTURE_NO_FOLDER, texts.no_folder); })
           .and_then([&] { return load(IDS_CAPTURE_READ_ONLY, texts.read_only); })
-          .and_then([&] { return load(IDS_CAPTURE_IN_USE, texts.in_use); });
+          .and_then([&] { return load(IDS_CAPTURE_IN_USE, texts.in_use); })
+          .and_then([&] { return load(IDS_CAPTURE_ACCESS_DENIED, texts.access_denied); })
+          .and_then([&] { return load(IDS_CAPTURE_DISK_FULL, texts.disk_full); });
   if (!loaded) {
     return std::unexpected(loaded.error());
   }
@@ -120,20 +148,27 @@ std::wstring CaptureLossLine(const services::CaptureLosses& losses, const Captur
   return FormatText(texts.losses, reasons);
 }
 
-std::wstring CaptureStartFailure(const controllers::CaptureFailure& failure, std::wstring_view path,
-                                 const CaptureTexts& texts) {
+std::wstring CaptureStartFailure(const controllers::CaptureFailure& failure, bool file_refused,
+                                 std::wstring_view path, const CaptureTexts& texts) {
   switch (failure.code) {
     case services::kErrorElevationRequired:
       return texts.administrator;
     case services::kErrorDirectoryNotSupported:
       return CaptureLine(texts.folder, path);
-    case services::kErrorFileReadOnly:
-      return CaptureLine(texts.read_only, path);
-    case services::kErrorSharingViolation:
-      return CaptureLine(texts.in_use, path);
     default:
-      return CaptureLine(texts.failed, failure.text);
+      break;
   }
+  const std::wstring* problem = file_refused ? FileProblem(failure.code, texts) : nullptr;
+  return problem != nullptr
+             ? CaptureLine(texts.file_refused, path, FormatText(*problem, failure.code))
+             : CaptureLine(texts.failed, failure.text);
+}
+
+std::wstring CaptureExportFailure(const controllers::CaptureFailure& failure,
+                                  std::wstring_view path, const CaptureTexts& texts) {
+  const std::wstring* problem = FileProblem(failure.code, texts);
+  return CaptureLine(texts.export_failed, path,
+                     problem != nullptr ? FormatText(*problem, failure.code) : failure.text);
 }
 
 std::wstring CaptureLine(const std::wstring& pattern, std::wstring_view first,
