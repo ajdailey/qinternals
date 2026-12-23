@@ -116,6 +116,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
   } catch (...) {
     shared.CancelThreads();
     static_cast<void>(shared.sessions->Stop());
+    shared.sessions->ReleaseRecords();
     const std::scoped_lock lock(shared.mutex);
     shared.SetPhaseLocked(CapturePhase::kStopped);
     throw;
@@ -123,6 +124,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
   if (!started) {
     shared.CancelThreads();
     static_cast<void>(shared.sessions->Stop());
+    shared.sessions->ReleaseRecords();
     const std::scoped_lock lock(shared.mutex);
     shared.next.reason = started.error().ToString();
     shared.SetPhaseLocked(CapturePhase::kStopped);

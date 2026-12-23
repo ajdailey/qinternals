@@ -373,7 +373,6 @@ TEST(FuzzCorpusTest, TheClassicSeedsDecodeToTheirOperationsAndAreWritten) {
   }
 }
 
-// The Image start-rundown seed: ReadImage reads it, and no capture decoder does.
 TEST(FuzzCorpusTest, TheImageSeedReadsAndIsWritten) {
   constexpr std::uint64_t kBase = 0x7FFE0000;
   constexpr std::uint64_t kSize = 0x10000;
@@ -405,7 +404,9 @@ TEST(FuzzCorpusTest, TheImageSeedReadsAndIsWritten) {
   EXPECT_EQ(image->pid, kPid);
   EXPECT_EQ(image->name.size(), kName.size() * sizeof(char16_t));
   const Result<std::optional<capture::Draft>> decoded = fuzz::DecodeInput(read);
-  EXPECT_TRUE(decoded.has_value() && !decoded->has_value());
+  ASSERT_TRUE(decoded.has_value()) << decoded.error().ToString();
+  EXPECT_EQ(decoded->value_or(capture::Draft{}).record.operation,
+            capture::Operation::kKernelImageRundown);
   WriteSeed(L"classic_image_rundown_3.bin", bytes);
 }
 

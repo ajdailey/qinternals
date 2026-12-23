@@ -132,37 +132,31 @@ void CaptureSessions::Shared::MarkAttached(std::uint64_t mine, Channel from) noe
   attached.notify_all();
 }
 
-std::uint64_t CaptureSessions::Shared::WaitForAttach(std::chrono::steady_clock::time_point begun) {
-  std::uint64_t mine = 0;
-  auto limit = begun;
-  std::chrono::milliseconds bound{};
-  {
-    const std::unique_lock lock = session_lock.Lock();
-    const CaptureState now = state.load();
-    if (now != CaptureState::kRunning && now != CaptureState::kEnded) {
-      return 0;
-    }
-    mine = generation.load();
-    bound = options.attach_bound;
-    limit += options.stop_bound / 2;
-  }
+CaptureSessions::Shared::AttachWait CaptureSessions::Shared::AttachWaitLocked(
+    std::chrono::steady_clock::time_point called) const {
+  return {.generation = generation.load(),
+          .begun = std::chrono::steady_clock::now(),
+          .limit = called + (options.stop_bound / 2),
+          .bound = options.attach_bound};
+}
+
+void CaptureSessions::Shared::WaitForAttach(const AttachWait& wait) {
   std::unique_lock view(view_mutex);
   ++waiting_stops;
   const auto waited = wil::scope_exit([this]() noexcept { --waiting_stops; });
-  while (generation.load() == mine) {
-    auto until = begun;
+  while (generation.load() == wait.generation) {
+    auto until = wait.begun;
     for (const Attaching& consumer : attaching) {
       if (!consumer.done) {
-        until = std::max(until, consumer.called.value_or(begun) + bound);
+        until = std::max(until, consumer.called.value_or(wait.begun) + wait.bound);
       }
     }
-    until = std::min(until, limit);
+    until = std::min(until, wait.limit);
     if (std::chrono::steady_clock::now() >= until) {
       break;
     }
     attached.wait_until(view, until);
   }
-  return mine;
 }
 
 void CaptureSessions::Shared::StopSessionsLocked() noexcept {
@@ -291,16 +285,33 @@ Result<void> CaptureSessions::Shared::StopByName() {
   return first;
 }
 
-LossCounts CaptureSessions::Shared::LossesLocked() {
-  LossCounts counts;
-  LossTexts texts;
-  for (const std::shared_ptr<RecordChannel>& channel : {manifest_channel, kernel_channel}) {
-    if (channel) {
-      counts += channel->Losses();
+LossCounts CaptureSessions::Shared::ChannelLosses() const noexcept {
+  LossCounts counts = released_losses;
+  for (const RecordChannel* channel : {manifest_channel.get(), kernel_channel.get()}) {
+    counts += channel != nullptr ? channel->Losses() : LossCounts{};
+  }
+  return counts;
+}
+
+LossTexts CaptureSessions::Shared::ChannelTexts() const {
+  LossTexts texts = released_texts;
+  for (const RecordChannel* channel : {manifest_channel.get(), kernel_channel.get()}) {
+    if (channel != nullptr) {
       const LossTexts more = channel->Texts();
       texts.decode_failed = texts.decode_failed ? texts.decode_failed : more.decode_failed;
       texts.decoder_threw = texts.decoder_threw ? texts.decoder_threw : more.decoder_threw;
     }
+  }
+  return texts;
+}
+
+LossCounts CaptureSessions::Shared::LossesLocked() {
+  LossCounts counts;
+  LossTexts texts;
+  {
+    const std::scoped_lock view(view_mutex);
+    counts = ChannelLosses();
+    texts = ChannelTexts();
   }
   if (manifest) {
     manifest_losses = manifest->Losses().value_or(manifest_losses);

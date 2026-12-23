@@ -44,6 +44,11 @@ std::ptrdiff_t ModuleList::Load(std::uint64_t id, std::uint64_t base, std::uint6
   return 1 - replaced;
 }
 
+bool ModuleList::Overlaps(std::uint64_t base, std::uint64_t size) const {
+  const auto after = std::ranges::lower_bound(modules_, base, {}, BaseOf);
+  return Find(base) != nullptr || (after != modules_.end() && (*after)->base - base < size);
+}
+
 bool ModuleList::Unload(std::uint64_t base) {
   const auto at = std::ranges::lower_bound(modules_, base, {}, BaseOf);
   if (at == modules_.end() || (*at)->base != base) {

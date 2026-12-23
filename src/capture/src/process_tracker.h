@@ -50,6 +50,17 @@ struct KernelProcess {
   std::wstring name{};
 };
 
+struct CommandLine {
+  std::wstring text{};
+  bool cut = false;  // ProcessInfo::command_line_cut.
+};
+
+struct ListedImage {
+  std::uint64_t base = 0;
+  std::uint64_t size = 0;
+  std::wstring path{};
+};
+
 // Every process instance of the capture by PID and time, so a record of a reused PID is attributed
 // to the instance that ran at its time. An instance starts with the start list, a start record of
 // either session, the kernel session's rundown, or the first record of an unknown PID. Bounded:
@@ -70,10 +81,15 @@ class ProcessTracker {
   ProcessInstance& KernelStarted(KernelProcess record, std::int64_t time);
   // The kernel session's record of a process that was running when the session started.
   ProcessInstance& Running(KernelProcess record, std::int64_t time);
-  void SetCommandLine(ProcessInstance& process, std::wstring command_line);
+  // An empty one says nothing.
+  void SetCommandLine(ProcessInstance& process, CommandLine command_line);
   void Exited(std::uint32_t pid, std::int64_t time);
 
   void Loaded(ProcessInstance& process, std::uint64_t base, std::uint64_t size, std::wstring path);
+  // An image of the start's rundown, which `process` had loaded by then. One that overlaps an image
+  // known already is older news. The process's own image gives its path to a process known by file
+  // name only.
+  void Listed(ProcessInstance& process, ListedImage image);
   void Unloaded(ProcessInstance& process, std::uint64_t base);
   // The image that holds `address` in `process`, or in the kernel for a kernel address.
   [[nodiscard]] const ModuleInfo* ModuleAt(const ProcessInstance& process,
@@ -102,6 +118,8 @@ class ProcessTracker {
   // record of the PID, made, else a new one.
   ProcessInstance& StartedAt(const ProcessKey& key, std::int64_t time, Channel from);
   void SetImage(ProcessInstance& process, std::wstring image);
+  // Gives the process the image path `path` when it has that image's file name alone.
+  void CompleteImage(ProcessInstance& process, std::wstring_view path);
   void End(ProcessInstance& process, std::int64_t time);
   void Trim(std::uint32_t keep);
   void Remove(std::uint32_t id);

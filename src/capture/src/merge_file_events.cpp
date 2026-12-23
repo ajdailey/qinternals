@@ -1,11 +1,14 @@
 // The Merger's file, view map and filter operations.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "file_renames.h"
 #include "merger.h"
 #include "qi/capture/decoders.h"
 #include "record_text.h"
@@ -162,12 +165,24 @@ void Merger::OnFile(HeldRecord& held, std::uint32_t slot) {
   }
   StoreNamed(held, row, found, detail);
   const bool succeeded = (row.flags & event_flag::kHasStatus) != 0 && row.status < kFirstFailure;
+  const bool lost = (row.flags & event_flag::kUnpaired) != 0;
+  const auto rename = [&](std::wstring to) {
+    return FileRename{
+        .key = record.key,
+        .object = record.object,
+        .from = found.name,
+        .to = to.empty() ? nullptr : std::make_shared<const std::wstring>(std::move(to)),
+        .time = record.time,
+        .end = record.time + std::max(row.duration, std::int64_t{0})};
+  };
   if (record.operation == Operation::kFileClose) {
     names_.EraseFile(record.object, record.time);
   } else if (held.joined_from == Operation::kFileRenamePath && succeeded && !held.late) {
-    names_.RenameFile(record.object, record.key, found.name, std::move(detail), record.time);
+    names_.RenameFile(rename(std::move(detail)));
+  } else if (held.joined_from == Operation::kFileRenamePath && !held.late && lost) {
+    names_.ExpectRename(rename(std::move(detail)));
   } else if (record.operation == Operation::kFileRename && !held.joined && succeeded) {
-    names_.RenameFile(record.object, record.key, found.name, {}, record.time);
+    names_.RenameFile(rename({}));
   }
 }
 

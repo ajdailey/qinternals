@@ -180,8 +180,8 @@ using detail::WithLayout;
                     });
 }
 
-// Process: start (the command line, cut at 1024 characters), its rundown, and end. The image
-// name is ANSI.
+// Process: start (the command line, cut at 512 characters on build 20348 and at 1024 on 26100 and
+// 26300), its rundown, and end. The image name is ANSI.
 [[nodiscard]] Result<std::optional<Draft>> DecodeProcess(const native::EtwEvent& event,
                                                          etw::SchemaCache& schemas) {
   Operation operation = Operation::kNone;
@@ -212,11 +212,29 @@ using detail::WithLayout;
                     });
 }
 
+// Image: the start rundown, which lists what each process and the kernel had loaded. Loads and
+// unloads after it come from Kernel-Process. Decoded by etw::ReadImage, as the map-file rundown is.
+[[nodiscard]] Result<std::optional<Draft>> DecodeImage(const native::EtwEvent& event) {
+  if (event.opcode != etw::image_op::kRundownStart) {
+    return std::nullopt;
+  }
+  const Result<etw::ImageFields> image = etw::ReadImage(event.payload, event.pointer_size);
+  if (!image) {
+    return std::unexpected(image.error());
+  }
+  Draft draft = StartDraft(event, Source::kKernelImage, Operation::kKernelImageRundown);
+  draft.record.pid = image->pid;
+  draft.record.key = image->base;
+  draft.record.value = image->size;
+  SetPart(draft, Part::kName, image->name);
+  return draft;
+}
+
 class KernelDecoder final : public Decoder {
  public:
   [[nodiscard]] bool Reads(const native::Guid& provider) const override {
     return provider == etw::kFileIoClass || provider == etw::kRegistryClass ||
-           provider == etw::kProcessClass;
+           provider == etw::kProcessClass || provider == etw::kImageClass;
   }
 
   [[nodiscard]] Result<std::optional<Draft>> Decode(const native::EtwEvent& event,
@@ -229,6 +247,9 @@ class KernelDecoder final : public Decoder {
     }
     if (event.provider == etw::kProcessClass) {
       return DecodeProcess(event, schemas);
+    }
+    if (event.provider == etw::kImageClass) {
+      return DecodeImage(event);
     }
     return std::nullopt;
   }

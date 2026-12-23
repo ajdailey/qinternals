@@ -33,7 +33,8 @@ qi_add_core_library(
   src/reorder_window.cpp
   src/string_pool.cpp
   src/system_capture_backend.cpp
-  src/system_capture_environment.cpp)
+  src/system_capture_environment.cpp
+  src/unconfirmed_renames.cpp)
 target_link_libraries(
   qi_capture
   PUBLIC qi::common qi::native qi::workers qi::etw
@@ -56,6 +57,7 @@ qi_add_test(
   test/kernel_decoder_test.cpp
   test/losses_test.cpp
   test/manifest_decoders_test.cpp
+  test/merge_command_line_test.cpp
   test/merge_files_test.cpp
   test/merge_memory_test.cpp
   test/merge_names_test.cpp
@@ -72,7 +74,7 @@ target_compile_definitions(
           "QI_ETW_PAYLOAD_GENERATED=L\"${CMAKE_BINARY_DIR}/fuzz-seeds/etw_payload\"")
 target_include_directories(qi_capture_test PRIVATE src test
                                                    "${PROJECT_SOURCE_DIR}/fuzz/etw_payload")
-target_link_libraries(qi_capture_test PRIVATE qi::test_support)
+target_link_libraries(qi_capture_test PRIVATE qi::test_support qi::native_testing)
 
 # Elevated: both capture sessions on this system, the open-handle snapshot and every stop path; the
 # whole capture's rows for a fixture's actions.

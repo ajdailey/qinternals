@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,6 +24,11 @@ constexpr std::wstring_view kRegistryRoot = L"\\REGISTRY";
   return std::make_shared<const std::wstring>(std::move(text));
 }
 
+[[nodiscard]] std::wstring_view LastPart(std::wstring_view path) {
+  const std::size_t slash = path.find_last_of(L'\\');
+  return slash == std::wstring_view::npos ? path : path.substr(slash + 1);
+}
+
 }  // namespace
 
 EventNames::EventNames(const NameLimits& limits, const OpenObjects& open)
@@ -38,13 +44,10 @@ EventNames::EventNames(const NameLimits& limits, const OpenObjects& open)
 EventNames::Found EventNames::File(std::uint64_t object, std::uint64_t key, bool learn) {
   const Found by_key = file_keys_.Find(key);
   const Found known = objects_.Find(object);
-  Found found = known;
-  if (known.name && known.time == kBeforeCapture && by_key.name && by_key.time > kBeforeCapture) {
-    found = by_key;
-  } else if (known.name) {
-    found = renames_.After(key, known);
-  }
-  if (!found.name) {
+  Found found = known.name ? renames_.After(key, known) : known;
+  const bool reused = found.name && found.time == kBeforeCapture && by_key.name &&
+                      !native::EqualsIgnoringCase(LastPart(*found.name), LastPart(*by_key.name));
+  if (!found.name || reused) {
     found = by_key;
   }
   if (!learn) {
@@ -71,28 +74,34 @@ void EventNames::SetFile(std::uint64_t object, std::uint64_t key, std::wstring p
   file_keys_.Set(key, name, time);
 }
 
-void EventNames::RenameFile(std::uint64_t object, std::uint64_t key, Name from, std::wstring to,
-                            std::int64_t time) {
-  Name name = to.empty() ? nullptr : Share(std::move(to));
-  if (name) {
-    objects_.Set(object, name, time);
-    file_keys_.Set(key, name, time);
+void EventNames::RenameFile(const FileRename& rename) {
+  if (rename.to) {
+    objects_.Set(rename.object, rename.to, rename.time);
+    file_keys_.Set(rename.key, rename.to, rename.time);
   } else {
-    objects_.Erase(object, time);
-    file_keys_.Erase(key, time);
+    objects_.Erase(rename.object, rename.time);
+    file_keys_.Erase(rename.key, rename.time);
   }
-  renames_.Add(key, std::move(from), std::move(name), time);
+  renames_.Add(rename);
+  unconfirmed_.Erase(rename.key);
 }
 
 void EventNames::SetFileKey(std::uint64_t key, std::wstring path, std::int64_t time) {
+  if (std::optional<FileRename> rename = unconfirmed_.Take(key);
+      rename && rename->to && native::EqualsIgnoringCase(*rename->to, path)) {
+    rename->end = time;
+    RenameFile(*rename);
+  }
   file_keys_.Set(key, Share(std::move(path)), time);
 }
 
 void EventNames::EraseFileKey(std::uint64_t key, std::wstring_view deleted, std::int64_t time) {
+  const FileRename* unconfirmed = unconfirmed_.Find(key);
+  const bool renamed = unconfirmed != nullptr && unconfirmed->from &&
+                       native::EqualsIgnoringCase(*unconfirmed->from, deleted);
   const Found known = file_keys_.Find(key);
-  const bool former = known.name ? !native::EqualsIgnoringCase(*known.name, deleted)
-                                 : renames_.WasRenamedFrom(key, deleted);
-  if (!deleted.empty() && former) {
+  const bool current = known.name && native::EqualsIgnoringCase(*known.name, deleted);
+  if (!deleted.empty() && (renamed || (!current && renames_.Deleted(key, deleted, time)))) {
     return;
   }
   file_keys_.Erase(key, time);

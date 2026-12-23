@@ -350,9 +350,10 @@ TEST_F(CaptureAdminTest, TheOpenHandleSnapshotNamesObjectsOpenedBeforeTheStart) 
   }
 }
 
-// A stop with no delay after the start comes while ProcessTrace still attaches.
+// A stop with no delay after the start comes while ProcessTrace still attaches. Without the wait
+// for it, each of ten such stops lost its buffers, so four cycles find that.
 TEST_F(CaptureAdminTest, AStopRightAfterTheStartLosesNothing) {
-  constexpr int kCycles = 20;
+  constexpr int kCycles = 4;
   std::unique_ptr<CaptureSessions> sessions = Sessions();
   for (int cycle = 0; cycle < kCycles; ++cycle) {
     const Result<void> started = sessions->Start(TestOptions(), std::stop_token());

@@ -112,6 +112,7 @@ class FakeSource final : public etw::TraceSource {
     }
     const std::scoped_lock lock(mutex_);
     closed_ = true;
+    sink_.reset();
     changed_.notify_all();
   }
   // What Process delivers after the session's stop, before it returns. Set before a start.
@@ -281,6 +282,7 @@ class FakeBackend final : public CaptureBackend {
   bool fail_kernel = false;
   bool wait_for_stop = false;            // ReadOpenObjects returns only once its stop is requested.
   std::shared_ptr<SnapshotGate> gate{};  // ReadOpenObjects passes it, when set.
+  std::function<void()> at_kernel_start{};  // Called by the kernel session's start, when set.
   SessionFaults faults{};
   std::shared_ptr<FakeSource> manifest_source = std::make_shared<FakeSource>(L"capture", calls);
   std::shared_ptr<FakeSource> kernel_source = std::make_shared<FakeSource>(L"kernel", calls);
@@ -305,6 +307,9 @@ class FakeBackend final : public CaptureBackend {
   }
   Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
     calls->Add(L"start " + spec.kind);
+    if (spec.kind == L"kernel" && at_kernel_start) {
+      at_kernel_start();
+    }
     if (spec.kind == L"kernel" && fail_kernel) {
       return std::unexpected(Error::Win32(kErrorBadLength, L"StartTraceW(kernel)"));
     }

@@ -24,27 +24,36 @@ session first, then the order their channel delivered, whichever channel arrived
 | File path | File object, else file key | Open objects at the start, creates, renames, `FileCreate` and `FileRundown` names. An object keeps the name it was opened by, brought up to date with later renames of that name through any object of the file |
 | Registry path | Key object, else the KCB at the address | Open objects at the start, opens and creates (joined to their base key), KCB names. A value's name follows the key's path. Without the key's name the path is the end of one, `kPartialPath` |
 | Process | PID and time | An instance per start. A record goes to the instance that ran at its time, so a reused PID never takes the earlier process's name |
-| Command line | PID, both sessions' start records in either order | The kernel record's; one cut at 1,024 characters is read from the process, and kept when it continues the cut text and the process has the create time of the start or of the start's process list; without a known create time the cut text stays |
-| Stack module | Address, in the modules loaded at the row's time | Kernel addresses use the drivers loaded during the capture |
+| Command line | PID, both sessions' start records in either order | The kernel record's. Windows cuts it at 512 or 1,024 characters by build, so one of 511 or more is read from the process, and kept when it continues the record's text and the process has the create time of the start or of the start's process list. Otherwise the record's text stays, and at a length that can be a cut one (511, 512, 1,023, 1,024) the rows that show it carry `kCutCommandLine` |
+| Stack module | Address, in the modules loaded at the row's time | The images and drivers of the start's rundown, then each load and unload. Kernel addresses use the drivers |
 
 A name ends with its object: a file object at its close or a failed create, a file key at its name's
-delete, unless the key has another name by then (a rename logs the old name's delete inside the
-operation), a key object at its close or a failed open, a KCB at its delete. A rename without a path
-removes the old name from every object that had it. A name learned before a gap stays in use, and its rows carry `kNameBeforeGap`:
+delete, a key object at its close or a failed open, a KCB at its delete. A rename logs the old name's delete inside
+the operation, which ends nothing: a delete between the rename and its completion, or of the name the
+rename took from the key. Any other delete ends the key's name whatever its spelling, as a file opened
+by its short name is deleted by its long one. A rename without a path removes the old name from every
+object that had it. A name learned before a gap stays in use, and its rows carry `kNameBeforeGap`:
 the gap can hold the event that ended it. An ended process takes no record after a gap.
 
 - Two hard links share a file key. The key has one name, the newest, so a map row, which has the key
   alone, can show the other link's.
-- A name of the open objects gives way to a name its file key learned after the start: the object can
-  have been closed and used again before the sessions started.
+- A name of the open objects gives way to a name its file key learned after the start when the two end
+  in different file names, case aside: the object can have been closed and used again before the
+  sessions started. With one file name it stays, as the key's is then another hard link's or an
+  earlier path of the file. A link with another file name still takes its place.
+- A rename whose completion was lost can have failed. It is applied when the key's next name is its
+  target, and dropped when that is another name.
+- A handle opened by a file's short name does not follow a rename.
 - A rename of a directory does not change the names of the files open below it.
 - A partial path stays with the key object it was opened as, and marks every row joined to it, until
   a KCB name at that address is whole. `event_text.h` shows it behind "(not captured)".
 - A process listed at the start keeps its name when the kernel session's record has a byte above
   ASCII in its name: the record does not say in which code page.
 
-Modules loaded before the capture are not known, so frames in a process that was already running have
-an address and no module.
+The kernel session's start rundown lists the images each process and the kernel had loaded, with their
+NT paths. A listed image that overlaps one known already is older and left out, and the process's own
+gives its path to a process known by file name only. An image loaded between that rundown and the
+start of the manifest providers is in neither, so its frames have an address and no module.
 
 ## Sources
 
@@ -58,7 +67,7 @@ an address and no module.
 | Network | Kernel-Network | Result, duration |
 
 The system logger's other records name things and make no row: file key names, KCB names, and the
-command lines of starts and of processes running at the start. `event_text.h` gives "(not captured)"
+command lines of starts and of processes running at the start, with the images they had loaded. `event_text.h` gives "(not captured)"
 for a field no source reports.
 
 ## Row fields

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -163,6 +164,10 @@ ProcessInstance& ProcessTracker::Running(KernelProcess record, std::int64_t time
   process.info.parent_pid = record.parent_pid;
   SetImage(process, std::move(record.name));
   ++process.info.revision;
+  // Its images can have been listed first.
+  for (const std::unique_ptr<const ModuleInfo>& module : process.modules.modules()) {
+    CompleteImage(process, module->path);
+  }
   return process;
 }
 
@@ -173,10 +178,12 @@ void ProcessTracker::SetImage(ProcessInstance& process, std::wstring image) {
   Trim(process.info.id);
 }
 
-void ProcessTracker::SetCommandLine(ProcessInstance& process, std::wstring command_line) {
-  if (!command_line.empty() && process.info.command_line != command_line) {
+void ProcessTracker::SetCommandLine(ProcessInstance& process, CommandLine command_line) {
+  if (!command_line.text.empty() && (process.info.command_line != command_line.text ||
+                                     process.info.command_line_cut != command_line.cut)) {
     text_bytes_ -= TextBytes(process.info);
-    process.info.command_line = std::move(command_line);
+    process.info.command_line = std::move(command_line.text);
+    process.info.command_line_cut = command_line.cut;
     text_bytes_ += TextBytes(process.info);
     ++process.info.revision;
     Trim(process.info.id);
@@ -212,6 +219,23 @@ void ProcessTracker::Loaded(ProcessInstance& process, std::uint64_t base, std::u
   module_text_bytes_ -= list.text_bytes();
   modules_ += static_cast<std::size_t>(list.Load(next_module_++, base, size, std::move(path)));
   module_text_bytes_ += list.text_bytes();
+}
+
+void ProcessTracker::Listed(ProcessInstance& process, ListedImage image) {
+  if ((image.base >= kKernelHalf ? kernel_modules_ : process.modules)
+          .Overlaps(image.base, image.size)) {
+    return;
+  }
+  CompleteImage(process, image.path);
+  Loaded(process, image.base, image.size, std::move(image.path));
+}
+
+void ProcessTracker::CompleteImage(ProcessInstance& process, std::wstring_view path) {
+  if (!process.info.image.contains(L'\\') && path.contains(L'\\') &&
+      SameImage(FileNameOf(path), process.info.image)) {
+    SetImage(process, std::wstring(path));
+    ++process.info.revision;
+  }
 }
 
 void ProcessTracker::Unloaded(ProcessInstance& process, std::uint64_t base) {

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "merge_rig.h"
@@ -265,73 +266,6 @@ TEST(MergeProcessTest, ANameOutsideAsciiKeepsTheListedProcess) {
   EXPECT_EQ(rows.at(0).command_line, L"mock -x");
 }
 
-// What a read of the process's command line gives, and whether the row takes it.
-struct CutCase {
-  const char* name = "";
-  std::int64_t kernel_time = kT + 1;
-  wchar_t text = L'x';
-  std::uint64_t create_time = kCreateTime;
-  bool read = true;
-  bool taken = false;
-};
-
-TEST(MergeProcessTest, ACutCommandLineIsReadFromTheProcessItIsOf) {
-  constexpr std::size_t kCut = 1023;
-  const std::wstring cut(kCut, L'x');
-  for (const CutCase& with :
-       {CutCase{.name = "after the start", .taken = true},
-        CutCase{.name = "before the start", .kernel_time = kT - 1, .taken = true},
-        CutCase{.name = "another text", .text = L'y'},
-        CutCase{.name = "a later process of the PID", .create_time = kCreateTime + 1},
-        CutCase{.name = "stored before its read", .read = false}}) {
-    SCOPED_TRACE(with.name);
-    detail::MergeOptions options = test::MillisecondOptions();
-    int reads = 0;
-    options.read_command_line = [&](std::uint32_t pid) -> std::optional<RunningCommandLine> {
-      EXPECT_EQ(pid, kChild);
-      ++reads;
-      return RunningCommandLine{.create_time = with.create_time,
-                                .text = std::wstring(kCut, with.text) + L" tail"};
-    };
-    MergeRig rig(options);
-    rig.AddAll({ProcessStart(kT, {.pid = kChild, .create_time = kCreateTime}, kImage),
-                KernelProcess(Operation::kKernelProcessStart, with.kernel_time, {.pid = kChild},
-                              L"mock.exe", cut),
-                KernelProcess(Operation::kKernelProcessStart, kT + 2, {.pid = kChild + 4}, L"b.exe",
-                              L"short")});
-    EXPECT_EQ(reads, 0) << "a read waits for ReadCommandLines";
-    if (with.read) {
-      EXPECT_FALSE(rig.merger().ReadCommandLines(1));
-    }
-    const std::vector<Row> rows = rig.Finish();
-    EXPECT_FALSE(rig.merger().ReadCommandLines(1));
-    EXPECT_EQ(reads, with.read ? 1 : 0);
-    EXPECT_EQ(rows.at(1).command_line, with.taken ? cut + L" tail" : cut);
-  }
-}
-
-// The listed process of a rundown record is the one whose create time the read must have.
-TEST(MergeProcessTest, ARunningProcessTakesItsWholeCommandLine) {
-  constexpr std::size_t kCut = 1023;
-  const std::wstring cut(kCut, L'x');
-  OpenObjects open;
-  open.processes.push_back(
-      {.key = {.pid = kPid, .create_time = kCreateTime}, .parent_pid = 4, .name = L"mock.exe"});
-  for (const bool same : {true, false}) {
-    detail::MergeOptions options = test::MillisecondOptions();
-    options.read_command_line = [&](std::uint32_t /*pid*/) -> std::optional<RunningCommandLine> {
-      return RunningCommandLine{.create_time = kCreateTime + (same ? 0U : 1U),
-                                .text = cut + L" tail"};
-    };
-    MergeRig rig(options, open);
-    rig.AddAll(
-        {KernelProcess(Operation::kKernelProcessRundown, kT, {.pid = kPid}, L"mock.exe", cut),
-         Make(Operation::kThreadStart, Source::kProcess, kT + 1)});
-    EXPECT_FALSE(rig.merger().ReadCommandLines(1));
-    EXPECT_EQ(rig.Finish().at(0).command_line, same ? cut + L" tail" : cut);
-  }
-}
-
 [[nodiscard]] Rec Image(Operation operation, std::uint64_t base, std::wstring path,
                         std::int64_t time) {
   constexpr std::uint64_t kImageBytes = 0x10000;
@@ -360,6 +294,61 @@ TEST(MergeProcessTest, AStacksFramesNameTheModulesLoadedAtItsTime) {
   EXPECT_EQ(rows.at(2).modules, (std::vector<std::wstring>{L"mock.sys", L"a.dll", L""}));
   EXPECT_EQ(rows.at(3).path, L"a.dll") << "an unload has the loaded path";
   EXPECT_EQ(rows.at(5).modules, (std::vector<std::wstring>{L"mock.sys", L"b.dll", L""}));
+}
+
+[[nodiscard]] Rec Listed(std::uint64_t base, std::wstring path, std::int64_t time) {
+  Rec made = Image(Operation::kKernelImageRundown, base, std::move(path), time);
+  made.record.source = Source::kKernelImage;
+  made.channel = Channel::kKernel;
+  return made;
+}
+
+[[nodiscard]] Rec QueryAt(std::int64_t time, std::vector<std::uint64_t> stack) {
+  Rec made = RegistryOp(Operation::kRegQueryKey, time, {.object = kKeyObject});
+  made.stack = std::move(stack);
+  return made;
+}
+
+TEST(MergeProcessTest, TheImagesOfTheStartsRundownNameFramesAndMakeNoRow) {
+  constexpr std::uint64_t kDriver = 0xFFFF'F800'0000'0000;
+  Rec driver = Listed(kDriver, L"mock.sys", kT);
+  driver.record.pid = 0;
+  const std::vector<Row> rows = BothOrders(
+      {driver, Listed(kUserAddress, L"early.dll", kT), QueryAt(kT + 1, {kDriver, kUserAddress}),
+       Image(Operation::kImageUnload, kUserAddress, L"", kT + 2)});
+  ASSERT_EQ(rows.size(), 2U);
+  EXPECT_EQ(rows.front().modules, (std::vector<std::wstring>{L"mock.sys", L"early.dll"}));
+  EXPECT_EQ(rows.back().path, L"early.dll") << "a listed image's unload has its path";
+}
+
+// The rundown can reach the merge after the other session's load.
+TEST(MergeProcessTest, AListedImageDoesNotReplaceALoadedOne) {
+  constexpr std::uint64_t kInside = 0x1000;
+  for (const std::uint64_t listed :
+       {kUserAddress, kUserAddress - kInside, kUserAddress + kInside}) {
+    const std::vector<Row> rows =
+        BothOrders({Image(Operation::kImageLoad, kUserAddress, L"new.dll", kT),
+                    Listed(listed, L"old.dll", kT + 1), QueryAt(kT + 2, {kUserAddress})});
+    ASSERT_EQ(rows.size(), 2U);
+    EXPECT_EQ(rows.back().modules, (std::vector<std::wstring>{L"new.dll"})) << listed;
+  }
+}
+
+// Its image comes before or after the process's own rundown record.
+TEST(MergeProcessTest, ARunningProcessTakesItsImagesPathFromTheRundown) {
+  const Rec dll = Listed(kUserAddress + 0x100000, L"\\Device\\Mock\\other.dll", kT);
+  const Rec exe = Listed(kUserAddress, kImage, kT + 1);
+  for (const std::int64_t at : {kT, kT + 2}) {
+    MergeRig rig;
+    Rec running = KernelProcess(Operation::kKernelProcessRundown, at, {.pid = kPid}, L"mock.exe",
+                                L"mock.exe");
+    std::vector<Rec> recs{dll, exe, QueryAt(kT + 3, {})};
+    recs.insert(at == kT ? recs.begin() : recs.end() - 1, running);
+    rig.AddAll(recs);
+    const std::vector<Row> rows = rig.Finish();
+    ASSERT_EQ(rows.size(), 1U);
+    EXPECT_EQ(rows.front().image, kImage) << at;
+  }
 }
 
 // After a gap, a PID whose process had ended may be a process whose start was lost.

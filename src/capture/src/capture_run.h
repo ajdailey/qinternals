@@ -36,7 +36,8 @@ struct Capture::Shared {
     std::shared_ptr<const OpenObjects> open;
     std::shared_ptr<EventStore> store;
     native::PerformanceClock clock;
-    std::size_t open_bytes = 0;  // The open objects' memory, which the sessions keep.
+    std::size_t open_bytes = 0;  // The open objects' memory, which the sessions hold until
+                                 // the merge ends.
   };
   // What a turn of the merge does besides its records.
   struct Orders {

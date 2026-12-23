@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "name_table.h"
 #include "qi/capture/event.h"
 #include "qi/capture/open_objects.h"
+#include "unconfirmed_renames.h"
 
 namespace qi::capture {
 namespace {
@@ -116,6 +118,37 @@ TEST(MergeNamesTest, ANameLearnedSinceTheStartStandsOverTheSnapshots) {
   EXPECT_EQ(LastPath(rig), kPathB);
 }
 
+// One file name: the snapshot's object is the same file, and the key's name is an earlier path of
+// it or another link's.
+TEST(MergeNamesTest, ANameOfTheStartStandsBesideAKeysNameThatDiffersInItsFolder) {
+  constexpr const wchar_t* kInstalled = L"\\Device\\Mock\\app\\1.2\\core.dll";
+  constexpr const wchar_t* kStaged = L"\\Device\\Mock\\staging\\CORE.dll";
+  OpenObjects open;
+  open.files.push_back({.object = kObject, .name = kInstalled});
+  Rec named = Make(Operation::kFileName, Source::kFile, kT);
+  named.record.key = kKey;
+  named.name = kStaged;
+  MergeRig rig(test::MillisecondOptions(), open);
+  rig.Add(named);
+  rig.AddAll(Write(kT + 2, kObject));
+  EXPECT_EQ(LastPath(rig), kInstalled) << "a rundown's name of the key";
+  MergeRig linked(test::MillisecondOptions(), open);
+  linked.AddAll(Create(kT, kOther, kStaged));
+  linked.AddAll(Write(kT + 2, kObject));
+  EXPECT_EQ(LastPath(linked), kInstalled) << "another link opened";
+}
+
+TEST(MergeNamesTest, AMoveReachesTheFilesHandlesOfTheStart) {
+  constexpr const wchar_t* kMoved = L"\\Device\\Mock\\other\\a.txt";
+  OpenObjects open;
+  open.files.push_back({.object = kOther, .name = kPathA});
+  MergeRig rig(test::MillisecondOptions(), open);
+  rig.AddAll(Create(kT, kObject, kPathA));
+  rig.AddAll(Rename(kT + 2, kMoved));
+  rig.AddAll(Write(kT + 4, kOther));
+  EXPECT_EQ(LastPath(rig), kMoved);
+}
+
 // The key's name delete was lost: the object that a later record ties to it has the newer name.
 TEST(MergeNamesTest, AReusedKeyTakesTheNameOfItsNewerObject) {
   Rec named = Make(Operation::kKernelFileName, Source::kKernelFile, kT);
@@ -170,6 +203,70 @@ TEST(MergeNamesTest, ADeletedKeysRenamesEndWithIt) {
   EXPECT_EQ(LastPath(rig), kPathA);
 }
 
+[[nodiscard]] Rec Name(Operation operation, std::int64_t time, const std::wstring& path) {
+  Rec made = Make(operation, Source::kFile, time);
+  made.record.key = kKey;
+  made.name = path;
+  return made;
+}
+
+// Opened by its short name, the file is deleted by its long one.
+TEST(MergeNamesTest, ADeleteUnderAnotherSpellingEndsTheKeysName) {
+  MergeRig rig;
+  rig.AddAll(Create(kT, kObject, L"\\Device\\Mock\\dir\\LONGNA~1.TXT"));
+  rig.Add(Name(Operation::kFileNameDelete, kT + 2, L"\\Device\\Mock\\dir\\long name.txt"));
+  rig.Add(Map(kT + 3));
+  EXPECT_EQ(LastPath(rig), L"");
+  MergeRig renamed;
+  renamed.AddAll(Create(kT, kObject, kPathA));
+  renamed.AddAll(Rename(kT + 2, kPathB));
+  renamed.Add(
+      Name(Operation::kFileNameDelete, kT + kInside, L"\\Device\\Mock\\dir\\long name.txt"));
+  renamed.Add(Map(kT + kLater));
+  EXPECT_EQ(LastPath(renamed), L"") << "after the rename's completion";
+}
+
+// The old name's delete, inside the rename, has the long name of a file opened by its short one.
+TEST(MergeNamesTest, ARenamesDeleteUnderAnotherSpellingEndsNoName) {
+  std::vector<Rec> rename = Rename(kT + 2, kPathB);
+  rename.back().record.time = kT + kInside;
+  rename.insert(rename.end() - 1, Name(Operation::kFileNameDelete, kT + 4, kPathA));
+  MergeRig rig;
+  rig.AddAll(Create(kT, kObject, L"\\Device\\Mock\\dir\\A~1.TXT"));
+  rig.AddAll(rename);
+  rig.Add(Map(kT + kLater));
+  EXPECT_EQ(LastPath(rig), kPathB);
+}
+
+// The names of a rename whose completion the session lost: `next` is the key's next name.
+[[nodiscard]] std::vector<Rec> LostRename(const std::wstring& next) {
+  std::vector<Rec> recs = Create(kT, kObject, kPathA);
+  const std::vector<Rec> other = Create(kT + 2, kOther, kPathA);
+  recs.insert(recs.end(), other.begin(), other.end());
+  std::vector<Rec> rename = Rename(kT + 4, kPathB);
+  rename.back() = Name(Operation::kFileNameDelete, kT + kInside, kPathA);
+  recs.insert(recs.end(), rename.begin(), rename.end());
+  recs.push_back(Name(Operation::kFileName, kT + kInside + 1, next));
+  return recs;
+}
+
+TEST(MergeNamesTest, ARenameWithoutItsCompletionIsAppliedByTheKeysNextName) {
+  for (const std::uint64_t object : {kObject, kOther}) {
+    MergeRig rig;
+    rig.AddAll(LostRename(kPathB));
+    rig.AddAll(Write(kT + kLater, object));
+    EXPECT_EQ(LastPath(rig), kPathB) << object;
+  }
+}
+
+TEST(MergeNamesTest, ARenameWithoutItsCompletionIsDroppedByAnotherName) {
+  MergeRig rig;
+  rig.AddAll(LostRename(kLink));
+  rig.Add(Name(Operation::kFileName, kT + (4 * kStep), kPathB));
+  rig.AddAll(Write(kT + kLater, kOther));
+  EXPECT_EQ(LastPath(rig), kPathA) << "the key was used again: the rename may have failed";
+}
+
 [[nodiscard]] detail::Name Text(const std::wstring& text) {
   return std::make_shared<const std::wstring>(text);
 }
@@ -179,18 +276,34 @@ TEST(FileRenamesTest, PastItsLimitsTheOldestRenameGoesAndIsCounted) {
   for (const detail::RenameLimits& limits :
        {detail::RenameLimits{.renames = 2}, detail::RenameLimits{.bytes = 2 * kOne}}) {
     detail::FileRenames renames(limits);
-    renames.Add(1, Text(L"a1"), Text(L"b1"), 1);
-    renames.Add(2, Text(L"a2"), Text(L"b2"), 2);
-    renames.Add(2, Text(L"b2"), Text(L"c2"), 3);
+    renames.Add({.key = 1, .from = Text(L"a1"), .to = Text(L"b1"), .time = 1});
+    renames.Add({.key = 2, .from = Text(L"a2"), .to = Text(L"b2"), .time = 2});
+    renames.Add({.key = 2, .from = Text(L"b2"), .to = Text(L"c2"), .time = 3});
     EXPECT_EQ(renames.evicted(), 1U);
     EXPECT_EQ(*renames.After(1, {.name = Text(L"a1"), .time = 0}).name, L"a1");
     EXPECT_EQ(*renames.After(2, {.name = Text(L"a2"), .time = 0}).name, L"c2");
     EXPECT_EQ(*renames.After(2, {.name = Text(L"a2"), .time = 2}).name, L"a2") << "a later object";
-    renames.Add(1, Text(L"x1"), Text(L"y1"), 4);
+    renames.Add({.key = 1, .from = Text(L"x1"), .to = Text(L"y1"), .time = 4});
     EXPECT_EQ(renames.evicted(), 2U);
     EXPECT_EQ(*renames.After(2, {.name = Text(L"b2"), .time = 0}).name, L"c2")
         << "the chain ends at the one that went";
   }
+}
+
+TEST(UnconfirmedRenamesTest, OneRenameAKeyAndPastTheirLimitTheOldestGoesAndIsCounted) {
+  constexpr std::uint64_t kKeys = detail::UnconfirmedRenames::kMost + 1;
+  detail::UnconfirmedRenames renames;
+  for (std::uint64_t key = 1; key <= kKeys; ++key) {
+    renames.Add({.key = key, .from = {}, .to = Text(L"old")});
+    renames.Add({.key = key, .from = {}, .to = Text(L"new")});
+  }
+  EXPECT_EQ(renames.evicted(), 1U);
+  EXPECT_EQ(renames.Find(1), nullptr);
+  const std::optional<detail::FileRename> last = renames.Take(kKeys);
+  EXPECT_EQ(*last.value_or(detail::FileRename{.from = {}, .to = Text(L"none")}).to, L"new");
+  EXPECT_EQ(renames.Find(kKeys), nullptr);
+  EXPECT_EQ(renames.RetainedBytes(),
+            (kKeys - 2) * (sizeof(detail::FileRename) + (3 * sizeof(wchar_t))));
 }
 
 }  // namespace

@@ -636,6 +636,7 @@ The executable is `qi_native_test` where the area names no other.
 - `LoopbackSocket`: the listeners, connected pairs and UDP sockets on a loopback address with an
   ephemeral port that the endpoint tests open.
 - `ThreadCycles`: the processor time of the calling thread, for the capture's benchmark.
+- `WorkingSetBytes`: this process's physical memory, for the test of an idle record channel.
 - The module fixtures the module tests link: a module loaded as a module, without references or as
   an image resource; the unlink routine, which takes one entry out of this process's load-order list
   under the loader lock and relinks it; and a write that links a child's last loader entry back to

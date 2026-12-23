@@ -50,6 +50,15 @@ struct CaptureSessions::Shared {
     bool done = false;
   };
 
+  // A stop's wait for the consumers of generation `generation` to attach: `begun` when it found the
+  // capture running, `limit` at most.
+  struct AttachWait {
+    std::uint64_t generation = 0;
+    std::chrono::steady_clock::time_point begun;
+    std::chrono::steady_clock::time_point limit;
+    std::chrono::milliseconds bound{};
+  };
+
   enum class Report : std::uint8_t { kYes, kNo };
 
   Shared(workers::Workers& pool, LogSink& sink, std::unique_ptr<CaptureBackend> capture_backend);
@@ -84,11 +93,12 @@ struct CaptureSessions::Shared {
   void MarkCalling(std::uint64_t mine, Channel from) noexcept;
   // It has had its first event, or has ended: a stop loses none of it to the attaching.
   void MarkAttached(std::uint64_t mine, Channel from) noexcept;
-  // Waits until each consumer of the running capture has had an event, has ended, or called
-  // ProcessTrace `CaptureOptions::attach_bound` ago; one that has not called it counts from
-  // `begun`. At most half the stop bound, without session_lock. Returns the generation waited for;
-  // 0 without a capture.
-  [[nodiscard]] std::uint64_t WaitForAttach(std::chrono::steady_clock::time_point begun);
+  // The wait of a stop, called at `called`, that finds the capture running now: at most half the
+  // stop bound. Under session_lock.
+  [[nodiscard]] AttachWait AttachWaitLocked(std::chrono::steady_clock::time_point called) const;
+  // Waits until each consumer of that generation has had an event, has ended, or called
+  // ProcessTrace `bound` ago; one that has not called it counts from `begun`. Without session_lock.
+  void WaitForAttach(const AttachWait& wait);
 
   // Ends the generation, cancels a start's snapshot, stops both sessions and keeps their final
   // losses. Under session_lock.
@@ -113,6 +123,9 @@ struct CaptureSessions::Shared {
   // Both sessions by name, with or without session_lock: only each spec's kind is read.
   [[nodiscard]] Result<void> StopByName();
 
+  // What both channels have lost, released ones included, and their first errors. Under view_mutex.
+  [[nodiscard]] LossCounts ChannelLosses() const noexcept;
+  [[nodiscard]] LossTexts ChannelTexts() const;
   // Both channels' counts and the sessions' losses, reported to `warnings`. Under session_lock.
   [[nodiscard]] LossCounts LossesLocked();
   void ReportLossesLocked() noexcept;
@@ -159,6 +172,9 @@ struct CaptureSessions::Shared {
   std::shared_ptr<RecordChannel> manifest_channel;
   std::shared_ptr<RecordChannel> kernel_channel;
   std::shared_ptr<const OpenObjects> open;
+  // What the channels that ReleaseRecords let go of had lost.
+  LossCounts released_losses;
+  LossTexts released_texts;
 };
 
 }  // namespace qi::capture

@@ -50,6 +50,22 @@ constexpr std::wstring_view kCutShort = L"the capture was cut short: the program
   return bytes;
 }
 
+// The channels and open objects `sessions` still has.
+[[nodiscard]] MergeBytes BytesHeld(const CaptureSessions& sessions) noexcept {
+  MergeBytes bytes;
+  try {
+    for (const auto& channel : {sessions.manifest_channel(), sessions.kernel_channel()}) {
+      bytes.channels += channel ? channel->RetainedBytes() : 0;
+    }
+    if (const std::shared_ptr<const OpenObjects> open = sessions.open_objects()) {
+      bytes.open_objects = BytesOf(*open);
+    }
+  } catch (...) {
+    return bytes;  // A lock failed: what was counted so far.
+  }
+  return bytes;
+}
+
 }  // namespace
 
 // Marks a thread ended when its task is destroyed, whether it ran or the shutdown skipped it. Does
@@ -65,6 +81,12 @@ class Capture::Shared::ThreadMark {
   ~ThreadMark() {
     if (!shared_) {
       return;
+    }
+    if (running_ == &Shared::merge_running) {
+      // While it is still marked: the destructor of Capture waits for the mark, then destroys
+      // `sessions`.
+      shared_->sessions->ReleaseRecords();
+      left_ = BytesHeld(*shared_->sessions);
     }
     const ReplacedRelease release(*shared_);
     const std::scoped_lock lock(shared_->mutex);
@@ -87,8 +109,7 @@ class Capture::Shared::ThreadMark {
   // The merge's memory is freed, and a Clear that came after its last turn is still to do.
   void EndMergeLocked() const noexcept {
     try {
-      MergeBytes& bytes = shared_->next.merge_bytes;
-      bytes = {.channels = bytes.channels, .open_objects = bytes.open_objects};
+      shared_->next.merge_bytes = left_;
       if (std::exchange(shared_->orders.clear_from, std::nullopt)) {
         shared_->ClearLocked();
       } else {
@@ -101,6 +122,7 @@ class Capture::Shared::ThreadMark {
 
   std::shared_ptr<Shared> shared_;
   bool Shared::* running_;
+  MergeBytes left_{};
   std::wstring skipped_{kCutShort};  // Made here: the destructor must not allocate.
 };
 
@@ -156,6 +178,10 @@ void Capture::Shared::Merge(Run& run, const std::stop_token& stop) noexcept {
   } catch (...) {
     MergeFailed(run.id);
   }
+  // The task holds the run until it is destroyed.
+  run.manifest.reset();
+  run.kernel.reset();
+  run.open.reset();
 }
 
 void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,

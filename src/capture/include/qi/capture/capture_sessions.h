@@ -108,10 +108,14 @@ class CaptureSessions {
   // by the session's stop. nullopt when none failed, and until the stop has waited for them.
   [[nodiscard]] std::optional<Error> drain_error() const;
   // The last start's channels, which the merge drains, and open objects; null until its snapshot is
-  // taken.
+  // taken, and after ReleaseRecords.
   [[nodiscard]] std::shared_ptr<RecordChannel> manifest_channel() const;
   [[nodiscard]] std::shared_ptr<RecordChannel> kernel_channel() const;
   [[nodiscard]] std::shared_ptr<const OpenObjects> open_objects() const;
+  // Lets go of both channels and the open objects, for when nothing reads them any more. The
+  // channels' losses so far stay in PollLosses. A consumer still running keeps its channel to its
+  // end.
+  void ReleaseRecords() noexcept;
   [[nodiscard]] FilterRows filter_rows() const;
   // Hands both running sessions' partly filled buffers to the consumers. False without a flush:
   // another session call holds the lock (this one never waits for it), or no session runs. A flush

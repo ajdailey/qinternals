@@ -224,6 +224,48 @@ TEST(EventStoreTest, ASegmentsChunksShareItsTablesAndEveryOnesAreCounted) {
   EXPECT_EQ(bytes.strings, kSegments * StringPool::kBlockBytes);
 }
 
+// Row `number`, whose one frame no other row has.
+void AppendNewFrame(EventStore& store, std::uint64_t number) {
+  const ProcessInfo process = MockProcess();
+  const ModuleInfo module = MockModule();
+  const std::array frame{DraftFrame{.address = kModuleBase + number, .module = &module}};
+  store.Append({.fields = {}, .process = &process, .path = {}, .detail = {}, .frames = frame});
+}
+
+TEST(EventStoreTest, ASegmentEndsAtItsFramesAndTheNextStartsWithAnIndexForAsMany) {
+  constexpr std::uint64_t kMost =
+      std::uint64_t{EventSegment::kFrameBlock} * EventSegment::kFrameBlocks;
+  constexpr std::size_t kSlot = 24;
+  EXPECT_LE(kMost, std::uint64_t{1} << 20U);
+  constexpr std::size_t kNoOtherLimit = std::size_t{1} << 31U;
+  EventStore store{{.bytes = kNoOtherLimit, .segment_chunks = kNoOtherLimit}};
+  for (std::uint64_t i = 0; i < kMost; ++i) {
+    AppendNewFrame(store, i);
+  }
+  const std::size_t one = store.RetainedBytes().modules;
+  AppendNewFrame(store, kMost);
+  EXPECT_EQ(store.RetainedBytes().modules, 2 * one) << "a second segment";
+  EXPECT_GT(store.RetainedBytes().indexes, kMost * kSlot) << "room for the last one's frames";
+}
+
+// The index a segment starts with must not be what ends it.
+TEST(EventStoreTest, AStoreAtItsLeastLimitFillsItsSegments) {
+  constexpr std::uint64_t kRows = 200'000;
+  EventStore store{{.bytes = StoreLimits::kMinimumBytes, .chunk_bytes = kSmallChunk}};
+  std::size_t segments = 1;
+  std::size_t indexes = 0;
+  for (std::uint64_t i = 0; i < kRows; ++i) {
+    AppendNewFrame(store, i);
+    const std::size_t now = store.RetainedBytes().indexes;
+    segments += now < indexes ? 1 : 0;  // They shrink where a segment starts.
+    indexes = now;
+  }
+  constexpr std::size_t kLeast = 3;
+  constexpr std::size_t kMostSegments = 40;
+  EXPECT_GT(segments, kLeast);
+  EXPECT_LT(segments, kMostSegments);
+}
+
 TEST(EventStoreTest, MarkersAreNeitherStoredEventsNorDiscarded) {
   EventStore store{{.bytes = StoreLimits::kMinimumBytes, .chunk_bytes = kSmallChunk}};
   const ProcessInfo process = MockProcess();

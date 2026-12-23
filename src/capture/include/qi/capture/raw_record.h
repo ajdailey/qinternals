@@ -17,6 +17,7 @@ enum class Source : std::uint8_t {
   kKernelFile,      // FileIo (system logger).
   kKernelRegistry,  // Registry (system logger).
   kKernelProcess,   // Process (system logger).
+  kKernelImage,     // Image (system logger).
 };
 
 // What a record reports. The fields each one fills are in src/capture/README.md.
@@ -94,6 +95,7 @@ enum class Operation : std::uint8_t {
   kKernelProcessStart,
   kKernelProcessRundown,
   kKernelProcessEnd,
+  kKernelImageRundown,  // An image loaded when the session started.
   // A file system filter called before a volume query or device I/O control: the costly option.
   kFilterOperation,
 };

@@ -11,6 +11,17 @@
 
 namespace qi::capture::detail {
 
+// A file's rename. A null `from`: whatever name the file had. A null `to`: no record gave the new
+// name.
+struct FileRename {
+  std::uint64_t key = 0;
+  std::uint64_t object = 0;  // The file object it went through.
+  Name from;
+  Name to;
+  std::int64_t time = 0;  // Its start,
+  std::int64_t end = 0;   // and its completion, or a time by which it had happened.
+};
+
 struct RenameLimits {
   static constexpr std::size_t kRenames = 16384;
   static constexpr std::size_t kBytes = std::size_t{8} << 20;
@@ -26,13 +37,13 @@ class FileRenames {
  public:
   explicit FileRenames(const RenameLimits& limits) : limits_(limits) {}
 
-  // The file `key` got the name `to` instead of `from` at `time`, not before an earlier Add's. A
-  // null `from`: whatever name it had. A null `to`: no record gave the new name.
-  void Add(std::uint64_t key, Name from, Name to, std::int64_t time);
+  // Not before the key's earlier ones.
+  void Add(const FileRename& rename);
   // The key's file is gone: a later file with the key was not renamed.
   void Erase(std::uint64_t key, std::int64_t time);
-  // Whether the key's last rename took the name `name` from it.
-  [[nodiscard]] bool WasRenamedFrom(std::uint64_t key, std::wstring_view name) const;
+  // Whether the delete of the key's name `name` at `time` is its last rename's: it took that name
+  // from the key, or the delete came inside it, where the name can have another spelling.
+  [[nodiscard]] bool Deleted(std::uint64_t key, std::wstring_view name, std::int64_t time) const;
   // What `known`, the name of a file object of `key`, is after the renames since it was learned.
   // The name is null when the last one's is.
   [[nodiscard]] NameTable::Found After(std::uint64_t key, NameTable::Found known) const;
@@ -52,6 +63,7 @@ class FileRenames {
     Name from;
     Name to;
     std::int64_t time = 0;
+    std::int64_t end = 0;
     std::uint32_t previous = kNoStep;  // The key's rename before it, by number.
   };
 

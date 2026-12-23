@@ -20,7 +20,9 @@ struct EventSegment {
   static constexpr std::size_t kModuleBlock = 4096;
   static constexpr std::size_t kFrameBlock = 16384;
   static constexpr std::size_t kBlocks = 64;
-  static constexpr std::size_t kFrameBlocks = 256;
+  // 1,048,576 frames end a segment: their index then never passes 48 MiB, and the appender stops
+  // for no longer than it takes to fill one of that size.
+  static constexpr std::size_t kFrameBlocks = 64;
 
   StringPool strings;
   AppendTable<ProcessRow, kProcessBlock, kBlocks> processes;
@@ -46,12 +48,17 @@ struct StoreBytes {
 // once. Dropped when the next segment starts.
 class SegmentWriter {
  public:
-  SegmentWriter() : segment_(std::make_shared<EventSegment>()), strings_(segment_->strings) {}
+  // `frames`: the frames to expect, whose index is allocated here and not grown to.
+  explicit SegmentWriter(std::size_t frames)
+      : segment_(std::make_shared<EventSegment>()), strings_(segment_->strings) {
+    frames_.Reserve(frames);
+  }
 
   // `draft` as a row of this segment, but for its frames.
   [[nodiscard]] StoredEvent Row(const EventDraft& draft);
   [[nodiscard]] std::uint32_t Frame(const DraftFrame& frame);
 
+  [[nodiscard]] std::size_t frames() const noexcept { return segment_->frames.size(); }
   // Whether every table has room for one more row with `frames` frames.
   [[nodiscard]] bool HasRoom(std::size_t frames) const noexcept;
   [[nodiscard]] const std::shared_ptr<EventSegment>& segment() const noexcept { return segment_; }

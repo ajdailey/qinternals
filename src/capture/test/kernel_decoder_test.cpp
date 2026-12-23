@@ -242,6 +242,39 @@ TEST(KernelDecoderTest, ProcessEventsCarryTheCommandLineAndAnAnsiImageName) {
   }
 }
 
+// The images that were loaded at the start; later loads come from the other session. The layout is
+// fixed, so no schema is asked for.
+TEST(KernelDecoderTest, OnlyTheImageRundownIsRead) {
+  EventBuilder built;
+  built.Pointer(L"ImageBase", kViewBase)
+      .Pointer(L"ImageSize", kViewSize)
+      .U32(L"ProcessId", kChildPid)
+      .U32(L"ImageCheckSum", 0)
+      .U32(L"TimeDateStamp", 0)
+      .U32(L"Reserved0", 0)
+      .Pointer(L"DefaultBase", kViewBase)
+      .Pointer(L"Reserved1", 0)
+      .Pointer(L"Reserved2", 0)
+      .Utf16(L"FileName", u"\\Device\\Mock\\a.dll");
+  const Draft draft =
+      Decoded(built, built.Classic(etw::kImageClass, etw::image_op::kRundownStart), false);
+  EXPECT_EQ(draft.record.source, Source::kKernelImage);
+  EXPECT_EQ(draft.record.operation, Operation::kKernelImageRundown);
+  EXPECT_EQ(draft.record.pid, kChildPid);
+  EXPECT_EQ(draft.record.key, kViewBase);
+  EXPECT_EQ(draft.record.value, kViewSize);
+  EXPECT_EQ(PartText(draft, Part::kName), L"\\Device\\Mock\\a.dll");
+  constexpr std::array<std::uint8_t, 3> kOthers{2, 4, 10};  // Unload, end rundown, load.
+  for (const std::uint8_t opcode : kOthers) {
+    const Result<std::optional<Draft>> other =
+        Decode(built, built.Classic(etw::kImageClass, opcode));
+    EXPECT_TRUE(other.has_value() && !other->has_value()) << int{opcode};
+  }
+  native::EtwEvent cut = built.Classic(etw::kImageClass, etw::image_op::kRundownStart);
+  cut.payload = cut.payload.first(sizeof(std::uint64_t));
+  EXPECT_FALSE(Decode(built, cut).has_value());
+}
+
 TEST(KernelDecoderTest, AClassicEventWithoutASchemaFails) {
   EventBuilder built;
   built.U32(L"ProcessId", kChildPid).Ansi(L"ImageFileName", kImage);

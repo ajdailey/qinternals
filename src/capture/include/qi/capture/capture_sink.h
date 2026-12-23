@@ -12,10 +12,11 @@
 namespace qi::capture {
 
 // One session's consumer callback: each event goes to the decoder that reads its provider, and
-// its draft, with the event's stack, into the channel. Events of no decoder's provider (the
-// session's own header events) are ignored. A refused event is counted decode failed; a decoder
-// that throws is counted and the consumer goes on. `first` runs once, on the consumer's thread, at
-// the first event of any provider: the trace delivers. Must not throw. Never blocks.
+// its draft into the channel, with the event's stack when the operation makes a row. Events of no
+// decoder's provider (the session's own header events) are ignored. A refused event is counted
+// decode failed; a decoder that throws is counted and the consumer goes on. `first` runs once, on
+// the consumer's thread, at the first event of any provider: the trace delivers. Must not throw.
+// Never blocks.
 class CaptureSink final : public native::EtwEventSink {
  public:
   CaptureSink(std::vector<std::unique_ptr<Decoder>> decoders, etw::LayoutLookup lookup,

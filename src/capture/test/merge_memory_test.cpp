@@ -173,7 +173,7 @@ TEST(ProcessTrackerTest, PastItsTextTheInstanceEndedFirstGoes) {
   tracker.Exited(2, 3);
   ProcessInstance& third = tracker.Started({.pid = 3, .create_time = 3}, 0, text, 4);
   EXPECT_EQ(tracker.evicted(), 0U);
-  tracker.SetCommandLine(third, text);
+  tracker.SetCommandLine(third, {.text = text});
   EXPECT_EQ(tracker.evicted(), 1U);
   EXPECT_EQ(tracker.size(), 2U);
   EXPECT_EQ(tracker.At(1, 10).info.image, text);

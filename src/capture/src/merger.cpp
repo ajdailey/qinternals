@@ -16,8 +16,9 @@ namespace qi::capture::detail {
 namespace {
 
 constexpr std::int64_t kMillisecondsPerSecond = 1000;
-// The kernel's Process record cuts a command line at 1024 characters, the last a terminator.
-constexpr std::size_t kCutCommandLine = 1023;
+// The least length of a command line that the kernel's Process record can have cut: 512 characters
+// (build 20348) with a terminator. A whole one from here up costs one read.
+constexpr std::size_t kCutCommandLine = 511;
 
 [[nodiscard]] std::wstring NameText(const HeldRecord& held) {
   return (held.record.flags & record_flag::kAnsiName) != 0 ? AnsiText(held.Bytes(Part::kName))
@@ -155,6 +156,11 @@ void Merger::Join(HeldRecord& held, std::uint32_t slot) {
     case Operation::kKernelProcessRundown:
       OnKernelProcessStart(held);
       return;
+    case Operation::kKernelImageRundown:
+      processes_.Listed(
+          processes_.At(held.record.pid, held.record.time),
+          {.base = held.record.key, .size = held.record.value, .path = NameText(held)});
+      return;
     case Operation::kMapFile:
     case Operation::kUnmapFile:
       OnMap(held);
@@ -247,6 +253,7 @@ void Merger::Store(const HeldRecord& held, StoredEvent row, const ProcessInstanc
   if (process.start < gap_ && gap_ <= row.time) {
     row.flags |= event_flag::kNameBeforeGap;
   }
+  row.flags |= process.info.command_line_cut ? event_flag::kCutCommandLine : std::uint8_t{0};
   ReadStack(held.Bytes(Part::kStack), held.record.stack_frame_bytes, addresses_);
   frames_.clear();
   for (const std::uint64_t address : addresses_) {

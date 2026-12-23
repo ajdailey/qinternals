@@ -4,10 +4,12 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "file_renames.h"
 #include "name_table.h"
 #include "qi/capture/open_objects.h"
+#include "unconfirmed_renames.h"
 
 namespace qi::capture::detail {
 
@@ -24,19 +26,23 @@ class EventNames {
   // An operation's file: its file object's name, brought up to date with the file's renames, else
   // its file key's. Each learns the other's when `learn`. Two hard links share a key, so an object
   // keeps the name it was opened by whatever the key's is, but for a name of the open objects at
-  // the start: a key's name learned since stands over it, as the object can have been closed and
-  // reused before the sessions started.
+  // the start: the object can have been closed and used again before the sessions started, so a
+  // key's name learned since stands over it when the two end in different file names. With one file
+  // name the key's is another link's, or an earlier path of the file.
   [[nodiscard]] Found File(std::uint64_t object, std::uint64_t key, bool learn);
   void SetFile(std::uint64_t object, std::uint64_t key, std::wstring path, std::int64_t time);
-  // A rename through `object`, which had the name `from` (null when unknown). An empty `to`: no
-  // record gave the new name, and none is better than the old one.
-  void RenameFile(std::uint64_t object, std::uint64_t key, Name from, std::wstring to,
-                  std::int64_t time);
+  // Without its new name, none is better than the old one.
+  void RenameFile(const FileRename& rename);
+  // A rename whose completion was lost, so it may have failed: it is applied when the key's next
+  // name is its target.
+  void ExpectRename(FileRename rename) { unconfirmed_.Add(std::move(rename)); }
   // The file object stands for no file: a create that failed, or a close.
   void EraseFile(std::uint64_t object, std::int64_t time) { objects_.Erase(object, time); }
   void SetFileKey(std::uint64_t key, std::wstring path, std::int64_t time);
   // The key's name `deleted` ended. A rename deletes the old name and creates the new one, so a
-  // name the key has already left ends nothing. An empty one: the record had no name.
+  // delete that is a rename's ends nothing. Any other ends the key's name, whatever its spelling: a
+  // file can be opened by its short name and deleted by its long one. An empty one: the record had
+  // no name.
   void EraseFileKey(std::uint64_t key, std::wstring_view deleted, std::int64_t time);
 
   // A key object's name, else that of the key control block at the same address; a whole one of
@@ -49,11 +55,11 @@ class EventNames {
 
   [[nodiscard]] std::uint64_t evicted() const noexcept {
     return objects_.evicted() + file_keys_.evicted() + keys_.evicted() + blocks_.evicted() +
-           renames_.evicted();
+           renames_.evicted() + unconfirmed_.evicted();
   }
   [[nodiscard]] std::size_t RetainedBytes() const noexcept {
     return objects_.RetainedBytes() + file_keys_.RetainedBytes() + keys_.RetainedBytes() +
-           blocks_.RetainedBytes() + renames_.RetainedBytes();
+           blocks_.RetainedBytes() + renames_.RetainedBytes() + unconfirmed_.RetainedBytes();
   }
 
  private:
@@ -62,6 +68,7 @@ class EventNames {
   NameTable keys_;    // Key objects.
   NameTable blocks_;  // Key control blocks.
   FileRenames renames_{RenameLimits{}};
+  UnconfirmedRenames unconfirmed_;
 };
 
 // Whether `name` is a key's whole name, from \REGISTRY down, and not the end of one.

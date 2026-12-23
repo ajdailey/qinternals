@@ -1,6 +1,6 @@
 // CaptureSink: a decoded event reaches the channel with its stack; a refused event is counted
 // decode failed; a decoder that throws is counted and the next event still decodes; an event of
-// no decoder's provider is ignored.
+// no decoder's provider is ignored; a record that makes no row keeps no stack.
 
 #include "qi/capture/capture_sink.h"
 
@@ -33,9 +33,11 @@ constexpr std::uint32_t kErrorInvalidData = 13;
 constexpr std::uint16_t kRefused = 1;
 constexpr std::uint16_t kThrows = 2;
 
-// Decodes id 0 to a record, refuses id 1, throws on id 2.
+// Decodes id 0 to a record of `operation`, refuses id 1, throws on id 2.
 class ScriptedDecoder final : public Decoder {
  public:
+  explicit ScriptedDecoder(Operation operation) : operation_(operation) {}
+
   [[nodiscard]] bool Reads(const native::Guid& provider) const override {
     return provider == kMockProvider;
   }
@@ -49,14 +51,18 @@ class ScriptedDecoder final : public Decoder {
     }
     Draft draft;
     draft.record.pid = event.pid;
-    draft.record.operation = Operation::kFileRead;
+    draft.record.operation = operation_;
     return draft;
   }
+
+ private:
+  Operation operation_;
 };
 
-[[nodiscard]] std::vector<std::unique_ptr<Decoder>> Scripted() {
+[[nodiscard]] std::vector<std::unique_ptr<Decoder>> Scripted(
+    Operation operation = Operation::kFileRead) {
   std::vector<std::unique_ptr<Decoder>> decoders;
-  decoders.push_back(std::make_unique<ScriptedDecoder>());
+  decoders.push_back(std::make_unique<ScriptedDecoder>(operation));
   return decoders;
 }
 
@@ -99,6 +105,33 @@ TEST(CaptureSinkTest, EventsReachTheChannelWithTheirStacksAndFailuresAreCounted)
   EXPECT_EQ(popped.at(0).second, std::vector<std::byte>(frames.begin(), frames.end()));
   EXPECT_EQ(popped.at(1).first.stack_frame_bytes, 0U);
   EXPECT_TRUE(popped.at(1).second.empty());
+}
+
+TEST(CaptureSinkTest, OnlyARecordThatMakesARowKeepsItsStack) {
+  constexpr std::array<std::uint64_t, 1> kFrame{0x7FF6'0000'1000};
+  native::EtwEvent event;
+  event.provider = kMockProvider;
+  event.stack = std::as_bytes(std::span(kFrame));
+  event.stack_frame_bytes = sizeof(std::uint64_t);
+  const auto kept = [&event](Operation operation) {
+    const auto channel = std::make_shared<RecordChannel>(kManifestChannelLimits);
+    CaptureSink(Scripted(operation), test::LookupOf(std::nullopt), channel).OnEvent(event);
+    std::size_t bytes = 0;
+    EXPECT_TRUE(channel->TryPop([&bytes](const RawRecord& /*record*/, const PartReader& parts) {
+      bytes = parts.Size(Part::kStack);
+    }));
+    return bytes != 0;
+  };
+  for (const Operation operation :
+       {Operation::kFileOperationEnd, Operation::kFileName, Operation::kFileNameDelete,
+        Operation::kFileDeletePath, Operation::kFileRenamePath, Operation::kFileSetLinkPath,
+        Operation::kRegKeyName}) {
+    EXPECT_FALSE(kept(operation)) << static_cast<int>(operation);
+  }
+  for (const Operation operation : {Operation::kFileCreate, Operation::kFileRename,
+                                    Operation::kRegOpenKey, Operation::kProcessStart}) {
+    EXPECT_TRUE(kept(operation)) << static_cast<int>(operation);
+  }
 }
 
 }  // namespace

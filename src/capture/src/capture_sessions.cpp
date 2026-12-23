@@ -79,6 +79,8 @@ std::uint64_t CaptureSessions::Shared::BeginStartLocked(const CaptureOptions& wi
   manifest_channel.reset();
   kernel_channel.reset();
   open.reset();
+  released_losses = {};
+  released_texts = {};
   state.store(CaptureState::kStarting);
   return generation.fetch_add(1) + 1;
 }
@@ -230,37 +232,49 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
 
 bool CaptureSessions::Stop() {
   const std::shared_ptr<Shared> owner = shared_;
-  const auto begun = std::chrono::steady_clock::now();
-  const std::uint64_t mine = owner->WaitForAttach(begun);
-  std::optional<Shared::Draining> draining;
-  std::shared_ptr<Shared::StopRun> joined;
-  {
-    const std::unique_lock lock = owner->session_lock.Lock();
-    if (mine != 0 && mine != owner->generation.load() &&
-        owner->state.load() != CaptureState::kStopping) {
-      return owner->last_drained.load();  // Another stop ended that capture during the wait.
-    }
-    switch (owner->state.load()) {
-      case CaptureState::kStopped:
-        return owner->last_drained.load();
-      case CaptureState::kStarting:
-        // The start is in its snapshot, without the lock: it ends once it sees its generation gone.
-        owner->CloseLocked(Shared::Report::kNo);
-        return owner->last_drained.load();
-      case CaptureState::kStopping: {
-        const std::scoped_lock view(owner->view_mutex);
-        joined = owner->stop_run;
-        break;
+  const auto called = std::chrono::steady_clock::now();
+  // Set by the first look that finds the capture running: a start can get there while this waits
+  // for the lock.
+  std::optional<Shared::AttachWait> wait;
+  for (;;) {
+    std::optional<Shared::Draining> draining;
+    std::shared_ptr<Shared::StopRun> joined;
+    {
+      const std::unique_lock lock = owner->session_lock.Lock();
+      const CaptureState now = owner->state.load();
+      if (wait && wait->generation != owner->generation.load() && now != CaptureState::kStopping) {
+        return owner->last_drained.load();  // Another stop ended that capture during the wait.
       }
-      default:
-        draining = owner->BeginStopLocked(begun);
-        break;
+      switch (now) {
+        case CaptureState::kStopped:
+          return owner->last_drained.load();
+        case CaptureState::kStarting:
+          // The start is in its snapshot, without the lock: it ends once it sees its generation
+          // gone.
+          owner->CloseLocked(Shared::Report::kNo);
+          return owner->last_drained.load();
+        case CaptureState::kStopping: {
+          const std::scoped_lock view(owner->view_mutex);
+          joined = owner->stop_run;
+          break;
+        }
+        default:
+          if (wait) {
+            draining = owner->BeginStopLocked(called);
+          } else {
+            wait = owner->AttachWaitLocked(called);
+          }
+          break;
+      }
     }
+    if (joined) {
+      return owner->WaitForStop(joined);
+    }
+    if (draining) {
+      return owner->FinishStop(*std::move(draining));
+    }
+    owner->WaitForAttach(*wait);
   }
-  if (joined) {
-    return owner->WaitForStop(joined);
-  }
-  return owner->FinishStop(*std::move(draining));
 }
 
 std::size_t CaptureSessions::waiting_stops() const {
@@ -293,6 +307,24 @@ std::shared_ptr<RecordChannel> CaptureSessions::kernel_channel() const {
 std::shared_ptr<const OpenObjects> CaptureSessions::open_objects() const {
   const std::scoped_lock lock(shared_->view_mutex);
   return shared_->open;
+}
+
+void CaptureSessions::ReleaseRecords() noexcept {
+  // Before the lock: freed after it.
+  std::shared_ptr<RecordChannel> manifest;
+  std::shared_ptr<RecordChannel> kernel;
+  std::shared_ptr<const OpenObjects> open;
+  try {
+    const std::scoped_lock lock(shared_->view_mutex);
+    LossTexts texts = shared_->ChannelTexts();
+    shared_->released_losses = shared_->ChannelLosses();
+    shared_->released_texts = std::move(texts);
+    manifest = std::exchange(shared_->manifest_channel, nullptr);
+    kernel = std::exchange(shared_->kernel_channel, nullptr);
+    open = std::exchange(shared_->open, nullptr);
+  } catch (...) {
+    return;  // Without memory for a text they stay until the next start.
+  }
 }
 
 FilterRows CaptureSessions::filter_rows() const {

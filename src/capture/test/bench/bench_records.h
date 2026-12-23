@@ -13,10 +13,10 @@ namespace qi::capture::bench {
 
 inline constexpr std::int64_t kFrequency = 10'000'000;  // Of the records' times.
 
-// Of every 100 records, 24 are file operations and their completions and 5 registry operations,
-// each operation with a 20-frame stack: one of 16,384, over the modules of the process and the
-// kernel's. The others are the kernel session's initiations and filter callbacks. Its records view
-// its buffers.
+// Of every 100 records, 24 are file operations and their completions and 5 registry operations. As
+// the sink leaves them, each operation has a stack of 35 frames, the mean measured, and a
+// completion none: one stack of 16,384, over the modules of the process and the kernel's. The
+// others are the kernel session's initiations and filter callbacks. Its records view its buffers.
 class Records {
  public:
   Records();
@@ -30,7 +30,7 @@ class Records {
   [[nodiscard]] static bool IsManifest(std::uint64_t number) noexcept;
 
  private:
-  static constexpr std::size_t kFrames = 20;
+  static constexpr std::size_t kFrames = 35;
 
   void AddStack(Draft& draft, std::uint64_t number) const;
 

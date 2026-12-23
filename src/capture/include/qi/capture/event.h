@@ -85,6 +85,9 @@ inline constexpr std::uint8_t kLate = 0x04;
 inline constexpr std::uint8_t kNameBeforeGap = 0x08;
 // A registry path whose key is unknown: only the end of the name, as the operation gave it.
 inline constexpr std::uint8_t kPartialPath = 0x10;
+// The command line of the row's process, or the one in the row's detail, can be cut: it has a
+// length at which Windows cuts one, and could not be read from the process.
+inline constexpr std::uint8_t kCutCommandLine = 0x20;
 }  // namespace event_flag
 
 // The channel a record came through; also the order of records with one time stamp.
@@ -149,6 +152,7 @@ struct ProcessInfo {
   std::uint32_t parent_pid = 0;
   std::wstring image{};
   std::wstring command_line{};
+  bool command_line_cut = false;  // event_flag::kCutCommandLine.
 };
 
 // A loaded module, immutable; `id` is unique per load.

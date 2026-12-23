@@ -9,17 +9,21 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <memory_resource>
 #include <span>
 #include <stdexcept>
 #include <vector>
 
 #include "qi/capture/raw_record.h"
 #include "qi/common/error.h"
+#include "qi/native/testing/working_set.h"
 
 namespace qi::capture {
 namespace {
 
 constexpr std::uint32_t kErrorInvalidData = 13;
+constexpr std::size_t kMebibyte = std::size_t{1} << 20U;
 // Two records, room for their parts.
 constexpr ChannelLimits kTwoRecords{.records = 2, .bytes = 1024, .max_record_bytes = 256};
 // Records of 48 bytes: two fit in the 100-byte ring, the third does not.
@@ -163,6 +167,29 @@ TEST(RecordChannelTest, EachLossReasonHasItsOwnCounter) {
 TEST(RecordChannelTest, AZeroLimitIsRefused) {
   EXPECT_THROW(RecordChannel({.records = 0, .bytes = 1, .max_record_bytes = 1}),
                std::invalid_argument);
+}
+
+// How much `make` adds to the process's physical memory.
+template <typename Make>
+[[nodiscard]] std::size_t Added(const Make& make) {
+  const std::size_t before = native::testing::WorkingSetBytes();
+  const auto made = make();
+  const std::size_t after = native::testing::WorkingSetBytes();
+  return after > before ? after - before : 0;
+}
+
+TEST(RecordChannelTest, AnIdleChannelTakesNoPhysicalMemory) {
+  static constexpr ChannelLimits kLarge{
+      .records = std::size_t{1} << 19U, .bytes = 64 * kMebibyte, .max_record_bytes = 1024};
+  const std::size_t untouched = Added([] {
+    auto memory = std::make_unique<std::pmr::monotonic_buffer_resource>(kLarge.bytes);
+    static_cast<void>(memory->allocate(1));
+    return memory;
+  });
+  if (untouched > kLarge.bytes / 2) {
+    GTEST_SKIP() << "this build's allocator writes to what it allocates";
+  }
+  EXPECT_LT(Added([] { return std::make_unique<RecordChannel>(kLarge); }), 16 * kMebibyte);
 }
 
 }  // namespace

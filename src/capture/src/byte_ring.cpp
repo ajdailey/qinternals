@@ -20,7 +20,7 @@ std::size_t ByteRing::Free() const noexcept {
 }
 
 void ByteRing::Write(std::uint64_t position, std::span<const std::byte> bytes) {
-  const std::span<std::byte> area(bytes_);
+  const std::span<std::byte> area(bytes_.all());
   const auto start = static_cast<std::size_t>(position % area.size());
   const std::size_t first = std::min(bytes.size(), area.size() - start);
   std::ranges::copy(bytes.first(first), area.subspan(start).begin());
@@ -28,7 +28,7 @@ void ByteRing::Write(std::uint64_t position, std::span<const std::byte> bytes) {
 }
 
 void ByteRing::Read(std::uint64_t position, std::span<std::byte> out) const {
-  const std::span<const std::byte> area(bytes_);
+  const std::span<const std::byte> area(bytes_.all());
   const auto start = static_cast<std::size_t>(position % area.size());
   const std::size_t first = std::min(out.size(), area.size() - start);
   std::ranges::copy(area.subspan(start, first), out.begin());

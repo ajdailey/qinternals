@@ -137,11 +137,12 @@ StoreBytes EventStore::RetainedBytes() const noexcept {
 StoreView EventStore::View() const { return StoreView(catalog_.load(std::memory_order_acquire)); }
 
 void EventStore::StartSegment() {
+  const std::size_t frames = writer_ ? writer_->frames() : 0;
   if (writer_) {
     segments_.back().bytes = writer_->RetainedBytes();
     Add(full_, segments_.back().bytes);
   }
-  writer_ = std::make_unique<SegmentWriter>();
+  writer_ = std::make_unique<SegmentWriter>(frames);
   segments_.emplace_back();
   StartChunk();
 }

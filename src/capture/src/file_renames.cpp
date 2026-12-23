@@ -5,7 +5,6 @@
 #include <optional>
 #include <ranges>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "qi/native/text.h"
@@ -28,19 +27,20 @@ const FileRenames::Step* FileRenames::At(std::uint32_t number) const {
   return number != kNoStep && place < steps_.size() ? &steps_.at(place) : nullptr;
 }
 
-void FileRenames::Add(std::uint64_t key, Name from, Name to, std::int64_t time) {
-  if (key == 0) {
+void FileRenames::Add(const FileRename& rename) {
+  if (rename.key == 0) {
     return;
   }
   const auto number = static_cast<std::uint32_t>(
       (first_ + static_cast<std::uint32_t>(steps_.size())) & kNumberMask);
-  text_bytes_ += TextBytes(from) + TextBytes(to);
-  steps_.push_back({.key = key,
-                    .from = std::move(from),
-                    .to = std::move(to),
-                    .time = time,
-                    .previous = index_.Find(key).value_or(kNoStep)});
-  index_.Set(key, number);
+  text_bytes_ += TextBytes(rename.from) + TextBytes(rename.to);
+  steps_.push_back({.key = rename.key,
+                    .from = rename.from,
+                    .to = rename.to,
+                    .time = rename.time,
+                    .end = rename.end,
+                    .previous = index_.Find(rename.key).value_or(kNoStep)});
+  index_.Set(rename.key, number);
   while (steps_.size() > limits_.renames || (text_bytes_ > limits_.bytes && steps_.size() > 1)) {
     DropOldest();
     ++evicted_;
@@ -55,10 +55,11 @@ void FileRenames::Erase(std::uint64_t key, std::int64_t time) {
   }
 }
 
-bool FileRenames::WasRenamedFrom(std::uint64_t key, std::wstring_view name) const {
+bool FileRenames::Deleted(std::uint64_t key, std::wstring_view name, std::int64_t time) const {
   const std::optional<std::uint32_t> last = index_.Find(key);
   const Step* step = last ? At(*last) : nullptr;
-  return step != nullptr && step->from && native::EqualsIgnoringCase(*step->from, name);
+  return step != nullptr && step->time <= time &&
+         (time <= step->end || (step->from && native::EqualsIgnoringCase(*step->from, name)));
 }
 
 NameTable::Found FileRenames::After(std::uint64_t key, NameTable::Found known) const {

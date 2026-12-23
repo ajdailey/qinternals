@@ -29,8 +29,9 @@ struct MergeBytes {
   std::size_t names = 0;      // Files and registry keys, and the renames.
   std::size_t processes = 0;  // With their modules.
   std::size_t filter_passes = 0;
-  std::size_t channels = 0;      // Both queues, allocated at the start.
-  std::size_t open_objects = 0;  // The start's snapshot, kept until the next start.
+  // Both queues, allocated at the start, and the start's snapshot: freed when the merge ends.
+  std::size_t channels = 0;
+  std::size_t open_objects = 0;
 
   [[nodiscard]] std::size_t Total() const noexcept {
     return window + names + processes + filter_passes + channels + open_objects;

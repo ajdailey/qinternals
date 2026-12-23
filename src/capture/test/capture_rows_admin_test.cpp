@@ -118,9 +118,12 @@ class CaptureRowsAdminTest : public ::testing::Test {
   return (row.event().flags & event_flag::kHasStatus) != 0 && row.event().status == 0;
 }
 
-[[nodiscard]] bool NamesAModule(const EventRow& row) {
-  return std::ranges::any_of(
-      row.Frames(), [&row](const FrameRow& frame) { return row.Module(frame.module).has_value(); });
+// Whether a frame of the row lies in the module whose path ends in `file`, or in any known one.
+[[nodiscard]] bool HasFrameIn(const EventRow& row, std::wstring_view file = {}) {
+  return std::ranges::any_of(row.Frames(), [&](const FrameRow& frame) {
+    const std::optional<ModuleRow> module = row.Module(frame.module);
+    return module && row.Text(module->path).ends_with(file);
+  });
 }
 
 TEST_F(CaptureRowsAdminTest, EachActionIsARowWithItsPathResultProcessAndStack) {
@@ -172,7 +175,8 @@ TEST_F(CaptureRowsAdminTest, EachActionIsARowWithItsPathResultProcessAndStack) {
   EXPECT_GE(write->event().duration, 0);
   EXPECT_GE(write->event().time, before_write) << "the rows and the merge share one clock";
   EXPECT_LE(write->event().time + write->event().duration, after_write);
-  EXPECT_FALSE(write->Frames().empty());
+  // Loaded long before the start: its rundown names it.
+  EXPECT_TRUE(HasFrameIn(*write, L"\\ntdll.dll"));
   EXPECT_NE(write->Process().create_time, 0U);
 
   const std::optional<EventRow> value = WaitFor([&](const EventRow& row) {
@@ -207,12 +211,11 @@ TEST_F(CaptureRowsAdminTest, EachActionIsARowWithItsPathResultProcessAndStack) {
   EXPECT_TRUE(WaitFor([&](const EventRow& row) {
                 return mine(row, EventKind::kUdpSend) && row.event().size == datagram.size();
               }).has_value());
-  // Kernel frames need a driver loaded during the capture, and this process's modules were loaded
-  // before it: only a process that starts now has named frames.
+  // A process that starts now has its modules from its loads.
   EXPECT_TRUE(child.Resume());
   EXPECT_TRUE(WaitFor([&](const EventRow& row) {
                 return row.Process().pid == child.id() && row.event().frames != 0 &&
-                       NamesAModule(row);
+                       HasFrameIn(row);
               }).has_value());
   PrintView("rows");
   EXPECT_TRUE(capture_->Stop()) << capture_->view()->reason;

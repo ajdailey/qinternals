@@ -1,10 +1,10 @@
 // CaptureSessions' stops over a fake backend: consumers that outlive the sessions' stop share one
 // deadline, and every later Stop returns that same result; a stop right after the start waits for
-// the consumers to attach; the consumer wait runs outside the
-// session lock (a Start, a second Stop and the shutdown's stop during it); a failed start with a
-// live consumer, and a trace the shutdown closed, read as not drained; the losses come from the
-// stop itself, are reported by the user's stop only and are kept; and a session that fails to stop
-// is stopped by name.
+// the consumers to attach, whatever the start still had to do when it was called; the consumer wait
+// runs outside the session lock (a Start, a second Stop and the shutdown's stop during it); a
+// failed start with a live consumer, and a trace the shutdown closed, read as not drained; the
+// losses come from the stop itself, are reported by the user's stop only and are kept; and a
+// session that fails to stop is stopped by name.
 
 #include <gtest/gtest.h>
 
@@ -66,6 +66,13 @@ class CaptureStopTest : public test::CaptureFixture {
       std::this_thread::yield();
     }
     return sessions.waiting_stops() == 1;
+  }
+  void StartOnAWorker(CaptureSessions& sessions, const std::shared_ptr<StopResult>& started) {
+    static_cast<void>(workers_.Submit(
+        workers::Pool::kIo, L"capture start",
+        [&sessions, started](const std::stop_token& /*stop*/) {
+          started->Set(sessions.Start(PatientOptions(), std::stop_token()).has_value());
+        }));
   }
 };
 
@@ -267,6 +274,27 @@ TEST_F(CaptureStopTest, AStopRightAfterTheStartWaitsForTheConsumersToAttach) {
   ASSERT_NE(at(L"stop capture"), calls.end());
   EXPECT_LT(at(L"deliver kernel"), at(L"stop capture"));
   EXPECT_FALSE(sessions.drain_error().has_value());
+}
+
+// The stop is called while the start holds the session lock, and gets it once the capture runs.
+TEST_F(CaptureStopTest, AStopDuringTheSessionCallsWaitsForTheConsumersToAttach) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  const std::shared_ptr<FakeSource> kernel = backend->kernel_source;
+  kernel->HoldProcess();
+  test::SnapshotGate gate;
+  backend->at_kernel_start = [&gate] { gate.Pass(); };
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  auto started = std::make_shared<StopResult>();
+  StartOnAWorker(sessions, started);
+  ASSERT_TRUE(gate.Entered(1));
+  auto stopped = std::make_shared<StopResult>();
+  StopOnAWorker(sessions, stopped);
+  gate.Release();
+  EXPECT_EQ(started->Wait(), std::optional<bool>(true));
+  EXPECT_TRUE(AStopWaits(sessions));
+  EXPECT_EQ(CountOf(calls_->Taken(), L"stop kernel"), 0U);
+  kernel->ReleaseProcess();
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(true));
 }
 
 // Past the attach bound the stop goes on, and the consumer's error says what was lost.

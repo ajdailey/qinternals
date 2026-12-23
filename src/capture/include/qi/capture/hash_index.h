@@ -48,6 +48,18 @@ class HashIndex {
     return value != kNone ? std::optional<std::uint32_t>(value) : std::nullopt;
   }
 
+  // Room for `entries` without growing, for an empty index.
+  void Reserve(std::size_t entries) {
+    if (entries == 0) {
+      return;
+    }
+    std::size_t slots = kFirstSlots;
+    while ((entries + 1) * 4 > slots * 3) {
+      slots *= 2;
+    }
+    Resize(slots);
+  }
+
   // Adds the key, or replaces its value.
   void Set(const Key& key, std::uint32_t value) {
     if ((size_ + 1) * 4 > slots_.size() * 3) {

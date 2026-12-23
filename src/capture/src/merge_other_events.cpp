@@ -1,5 +1,7 @@
 // The Merger's registry, process and network operations.
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -11,6 +13,10 @@
 
 namespace qi::capture::detail {
 namespace {
+
+// The lengths a command line that Windows cut has: 512 or 1024 characters, the last a terminator or
+// not.
+constexpr std::array<std::size_t, 4> kCutLengths{511, 512, 1023, 1024};
 
 constexpr std::uint32_t kFirstFailure = 0x80000000;
 
@@ -88,18 +94,24 @@ void Merger::OnProcessStart(HeldRecord& held, std::uint32_t slot) {
   const ProcessInfo info = child.info;
   StoredEvent create = RowOf(held, EventKind::kProcessCreate);
   create.value = info.key.pid;
+  create.flags |= info.command_line_cut ? event_flag::kCutCommandLine : std::uint8_t{0};
   Store(held, create, processes_.At(info.parent_pid, record.time), info.image, info.command_line);
   StoredEvent start = RowOf(held, EventKind::kProcessStart);
   start.value = 0;
   Store(held, start, processes_.At(info.key.pid, record.time), info.image, info.command_line);
 }
 
-std::wstring Merger::CommandLineOf(const HeldRecord& held, std::uint64_t create_time) const {
+CommandLine Merger::CommandLineOf(const HeldRecord& held, std::uint64_t create_time) const {
   std::wstring own = Utf16Text(held.Bytes(Part::kDetail));
+  own.erase(own.find_last_not_of(L'\0') + 1);  // A cut text can keep its terminator.
   // The PID can be another process's by the time of the read.
   const bool same = held.joined && create_time != 0 && held.joined_create_time == create_time &&
                     held.joined->starts_with(own);
-  return same ? *held.joined : own;
+  if (same) {
+    return {.text = *held.joined};
+  }
+  const bool cut = std::ranges::contains(kCutLengths, own.size());
+  return {.text = std::move(own), .cut = cut};
 }
 
 void Merger::OnKernelProcessStart(const HeldRecord& held) {

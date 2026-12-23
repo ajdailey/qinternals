@@ -71,11 +71,12 @@ target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcryp
 target_link_libraries(qi_native PRIVATE cfgmgr32 iphlpapi ws2_32)
 
 # Test fixtures (testing/include): loads, the unlink routine and a cycle in a child's loader list
-# for the module tests; loopback sockets for the endpoint tests. Its sources are here because they
+# for the module tests; loopback sockets for the endpoint tests; this process's working set and a
+# thread's cycles. Its sources are here because they
 # resolve ntdll exports, load modules and cast socket addresses.
 qi_add_core_library(native_testing src/testing/load_observer.cpp src/testing/loopback_sockets.cpp
                      src/testing/module_fixtures.cpp src/testing/thread_cycles.cpp
-                     src/testing/unlinked_module.cpp)
+                     src/testing/unlinked_module.cpp src/testing/working_set.cpp)
 target_include_directories(qi_native_testing PUBLIC testing/include PRIVATE src)
 target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi::wil ws2_32)
 
