@@ -287,6 +287,11 @@ If you open the existing file in another program while `qi` records, `qi` cannot
 then stays as it was, and `qi` writes the events to a new file in the same folder and prints its name,
 for example `mock (2).csv`. The exit code is 0.
 
+If another program, for example a virus scanner, has the new file open when `qi` completes it, `qi`
+waits up to 5 seconds. If the file is still open then, it keeps a temporary name such as
+`mock.csv.1234.tmp`, which `qi` prints. The file is complete and the exit code is 0. When the other
+program has closed the file, rename it to a name that ends in `.csv`.
+
 | Option | Effect |
 |---|---|
 | `-o <file.csv>` | Writes the events to this file, replacing an existing one. The name must end in `.csv`. Recording does not start when the existing file is read-only or open in another program. Without `-o`, `qi` prints only the counts |
@@ -317,14 +322,15 @@ The CSV file has one row for each event, with these columns:
 - Closing the console window ends the recording without writing the file.
 - Signing out or shutting down Windows ends `qi` without writing the file. After a sign-out, Windows
   can continue to record in the background. To stop it, run `qi --version` as administrator.
-- If Windows ends `qi` while it writes the file, or another program holds the new file open, a file
-  named `<file.csv>.<number>.tmp` can stay in the same folder. Delete it.
+- If Windows ends `qi` while it writes the file, or another program has the new file open when you
+  cancel, a file named `<file.csv>.<number>.tmp` can stay in the same folder. Delete it, unless `qi`
+  reported that it is complete.
 - If you cancel just as `qi` completes the file, `qi` can report that the file was not written although
   it was. Check the folder for the file and for a new one such as `mock (2).csv`.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | The recording ended and the file, if requested, was written. Check stderr for lost or missing events and for the file's name if the existing file could not be replaced |
+| 0 | The recording ended and the file, if requested, was written. Check stderr for lost or missing events and for the file's name if it is not the one you gave |
 | 1 | The recording could not start, for example without administrator rights; the file could not be written; or the command was canceled |
 | 2 | The command line was rejected |
 | 0xC000013A | The console window was closed. Windows sets this code |

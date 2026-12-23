@@ -55,9 +55,12 @@ A `Stop` that fails (out of memory) and leaves the capture running ends no updat
 An export writes the store view taken when it is called ([CSV
 export](../../capture/README.md#csv-export)), so a running capture, a clear and a stop leave its
 rows as they were. When the target cannot be replaced, the file is kept beside it as `<name>
-(2).csv` or the next free name, and `ExportedFile::path` has that name. A canceled or failed export
-leaves the target as it was and deletes the temporary file, `<file>.<pid>.tmp`. A process that
-Windows ends first leaves that file; so does another program that keeps it open, which is logged
+(2).csv` or the next free name, and `ExportedFile::path` has that name. When another program holds
+the finished file for 5 s, it stays under its temporary name, `<file>.<pid>.tmp`, with
+`ExportedFile::held` set.
+
+A canceled or failed export leaves the target as it was and deletes the temporary file. A process
+that Windows ends first leaves that file; so does another program that keeps it open, which is logged
 ([native](../../native/README.md#files-and-folders)).
 
 ## Shutdown

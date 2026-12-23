@@ -246,7 +246,7 @@ class CaptureCore {
   if (!file) {
     return std::unexpected(file.error());
   }
-  return ExportedFile{.rows = file->rows, .path = std::move(file->path)};
+  return ExportedFile{.rows = file->rows, .path = std::move(file->path), .held = file->held};
 }
 
 class SystemCaptureService final : public CaptureService {

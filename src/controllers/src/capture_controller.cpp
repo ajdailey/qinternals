@@ -234,6 +234,7 @@ void CaptureController::OnExported(std::uint64_t generation,
     export_.status = ExportStatus::kWritten;
     export_.progress = {.written = result->rows, .total = result->rows};
     export_.path = std::move(result->path);
+    export_.held = result->held;
   } else if (result.error().code() == services::kErrorCancelled) {
     export_.status = ExportStatus::kCanceled;
   } else {

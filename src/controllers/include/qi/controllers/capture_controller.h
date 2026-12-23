@@ -32,6 +32,7 @@ struct ExportState {
   ExportStatus status = ExportStatus::kNone;
   services::ExportProgress progress{};  // The rows written, of kWritten all of them.
   std::wstring path{};                  // As asked for; of kWritten where the file is.
+  bool held = false;                    // Of kWritten: services::ExportedFile::held.
   CaptureFailure failure{};             // Of kFailed.
 
   friend bool operator==(const ExportState&, const ExportState&) = default;

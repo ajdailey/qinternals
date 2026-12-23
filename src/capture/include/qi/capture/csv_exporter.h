@@ -25,7 +25,8 @@ struct CsvFormat {
 // A file CsvExporter wrote.
 struct CsvFile {
   std::uint64_t rows = 0;
-  std::wstring path{};  // Another than the one asked for when that could not be replaced.
+  std::wstring path{};  // Another than the one asked for when that name could not be had.
+  bool held = false;    // native::PlacedFile::held.
 };
 
 // A capture's rows as a CSV file: UTF-8 without a byte order mark, CRLF, one header row, each field
@@ -48,8 +49,8 @@ class CsvExporter {
 
   [[nodiscard]] std::wstring Header() const;
 
-  // Writes `rows` to a native::ReplacingFile and puts it at `path` last, or beside a file there
-  // that cannot be replaced (ReplacingFile::CommitOrKeep). Fails with ERROR_CANCELLED once `stop`
+  // Writes `rows` to a native::ReplacingFile and puts it at `path` last, or where
+  // ReplacingFile::CommitOrKeep leaves it when that fails. Fails with ERROR_CANCELLED once `stop`
   // is requested, looked at every 1,024 rows and by CommitOrKeep, or with the file's error; `path`
   // is then as it was, and the temporary file is deleted. Blocks: call it from a worker.
   [[nodiscard]] Result<CsvFile> Write(const StoreView& rows, const std::wstring& path,

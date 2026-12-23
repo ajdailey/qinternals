@@ -152,7 +152,7 @@ class CaptureCommand::Output final : public controllers::CaptureView {
         return;
       case ExportStatus::kWritten:
         if (exported.path != path_) {
-          Print(CaptureLine(texts_.kept, path_, exported.path));
+          Print(CaptureLine(exported.held ? texts_.held : texts_.kept, path_, exported.path));
         }
         Print(CaptureWritten(exported.progress.written, exported.path, texts_));
         End(true);

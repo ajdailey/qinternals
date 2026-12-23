@@ -87,11 +87,11 @@ Result<CsvFile> CsvExporter::Write(const StoreView& rows, const std::wstring& pa
     return std::unexpected(done.error());
   }
   progress(total, total);
-  Result<std::wstring> put = file->CommitOrKeep(stop);
+  Result<native::PlacedFile> put = file->CommitOrKeep(stop);
   if (!put) {
     return std::unexpected(put.error());
   }
-  return CsvFile{.rows = total, .path = *std::move(put)};
+  return CsvFile{.rows = total, .path = std::move(put->path), .held = put->held};
 }
 
 }  // namespace qi::capture

@@ -33,6 +33,7 @@ struct CaptureTexts {
   std::wstring written;        // {0} rows, {1} the path.
   std::wstring written_one;    // One row. {}: the path.
   std::wstring kept;           // {0} the path, {1} the path written instead.
+  std::wstring held;           // {0} the path, {1} the finished file's temporary path.
   std::wstring export_failed;  // {0} the path, {1} the error.
   std::wstring not_written;    // {}: the path.
   std::wstring cancel_hint;
@@ -47,7 +48,6 @@ struct CaptureTexts {
   std::wstring in_use;
   std::wstring access_denied;
   std::wstring disk_full;
-  std::wstring new_file_in_use;  // The finished file, not the one at the path. {}: the error code.
 };
 
 // Every string of CaptureTexts from the running executable; fails with the first that cannot be

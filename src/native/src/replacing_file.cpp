@@ -3,6 +3,7 @@
 #include <wil/resource.h>
 #include <windows.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -23,7 +24,6 @@
 namespace qi::native {
 namespace {
 
-constexpr DWORD kRetryMilliseconds = 25;
 constexpr int kFirstBeside = 2;
 constexpr int kLastBeside = 999;
 constexpr std::size_t kFlushBytes = std::size_t{16} << 20;
@@ -67,10 +67,34 @@ constexpr std::size_t kFlushBytes = std::size_t{16} << 20;
   return Error::Win32(code, std::format(L"MoveFileExW({})", path));
 }
 
+// TryWhileInUse for a move that replaces nothing: ERROR_SHARING_VIOLATION, the finished file in
+// use, is tried again until `until` instead. The stop is looked at after the last try too.
+[[nodiscard]] std::uint32_t TryUntilLetGo(const std::stop_token& stop,
+                                          const std::function<std::uint32_t()>& attempt,
+                                          const RetryClock& clock,
+                                          std::chrono::steady_clock::time_point until) {
+  int denied = 0;
+  while (!stop.stop_requested()) {
+    const std::uint32_t result = attempt();
+    if (result == ERROR_SHARING_VIOLATION) {
+      if (clock.now() >= until) {
+        return stop.stop_requested() ? ERROR_CANCELLED : result;
+      }
+    } else if (result != ERROR_ACCESS_DENIED || ++denied == kReplaceTries) {
+      return result;
+    }
+    clock.pause();
+  }
+  return ERROR_CANCELLED;
+}
+
 }  // namespace
 
+void PauseBetweenTries() noexcept { Sleep(static_cast<DWORD>(kRetryPause.count())); }
+
 std::uint32_t TryWhileInUse(const std::stop_token& stop,
-                            const std::function<std::uint32_t()>& attempt) {
+                            const std::function<std::uint32_t()>& attempt,
+                            const RetryClock& clock) {
   for (int tries = 1;; ++tries) {
     if (stop.stop_requested()) {
       return ERROR_CANCELLED;
@@ -79,36 +103,43 @@ std::uint32_t TryWhileInUse(const std::stop_token& stop,
     if (!InUse(result) || tries == kReplaceTries) {
       return result;
     }
-    Sleep(kRetryMilliseconds);
+    clock.pause();
   }
 }
 
-Result<std::wstring> MoveOrKeep(const std::wstring& from, const std::wstring& path,
-                                const std::stop_token& stop, const MoveCall& move) {
-  const auto tried = [&stop, &move](const std::wstring& to, bool replace) {
-    return TryWhileInUse(stop, [&move, &to, replace] { return move(to, replace); });
+Result<PlacedFile> MoveOrKeep(const FinishedFile& file, const std::wstring& path,
+                              const std::stop_token& stop, const RetryClock& clock) {
+  const std::chrono::steady_clock::time_point until = clock.now() + kHeldBound;
+  const auto replace = [&] {
+    return TryWhileInUse(stop, [&file, &path] { return file.move(path, true); }, clock);
   };
-  std::uint32_t refused = tried(path, true);
+  const auto take = [&](const std::wstring& to) {
+    return TryUntilLetGo(stop, [&file, &to] { return file.move(to, false); }, clock, until);
+  };
+  std::uint32_t refused = replace();
   if (InUse(refused)) {
-    // `from` or the file at `path` can be the one in use. A move that replaces nothing tells which:
-    // it opens `from` alone, and finds a file at `path` only once it has.
-    const std::uint32_t moved = tried(path, false);
+    // The finished file or the one at `path` can be the one in use. A move that replaces nothing
+    // tells which: it opens the finished file alone, and finds a file at `path` only once it has.
+    const std::uint32_t moved = take(path);
     if (moved == ERROR_SHARING_VIOLATION) {
-      return std::unexpected(MoveError(moved, from));
+      return PlacedFile{.path = file.temporary, .held = true};
     }
-    refused = Exists(moved) ? tried(path, true) : moved;
+    refused = Exists(moved) ? replace() : moved;
   }
   if (refused == ERROR_SUCCESS) {
-    return path;
+    return PlacedFile{.path = path};
   }
   if (!InUse(refused)) {
     return std::unexpected(MoveError(refused, path));
   }
   for (int number = kFirstBeside; number <= kLastBeside; ++number) {
     std::wstring beside = Numbered(path, number);
-    const std::uint32_t moved = tried(beside, false);
+    const std::uint32_t moved = take(beside);
     if (moved == ERROR_SUCCESS) {
-      return beside;
+      return PlacedFile{.path = std::move(beside)};
+    }
+    if (moved == ERROR_SHARING_VIOLATION) {
+      return PlacedFile{.path = file.temporary, .held = true};
     }
     if (moved == ERROR_CANCELLED) {
       return std::unexpected(MoveError(moved, beside));
@@ -229,16 +260,17 @@ Result<void> ReplacingFile::Commit(const std::stop_token& stop) {
   return {};
 }
 
-Result<std::wstring> ReplacingFile::CommitOrKeep(const std::stop_token& stop) {
+Result<PlacedFile> ReplacingFile::CommitOrKeep(const std::stop_token& stop) {
   const Result<std::unique_ptr<State>> finished = Finish();
   if (!finished) {
     return std::unexpected(finished.error());
   }
   State& state = **finished;
-  Result<std::wstring> put =
-      MoveOrKeep(state.temporary, state.path, stop, [&state](const std::wstring& to, bool replace) {
-        return Move(state.temporary, to, replace);
-      });
+  Result<PlacedFile> put =
+      MoveOrKeep({.temporary = state.temporary,
+                  .move = [&state](const std::wstring& to,
+                                   bool replace) { return Move(state.temporary, to, replace); }},
+                 state.path, stop);
   state.created = !put;
   return put;
 }

@@ -7,6 +7,7 @@
 #include <wil/resource.h>
 #include <windows.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -22,6 +23,7 @@
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
+#include "replace_tries.h"
 
 namespace qi::native {
 namespace {
@@ -109,9 +111,9 @@ TEST(ReplacingFileTest, AFileThatCannotReplaceItsTargetTakesTheFirstFreeName) {
     Result<ReplacingFile> file = ReplacingFile::Create(path);
     ASSERT_TRUE(file);
     EXPECT_TRUE(file->Write(Bytes("new")));
-    const Result<std::wstring> kept = file->CommitOrKeep();
+    const Result<PlacedFile> kept = file->CommitOrKeep();
     ASSERT_TRUE(kept) << kept.error().ToString();
-    EXPECT_EQ(*kept, at(L"rows.v1 (3).csv"));
+    EXPECT_EQ(*kept, PlacedFile{.path = at(L"rows.v1 (3).csv")});
   }
   EXPECT_EQ(TextOf(ReadFileCapped(at(L"rows.v1 (3).csv"), 100)), "new");
   EXPECT_EQ(TextOf(ReadFileCapped(at(L"rows.v1 (2).csv"), 100)), "taken");
@@ -119,7 +121,8 @@ TEST(ReplacingFileTest, AFileThatCannotReplaceItsTargetTakesTheFirstFreeName) {
   Result<ReplacingFile> file = ReplacingFile::Create(path);
   ASSERT_TRUE(file);
   EXPECT_TRUE(file->Write(Bytes("newer")));
-  EXPECT_EQ(file->CommitOrKeep().value_or(L""), path) << "the reader is closed";
+  EXPECT_EQ(file->CommitOrKeep().value_or(PlacedFile{}), PlacedFile{.path = path})
+      << "the reader is closed";
   EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "newer");
   const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
   ASSERT_TRUE(entries);
@@ -156,6 +159,44 @@ TEST(ReplacingFileTest, TheMovesErrorsTellWhichFileIsInUse) {
   ASSERT_TRUE(reader);
   EXPECT_EQ(move(0), DWORD{ERROR_ALREADY_EXISTS});
   EXPECT_EQ(move(MOVEFILE_REPLACE_EXISTING), DWORD{ERROR_ACCESS_DENIED});
+}
+
+// MoveOrKeep's moves over a finished file a scanner has open, which it closes after a few pauses or
+// not at all. No pause takes time.
+TEST(ReplacingFileTest, AFinishedFileInUseTakesItsNameOnceClosedOrStaysWhole) {
+  constexpr int kClosedAfter = 20;
+  const ScopedTempDir dir;
+  const std::wstring from = (dir.path() / L"rows.csv.7.tmp").wstring();
+  const std::wstring to = (dir.path() / L"rows.csv").wstring();
+  ASSERT_TRUE(WriteFileReplacing(to, Bytes("old")));
+  for (const bool closes : {false, true}) {
+    ASSERT_TRUE(WriteFileReplacing(from, Bytes("new")));
+    wil::unique_hfile scanner(CreateFileW(from.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    ASSERT_TRUE(scanner);
+    const FinishedFile file{
+        .temporary = from,
+        .move = [&from](const std::wstring& name, bool replace) -> std::uint32_t {
+          const DWORD flags = replace ? DWORD{MOVEFILE_REPLACE_EXISTING} : DWORD{0};
+          return MoveFileExW(from.c_str(), name.c_str(), flags) != FALSE ? DWORD{ERROR_SUCCESS}
+                                                                         : GetLastError();
+        }};
+    int pauses = 0;
+    const Result<PlacedFile> put = MoveOrKeep(
+        file, to, {},
+        {.now = [&pauses] { return std::chrono::steady_clock::time_point(pauses * kRetryPause); },
+         .pause =
+             [&pauses, &scanner, closes] {
+               if (++pauses == kClosedAfter && closes) {
+                 scanner.reset();
+               }
+             }});
+    ASSERT_TRUE(put) << put.error().ToString();
+    EXPECT_EQ(*put, (PlacedFile{.path = closes ? to : from, .held = !closes}));
+    scanner.reset();
+    EXPECT_EQ(TextOf(ReadFileCapped(put->path, 100)), "new");
+    EXPECT_EQ(TextOf(ReadFileCapped(to, 100)), closes ? "new" : "old");
+  }
 }
 
 // DeleteFileW refuses a read-only file with the error of a file in use.
@@ -203,7 +244,7 @@ TEST(ReplacingFileTest, AFileThatFindsNoFreeNameOrIsCanceledLeavesNothing) {
     if (canceled) {
       stop.request_stop();
     }
-    const Result<std::wstring> kept = file->CommitOrKeep(stop.get_token());
+    const Result<PlacedFile> kept = file->CommitOrKeep(stop.get_token());
     ASSERT_FALSE(kept) << canceled;
     EXPECT_EQ(kept.error().code(), canceled ? DWORD{ERROR_CANCELLED} : DWORD{ERROR_ACCESS_DENIED});
     const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());

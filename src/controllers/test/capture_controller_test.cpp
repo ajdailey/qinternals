@@ -245,7 +245,13 @@ TEST_F(CaptureControllerTest, AnExportRunsBesideTheCaptureOneAtATime) {
   EXPECT_EQ(state().exported.status, ExportStatus::kWritten);
   EXPECT_EQ(state().exported.progress.written, kEvents);
   EXPECT_EQ(state().exported.path, L"mock (2).csv") << "where the file is";
+  EXPECT_FALSE(state().exported.held);
   EXPECT_EQ(Commands(), "S-CE");
+  controller_->ExportCapture(L"mock.csv");
+  service_.Exported(
+      services::ExportedFile{.rows = kEvents, .path = L"mock.csv.7.tmp", .held = true});
+  EXPECT_EQ(state().exported.path, L"mock.csv.7.tmp");
+  EXPECT_TRUE(state().exported.held);
 }
 
 TEST_F(CaptureControllerTest, ACanceledAndAFailedExportDiffer) {

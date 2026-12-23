@@ -181,6 +181,18 @@ TEST_F(CaptureCommandTest, AFileWrittenBesideTheOldOneIsNamedAndExitsZero) {
                          L"mock.csv stays, see mock (2).csv", L"70 rows in mock (2).csv"}));
 }
 
+TEST_F(CaptureCommandTest, AFileAnotherProgramHoldsIsNamedAndExitsZero) {
+  Record({.output = L"mock.csv"});
+  command_->Interrupt();
+  service_.Stopped(At(1s, CaptureStatus::kStopped));
+  service_.Exported(
+      services::ExportedFile{.rows = kEvents, .path = L"mock.csv.7.tmp", .held = true});
+  EXPECT_EQ(finished_, 1);
+  EXPECT_EQ(Finish(), kHandlesOk);
+  EXPECT_EQ(err_, (Lines{L"recording", L"70 events in 1 s", L"writing mock.csv",
+                         L"mock.csv is still mock.csv.7.tmp", L"70 rows in mock.csv.7.tmp"}));
+}
+
 TEST_F(CaptureCommandTest, AFileTheStartRefusedIsTheReasonGiven) {
   Start({.output = L"mock.csv"});
   service_.current().file_refused = true;

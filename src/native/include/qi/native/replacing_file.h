@@ -11,12 +11,21 @@
 
 namespace qi::native {
 
+// Where ReplacingFile::CommitOrKeep left the file.
+struct PlacedFile {
+  std::wstring path{};
+  bool held = false;  // `path` is the temporary name: another program has the file open.
+
+  friend bool operator==(const PlacedFile&, const PlacedFile&) = default;
+};
+
 // A file written in parts and moved into place whole. Create makes `<path>.<pid>.tmp` in the same
 // folder (a file or link already at that name is deleted first, never written through); Commit
 // moves it over `path`. Until then `path` is unchanged, and the destructor deletes the temporary
 // file, tried as Commit's move while another program has it open (at most 250 ms). One that stays,
-// or that a process ended first leaves, is deleted later only by a process with the same PID.
-// Every call blocks: use it on a worker.
+// that a process ended first leaves or that CommitOrKeep keeps is deleted later only by a Create
+// for the same `path` in a process with the same PID, the same process included. Every call blocks:
+// use it on a worker.
 class ReplacingFile {
  public:
   // `log` gets a WARN with the name of a temporary file that stays; it must outlive the object.
@@ -42,10 +51,11 @@ class ReplacingFile {
   // first free name of `<name> (2)<extension>` to `<name> (999)<extension>` in the same folder,
   // never over an existing file. Another name is taken only when `path` itself is refused: after
   // Commit's tries, a move that replaces nothing, and Commit's tries again if a file is there.
-  // Each move is tried as Commit's. Returns the path the file has. ERROR_SHARING_VIOLATION when
-  // another program has the temporary file open; when no free name can be had, the error of the
-  // replace; ERROR_CANCELLED as in Commit.
-  [[nodiscard]] Result<std::wstring> CommitOrKeep(const std::stop_token& stop = {});
+  // Each move is tried as Commit's. While another program has the temporary file open, a move that
+  // replaces nothing is tried until 5 s after the first move; the file then keeps its temporary
+  // name (PlacedFile::held). When no free name can be had, the error of the replace;
+  // ERROR_CANCELLED as in Commit.
+  [[nodiscard]] Result<PlacedFile> CommitOrKeep(const std::stop_token& stop = {});
 
  private:
   struct State;

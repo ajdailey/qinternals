@@ -223,15 +223,19 @@ verified on a OneDrive folder).
   replace's error.
 - After `Commit`'s tries, `CommitOrKeep` makes a move to the target's own name that replaces nothing,
   because the replace fails alike when the temporary file is the one in use, for example by a virus
-  scanner. Each move below has `Commit`'s tries.
+  scanner. Each move has `Commit`'s tries, but on `ERROR_SHARING_VIOLATION` a move that replaces
+  nothing goes on, every 25 ms, until 5 s after the first move. A stop ends each wait
+  (`ERROR_CANCELLED`) and deletes the file.
 
 | That move | Then |
 |---|---|
 | Succeeds: the target is gone | The file has the target's name |
-| `ERROR_SHARING_VIOLATION`: the temporary file is held | It is deleted, and the error names it |
+| `ERROR_SHARING_VIOLATION` until the 5 s end: the temporary file is held | It stays, complete, under its temporary name, which is returned with `PlacedFile::held`. The same when a free name finds it held |
 | `ERROR_ALREADY_EXISTS`: the temporary file is free, the target stands | The replace again, then the free names |
 | `ERROR_ACCESS_DENIED` | The free names |
 
+- A file kept under its temporary name is deleted by the next `Create` for the same target in a
+  process with the same PID, the same process included.
 - `CheckReplaceable` finds a target that is read-only or that another program has open, with the
   same tries as the move. It opens the target without sharing: `MoveFileExW` fails with
   `ERROR_ACCESS_DENIED` beside a reader that shares delete access too (measured on 26300, NTFS). A
@@ -631,7 +635,7 @@ The executable is `qi_native_test` where the area names no other.
 | `CatalogSearchTest`, `DecidingSignatureTest` | Over fake searches: SHA-1 after SHA-256, the catalog that decides among several, a search that fails part way; which of the file's own results are searched for, and that only a catalog that verifies replaces one |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
-| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, and leaves nothing without one or after a stop at any move; a file held by another program takes its own name once let go, and the errors of `MoveFileExW` that tell this; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
+| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, and leaves nothing without one or after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
 | `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |

@@ -27,6 +27,7 @@ namespace qi::cli::test {
           .written = L"{0} rows in {1}",
           .written_one = L"a row in {}",
           .kept = L"{0} stays, see {1}",
+          .held = L"{0} is still {1}",
           .export_failed = L"{0} failed: {1}",
           .not_written = L"{} not written",
           .cancel_hint = L"again to cancel",
@@ -40,8 +41,7 @@ namespace qi::cli::test {
           .read_only = L"read-only {}",
           .in_use = L"open {}",
           .access_denied = L"denied {}",
-          .disk_full = L"full {}",
-          .new_file_in_use = L"new file open {}"};
+          .disk_full = L"full {}"};
 }
 
 }  // namespace qi::cli::test
