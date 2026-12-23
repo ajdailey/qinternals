@@ -69,6 +69,7 @@ enum class Operation : std::uint8_t {
   kThreadStart,
   kThreadStop,
   kImageLoad,
+  kImageUnload,
   // Kernel-Network.
   kTcpSend,
   kTcpReceive,
@@ -89,9 +90,12 @@ enum class Operation : std::uint8_t {
   kUnmapFile,
   kMapFileRundown,
   kKcbName,  // A key control block named (create, rundown).
+  kKcbNameDelete,
   kKernelProcessStart,
   kKernelProcessRundown,
   kKernelProcessEnd,
+  // A file system filter called before a volume query or device I/O control: the costly option.
+  kFilterOperation,
 };
 
 // The variable-length parts of a record, kept in its channel's byte ring.

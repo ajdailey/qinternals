@@ -14,6 +14,7 @@
 #include <expected>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -102,6 +103,7 @@ struct BackendState {
   Fails fails = Fails::kBeforeEvents;     // and when it comes.
   native::EtwLosses lost_at_stop{};
   std::optional<Error> stop_fails{};
+  bool open_throws = false;    // The session's Open throws std::bad_alloc.
   bool outlives_stop = false;  // The stop does not end the consumer: only its trace's close does.
 };
 
@@ -111,11 +113,16 @@ class RundownSession final : public TraceSession {
       : state_(std::move(state)), events_(std::move(events)) {}
 
   Result<std::shared_ptr<TraceSource>> Open(std::shared_ptr<native::EtwEventSink> sink) override {
+    if (state_->open_throws) {
+      throw std::bad_alloc();
+    }
     source_ = std::make_shared<RundownSource>(std::move(sink), events_, state_->consumer_fails,
                                               state_->fails);
     return std::shared_ptr<TraceSource>(source_);
   }
   Result<void> EnableProviders() override { return {}; }
+  Result<void> Flush() override { return {}; }
+  Result<void> EnableFilterEvents() override { return {}; }
   Result<native::EtwLosses> Losses() override { return native::EtwLosses{}; }
   Result<void> StopByName() override {
     state_->stops_by_name.fetch_add(1);
@@ -172,7 +179,8 @@ class RundownRunTest : public ::testing::Test {
   }
   // The view's process and base, and no FileRundown event.
   [[nodiscard]] std::vector<native::EtwEvent> ViewAndImage() const {
-    return {FileIo(file_io::kMapFileRundownStart, map_), Image(image_)};
+    return {FileIo(file_io::kMapFileRundownStart, map_), FileIo(file_io::kMapFileRundownEnd, map_),
+            Image(image_)};
   }
   // Waits for the run's session stop, or kBound.
   [[nodiscard]] bool SessionStops() const {
@@ -280,6 +288,17 @@ TEST_F(RundownRunTest, AConsumerThatFailsEndsTheRunWithItsError) {
   ASSERT_FALSE(views.has_value());
   EXPECT_EQ(views.error().code(), kErrorBadLength);
   EXPECT_EQ(state_->stops.load(), 1);
+}
+
+// An exception after the session started stops it, and the next run starts its own.
+TEST_F(RundownRunTest, AnExceptionAfterTheStartStopsTheSession) {
+  state_->open_throws = true;
+  MapFileRundown rundown(Run(ViewAndName()));
+  EXPECT_FALSE(rundown.Views(std::stop_token()).has_value());
+  EXPECT_EQ(state_->stops.load(), 1);
+  state_->open_throws = false;
+  EXPECT_TRUE(rundown.Views(std::stop_token()).has_value());
+  EXPECT_EQ(state_->stops.load(), 2);
 }
 
 // A consumer that fails after the first event fails the run: no partial views, and nothing kept

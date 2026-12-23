@@ -1,0 +1,232 @@
+#include "process_tracker.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace qi::capture::detail {
+namespace {
+
+constexpr std::uint64_t kKernelHalf = std::uint64_t{1} << 63;
+
+[[nodiscard]] constexpr wchar_t Lower(wchar_t c) noexcept {
+  return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c;
+}
+
+[[nodiscard]] std::wstring_view FileNameOf(std::wstring_view path) {
+  const std::size_t slash = path.find_last_of(L'\\');
+  return slash == std::wstring_view::npos ? path : path.substr(slash + 1);
+}
+
+// Whether the image file `file` can be the process a Process event calls `name`, which can be cut.
+[[nodiscard]] bool SameImage(std::wstring_view file, std::wstring_view name) {
+  return !name.empty() && file.size() >= name.size() &&
+         std::ranges::equal(file.substr(0, name.size()), name, {}, Lower, Lower);
+}
+
+}  // namespace
+
+ProcessTracker::ProcessTracker(const TrackerLimits& limits, std::int64_t join_window,
+                               std::span<const KnownProcess> running)
+    : limits_(limits), join_window_(join_window) {
+  for (const KnownProcess& process : running) {
+    ProcessInstance& instance = Create(process.key.pid, kBeforeCapture);
+    instance.info.key = process.key;
+    instance.info.parent_pid = process.parent_pid;
+    instance.info.image = process.name;
+  }
+}
+
+ProcessInstance* ProcessTracker::Find(std::uint32_t id) {
+  const auto found = instances_.find(id);
+  return found != instances_.end() ? &found->second : nullptr;
+}
+
+ProcessInstance* ProcessTracker::Newest(std::uint32_t pid) {
+  const auto found = newest_.find(pid);
+  return found != newest_.end() ? Find(found->second) : nullptr;
+}
+
+ProcessInstance* ProcessTracker::RanAt(ProcessInstance* newest, std::int64_t time) {
+  ProcessInstance* process = newest;
+  while (process != nullptr && process->start > time) {
+    process = Find(process->older);
+  }
+  return process;
+}
+
+ProcessInstance& ProcessTracker::At(std::uint32_t pid, std::int64_t time) {
+  ProcessInstance* process = RanAt(Newest(pid), time);
+  // Events of a process can follow its exit, but not past a gap that may hide the PID's reuse.
+  const bool stale = process != nullptr && process->end < gap_ && gap_ <= time;
+  if (process == nullptr || stale) {
+    process = &Create(pid, time);
+    process->unknown = true;
+  }
+  return *process;
+}
+
+ProcessInstance& ProcessTracker::Create(std::uint32_t pid, std::int64_t start) {
+  const std::uint32_t id = next_id_++;
+  ProcessInstance& created =
+      instances_
+          .insert_or_assign(
+              id, ProcessInstance{.info = {.id = id, .key = {.pid = pid}}, .start = start})
+          .first->second;
+  ProcessInstance* newer = nullptr;
+  ProcessInstance* older = Newest(pid);
+  while (older != nullptr && older->start > start) {
+    newer = older;
+    older = Find(older->older);
+  }
+  if (older != nullptr) {
+    created.older = older->info.id;
+    End(*older, start);
+  }
+  if (newer != nullptr) {
+    newer->older = id;
+    End(created, newer->start);
+  } else {
+    newest_[pid] = id;
+  }
+  Trim(id);
+  return created;
+}
+
+ProcessInstance& ProcessTracker::StartedAt(const ProcessKey& key, std::int64_t time, Channel from) {
+  const bool from_manifest = from == Channel::kManifest;
+  ProcessInstance* newest = Newest(key.pid);
+  bool same = false;
+  if (newest != nullptr) {
+    const std::uint64_t known = newest->info.key.create_time;
+    const bool near = newest->start != kBeforeCapture && newest->end == kNotEnded &&
+                      std::max(time, newest->start) - std::min(time, newest->start) <= join_window_;
+    const bool had_this = from_manifest ? newest->from_manifest : newest->from_kernel;
+    same = key.create_time != 0 && known != 0 ? known == key.create_time : near && !had_this;
+  }
+  ProcessInstance& process = same ? *newest : Create(key.pid, time);
+  (from_manifest ? process.from_manifest : process.from_kernel) = true;
+  process.unknown = false;
+  ++process.info.revision;
+  return process;
+}
+
+ProcessInstance& ProcessTracker::Started(const ProcessKey& key, std::uint32_t parent_pid,
+                                         std::wstring image, std::int64_t time) {
+  ProcessInstance& process = StartedAt(key, time, Channel::kManifest);
+  process.info.key.create_time = key.create_time;
+  process.info.parent_pid = parent_pid;
+  process.info.image = std::move(image);
+  return process;
+}
+
+ProcessInstance& ProcessTracker::KernelStarted(KernelProcess record, std::int64_t time) {
+  ProcessInstance& process = StartedAt({.pid = record.pid}, time, Channel::kKernel);
+  if (!process.from_manifest) {
+    process.info.parent_pid = record.parent_pid;
+    process.info.image = std::move(record.name);
+  }
+  return process;
+}
+
+ProcessInstance& ProcessTracker::Running(KernelProcess record, std::int64_t time) {
+  ProcessInstance* newest = Newest(record.pid);
+  const bool known = newest != nullptr && newest->end == kNotEnded && !newest->unknown;
+  // A process without an image file (Idle, a compressed-memory store) has two names.
+  const bool has_file = record.name.contains(L'.');
+  if (known && (!has_file || SameImage(FileNameOf(newest->info.image), record.name))) {
+    return *newest;
+  }
+  // The PID of a listed process that exited before the sessions started.
+  ProcessInstance& process = newest != nullptr && newest->unknown && newest->end == kNotEnded
+                                 ? *newest
+                                 : Create(record.pid, time);
+  process.unknown = false;
+  process.info.parent_pid = record.parent_pid;
+  process.info.image = std::move(record.name);
+  ++process.info.revision;
+  return process;
+}
+
+void ProcessTracker::SetCommandLine(ProcessInstance& process, std::wstring command_line) {
+  if (!command_line.empty() && process.info.command_line != command_line) {
+    process.info.command_line = std::move(command_line);
+    ++process.info.revision;
+  }
+}
+
+void ProcessTracker::Exited(std::uint32_t pid, std::int64_t time) {
+  if (ProcessInstance* process = RanAt(Newest(pid), time)) {
+    End(*process, time);
+  }
+}
+
+void ProcessTracker::End(ProcessInstance& process, std::int64_t time) {
+  if (process.end == kNotEnded) {
+    process.end = time;
+    ended_.push_back(process.info.id);
+  }
+}
+
+void ProcessTracker::Loaded(ProcessInstance& process, std::uint64_t base, std::uint64_t size,
+                            std::wstring path) {
+  while (modules_ >= limits_.modules && !ended_.empty() && ended_.front() != process.info.id) {
+    Remove(ended_.front());
+  }
+  if (modules_ >= limits_.modules) {
+    ++modules_refused_;
+    return;
+  }
+  ModuleList& list = base >= kKernelHalf ? kernel_modules_ : process.modules;
+  modules_ += static_cast<std::size_t>(list.Load(next_module_++, base, size, std::move(path)));
+}
+
+void ProcessTracker::Unloaded(ProcessInstance& process, std::uint64_t base) {
+  if ((base >= kKernelHalf ? kernel_modules_ : process.modules).Unload(base)) {
+    --modules_;
+  }
+}
+
+const ModuleInfo* ProcessTracker::ModuleAt(const ProcessInstance& process,
+                                           std::uint64_t address) const {
+  return (address >= kKernelHalf ? kernel_modules_ : process.modules).Find(address);
+}
+
+void ProcessTracker::Trim(std::uint32_t keep) {
+  while (instances_.size() > limits_.instances) {
+    std::uint32_t victim = instances_.begin()->first;
+    for (const std::uint32_t id : ended_ | std::views::take(2)) {
+      if (id != keep) {
+        victim = id;
+        break;
+      }
+    }
+    if (victim == keep) {
+      return;
+    }
+    Remove(victim);
+  }
+}
+
+void ProcessTracker::Remove(std::uint32_t id) {
+  const auto found = instances_.find(id);
+  if (found != instances_.end()) {
+    const ProcessInstance& process = found->second;
+    modules_ -= process.modules.size();
+    const auto newest = newest_.find(process.info.key.pid);
+    if (newest != newest_.end() && newest->second == id) {
+      newest_.erase(newest);
+    }
+    ++evicted_;
+    instances_.erase(found);
+  }
+  std::erase(ended_, id);
+}
+
+}  // namespace qi::capture::detail

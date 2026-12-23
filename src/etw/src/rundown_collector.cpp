@@ -133,6 +133,10 @@ void RundownCollector::Add(const native::EtwEvent& event) {
   AddName(event);
 }
 
+bool RundownCollector::Ended(const View& view) const {
+  return ended_.contains(std::tuple(view.pid, view.base, view.file_key));
+}
+
 std::wstring_view RundownCollector::ImageName(const View& view) const {
   const auto image = images_.find(std::pair(view.pid, view.base));
   return image != images_.end() && image->second.size == view.size
@@ -144,8 +148,12 @@ std::map<std::uint64_t, RundownCollector::KeyName> RundownCollector::KeyNames() 
   std::map<std::uint64_t, KeyName> names;
   for (const View& view : views_) {
     KeyName& key = names[view.file_key];
+    // An unmapped view's key or base can be another file's by the time its image event comes.
+    if (view.file_key == 0 || !Ended(view)) {
+      continue;
+    }
     const std::wstring_view image = ImageName(view);
-    if (view.file_key == 0 || image.empty()) {
+    if (image.empty()) {
       continue;
     }
     if (key.image.empty()) {
@@ -165,15 +173,10 @@ std::map<std::uint64_t, RundownCollector::KeyName> RundownCollector::KeyNames() 
 }
 
 std::wstring_view RundownCollector::NameOf(const View& view, const KeyName& key) const {
-  if (key.two_images || key.image_not_event) {
+  if (key.two_images || !Ended(view)) {
     return {};
   }
-  if (key.event.empty()) {
-    return key.image;
-  }
-  const bool still_mapped =
-      !key.image.empty() || ended_.contains(std::tuple(view.pid, view.base, view.file_key));
-  return still_mapped ? key.event : std::wstring_view();
+  return key.ImageNames() ? key.image : key.event;
 }
 
 RundownCounts RundownCollector::Counts() const {
@@ -184,8 +187,8 @@ RundownCounts RundownCollector::Counts() const {
     const KeyName& key = names.at(view.file_key);
     if (!NameOf(view, key).empty()) {
       named.insert(view.file_key);
-      ++(key.event.empty() ? counts.views_named_by_image : counts.views_named_by_event);
-    } else if (key.image.empty() && !key.event.empty()) {
+      ++(key.ImageNames() ? counts.views_named_by_image : counts.views_named_by_event);
+    } else if (!Ended(view) && !key.two_images && !(key.image.empty() && key.event.empty())) {
       ++counts.views_without_end;
     }
   }
@@ -210,7 +213,7 @@ std::vector<MappedView> RundownCollector::Views() const {
                                .size = view.size,
                                .file_key = view.file_key,
                                .name_event = names_.contains(view.file_key),
-                               .image_name = !name.empty() && key.event.empty(),
+                               .image_name = !name.empty() && key.ImageNames(),
                                .nt_path = std::wstring(name)});
   }
   return views;

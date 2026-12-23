@@ -227,6 +227,17 @@ Result<EtwLosses> QueryLosses(const EtwSession& session) {
                    .real_time_buffers_lost = query.properties.RealTimeBuffersLost};
 }
 
+Result<void> FlushSession(const EtwSession& session) {
+  Properties flush = ControlProperties();
+  const ULONG status =
+      ControlTraceW(session.handle(), nullptr, &flush.properties, EVENT_TRACE_CONTROL_FLUSH);
+  if (status != ERROR_SUCCESS) {
+    return std::unexpected(
+        Error::Win32(status, std::format(L"ControlTraceW(flush {})", session.name())));
+  }
+  return {};
+}
+
 Result<std::vector<std::wstring>> ListSessionNames() {
   for (std::size_t slots = kFirstSessionSlots; slots <= kMaxSessionSlots; slots *= 2) {
     std::vector<Properties> entries(slots);

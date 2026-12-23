@@ -23,6 +23,8 @@ zeros.
 | `scoped_privilege.h`, `scoped_impersonation.h` | Token state ([below](#scoped-token-state)) |
 | `etw_owners.h` | ETW session and trace owners ([below](#owner-types)) |
 | `etw_calls.h` | ETW controller and consumer calls, and an event's TDH schema ([below](#etw-calls)) |
+| `etw_filter_events.h` | The minifilter callback events of a system-logger session ([docs/etw.md](docs/etw.md)) |
+| `performance_clock.h` | The performance counter, its frequency and the system time at one moment |
 | `probes.h` | The probe report ([below](#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
 | `threads.h` | Thread names, listing, start modules, waits and termination, kernel events. Only `src/workers` starts threads |
@@ -31,6 +33,7 @@ zeros.
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
 | `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, ordinal comparison without case, and the invariant upper-case table of every UTF-16 code unit |
 | `processes.h` | Process list, system counters, `ProcessHandle` and `QueryNtImagePath`, the NT path of the file the kernel created a process from. `AccountNameOfSid` can block on a domain controller |
+| `process_command_line.h` | A running process's command line, through a `ProcessHandle` |
 | `modules.h` | A process's loader lists, image and mapped-view regions and image flags, and the kernel drivers ([below](#reading-another-process)). Each blocks: call it from a worker. A load reason is a `LoadReason` (`values.h`), mapped from the system's value; a value outside 0 to 9 is `kUnknown` |
 | `handles.h` | The system handle table, the object types, `DuplicatedHandle` (another process's handle, opened with `ProcessAccess::kDuplicateHandles`), `ObjectNameQuery` and `DeviceNameQuery` (no allocation or lock in `Run`, for the terminable worker; block on pending synchronous I/O), key names, and the targets of process, thread and token handles |
 | `symbols.h` | The symbol DLLs of a folder, the name of an address, and the address of an export of this process ([below](#symbol-session)) |

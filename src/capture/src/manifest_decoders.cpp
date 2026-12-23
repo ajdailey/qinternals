@@ -79,8 +79,8 @@ constexpr std::array kFileOperations{
     IdOperation{.id = 29, .operation = Operation::kFileRename},
     IdOperation{.id = 31, .operation = Operation::kFileSetSecurity},
     IdOperation{.id = 32, .operation = Operation::kFileQuerySecurity},
+    IdOperation{.id = 33, .operation = Operation::kFileSetEa},
     IdOperation{.id = 34, .operation = Operation::kFileQueryEa},
-    IdOperation{.id = 35, .operation = Operation::kFileSetEa},
 };
 
 // Kernel-File: name records (10, 11 and the rundown's, which carry FileKey and FileName without
@@ -279,10 +279,11 @@ constexpr std::array kProcessOperations{
     IdOperation{.id = 3, .operation = Operation::kThreadStart},
     IdOperation{.id = 4, .operation = Operation::kThreadStop},
     IdOperation{.id = 5, .operation = Operation::kImageLoad},
+    IdOperation{.id = 6, .operation = Operation::kImageUnload},
 };
 
-// Kernel-Process: process start and stop, thread start and stop, image load. The record's PID is
-// the payload's ProcessID; the header's thread stays the record's.
+// Kernel-Process: process start and stop, thread start and stop, image load and unload. The
+// record's PID is the payload's ProcessID; the header's thread stays the record's.
 class ProcessDecoder final : public Decoder {
  public:
   [[nodiscard]] bool Reads(const native::Guid& provider) const override {
@@ -304,6 +305,7 @@ class ProcessDecoder final : public Decoder {
                           case Operation::kProcessStart:
                             record.info2 =
                                 static_cast<std::uint32_t>(read.Unsigned(L"ParentProcessID"));
+                            record.value = read.Optional(L"CreateTime");
                             SetPart(draft, Part::kName, read.Text(L"ImageName"));
                             return;
                           case Operation::kProcessStop:
@@ -312,6 +314,10 @@ class ProcessDecoder final : public Decoder {
                           case Operation::kThreadStart:
                           case Operation::kThreadStop:
                             record.value = read.Unsigned(L"ThreadID");
+                            return;
+                          case Operation::kImageUnload:
+                            record.key = read.Unsigned(L"ImageBase");
+                            record.value = read.Optional(L"ImageSize");
                             return;
                           default:
                             record.key = read.Unsigned(L"ImageBase");

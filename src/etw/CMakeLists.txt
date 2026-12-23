@@ -12,7 +12,7 @@ qi_add_core_library(
   src/session_backend.cpp
   src/session_name.cpp
   src/session_lock.cpp)
-target_link_libraries(qi_etw PUBLIC qi::common qi::native qi::workers)
+target_link_libraries(qi_etw PUBLIC qi::common qi::native qi::workers PRIVATE qi::wil)
 
 # Default lane: names, payloads, schemas, classic payloads, decoding, stale-session selection and
 # the rundown's collection and sharing over fakes, and the consumer over a fake source on Workers.

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -70,6 +71,9 @@ class Consumer {
   // runs, when a close (Close, the destructor or shutdown step 2) came first, which discards the
   // last buffers, and for a skipped task. True when this consumer holds no thread.
   [[nodiscard]] bool Drained() const noexcept;
+  // The error Process returned, when it ended by itself other than by its session's stop: the
+  // events after it are missing. Read it once WaitEnded returned true. Any thread.
+  [[nodiscard]] std::optional<Error> Failure() const;
 
  private:
   struct State;

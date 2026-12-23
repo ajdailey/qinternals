@@ -237,5 +237,29 @@ TEST_F(CaptureStopTest, ASessionThatNoLongerRunsIsNotStoppedByName) {
   EXPECT_EQ(log_.Count(L"WARN"), 0U);
 }
 
+// A trace that fails during the drain lost its last buffers: not drained, and the error is kept
+// until the next start.
+TEST_F(CaptureStopTest, AConsumerThatFailsDuringTheDrainIsNotDrained) {
+  std::unique_ptr<FakeBackend> backend = OutlivingBackend();
+  const std::shared_ptr<FakeSource> manifest = backend->manifest_source;
+  const std::shared_ptr<FakeSource> kernel = backend->kernel_source;
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  auto stopped = std::make_shared<StopResult>();
+  StopIntoTheWait(sessions, stopped);
+  EXPECT_FALSE(sessions.drain_error().has_value());
+  manifest->Drain();
+  kernel->End(Error::Win32(kErrorBadLength, L"ProcessTrace"));
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(false));
+  EXPECT_FALSE(sessions.Stop()) << "the last stop's result";
+  EXPECT_FALSE(sessions.ended().has_value()) << "the end came after the stop began";
+  EXPECT_EQ(sessions.drain_error().transform([](const Error& error) { return error.code(); }),
+            std::optional<std::uint32_t>(kErrorBadLength));
+  ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+  EXPECT_FALSE(sessions.drain_error().has_value());
+  manifest->Drain();
+  kernel->Drain();
+  EXPECT_TRUE(sessions.Stop());
+}
+
 }  // namespace
 }  // namespace qi::capture

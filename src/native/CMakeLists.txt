@@ -9,6 +9,7 @@ qi_add_core_library(
   src/endpoint_decoders.cpp
   src/endpoints.cpp
   src/etw_calls.cpp
+  src/etw_filter_events.cpp
   src/etw_owners.cpp
   src/files.cpp
   src/folder_security.cpp
@@ -28,12 +29,14 @@ qi_add_core_library(
   src/nt/ntdll.cpp
   src/nt/query_buffer.cpp
   src/open_file.cpp
+  src/performance_clock.cpp
   src/pinned_file.cpp
   src/private_folder.cpp
   src/probes/layout_probes.cpp
   src/probes/nt_probes.cpp
   src/probes/probes.cpp
   src/probes/system_probes.cpp
+  src/process_command_line.cpp
   src/process_info.cpp
   src/process_memory.cpp
   src/process_image.cpp

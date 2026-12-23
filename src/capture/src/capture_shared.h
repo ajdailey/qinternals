@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <stop_token>
+#include <string>
 
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
@@ -63,6 +64,10 @@ struct CaptureSessions::Shared {
                                                  const std::weak_ptr<Shared>& weak,
                                                  std::shared_ptr<const OpenObjects> objects);
 
+  // Adds the filter events to the kernel session when the options ask for them. A failure leaves
+  // the capture without them. Under session_lock.
+  void EnableFilterEventsLocked();
+
   // The end of a consumer of generation `mine`, on its thread: the state leaves kStarting or
   // kRunning for kEnded. An end after a stop began, or of an earlier capture, changes nothing.
   void MarkEnded(std::uint64_t mine, const Error& error) noexcept;
@@ -73,6 +78,7 @@ struct CaptureSessions::Shared {
   // Stops both sessions and closes both traces at once, without the consumer wait: a failed or
   // canceled start, shutdown step 4 and the destructor. Under session_lock.
   void CloseLocked(Report report) noexcept;
+  void KeepDrainError(std::optional<Error> error) noexcept;
   // Shutdown step 4 and the destructor, under session_lock. During a Stop's consumer wait the
   // sessions are stopped already; they are stopped by name again, and that Stop closes its traces.
   void ShutdownStopLocked() noexcept;
@@ -115,6 +121,10 @@ struct CaptureSessions::Shared {
   std::optional<etw::Consumer> manifest_consumer;
   std::optional<etw::Consumer> kernel_consumer;
   LossWarnings warnings;
+  bool flush_warned = false;
+  // Why this Windows build does not offer the filter events: found once, by the first start that
+  // asks for them.
+  std::optional<std::wstring> no_filter_events;
   etw::SessionLock session_lock;
 
   // Guards what other threads read; held for no call.
@@ -122,7 +132,9 @@ struct CaptureSessions::Shared {
   std::condition_variable stop_done;  // stop_run's result set.
   std::shared_ptr<StopRun> stop_run;  // The last stop sequence.
   std::size_t waiting_stops = 0;      // Callers in WaitForStop.
+  FilterRows filter;
   std::optional<Error> ended;
+  std::optional<Error> drain_error;  // Why a consumer's trace failed, as its stop found it.
   std::shared_ptr<RecordChannel> manifest_channel;
   std::shared_ptr<RecordChannel> kernel_channel;
   std::shared_ptr<const OpenObjects> open;

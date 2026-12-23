@@ -46,6 +46,7 @@ desktop.ini
 !/docs/building.md
 !/docs/ci.md
 !/src/capture/README.md
+!/src/capture/docs/merge.md
 !/src/cli/README.md
 !/src/controllers/README.md
 !/src/enrich/README.md

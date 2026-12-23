@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "qi/capture/known_process.h"
 #include "qi/native/probes.h"
 
 namespace qi {
@@ -34,6 +35,9 @@ struct OpenObjects {
   std::vector<OpenObject> files;  // By object; NT paths.
   std::vector<OpenObject> keys;   // By object; NT key names.
   std::size_t handles = 0;        // File and key handles in the handle table.
+  // The processes running once the objects were read. Empty when the list could not be read: the
+  // kernel session's rundown then names them, without create times.
+  std::vector<KnownProcess> processes{};
   // Why the table is empty or cut short (unelevated, a bound, a stop, a failed read); empty when
   // every handle was read.
   std::wstring incomplete{};

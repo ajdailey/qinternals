@@ -1,18 +1,35 @@
 qi_add_core_library(
   capture
   src/byte_ring.cpp
+  src/capture.cpp
   src/capture_sessions.cpp
   src/capture_sink.cpp
   src/capture_specs.cpp
   src/capture_stop.cpp
+  src/capture_threads.cpp
   src/decode_support.cpp
+  src/event_chunk.cpp
+  src/event_names.cpp
+  src/event_segment.cpp
+  src/event_store.cpp
+  src/event_text.cpp
   src/kernel_decoder.cpp
   src/losses.cpp
   src/manifest_decoders.cpp
+  src/merge_file_events.cpp
+  src/merge_other_events.cpp
+  src/merger.cpp
+  src/module_list.cpp
+  src/name_table.cpp
   src/open_objects.cpp
   src/payload_fields.cpp
+  src/process_tracker.cpp
   src/record_channel.cpp
-  src/system_capture_backend.cpp)
+  src/record_text.cpp
+  src/reorder_window.cpp
+  src/string_pool.cpp
+  src/system_capture_backend.cpp
+  src/system_capture_environment.cpp)
 target_link_libraries(
   qi_capture
   PUBLIC qi::common qi::native qi::workers qi::etw
@@ -27,10 +44,17 @@ qi_add_test(
   test/capture_sessions_test.cpp
   test/capture_sink_test.cpp
   test/capture_stop_test.cpp
+  test/capture_test.cpp
+  test/event_store_test.cpp
+  test/event_text_test.cpp
   test/fuzz_corpus_test.cpp
   test/kernel_decoder_test.cpp
   test/losses_test.cpp
   test/manifest_decoders_test.cpp
+  test/merge_files_test.cpp
+  test/merge_order_test.cpp
+  test/merge_registry_process_test.cpp
+  test/name_table_test.cpp
   test/record_channel_test.cpp
   test/spsc_queue_test.cpp
   ../../fuzz/etw_payload/etw_payload_fuzz.cpp)
@@ -38,11 +62,19 @@ target_compile_definitions(
   qi_capture_test
   PRIVATE QI_FUZZ_REPLAY "QI_ETW_PAYLOAD_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/etw_payload/corpus\""
           "QI_ETW_PAYLOAD_GENERATED=L\"${CMAKE_BINARY_DIR}/fuzz-seeds/etw_payload\"")
-target_include_directories(qi_capture_test PRIVATE test "${PROJECT_SOURCE_DIR}/fuzz/etw_payload")
+target_include_directories(qi_capture_test PRIVATE src test
+                                                   "${PROJECT_SOURCE_DIR}/fuzz/etw_payload")
 target_link_libraries(qi_capture_test PRIVATE qi::test_support)
 
-# Elevated: both capture sessions on this system, the open-handle snapshot and every stop path.
-qi_add_test(capture LANE admin test/admin_test.cpp)
+# Elevated: both capture sessions on this system, the open-handle snapshot and every stop path; the
+# whole capture's rows for a fixture's actions.
+qi_add_test(capture LANE admin test/admin_test.cpp test/capture_rows_admin_test.cpp)
 target_include_directories(qi_capture_admin_test PRIVATE test)
 target_link_libraries(qi_capture_admin_test PRIVATE qi::test_support qi::native_testing qi::snapshot
                                                     qi::names qi::wil)
+
+# The merge and store at a capture's rate, run by hand and not a test: qi_capture_bench
+# [records per second] [seconds].
+qi_add_executable(qi_capture_bench CORE test/bench/merge_bench.cpp)
+target_include_directories(qi_capture_bench PRIVATE src)
+target_link_libraries(qi_capture_bench PRIVATE qi::capture qi::workers)

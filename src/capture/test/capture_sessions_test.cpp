@@ -231,6 +231,22 @@ TEST_F(CaptureSessionsTest, AQuitDuringTheOpenHandleSnapshotStartsNoSession) {
   EXPECT_EQ(log_.Count(L"stop by name"), 0U);
 }
 
+TEST_F(CaptureSessionsTest, AFlushThatFailsWarnsOncePerCaptureAndNeedsARunningOne) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->faults.flush = Error::Win32(test::kErrorBadLength, L"ControlTraceW(flush)");
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  EXPECT_FALSE(sessions.TryFlush());
+  ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+  EXPECT_TRUE(sessions.TryFlush());
+  EXPECT_TRUE(sessions.TryFlush());
+  EXPECT_EQ(test::CountOf(calls_->Taken(), L"flush capture"), 2U);
+  EXPECT_EQ(test::CountOf(calls_->Taken(), L"flush kernel"), 2U)
+      << "a session that fails to flush does not keep the other from it";
+  EXPECT_EQ(log_.Count(L"WARN"), 1U);
+  EXPECT_TRUE(sessions.Stop());
+  EXPECT_FALSE(sessions.TryFlush());
+}
+
 TEST_F(CaptureSessionsTest, ASecondStartWhileRunningIsRefused) {
   CaptureSessions sessions(workers_, log_, Backend());
   ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
@@ -272,7 +288,8 @@ TEST_F(CaptureSessionsTest, AConsumerThatEndsLeavesTheStateEndedUntilStop) {
   EXPECT_TRUE(StateBecomes(sessions, CaptureState::kEnded));
   EXPECT_EQ(sessions.ended().value_or(Error::Win32(0, L"none")).code(), kErrorBadLength);
   EXPECT_FALSE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
-  EXPECT_TRUE(sessions.Stop());
+  EXPECT_FALSE(sessions.Stop()) << "the events after the failure are missing";
+  EXPECT_EQ(sessions.drain_error().value_or(Error::Win32(0, L"none")).code(), kErrorBadLength);
   EXPECT_EQ(sessions.state(), CaptureState::kStopped);
 }
 
@@ -287,7 +304,7 @@ TEST_F(CaptureSessionsTest, AConsumerThatEndsAfterARestartIsKept) {
   kernel->End(Error::Win32(kErrorBadLength, L"ProcessTrace"));
   EXPECT_TRUE(StateBecomes(sessions, CaptureState::kEnded));
   EXPECT_EQ(sessions.ended().value_or(Error::Win32(0, L"none")).code(), kErrorBadLength);
-  EXPECT_TRUE(sessions.Stop());
+  EXPECT_FALSE(sessions.Stop());
 }
 
 }  // namespace

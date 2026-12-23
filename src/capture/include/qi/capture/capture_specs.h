@@ -18,8 +18,9 @@ inline constexpr std::uint64_t kFileNameKeyword = 0x10;
 inline constexpr std::uint64_t kProcessKeywords = 0x70;
 inline constexpr std::uint64_t kAllKeywords = ~std::uint64_t{0};
 // Classic flags of the kernel session: process (command lines), registry (key control block
-// names), VAMAP (view maps), DISK_FILE_IO and FILE_IO_INIT (names for the mapped files). P1c
-// measured FILE_IO (completions) adding events and no names, so it is left out.
+// names), VAMAP (view maps), DISK_FILE_IO and FILE_IO_INIT (names for the mapped files). Left out:
+// FILE_IO, whose completions add events and no names, and DISK_IO, which DISK_FILE_IO is documented
+// as needing: on 26300 the name events arrive without it, and nothing here reads a disk event.
 inline constexpr std::uint32_t kKernelFlags =
     etw::classic_flag::kProcess | etw::classic_flag::kRegistry | etw::classic_flag::kVaMap |
     etw::classic_flag::kDiskFileIo | etw::classic_flag::kFileIoInit;
@@ -34,6 +35,9 @@ inline constexpr std::wstring_view kKernelSessionKind = L"kernel";
 // are measured.
 struct CaptureOptions {
   bool stacks = true;  // Stacks on file and registry events.
+  // Volume queries and device I/O control, from the filter callback events: a costly option. On a
+  // Windows build without them the capture runs without these rows (CaptureSessions::filter_rows).
+  bool filter_operations = false;
   std::uint32_t buffer_kib = etw::kDefaultBufferKib;
   std::uint32_t minimum_buffers = etw::kDefaultMinimumBuffers;
   std::uint32_t maximum_buffers = etw::kDefaultMaximumBuffers;

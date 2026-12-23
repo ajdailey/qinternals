@@ -68,6 +68,7 @@ constexpr std::uint16_t kNameRundown = 36;
 constexpr std::uint16_t kSetValue = 5;
 constexpr std::uint16_t kKeyName = 22;
 constexpr std::uint16_t kImageLoad = 5;
+constexpr std::uint16_t kImageUnload = 6;
 constexpr std::uint16_t kTcpSend4 = 10;
 constexpr std::uint16_t kTcpSend6 = 26;
 constexpr std::uint16_t kOtherId = 99;
@@ -133,8 +134,8 @@ TEST(ManifestDecodersTest, EachFileOperationIdMapsToItsOperation) {
                               Case{.id = 29, .operation = Operation::kFileRename},
                               Case{.id = 31, .operation = Operation::kFileSetSecurity},
                               Case{.id = 32, .operation = Operation::kFileQuerySecurity},
-                              Case{.id = 34, .operation = Operation::kFileQueryEa},
-                              Case{.id = 35, .operation = Operation::kFileSetEa}};
+                              Case{.id = 33, .operation = Operation::kFileSetEa},
+                              Case{.id = 34, .operation = Operation::kFileQueryEa}};
   for (const Case& c : kCases) {
     EventBuilder built = FileOperation();
     built.U32(L"InfoClass", 4);
@@ -266,6 +267,7 @@ TEST(ManifestDecodersTest, ProcessEventsTakeThePayloadsProcess) {
   EXPECT_EQ(started.record.operation, Operation::kProcessStart);
   EXPECT_EQ(started.record.pid, kChildPid);
   EXPECT_EQ(started.record.info2, kParentPid);
+  EXPECT_EQ(started.record.value, 1U) << "the create time";
   EXPECT_EQ(started.record.tid, kMockTid);
   EXPECT_EQ(PartText(started, Part::kName), L"\\Device\\HarddiskVolume9\\mock\\mock.exe");
 
@@ -291,6 +293,9 @@ TEST(ManifestDecodersTest, ProcessEventsTakeThePayloadsProcess) {
   EXPECT_EQ(loaded.record.operation, Operation::kImageLoad);
   EXPECT_EQ(loaded.record.key, kImageBase);
   EXPECT_EQ(loaded.record.value, kImageSize);
+  const Draft unloaded = Decoded(image, image.Event(kKernelProcessProvider, kImageUnload));
+  EXPECT_EQ(unloaded.record.operation, Operation::kImageUnload);
+  EXPECT_EQ(unloaded.record.key, kImageBase);
 }
 
 TEST(ManifestDecodersTest, NetworkEventsCarryAddressesAndPortsInHostOrder) {

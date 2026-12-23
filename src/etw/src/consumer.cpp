@@ -8,6 +8,7 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -73,9 +74,10 @@ struct Consumer::State {
   ConsumerEnded ended;
   std::atomic<bool> closed{false};
   std::atomic<bool> drained{false};  // Process returned before any Close.
-  std::mutex mutex;                  // Guards finished; held for no call.
+  std::mutex mutex;                  // Guards finished and failure; held for no call.
   std::condition_variable changed;
   bool finished = false;  // The thread's task has returned, or never runs.
+  std::optional<Error> failure;
 
   void Close() noexcept {
     closed.store(true);
@@ -142,10 +144,15 @@ Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view ki
         if (state->closed.load()) {
           return;
         }
+        const Error error = processed ? Error::Win32(kErrorOperationAborted,
+                                                     L"ProcessTrace returned: the session stopped")
+                                      : processed.error();
+        if (error.code() != kErrorOperationAborted) {
+          const std::scoped_lock lock(state->mutex);
+          state->failure = error;
+        }
         state->drained.store(true);
-        state->ended(processed ? Error::Win32(kErrorOperationAborted,
-                                              L"ProcessTrace returned: the session stopped")
-                               : processed.error());
+        state->ended(error);
       });
   if (thread.status() == workers::OperationStatus::kRefused) {
     state->Close();
@@ -170,5 +177,13 @@ bool Consumer::WaitEnded(std::chrono::milliseconds bound) const {
 }
 
 bool Consumer::Drained() const noexcept { return !state_ || state_->drained.load(); }
+
+std::optional<Error> Consumer::Failure() const {
+  if (!state_) {
+    return std::nullopt;
+  }
+  const std::scoped_lock lock(state_->mutex);
+  return state_->failure;
+}
 
 }  // namespace qi::etw

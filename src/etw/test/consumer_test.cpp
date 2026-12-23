@@ -131,6 +131,7 @@ TEST(ConsumerTest, ASourceThatEndsByItselfRunsEndedOnce) {
   EXPECT_TRUE(consumer->WaitEnded(kBound));
   consumer->Close();
   EXPECT_TRUE(consumer->Drained()) << "the close came after the end";
+  EXPECT_EQ(consumer->Failure().value_or(Error::Win32(0, L"none")).code(), kErrorBadLength);
   workers.Shutdown(workers::Trigger::kRunEnd);
   EXPECT_EQ(ended.errors().size(), 1U);
 }

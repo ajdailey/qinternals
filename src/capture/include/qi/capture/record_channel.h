@@ -90,6 +90,8 @@ class RecordChannel {
     return pending_gap_.load(std::memory_order_acquire);
   }
   [[nodiscard]] const ChannelLimits& limits() const noexcept { return limits_; }
+  // Records queued now, for a measurement: approximate beside a running producer or consumer.
+  [[nodiscard]] std::size_t Queued() const noexcept { return records_.SizeApprox(); }
 
  private:
   // Frees a record's bytes when the visit returns or throws.

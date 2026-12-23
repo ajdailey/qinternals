@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -80,6 +81,11 @@ class FakeSource final : public etw::TraceSource {
       return std::unexpected(*failure_);
     }
     if (drained_) {
+      const std::shared_ptr<native::EtwEventSink> sink = sink_;
+      lock.unlock();
+      if (last_buffers_ && sink) {
+        last_buffers_(*sink);
+      }
       return {};
     }
     return std::unexpected(Error::Win32(kErrorCancelled, L"ProcessTrace"));
@@ -94,9 +100,14 @@ class FakeSource final : public etw::TraceSource {
     closed_ = true;
     changed_.notify_all();
   }
+  // What Process delivers after the session's stop, before it returns. Set before a start.
+  void DeliverAtStop(std::function<void(native::EtwEventSink&)> last_buffers) {
+    last_buffers_ = std::move(last_buffers);
+  }
   // A new session's trace: a later start opens the source again.
-  void Reopen() {
+  void Reopen(std::shared_ptr<native::EtwEventSink> sink) {
     const std::scoped_lock lock(mutex_);
+    sink_ = std::move(sink);
     closed_ = false;
     drained_ = false;
     failure_.reset();
@@ -135,6 +146,8 @@ class FakeSource final : public etw::TraceSource {
   bool drained_ = false;
   bool outlives_stop_ = false;
   std::optional<Error> failure_;
+  std::shared_ptr<native::EtwEventSink> sink_;
+  std::function<void(native::EtwEventSink&)> last_buffers_;
 };
 
 // What each fake session loses and which of its calls fail.
@@ -143,6 +156,8 @@ struct SessionFaults {
   std::uint32_t lost_at_stop = 0;  // and those Stop returns.
   std::optional<Error> stop{};     // Stop's failure.
   std::optional<Error> enable{};   // EnableProviders' failure.
+  std::optional<Error> filter{};   // EnableFilterEvents' failure,
+  std::optional<Error> flush{};    // and Flush's.
 };
 
 class FakeSession final : public etw::TraceSession {
@@ -157,13 +172,20 @@ class FakeSession final : public etw::TraceSession {
   Result<std::shared_ptr<etw::TraceSource>> Open(
       std::shared_ptr<native::EtwEventSink> sink) override {
     calls_->Add(L"open " + kind_);
-    source_->Reopen();
-    sink_ = std::move(sink);
+    source_->Reopen(std::move(sink));
     return std::shared_ptr<etw::TraceSource>(source_);
   }
   Result<void> EnableProviders() override {
     calls_->Add(L"enable " + kind_);
     return faults_.enable ? Result<void>(std::unexpected(*faults_.enable)) : Result<void>();
+  }
+  Result<void> Flush() override {
+    calls_->Add(L"flush " + kind_);
+    return faults_.flush ? Result<void>(std::unexpected(*faults_.flush)) : Result<void>();
+  }
+  Result<void> EnableFilterEvents() override {
+    calls_->Add(L"filter " + kind_);
+    return faults_.filter ? Result<void>(std::unexpected(*faults_.filter)) : Result<void>();
   }
   Result<native::EtwLosses> Losses() override {
     return native::EtwLosses{.events_lost = faults_.lost, .real_time_buffers_lost = 0};
@@ -185,7 +207,6 @@ class FakeSession final : public etw::TraceSession {
   std::wstring kind_;
   std::shared_ptr<Calls> calls_;
   std::shared_ptr<FakeSource> source_;
-  std::shared_ptr<native::EtwEventSink> sink_;
   SessionFaults faults_;
 };
 

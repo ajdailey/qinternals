@@ -14,10 +14,14 @@ its eight slots (Windows 8 and later). The capture's kernel session and the map-
 take one; `NT Kernel Logger` is never started or stopped.
 
 The flush timer has no documented unit below one second: a millisecond timer needs a logging-mode
-flag the SDK headers do not define, so `StartSession` does not offer one. The minifilter callback
-groups need the group masks of `TraceSetInformation(TraceSystemTraceEnableFlagsInfo)`, whose
-buffer layout (`PERFINFO_GROUPMASK`) and group bits the SDK does not define either; no call sets
-them.
+flag the SDK headers do not define, so `StartSession` does not offer one. `FlushSession` flushes the
+buffers on demand (`EVENT_TRACE_CONTROL_FLUSH`).
+
+`EnableFilterEvents` (`etw_filter_events.h`) adds the minifilter callback events to a running
+system-logger session. `EnableFlags` has no flag for them; the group masks of
+`TraceSetInformation(TraceSystemTraceEnableFlagsInfo)` do, eight `ULONG`s whose layout and group bits
+the SDK does not define. The call reads the masks, sets the bit of the pre-operation callbacks, writes
+them and reads them back: it fails with the system's error, or when the bit did not stay.
 
 `EnableProvider` passes `ENABLE_TRACE_PARAMETERS` (version 2) to `EnableTraceEx2`, with
 `EVENT_ENABLE_PROPERTY_STACK_TRACE` when the provider asks for stacks. A provider with

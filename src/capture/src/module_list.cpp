@@ -1,0 +1,59 @@
+#include "module_list.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <utility>
+
+namespace qi::capture::detail {
+namespace {
+
+[[nodiscard]] std::uint64_t BaseOf(const std::unique_ptr<const ModuleInfo>& module) {
+  return module->base;
+}
+
+}  // namespace
+
+std::ptrdiff_t ModuleList::Load(std::uint64_t id, std::uint64_t base, std::uint64_t size,
+                                std::wstring path) {
+  auto first = std::ranges::lower_bound(modules_, base, {}, BaseOf);
+  if (first != modules_.begin()) {
+    const ModuleInfo& before = **std::prev(first);
+    if (base - before.base < before.size) {
+      --first;
+    }
+  }
+  auto last = first;
+  while (last != modules_.end() &&
+         ((*last)->base < base || (*last)->base - base < size || (*last)->base == base)) {
+    ++last;
+  }
+  const std::ptrdiff_t replaced = std::distance(first, last);
+  const auto at = modules_.erase(first, last);
+  modules_.insert(at, std::make_unique<const ModuleInfo>(ModuleInfo{
+                          .id = id, .base = base, .size = size, .path = std::move(path)}));
+  return 1 - replaced;
+}
+
+bool ModuleList::Unload(std::uint64_t base) {
+  const auto at = std::ranges::lower_bound(modules_, base, {}, BaseOf);
+  if (at == modules_.end() || (*at)->base != base) {
+    return false;
+  }
+  modules_.erase(at);
+  return true;
+}
+
+const ModuleInfo* ModuleList::Find(std::uint64_t address) const {
+  const auto after = std::ranges::upper_bound(modules_, address, {}, BaseOf);
+  if (after == modules_.begin()) {
+    return nullptr;
+  }
+  const ModuleInfo& module = **std::prev(after);
+  return address - module.base < module.size ? &module : nullptr;
+}
+
+}  // namespace qi::capture::detail

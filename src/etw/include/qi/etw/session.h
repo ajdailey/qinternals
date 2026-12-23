@@ -48,6 +48,10 @@ class Session {
 
   [[nodiscard]] bool IsOpen() const noexcept { return session_.IsOpen(); }
   [[nodiscard]] const std::wstring& name() const noexcept { return session_.name(); }
+  // Hands the partly filled buffers to the consumer (native::FlushSession).
+  [[nodiscard]] Result<void> Flush() const;
+  // Adds the filter callback initiations to a system-logger session (native::EnableFilterEvents).
+  [[nodiscard]] Result<void> EnableFilterEvents() const;
   // EventsLost and RealTimeBuffersLost so far.
   [[nodiscard]] Result<native::EtwLosses> Losses() const;
   // ControlTraceW stop, with the session's final losses (native::EtwSession::Stop). Again after a

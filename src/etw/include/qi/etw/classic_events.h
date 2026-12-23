@@ -63,9 +63,9 @@ inline constexpr std::uint8_t kUnmapFile = 38;
 inline constexpr std::uint8_t kMapFileRundownStart = 39;
 inline constexpr std::uint8_t kMapFileRundownEnd = 40;
 inline constexpr std::uint8_t kCreate = 64;
-inline constexpr std::uint8_t kFirstOperation = 65;  // Cleanup.
-inline constexpr std::uint8_t kLastOperation = 77;   // Directory change notification.
-inline constexpr std::uint8_t kMinifilterPreOperation = 0x60;
+inline constexpr std::uint8_t kFirstOperation = 65;        // Cleanup.
+inline constexpr std::uint8_t kLastOperation = 77;         // Directory change notification.
+inline constexpr std::uint8_t kFilterPreOperation = 0x60;  // A filter's callback begins.
 }  // namespace file_io
 
 // RT_LostEvent opcodes: a lost event, a lost buffer, a lost log file.
@@ -74,9 +74,10 @@ inline constexpr std::uint8_t kEvent = 32;
 inline constexpr std::uint8_t kFile = 34;
 }  // namespace lost_event
 
-// Registry opcodes: key control block create and rundown.
+// Registry opcodes: key control block create, delete and rundown.
 namespace registry_op {
 inline constexpr std::uint8_t kKcbCreate = 22;
+inline constexpr std::uint8_t kKcbDelete = 23;
 inline constexpr std::uint8_t kKcbRundownBegin = 24;
 inline constexpr std::uint8_t kKcbRundownEnd = 25;
 }  // namespace registry_op

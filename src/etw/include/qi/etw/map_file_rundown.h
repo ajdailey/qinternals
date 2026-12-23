@@ -42,8 +42,10 @@ struct MappedView {
   std::uint64_t size = 0;
   std::uint64_t file_key = 0;
   bool name_event = false;  // A name event had the file key, with a name or an empty one.
-  bool image_name = false;  // `nt_path` is an image event's: no name event named the file key.
-  std::wstring nt_path{};   // The NT path; empty when the events give no certain name.
+  bool image_name = false;  // `nt_path` is an image event's, not the name event's.
+  // The NT path; empty when the events name no file. A file key freed and reused around a name
+  // event can still give another file's: compare the file's identity before acting on it.
+  std::wstring nt_path{};
 
   friend bool operator==(const MappedView&, const MappedView&) = default;
 };
@@ -73,11 +75,10 @@ struct RundownCounts {
   std::uint64_t image_starts = 0;        // Image start-rundown events (opcode 3).
   std::uint64_t views_named_by_event = 0;
   std::uint64_t views_named_by_image = 0;
-  // Views left unnamed: a name event has their file key, but no image and no end event confirms it.
+  // Views left unnamed for want of an end event: their file key has a name.
   std::uint64_t views_without_end = 0;
-  // File keys left unnamed: two images give them different names,
-  std::uint64_t keys_with_two_images = 0;
-  std::uint64_t keys_image_not_event = 0;  // or an image and the name event do.
+  std::uint64_t keys_with_two_images = 0;  // File keys left unnamed: two images name them apart.
+  std::uint64_t keys_image_not_event = 0;  // Keys whose image name stands over the name event's.
   std::uint64_t view_keys = 0;             // Distinct file keys of the views,
   std::uint64_t keys_without_name = 0;     // and those with no named view.
   std::uint64_t decode_failures = 0;       // Map, name and image events that did not decode,
@@ -118,13 +119,14 @@ struct RundownViews {
 class RundownCollector {
  public:
   void Add(const native::EtwEvent& event);
-  // Every view, with its file key's name:
-  // - from the image event of any view with that key: the event with that view's process, base and
-  //   size;
-  // - from the key's name event when no image names it, for a view with an end event: the key of an
-  //   unmapped view can name another file by the time the name events come.
-  // A key whose names differ (case aside), two images' or an image's and the name event's, and key
-  // 0 name nothing.
+  // Every view. One with an end event of its process, base and key has its file key's name; one
+  // without has none, since the key of an unmapped view can name another file by the time the name
+  // events come. A key's name is:
+  // - the image event's of any view with that key and its own end event: the event with that view's
+  //   process, base and size. It stands over a name event that differs (case aside), which is
+  //   counted: a hard link gives one file two names;
+  // - the key's name event's when no image names it.
+  // A key whose images' names differ, and key 0, name nothing.
   [[nodiscard]] std::vector<MappedView> Views() const;
   // The counts of the events added; the losses and times are the run's to fill.
   [[nodiscard]] RundownCounts Counts() const;
@@ -147,6 +149,9 @@ class RundownCollector {
     std::wstring_view image{};
     bool two_images = false;       // Two images have different names.
     bool image_not_event = false;  // The image has another name than the name event.
+
+    // The key's name is its image's, not its name event's.
+    [[nodiscard]] bool ImageNames() const noexcept { return event.empty() || image_not_event; }
   };
 
   void AddMap(const native::EtwEvent& event);
@@ -155,11 +160,13 @@ class RundownCollector {
   void Fail(const Error& error);
   void CountOther(const native::Guid& provider);
 
+  // An end event has `view`'s process, base and file key: it stayed mapped until the stop.
+  [[nodiscard]] bool Ended(const View& view) const;
   // The name of the image event of `view`'s process, base and size; empty without one.
   [[nodiscard]] std::wstring_view ImageName(const View& view) const;
   // The names of every view's file key.
   [[nodiscard]] std::map<std::uint64_t, KeyName> KeyNames() const;
-  // The name of `view`, whose file key has the names `key`; empty without a certain one.
+  // The name of `view`, whose file key has the names `key`; empty without one.
   [[nodiscard]] std::wstring_view NameOf(const View& view, const KeyName& key) const;
 
   std::vector<View> views_;
@@ -197,12 +204,16 @@ class MapFileRundown {
 
  private:
   struct Pending {
-    std::optional<Result<RundownViews>> result;
+    std::shared_ptr<const Result<RundownViews>> result;  // Null until the run ends.
   };
-  struct Kept {
-    RundownViews views;
+  struct Outcome {
+    std::shared_ptr<const Result<RundownViews>> result;
     std::chrono::steady_clock::time_point ended;
   };
+
+  // One run without the lock. An exception leaves its text as the error, or the failure `outcome`
+  // came with when there is no memory for it.
+  void RunInto(Outcome& outcome, const std::stop_token& stop) noexcept;
 
   Run run_;
   Clock now_;
@@ -211,7 +222,7 @@ class MapFileRundown {
   std::condition_variable_any changed_;
   std::shared_ptr<Pending> running_;
   std::size_t waiting_ = 0;
-  std::optional<Kept> kept_;  // The last complete result.
+  std::optional<Outcome> kept_;  // The last complete result.
 };
 
 // A map-file rundown on `backend`'s sessions, for MapFileRundown: the session starts

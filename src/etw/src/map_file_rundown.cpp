@@ -1,5 +1,7 @@
 #include "qi/etw/map_file_rundown.h"
 
+#include <wil/resource.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -109,6 +111,14 @@ struct RundownSessions {
     const std::unique_lock lock = session_lock.Lock();
     return StopLocked();
   }
+  // Stop for a scope's end; a lock that fails leaves the session to shutdown step 4.
+  void StopIfPossible() noexcept {
+    try {
+      static_cast<void>(Stop());
+    } catch (...) {
+      return;
+    }
+  }
 
   workers::Workers* workers;
   LogSink* log;
@@ -195,6 +205,8 @@ namespace {
   }
   const SessionSpec spec = MapFileRundownSession();
   auto sink = std::make_shared<CollectingSink>();
+  // For an exception below: a failed thread start leaves no session running.
+  auto abandon = wil::scope_exit([&sessions]() noexcept { sessions.StopIfPossible(); });
   std::shared_ptr<TraceSource> source;
   {
     const std::unique_lock lock = sessions.session_lock.Lock();
@@ -234,6 +246,7 @@ namespace {
   }
   const auto stopping = std::chrono::steady_clock::now();
   const std::optional<native::EtwLosses> losses = sessions.Stop();
+  abandon.release();
   const Result<void> drained = WaitFor([&consumer] { return consumer->WaitEnded(kStopPoll); }, stop,
                                        L"the consumer did not drain");
   if (!drained) {
@@ -289,13 +302,13 @@ Result<RundownViews> MapFileRundown::Views(const std::stop_token& stop,
     if (age >= kMaxRundownReuse) {
       kept_.reset();
     } else if (age < std::min<std::chrono::steady_clock::duration>(reuse, kMaxRundownReuse)) {
-      return kept_->views;
+      return *kept_->result;
     }
   }
   if (running_) {
     const std::shared_ptr<Pending> shared = running_;
     ++waiting_;
-    const bool done = changed_.wait(lock, stop, [&shared] { return shared->result.has_value(); });
+    const bool done = changed_.wait(lock, stop, [&shared] { return shared->result != nullptr; });
     --waiting_;
     if (!done) {
       return std::unexpected(Error::Win32(kErrorCancelled, L"map-file rundown canceled"));
@@ -303,25 +316,37 @@ Result<RundownViews> MapFileRundown::Views(const std::stop_token& stop,
     return *shared->result;
   }
   const auto mine = std::make_shared<Pending>();
+  // Made before the run, so a run that ends out of memory still has a result to share.
+  Outcome outcome{.result = std::make_shared<const Result<RundownViews>>(
+                      std::unexpected(Error::Win32(kErrorOutOfMemory, L"map-file rundown"))),
+                  .ended = {}};
   running_ = mine;
   lock.unlock();
-  Result<RundownViews> result =
-      std::unexpected(Error::Win32(kErrorOutOfMemory, L"map-file rundown"));
-  try {
-    result = run_(stop);
-  } catch (const std::exception&) {
-    result = std::unexpected(
-        Error::Win32(kErrorOutOfMemory, L"map-file rundown: " + CurrentExceptionText()));
-  }
+  RunInto(outcome, stop);
+  // From here to the notify nothing allocates: every waiting caller gets a result.
   lock.lock();
-  mine->result = result;
+  mine->result = outcome.result;
   running_.reset();
-  if (result && result->counts.Complete()) {
-    kept_ = Kept{.views = *result, .ended = now_()};
+  if (*outcome.result && (*outcome.result)->counts.Complete()) {
+    kept_ = outcome;
   }
   lock.unlock();
   changed_.notify_all();
-  return result;
+  return *outcome.result;
+}
+
+void MapFileRundown::RunInto(Outcome& outcome, const std::stop_token& stop) noexcept {
+  try {
+    try {
+      const auto result = std::make_shared<const Result<RundownViews>>(run_(stop));
+      outcome = Outcome{.result = result, .ended = now_()};
+    } catch (const std::exception&) {
+      outcome.result = std::make_shared<const Result<RundownViews>>(std::unexpected(
+          Error::Win32(kErrorOutOfMemory, L"map-file rundown: " + CurrentExceptionText())));
+    }
+  } catch (...) {
+    return;  // Out of memory in the text: the outcome keeps the failure it came with.
+  }
 }
 
 }  // namespace qi::etw

@@ -164,6 +164,10 @@ struct EtwLayout {
 // The session's losses so far (ControlTraceW, EVENT_TRACE_CONTROL_QUERY).
 [[nodiscard]] Result<EtwLosses> QueryLosses(const EtwSession& session);
 
+// Hands the session's partly filled buffers to its consumer (ControlTraceW,
+// EVENT_TRACE_CONTROL_FLUSH), whatever its flush timer.
+[[nodiscard]] Result<void> FlushSession(const EtwSession& session);
+
 // The names of every session this token can see (QueryAllTracesW).
 [[nodiscard]] Result<std::vector<std::wstring>> ListSessionNames();
 

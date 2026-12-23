@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "handle_types.h"
+#include "own_sessions.h"
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/open_objects.h"
@@ -67,6 +68,8 @@ namespace {
 using std::chrono::milliseconds;
 using test::HandleChanges;
 using test::HandlesByType;
+using test::NoOwnSessionAfter;
+using test::OwnSessions;
 using test::ScopedTestKey;
 
 constexpr milliseconds kBound{30000};
@@ -76,30 +79,6 @@ constexpr milliseconds kHold{5000};
 constexpr milliseconds kChildBound{60000};
 constexpr ChannelLimits kTestChannel{
     .records = std::size_t{1} << 16, .bytes = std::size_t{16} << 20, .max_record_bytes = 1U << 17};
-
-[[nodiscard]] std::vector<std::wstring> OwnSessions() {
-  const Result<ProcessKey> self = etw::ThisProcessKey();
-  const Result<std::vector<std::wstring>> names = native::ListSessionNames();
-  EXPECT_TRUE(self.has_value() && names.has_value());
-  std::vector<std::wstring> own;
-  if (self && names) {
-    for (const std::wstring& kind : {std::wstring(L"capture"), std::wstring(L"kernel")}) {
-      if (std::ranges::contains(*names, etw::SessionName(kind, *self))) {
-        own.push_back(etw::SessionName(kind, *self));
-      }
-    }
-  }
-  return own;
-}
-
-// Polls until this process has no capture session, or the bound passes.
-[[nodiscard]] bool NoOwnSessionAfter(milliseconds bound) {
-  const auto deadline = std::chrono::steady_clock::now() + bound;
-  while (!OwnSessions().empty() && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(kPoll);
-  }
-  return OwnSessions().empty();
-}
 
 [[nodiscard]] CaptureOptions TestOptions() {
   CaptureOptions options;

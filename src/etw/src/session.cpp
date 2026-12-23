@@ -10,6 +10,7 @@
 #include "qi/common/process_key.h"
 #include "qi/etw/session_name.h"
 #include "qi/native/etw_calls.h"
+#include "qi/native/etw_filter_events.h"
 #include "qi/native/etw_owners.h"
 #include "qi/native/processes.h"
 #include "qi/native/system_info.h"
@@ -58,6 +59,10 @@ Result<void> Session::EnableProviders() {
   }
   return {};
 }
+
+Result<void> Session::Flush() const { return native::FlushSession(session_); }
+
+Result<void> Session::EnableFilterEvents() const { return native::EnableFilterEvents(session_); }
 
 Result<native::EtwLosses> Session::Losses() const { return native::QueryLosses(session_); }
 

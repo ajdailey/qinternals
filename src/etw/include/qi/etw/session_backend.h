@@ -29,6 +29,11 @@ class TraceSession {
   [[nodiscard]] virtual Result<std::shared_ptr<TraceSource>> Open(
       std::shared_ptr<native::EtwEventSink> sink) = 0;
   [[nodiscard]] virtual Result<void> EnableProviders() = 0;
+  // Hands the partly filled buffers to the consumer.
+  [[nodiscard]] virtual Result<void> Flush() = 0;
+  // Adds the filter callback initiations to a system-logger session. A failure means this Windows
+  // build does not offer them, and changes nothing else.
+  [[nodiscard]] virtual Result<void> EnableFilterEvents() = 0;
   [[nodiscard]] virtual Result<native::EtwLosses> Losses() = 0;
   // ControlTraceW stop, with the session's final losses: the consumer receives the last buffers,
   // then ProcessTrace returns. ERROR_WMI_INSTANCE_NOT_FOUND when the session no longer runs.

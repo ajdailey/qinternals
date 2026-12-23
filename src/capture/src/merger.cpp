@@ -1,0 +1,258 @@
+#include "merger.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "record_text.h"
+
+namespace qi::capture::detail {
+namespace {
+
+constexpr std::int64_t kMillisecondsPerSecond = 1000;
+// The kernel's Process record cuts a command line at 1024 characters, the last a terminator.
+constexpr std::size_t kCutCommandLine = 1023;
+
+[[nodiscard]] std::wstring NameText(const HeldRecord& held) {
+  return (held.record.flags & record_flag::kAnsiName) != 0 ? AnsiText(held.Bytes(Part::kName))
+                                                           : Utf16Text(held.Bytes(Part::kName));
+}
+
+[[nodiscard]] std::wstring DetailText(const HeldRecord& held) {
+  return Utf16Text(held.Bytes(Part::kDetail));
+}
+
+}  // namespace
+
+Merger::Merger(const MergeOptions& options, const OpenObjects& open,
+               std::span<const KnownProcess> running, EventStore& store)
+    : options_(options),
+      window_(options.window_ms * options.frequency / kMillisecondsPerSecond),
+      store_(&store),
+      names_(options.names, open),
+      processes_(options.processes, window_, running),
+      filter_passes_(std::max<std::size_t>(options.max_filter_threads, 1)) {}
+
+void Merger::Add(Channel channel, const RawRecord& record, const PartReader& parts) {
+  const std::uint32_t slot = held_.Add(channel, record, parts);
+  HeldRecord& held = held_.At(slot);
+  ++counters_.records;
+  counters_.late += held.late ? 1U : 0U;
+  const bool names_command_line = record.operation == Operation::kKernelProcessStart ||
+                                  record.operation == Operation::kKernelProcessRundown;
+  if (names_command_line && options_.read_command_line &&
+      held.Bytes(Part::kDetail).size() >= kCutCommandLine * 2) {
+    // Read now, while the process most likely still runs.
+    const std::wstring cut = DetailText(held);
+    std::optional<std::wstring> whole = options_.read_command_line(record.pid);
+    if (whole && whole->size() > cut.size() && whole->starts_with(cut)) {
+      held.joined = std::make_unique<std::wstring>(*std::move(whole));
+    }
+  }
+  counters_.peak_held = std::max(counters_.peak_held, held_.size());
+  while (held_.size() > options_.max_held || held_.bytes() > options_.max_held_bytes) {
+    ++counters_.early;
+    ProcessFirst();
+  }
+}
+
+void Merger::Advance(std::int64_t now) {
+  for (std::uint32_t first = held_.First();
+       first != kNoSlot && now - held_.At(first).record.time >= window_; first = held_.First()) {
+    ProcessFirst();
+  }
+}
+
+bool Merger::Flush(std::size_t count) {
+  for (; count != 0 && held_.size() != 0; --count) {
+    ProcessFirst();
+  }
+  return held_.size() != 0;
+}
+
+void Merger::TrailingGap(Channel channel, std::uint64_t dropped) {
+  if (dropped != 0) {
+    StoreMarker(channel, std::max(last_time_, std::int64_t{0}), dropped);
+  }
+}
+
+MergeCounters Merger::Counters() const noexcept {
+  MergeCounters counters = counters_;
+  counters.names_evicted = names_.evicted();
+  counters.processes_evicted = processes_.evicted();
+  counters.modules_refused = processes_.modules_refused();
+  counters.held = held_.size();
+  counters.held_bytes = held_.bytes();
+  return counters;
+}
+
+void Merger::ProcessFirst() {
+  const std::uint32_t slot = held_.First();
+  HeldRecord& held = held_.At(slot);
+  held_.TakeFirst();
+  if (held.record.dropped_before != 0) {
+    StoreMarker(held.channel, held.record.time, held.record.dropped_before);
+  }
+  if (!held.used) {
+    Join(held, slot);
+  }
+  last_time_ = std::max(last_time_, held.record.time);
+  held_.Release(slot);
+}
+
+void Merger::Join(HeldRecord& held, std::uint32_t slot) {
+  switch (held.record.operation) {
+    case Operation::kFileOperationEnd:
+      ++counters_.lone_ends;
+      return;
+    case Operation::kFileDeletePath:
+    case Operation::kFileRenamePath:
+    case Operation::kFileSetLinkPath:
+      OnPath(held, slot);
+      return;
+    case Operation::kFileName:
+    case Operation::kFileNameDelete:
+    case Operation::kKernelFileName:
+    case Operation::kKernelFileNameDelete:
+    case Operation::kKernelFileCreate:
+    case Operation::kKernelFileOperation:
+    case Operation::kRegKeyName:
+    case Operation::kKcbName:
+    case Operation::kKcbNameDelete:
+      OnName(held);
+      return;
+    case Operation::kProcessStart:
+      OnProcessStart(held, slot);
+      return;
+    case Operation::kKernelProcessStart:
+    case Operation::kKernelProcessRundown:
+      OnKernelProcessStart(held);
+      return;
+    case Operation::kMapFile:
+    case Operation::kUnmapFile:
+      OnMap(held);
+      return;
+    case Operation::kFilterOperation:
+      OnFilter(held);
+      return;
+    default:
+      break;
+  }
+  switch (held.record.source) {
+    case Source::kFile:
+      OnFile(held, slot);
+      return;
+    case Source::kRegistry:
+      OnRegistry(held);
+      return;
+    case Source::kNetwork:
+      OnNetwork(held);
+      return;
+    default:
+      OnProcess(held);
+      return;
+  }
+}
+
+void Merger::OnName(const HeldRecord& held) {
+  const RawRecord& record = held.record;
+  switch (record.operation) {
+    case Operation::kFileNameDelete:
+      names_.EraseFileKey(record.key, record.time);
+      return;
+    case Operation::kKernelFileNameDelete:
+      names_.EraseFileKey(record.object, record.time);
+      return;
+    case Operation::kKcbNameDelete:
+      names_.EraseControlBlock(record.object, record.time);
+      return;
+    default:
+      break;
+  }
+  if (held.late) {
+    return;  // The delete or close that ended the name may have passed already.
+  }
+  switch (record.operation) {
+    case Operation::kFileName:
+      names_.SetFileKey(record.key, NameText(held), record.time);
+      return;
+    case Operation::kKernelFileName:
+      names_.SetFileKey(record.object, NameText(held), record.time);
+      return;
+    case Operation::kKernelFileCreate:
+      names_.SetFile(record.object, 0, NameText(held), record.time);
+      return;
+    case Operation::kKernelFileOperation:
+      static_cast<void>(names_.File(record.object, record.key, true));
+      return;
+    case Operation::kRegKeyName:
+      names_.SetKey(record.object, NameText(held), record.time);
+      return;
+    default:
+      names_.SetControlBlock(record.object, NameText(held), record.time);
+      return;
+  }
+}
+
+StoredEvent Merger::RowOf(const HeldRecord& held, EventKind kind) const {
+  const RawRecord& record = held.record;
+  StoredEvent row;
+  row.time = record.time;
+  row.tid = record.tid;
+  row.kind = kind;
+  row.value = record.value;
+  row.value2 = record.value2;
+  row.size = record.size;
+  row.info = record.info;
+  row.info2 = record.info2;
+  row.status = record.status;
+  row.flags = static_cast<std::uint8_t>(
+      ((record.flags & record_flag::kHasStatus) != 0 ? event_flag::kHasStatus : 0U) |
+      (held.late ? event_flag::kLate : 0U));
+  return row;
+}
+
+void Merger::Store(const HeldRecord& held, StoredEvent row, const ProcessInstance& process,
+                   std::wstring_view path, std::wstring_view detail) {
+  if (row.time < first_time_) {
+    return;
+  }
+  if (process.start < gap_ && gap_ <= row.time) {
+    row.flags |= event_flag::kNameBeforeGap;
+  }
+  ReadStack(held.Bytes(Part::kStack), held.record.stack_frame_bytes, addresses_);
+  frames_.clear();
+  for (const std::uint64_t address : addresses_) {
+    frames_.push_back({.address = address, .module = processes_.ModuleAt(process, address)});
+  }
+  store_->Append(
+      {.fields = row, .process = &process.info, .path = path, .detail = detail, .frames = frames_});
+}
+
+void Merger::StoreNamed(const HeldRecord& held, StoredEvent row, const EventNames::Found& found,
+                        std::wstring_view detail) {
+  if (found.name && found.time < gap_) {
+    row.flags |= event_flag::kNameBeforeGap;
+  }
+  Store(held, row, processes_.At(held.record.pid, row.time),
+        found.name ? std::wstring_view(*found.name) : std::wstring_view(), detail);
+}
+
+void Merger::StoreMarker(Channel channel, std::int64_t time, std::uint64_t dropped) {
+  gap_ = std::max(gap_, time);
+  processes_.Gap(gap_);
+  if (time < first_time_) {
+    return;
+  }
+  store_->Append({.fields = {.time = time,
+                             .value = dropped,
+                             .info = static_cast<std::uint32_t>(channel),
+                             .kind = EventKind::kDropped}});
+}
+
+}  // namespace qi::capture::detail

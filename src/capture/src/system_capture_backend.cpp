@@ -9,6 +9,7 @@
 #include "qi/etw/session.h"
 #include "qi/etw/session_backend.h"
 #include "qi/native/etw_calls.h"
+#include "qi/native/processes.h"
 
 namespace qi::capture {
 namespace {
@@ -26,7 +27,15 @@ class SystemCaptureBackend final : public CaptureBackend {
     return sessions_->StopByName(spec);
   }
   OpenObjects ReadOpenObjects(const std::stop_token& stop) override {
-    return open_objects_->Read(stop);
+    OpenObjects open = open_objects_->Read(stop);
+    if (const Result<native::SystemProcessList> running = native::QuerySystemProcesses()) {
+      for (const native::SystemProcessRecord& process : running->records) {
+        open.processes.push_back({.key = {.pid = process.pid, .create_time = process.create_time},
+                                  .parent_pid = process.parent_pid,
+                                  .name = process.name});
+      }
+    }
+    return open;
   }
   etw::LayoutLookup Layouts() override { return native::QueryEventLayout; }
 

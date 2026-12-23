@@ -163,10 +163,43 @@ TEST(KernelDecoderTest, InitiationsTieTheFileObjectToItsKey) {
   }
 }
 
+// A filter's callback is a record for a volume query and device I/O control only.
+TEST(KernelDecoderTest, AFilterCallbackDecodesForTheShownMajorFunctionsOnly) {
+  constexpr std::uint64_t kRoutine = 0xFFFF'F800'1234'0000;
+  constexpr std::uint64_t kIrp = 0xFFFF'A000'0000'0010;
+  constexpr std::uint32_t kLastMajor = 0x1B;
+  std::vector<std::uint32_t> shown;
+  for (std::uint32_t major = 0; major <= kLastMajor; ++major) {
+    EventBuilder built;
+    built.Pointer(L"RoutineAddr", kRoutine)
+        .Pointer(L"FileObject", kFileObject)
+        .Pointer(L"FileContext", kFileKey)
+        .Pointer(L"IrpPtr", kIrp)
+        .Pointer(L"CallbackDataPtr", 1)
+        .U32(L"MajorFunction", major);
+    const Result<std::optional<Draft>> decoded =
+        Decode(built, built.Classic(etw::kFileIoClass, etw::file_io::kFilterPreOperation));
+    ASSERT_TRUE(decoded.has_value()) << major;
+    if (*decoded) {
+      const RawRecord& record = (*decoded)->record;
+      EXPECT_EQ(record.operation, Operation::kFilterOperation);
+      EXPECT_EQ(record.info, major);
+      EXPECT_EQ(record.irp, kIrp);
+      EXPECT_EQ(record.object, kFileObject);
+      EXPECT_EQ(record.key, kFileKey);
+      EXPECT_EQ(record.value, kRoutine);
+      shown.push_back(major);
+    }
+  }
+  EXPECT_EQ(shown, (std::vector<std::uint32_t>{
+                       irp_major::kQueryVolumeInformation, irp_major::kSetVolumeInformation,
+                       irp_major::kDeviceControl, irp_major::kInternalDeviceControl}));
+}
+
 TEST(KernelDecoderTest, KcbEventsNameAKeyControlBlock) {
   for (const std::uint8_t opcode :
-       {etw::registry_op::kKcbCreate, etw::registry_op::kKcbRundownBegin,
-        etw::registry_op::kKcbRundownEnd}) {
+       {etw::registry_op::kKcbCreate, etw::registry_op::kKcbDelete,
+        etw::registry_op::kKcbRundownBegin, etw::registry_op::kKcbRundownEnd}) {
     EventBuilder built;
     built.U64(L"InitialTime", 0)
         .U32(L"Status", 0)
@@ -174,7 +207,9 @@ TEST(KernelDecoderTest, KcbEventsNameAKeyControlBlock) {
         .Pointer(L"KeyHandle", kKcb)
         .Utf16(L"KeyName", u"\\REGISTRY\\MACHINE\\MOCK");
     const Draft draft = Decoded(built, built.Classic(etw::kRegistryClass, opcode));
-    EXPECT_EQ(draft.record.operation, Operation::kKcbName);
+    EXPECT_EQ(draft.record.operation, opcode == etw::registry_op::kKcbDelete
+                                          ? Operation::kKcbNameDelete
+                                          : Operation::kKcbName);
     EXPECT_EQ(draft.record.object, kKcb);
     EXPECT_EQ(PartText(draft, Part::kName), L"\\REGISTRY\\MACHINE\\MOCK");
   }

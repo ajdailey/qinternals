@@ -27,11 +27,12 @@ namespace {
 
 constexpr std::wstring_view kComponent = L"capture";
 
-// Whether both consumers' tasks have returned by `deadline`, neither ended by a close; false when
-// the wait fails.
+// Whether both consumers' tasks have returned by `deadline`, each ended by its session's stop, not
+// by a close or a failure; false when the wait fails. The first failure goes to `error`.
 [[nodiscard]] bool BothDrained(const std::optional<etw::Consumer>& manifest,
                                const std::optional<etw::Consumer>& kernel,
-                               std::chrono::steady_clock::time_point deadline) noexcept {
+                               std::chrono::steady_clock::time_point deadline,
+                               std::optional<Error>& error) noexcept {
   try {
     bool drained = true;
     for (const std::optional<etw::Consumer>* consumer : {&manifest, &kernel}) {
@@ -39,7 +40,12 @@ constexpr std::wstring_view kComponent = L"capture";
         const auto left = std::chrono::ceil<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now());
         const bool ended = (*consumer)->WaitEnded(std::max(left, std::chrono::milliseconds{0}));
-        drained = ended && (*consumer)->Drained() && drained;
+        const std::optional<Error> failure =
+            ended ? (*consumer)->Failure() : std::optional<Error>();
+        drained = ended && (*consumer)->Drained() && !failure && drained;
+        if (failure && !error) {
+          error = failure;
+        }
       }
     }
     return drained;
@@ -107,14 +113,25 @@ void CaptureSessions::Shared::StopSessionsLocked() noexcept {
 
 void CaptureSessions::Shared::CloseLocked(Report report) noexcept {
   StopSessionsLocked();
+  std::optional<Error> failure;
   last_drained.store(
-      BothDrained(manifest_consumer, kernel_consumer, std::chrono::steady_clock::now()));
+      BothDrained(manifest_consumer, kernel_consumer, std::chrono::steady_clock::now(), failure));
+  KeepDrainError(std::move(failure));
   manifest_consumer.reset();
   kernel_consumer.reset();
   if (report == Report::kYes) {
     ReportLossesLocked();
   }
   state.store(CaptureState::kStopped);
+}
+
+void CaptureSessions::Shared::KeepDrainError(std::optional<Error> error) noexcept {
+  try {
+    const std::scoped_lock view(view_mutex);
+    drain_error = std::move(error);
+  } catch (...) {
+    return;  // The lock failed: the stop still reads as not drained.
+  }
 }
 
 void CaptureSessions::Shared::AbandonStart(std::uint64_t mine) noexcept {
@@ -163,7 +180,10 @@ CaptureSessions::Shared::Draining CaptureSessions::Shared::BeginStopLocked() {
 }
 
 bool CaptureSessions::Shared::FinishStop(Draining draining) noexcept {
-  const bool drained = BothDrained(draining.manifest, draining.kernel, draining.run->deadline);
+  std::optional<Error> failure;
+  const bool drained =
+      BothDrained(draining.manifest, draining.kernel, draining.run->deadline, failure);
+  KeepDrainError(std::move(failure));
   {
     const std::unique_lock<std::timed_mutex> lock = LockIfPossible(session_lock);
     // A consumer past the deadline still delivers: closing its trace ends it.

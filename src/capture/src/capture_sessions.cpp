@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <stop_token>
+#include <string>
 #include <utility>
 
 #include "capture_shared.h"
@@ -21,6 +22,7 @@
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 #include "qi/etw/consumer.h"
 #include "qi/etw/session.h"
 #include "qi/etw/session_backend.h"
@@ -63,11 +65,14 @@ std::uint64_t CaptureSessions::Shared::BeginStartLocked(const CaptureOptions& wi
   options = with;
   start_canceler = canceler;
   warnings = LossWarnings();
+  flush_warned = false;
   manifest_losses = {};
   kernel_losses = {};
   // MarkEnded checks its generation under the same mutex.
   const std::scoped_lock view(view_mutex);
   ended.reset();
+  drain_error.reset();
+  filter = {};
   manifest_channel.reset();
   kernel_channel.reset();
   open.reset();
@@ -132,6 +137,7 @@ Result<void> CaptureSessions::Shared::StartSessionsLocked(
   if (Result<void> enabled = manifest->EnableProviders(); !enabled) {
     return std::unexpected(enabled.error());
   }
+  EnableFilterEventsLocked();
   CaptureState expected = CaptureState::kStarting;
   if (!state.compare_exchange_strong(expected, CaptureState::kRunning)) {
     const std::scoped_lock view(view_mutex);
@@ -139,6 +145,25 @@ Result<void> CaptureSessions::Shared::StartSessionsLocked(
         ended.value_or(Error::Win32(kErrorCancelled, L"capture start: a consumer ended")));
   }
   return {};
+}
+
+void CaptureSessions::Shared::EnableFilterEventsLocked() {
+  if (!options.filter_operations) {
+    return;
+  }
+  if (!no_filter_events) {
+    const Result<void> enabled = kernel->EnableFilterEvents();
+    if (enabled) {
+      const std::scoped_lock view(view_mutex);
+      filter = {.on = true, .unavailable = {}};
+      return;
+    }
+    no_filter_events = L"unavailable on this Windows build: " + enabled.error().ToString();
+    log->Write(LogLevel::kWarn, L"capture",
+               L"volume queries and device I/O control " + *no_filter_events);
+  }
+  const std::scoped_lock view(view_mutex);
+  filter = {.on = false, .unavailable = *no_filter_events};
 }
 
 CaptureSessions::CaptureSessions(workers::Workers& workers, LogSink& log,
@@ -232,6 +257,11 @@ std::optional<Error> CaptureSessions::ended() const {
   return shared_->ended;
 }
 
+std::optional<Error> CaptureSessions::drain_error() const {
+  const std::scoped_lock lock(shared_->view_mutex);
+  return shared_->drain_error;
+}
+
 std::shared_ptr<RecordChannel> CaptureSessions::manifest_channel() const {
   const std::scoped_lock lock(shared_->view_mutex);
   return shared_->manifest_channel;
@@ -245,6 +275,33 @@ std::shared_ptr<RecordChannel> CaptureSessions::kernel_channel() const {
 std::shared_ptr<const OpenObjects> CaptureSessions::open_objects() const {
   const std::scoped_lock lock(shared_->view_mutex);
   return shared_->open;
+}
+
+FilterRows CaptureSessions::filter_rows() const {
+  const std::scoped_lock lock(shared_->view_mutex);
+  return shared_->filter;
+}
+
+bool CaptureSessions::TryFlush() {
+  const std::shared_ptr<Shared> owner = shared_;
+  const std::unique_lock lock = owner->session_lock.TryLock();
+  if (!lock.owns_lock() || !owner->manifest || !owner->kernel) {
+    return false;
+  }
+  for (etw::TraceSession* session : {owner->manifest.get(), owner->kernel.get()}) {
+    const Result<void> flushed = session->Flush();
+    if (!flushed && !owner->flush_warned) {
+      owner->flush_warned = true;
+      owner->log->Write(LogLevel::kWarn, L"capture", L"flush: " + flushed.error().ToString());
+    }
+  }
+  return true;
+}
+
+std::optional<LossCounts> CaptureSessions::TryPollLosses() {
+  const std::shared_ptr<Shared> owner = shared_;
+  const std::unique_lock lock = owner->session_lock.TryLock();
+  return lock.owns_lock() ? std::optional<LossCounts>(owner->LossesLocked()) : std::nullopt;
 }
 
 LossCounts CaptureSessions::PollLosses() {

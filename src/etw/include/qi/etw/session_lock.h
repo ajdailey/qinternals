@@ -42,6 +42,9 @@ class SessionLock {
 
   // Held across each session call. Blocks while another call holds it.
   [[nodiscard]] std::unique_lock<std::timed_mutex> Lock();
+  // The lock when no call holds it, else no lock: for a periodic call that can skip a turn, so it
+  // never queues in front of a stop.
+  [[nodiscard]] std::unique_lock<std::timed_mutex> TryLock();
   // Shutdown step 4 and the owning component's destructor.
   void StopAll() noexcept;
   // Registers shutdown step 4 (`step`): StopAll while `holder` exists. `holder` must own this

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -29,6 +30,14 @@ inline constexpr native::Guid kKernelProcessProvider{
     .data2 = 0x0E7B,
     .data3 = 0x422B,
     .data4 = {0xA0, 0xC7, 0x2F, 0xAD, 0x1F, 0xD0, 0xE7, 0x16}};
+
+// The IRP major functions of a kFilterOperation record's `info`.
+namespace irp_major {
+inline constexpr std::uint32_t kQueryVolumeInformation = 0x0A;
+inline constexpr std::uint32_t kSetVolumeInformation = 0x0B;
+inline constexpr std::uint32_t kDeviceControl = 0x0E;
+inline constexpr std::uint32_t kInternalDeviceControl = 0x0F;
+}  // namespace irp_major
 
 // Decodes the events of one source into drafts: the event's fields by name through its TDH layout
 // (etw::PayloadReader, every read bounds-checked), never by a fixed offset, except where a source
