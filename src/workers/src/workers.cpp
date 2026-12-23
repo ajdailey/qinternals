@@ -37,10 +37,10 @@ struct Repeating {
   std::atomic<bool> in_flight{false};
 };
 
-// Whether Windows ends the process a few seconds after this event (HandlerRoutine).
-[[nodiscard]] bool SystemEndsProcess(Trigger trigger) noexcept {
+// Whether Windows can end the process about 5 s after this event (HandlerRoutine, WM_ENDSESSION).
+[[nodiscard]] bool SystemCanEndProcess(Trigger trigger) noexcept {
   return trigger == Trigger::kConsoleClose || trigger == Trigger::kLogoff ||
-         trigger == Trigger::kSystemShutdown;
+         trigger == Trigger::kSystemShutdown || trigger == Trigger::kEndSession;
 }
 
 }  // namespace
@@ -296,7 +296,7 @@ void Workers::Shutdown(Trigger trigger) {
     for (const std::unique_ptr<TerminableWorker>& terminable : terminables_) {
       bound = std::max(bound, config_.join_bound + terminable->deadline());
     }
-    if (SystemEndsProcess(trigger)) {
+    if (SystemCanEndProcess(trigger)) {
       bound = std::min(bound, config_.system_end_join_bound);
     }
   }

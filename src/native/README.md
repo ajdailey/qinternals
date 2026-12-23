@@ -215,8 +215,10 @@ verified on a OneDrive folder).
   before each try. The temporary file, `<path>.<pid>.tmp`, is created new, never written through a
   link, and deleted when the object goes without a move; a process ended first leaves it.
   `WriteFileReplacing` is one write of it.
-- `CheckReplaceable` finds a target that is read-only or that another program holds open without
-  delete sharing.
+- `CheckReplaceable` finds a target that is read-only or that another program has open, with the
+  same tries as the move. It opens the target without sharing: `MoveFileExW` fails with
+  `ERROR_ACCESS_DENIED` beside a reader that shares delete access too (measured on 26300, NTFS). A
+  program that opens the target after the check still makes `Commit` fail.
 - `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point
   and checks the final path; `FinalPath::kFollow` follows a junction, for the executable's own
   folder. `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL
@@ -612,7 +614,7 @@ The executable is `qi_native_test` where the area names no other.
 | `CatalogSearchTest`, `DecidingSignatureTest` | Over fake searches: SHA-1 after SHA-256, the catalog that decides among several, a search that fails part way; which of the file's own results are searched for, and that only a catalog that verifies replaces one |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
-| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; `OnLocalDrive` over each form, a share and a pipe in each spelling |
+| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
 | `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |

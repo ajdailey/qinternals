@@ -106,6 +106,7 @@ qi_add_test(
   test/probes_test.cpp
   test/processes_test.cpp
   test/query_buffer_test.cpp
+  test/replace_tries_test.cpp
   test/restart_event_test.cpp
   test/scoped_state_test.cpp
   test/services_test.cpp

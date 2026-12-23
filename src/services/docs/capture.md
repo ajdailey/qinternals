@@ -23,10 +23,11 @@ while no start runs: a start empties the store. `CaptureController` keeps this o
   at. A failure of one session stops the other.
 - `CaptureStart::file` is where the capture is to be exported. The start fails before any session
   when the path is a folder (`kErrorDirectoryNotSupported`), when the file there is read-only
-  (`kErrorFileReadOnly`) or cannot be opened to be replaced (`native::CheckReplaceable`), or when no
-  temporary file can be created in its folder. A program that opens the file later makes the export
-  fail.
-- A merge that fails before the start's end fails the start; the capture is then stopped.
+  (`kErrorFileReadOnly`) or open in another program, whatever it shares (`kErrorSharingViolation`
+  after 250 ms of tries, `native::CheckReplaceable`), or when no temporary file can be created in its
+  folder. A program that opens the file later makes the export fail.
+- A merge that fails before the start's end fails the start with the merge's error; the capture is
+  then stopped.
 - `Ticket::Cancel` reaches the open-handle snapshot between two names. A cancel that comes after the
   snapshot loses: the completion then has a running capture, which the controller stops.
 - A failed or canceled start delivers no update after its completion.
@@ -38,7 +39,7 @@ while no start runs: a start empties the store. `CaptureController` keeps this o
 | Field | Meaning |
 |---|---|
 | `status` | `kEnded`: the capture stopped recording by itself, for `reason`. It keeps its sessions until `Stop`, which stores the last events |
-| `clearing` | A `Clear` of a running capture is still to take effect: `events` and an export have the old rows |
+| `clearing` | A `Clear` of a running capture is still to take effect: `events` and an export have the old rows. Never set on a stopped capture |
 | `events`, `discarded` | The rows stored since the start or the last clear, and the oldest of them released to make room |
 | `losses` | Events with no row: `dropped` (QInternals' buffers full), `unreadable` (not decoded), `events_lost` and `buffers_lost` (reported by Windows) |
 | `elapsed` | From the start's end to the stop's begin |

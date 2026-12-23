@@ -77,6 +77,9 @@ struct CaptureEnvironment {
   // The time by which a stop and the merge it ends keep to the stop's bound.
   std::function<std::chrono::steady_clock::time_point()> stop_clock =
       std::chrono::steady_clock::now;
+  // Runs on the starting thread once the capture's threads run, before the start tells its result.
+  // Set by tests only.
+  std::function<void()> after_threads_start{};
 };
 [[nodiscard]] CaptureEnvironment SystemCaptureEnvironment();
 
@@ -99,8 +102,9 @@ class Capture {
 
   // Starts a capture into a new store. Fails with ERROR_INVALID_STATE unless stopped or failed and
   // the last run's threads end within 1 s, with ERROR_CANCELLED when `stop` or a Stop comes during
-  // it, or as CaptureSessions::Start, or when the merge fails meanwhile; it is then stopped. Blocks
-  // (the open-handle snapshot): call it from a worker.
+  // it, or as CaptureSessions::Start, or when the merge fails meanwhile, with ERROR_OUTOFMEMORY or
+  // ERROR_INTERNAL_ERROR and its reason; it is then stopped. Blocks (the open-handle snapshot):
+  // call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const StoreLimits& limits,
                                    const std::stop_token& stop);
   // ERROR_ELEVATION_REQUIRED when Start would fail with it. Changes nothing.
@@ -111,7 +115,8 @@ class Capture {
   // from a worker.
   [[nodiscard]] bool Stop();
   // Replaces the store with an empty one, at the merge's next turn when it runs: view()->clearing
-  // until then, and its generation then advances. Rows of events before the call are left out.
+  // until then or until the capture is stopped, and its generation then advances. Rows of events
+  // before the call are left out.
   void Clear();
 
   [[nodiscard]] CapturePhase phase() const noexcept;

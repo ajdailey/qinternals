@@ -339,5 +339,34 @@ TEST_F(CaptureStoreTest, AStopEndsInItsBoundBesideAMergeThatDoesNot) {
   gate->release.store(true);
 }
 
+// That merge takes no more orders: a Clear before the stop is done by the stop, one after it at
+// once, and neither again when the merge ends.
+TEST_F(CaptureStoreTest, AClearBesideAMergeThatOutlivesTheStopIsNotPending) {
+  constexpr std::chrono::milliseconds kStopBound{200};
+  const auto gate = std::make_shared<Gate>();
+  gate->when = [] { return true; };
+  Capture capture(workers_, log_, Backend(), Environment(gate));
+  CaptureOptions options = test::SmallOptions();
+  options.stop_bound = kStopBound;
+  ASSERT_TRUE(Start(capture, options).has_value());
+  ASSERT_TRUE(Eventually([&] { return capture.view()->merge_bytes.Total() != 0; }));
+  gate->armed.store(true);
+  ASSERT_TRUE(Eventually([&] { return gate->held.load(); }));
+  std::shared_ptr<const EventStore> store = capture.view()->store;
+  capture.Clear();
+  ASSERT_TRUE(capture.view()->clearing);
+  EXPECT_FALSE(capture.Stop());
+  EXPECT_FALSE(capture.view()->clearing);
+  EXPECT_NE(std::exchange(store, capture.view()->store), capture.view()->store);
+  capture.Clear();
+  EXPECT_FALSE(capture.view()->clearing);
+  EXPECT_NE(std::exchange(store, capture.view()->store), capture.view()->store);
+  EXPECT_NE(capture.view()->merge_bytes.Total(), 0U) << "the merge still runs";
+  gate->release.store(true);
+  EXPECT_TRUE(Eventually([&] { return capture.view()->merge_bytes.Total() == 0; }));
+  EXPECT_EQ(capture.view()->store, store);
+  EXPECT_FALSE(capture.view()->clearing);
+}
+
 }  // namespace
 }  // namespace qi::capture

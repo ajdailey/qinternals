@@ -30,9 +30,9 @@ class ReplacingFile {
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes);
   // Flushes the file and moves it over the path (MoveFileExW, MOVEFILE_REPLACE_EXISTING |
   // MOVEFILE_WRITE_THROUGH). A move that fails with ERROR_SHARING_VIOLATION or ERROR_ACCESS_DENIED
-  // (a reader without delete sharing, a scanner) is retried every 25 ms for 250 ms. `stop` is
-  // looked at after the flush and before each try: ERROR_CANCELLED once requested. The last call:
-  // after a failure `path` is unchanged and the temporary file is deleted.
+  // (another program has the file open, whatever it shares) is retried every 25 ms for 250 ms.
+  // `stop` is looked at after the flush and before each try: ERROR_CANCELLED once requested. The
+  // last call: after a failure `path` is unchanged and the temporary file is deleted.
   [[nodiscard]] Result<void> Commit(const std::stop_token& stop = {});
 
  private:
@@ -43,8 +43,10 @@ class ReplacingFile {
 };
 
 // Whether a Commit could replace what is at `path` now: ERROR_FILE_READ_ONLY for a read-only file,
-// else the error of opening it with DELETE access and full sharing (ERROR_SHARING_VIOLATION for a
-// file another program holds open without delete sharing). Success when nothing is there. Blocks.
+// else the error of opening it with DELETE access and no sharing (ERROR_SHARING_VIOLATION for a
+// file another program has open, whatever it shares), tried as often as Commit tries its move.
+// Success when nothing is there. A program that opens the file later still makes the Commit fail.
+// Blocks.
 [[nodiscard]] Result<void> CheckReplaceable(const std::wstring& path);
 
 }  // namespace qi::native

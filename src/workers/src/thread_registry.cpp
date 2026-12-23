@@ -114,23 +114,14 @@ void ThreadRegistry::Close() {
 }
 
 void ThreadRegistry::Raise(std::vector<Waited>& waited) {
-  std::vector<std::wstring> failures;
-  {
-    const std::scoped_lock lock(mutex_);
-    for (ThreadEntry& entry : entries_) {
-      const auto it = std::ranges::find(waited, &entry, &Waited::entry);
-      if (it == waited.end() || it->exited || entry.ended) {
-        continue;
-      }
-      if (const Result<void> raised = raise_(entry.thread.native_handle());
-          !raised && !std::exchange(it->raise_failed, true)) {
-        failures.push_back(std::format(L"{}: {}", entry.name, raised.error().ToString()));
-      }
+  for (Waited& item : waited) {
+    if (!item.handle || native::ThreadHasExited(item.handle->get())) {
+      continue;
     }
-  }
-  if (log_->Enabled(LogLevel::kDebug)) {
-    for (const std::wstring& failure : failures) {
-      log_->Write(LogLevel::kDebug, kLogComponent, failure);
+    if (const Result<void> raised = raise_(item.handle->get());
+        !raised && !std::exchange(item.raise_failed, true) && log_->Enabled(LogLevel::kDebug)) {
+      log_->Write(LogLevel::kDebug, kLogComponent,
+                  std::format(L"{}: {}", item.name, raised.error().ToString()));
     }
   }
 }
@@ -146,6 +137,7 @@ std::vector<Survivor> ThreadRegistry::JoinUntil(std::chrono::steady_clock::time_
       }
       waited.push_back(
           {.entry = &entry,
+           .name = entry.name,
            .handle = native::OwnedThreadHandle::Duplicate(entry.thread.native_handle())});
     }
   }

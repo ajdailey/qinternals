@@ -526,7 +526,10 @@ Window close, File > Exit (which posts `WM_CLOSE`) and `WM_ENDSESSION` cancel th
 stop the controllers (every command disabled, no result applied), cancel the icon loads, then
 close the dialogs. Close and Exit destroy the window, the message loop ends on `WM_QUIT`, and
 `RunProgram` runs `Workers::Shutdown` with the window's trigger. `WM_ENDSESSION` runs
-`Workers::Shutdown(kEndSession)` before it returns, since Windows ends the process when it does.
+`Workers::Shutdown(kEndSession)` before it returns, since Windows can end the process when it does.
+Its join takes at most 3 s of the 5 s Windows gives the message
+([workers](../workers/README.md#join-expiry)); the window's own part waits for nothing.
+`WM_QUERYENDSESSION` returns TRUE at once.
 `App` is destroyed after the shutdown: queued tasks use the services it holds.
 
 ## Resources

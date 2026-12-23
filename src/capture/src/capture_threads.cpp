@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -30,6 +31,8 @@ using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
 constexpr std::uint32_t kErrorCancelled = 1223;
+constexpr std::uint32_t kErrorOutOfMemory = 14;
+constexpr std::uint32_t kErrorInternal = 1359;
 constexpr std::int64_t kMillisecondsPerSecond = 1000;
 // The merge looks at empty channels again after this long.
 constexpr milliseconds kIdleWait{25};
@@ -38,6 +41,17 @@ constexpr std::size_t kFlushRecords = detail::MergePump::kTurnStores;
 // The flush thread reads the losses every so many flushes: once a second.
 constexpr unsigned kFlushesPerLossRead = 4;
 constexpr std::wstring_view kCutShort = L"the capture was cut short: the program closes";
+
+// The Win32 code of the exception in flight, for a catch (...) block.
+[[nodiscard]] std::uint32_t CurrentExceptionCode() noexcept {
+  try {
+    throw;
+  } catch (const std::bad_alloc&) {
+    return kErrorOutOfMemory;
+  } catch (...) {
+    return kErrorInternal;
+  }
+}
 
 [[nodiscard]] std::size_t BytesOf(const OpenObjects& open) noexcept {
   std::size_t bytes = open.processes.capacity() * sizeof(KnownProcess);
@@ -110,15 +124,11 @@ class Capture::Shared::ThreadMark {
   void EndMergeLocked() const noexcept {
     try {
       shared_->next.merge_bytes = left_;
-      // Not taken, or taken by a merge that failed before it had the new store.
-      const bool ordered = std::exchange(shared_->orders.clear_from, std::nullopt).has_value();
-      if (ordered || shared_->next.clearing) {
-        shared_->ClearLocked();
-      } else {
+      if (!shared_->EndClearLocked()) {
         shared_->PublishLocked();
       }
     } catch (...) {
-      shared_->next.clearing = false;  // Without memory for an empty store the rows stay.
+      return;  // Without memory for an empty store the rows stay.
     }
   }
 
@@ -264,6 +274,16 @@ void Capture::Shared::ClearLocked() {
   }
 }
 
+bool Capture::Shared::EndClearLocked() {
+  const bool ordered = std::exchange(orders.clear_from, std::nullopt).has_value();
+  // Not ordered: taken by a merge that ended before it had the new store.
+  const bool pending = std::exchange(next.clearing, false) || ordered;
+  if (pending) {
+    ClearLocked();
+  }
+  return pending;
+}
+
 void Capture::Shared::ReleaseReplaced() noexcept {
   try {
     std::vector<std::shared_ptr<const EventStore>> stores;
@@ -332,6 +352,7 @@ void Capture::Shared::MergeEndedLocked(bool complete, std::wstring reason) noexc
 }
 
 void Capture::Shared::MergeFailed(std::uint64_t id) noexcept {
+  const std::uint32_t error = CurrentExceptionCode();
   std::wstring text;
   try {
     text = L"the merge failed: " + CurrentExceptionText();
@@ -347,6 +368,7 @@ void Capture::Shared::MergeFailed(std::uint64_t id) noexcept {
     if (id != run_id) {
       return;
     }
+    merge_error = error;
     next.complete = false;
     if (next.reason.empty()) {
       next.reason = std::move(text);
@@ -400,6 +422,9 @@ void Capture::Shared::PublishLocked() {
 void Capture::Shared::SetPhaseLocked(CapturePhase to) noexcept {
   phase.store(to);
   try {
+    if (to == CapturePhase::kStopped) {
+      static_cast<void>(EndClearLocked());
+    }
     PublishLocked();
   } catch (...) {
     if (spare) {

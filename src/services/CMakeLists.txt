@@ -58,7 +58,9 @@ qi_add_test(
   services
   test/abandonable_call_test.cpp
   test/busy_test.cpp
+  test/capture_rows_test.cpp
   test/capture_service_test.cpp
+  test/capture_start_test.cpp
   test/delivery_test.cpp
   test/dotnet_service_test.cpp
   test/endpoint_table_report_test.cpp

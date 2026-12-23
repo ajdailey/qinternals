@@ -56,11 +56,19 @@ inline constexpr ChannelLimits kSmall{.records = 16, .bytes = 4096, .max_record_
 // What the fake backend was asked, in order.
 struct Calls {
   std::mutex mutex;
+  std::condition_variable changed;
   std::vector<std::wstring> log;
 
   void Add(std::wstring call) {
     const std::scoped_lock lock(mutex);
     log.push_back(std::move(call));
+    changed.notify_all();
+  }
+  // Whether `call` came, within kHeld.
+  [[nodiscard]] bool Came(const std::wstring& call) {
+    std::unique_lock lock(mutex);
+    return changed.wait_for(lock, kHeld,
+                            [this, &call] { return std::ranges::contains(log, call); });
   }
   [[nodiscard]] std::vector<std::wstring> Taken() {
     const std::scoped_lock lock(mutex);

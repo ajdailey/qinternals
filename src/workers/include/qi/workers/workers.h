@@ -55,8 +55,8 @@ struct Config {
   std::size_t cpu_threads = 0;  // 0: std::thread::hardware_concurrency(), at least 1.
   std::size_t io_threads = 4;
   std::chrono::milliseconds join_bound = kDefaultJoinBound;
-  // The whole of step 3 for kConsoleClose, kLogoff and kSystemShutdown, whose process Windows ends
-  // about 5 s after the event: steps 4 and 5 need the rest.
+  // The whole of step 3 for kConsoleClose, kLogoff, kSystemShutdown and kEndSession, whose process
+  // Windows can end about 5 s after the event: steps 4 and 5 need the rest.
   std::chrono::milliseconds system_end_join_bound = kDefaultSystemEndJoinBound;
   // How long the shutdown waits, after step 5, for the DedicatedAbandonable threads and then for
   // the DedicatedUntilRelease threads to end.
@@ -67,8 +67,8 @@ struct Config {
   // Runs first on each Dedicated, DedicatedUntilRelease and DedicatedAbandonable thread, before
   // its task's stop check and outside the task wrapper: it must not throw. Set by tests only.
   std::function<void()> before_dedicated_task{};
-  // How the joins raise a thread's priority. It runs under a lock of Workers and must not call it.
-  // Set by tests only.
+  // How the joins raise a thread's priority, on the thread that runs the shutdown. Set by tests
+  // only.
   std::function<Result<void>(native::ThreadHandle)> raise_priority = &native::RaiseToNormalPriority;
 };
 
@@ -98,7 +98,7 @@ class TimerHandle {
 //
 // Shutdown(trigger) is the one stop path. The first call runs the steps in order: 1 stop new
 // operations, 2 cancel, 3 join every thread within Config::join_bound plus the longest
-// terminable deadline (Config::system_end_join_bound where Windows ends the process), 4 stop
+// terminable deadline (Config::system_end_join_bound where Windows can end the process), 4 stop
 // sessions, 5 release; steps 1, 2, 4 and 5 also run the steps components registered for them, in
 // reverse order of registration. A later call on the thread running the shutdown returns at once; a
 // later call on another thread waits until the first has finished, so a console handler does not

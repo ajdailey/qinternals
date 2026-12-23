@@ -29,9 +29,11 @@ constexpr int kEndPart = 10;
 
 using std::chrono::steady_clock;
 
-// Of a start whose merge failed, or that the program's end cut, for `reason`.
-[[nodiscard]] Error StartCut(const std::wstring& reason) {
-  return Error::Win32(kErrorCancelled, reason.empty() ? L"start of the capture" : reason);
+// Of a start whose merge failed with `merge_error`, or that the program's end cut (0), for
+// `reason`.
+[[nodiscard]] Error StartCut(std::uint32_t merge_error, const std::wstring& reason) {
+  return Error::Win32(merge_error != 0 ? merge_error : kErrorCancelled,
+                      reason.empty() ? L"start of the capture" : reason);
 }
 
 }  // namespace
@@ -98,6 +100,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
     shared.spare = std::make_shared<CaptureView>();
     shared.start_stop = start_stop;
     shared.stop_bound = options.stop_bound;
+    shared.merge_error = 0;
     run->id = ++shared.run_id;
     run->clock = shared.environment.clock();
     shared.next = CaptureView{
@@ -120,6 +123,9 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
       run->open = shared.sessions->open_objects();
       names_given_up = run->open->given_up;
       started = shared.StartThreads(shared_, run);
+      if (started && shared.environment.after_threads_start) {
+        shared.environment.after_threads_start();
+      }
     }
   } catch (...) {
     shared.CancelThreads();
@@ -140,7 +146,8 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
     }
     // The merge failed, or the program closes: that end set the phase and the reason.
     if (phase == CapturePhase::kStopping) {
-      return std::unexpected(StartCut(shared.next.reason));  // A Stop found it first and ends it.
+      return std::unexpected(
+          StartCut(shared.merge_error, shared.next.reason));  // A Stop found it first and ends it.
     }
     shared.SetPhaseLocked(CapturePhase::kStopping);  // A Stop from here on waits for kStopped.
   }
@@ -150,7 +157,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
   const std::scoped_lock lock(shared.mutex);
   if (started) {
     shared.SetPhaseLocked(CapturePhase::kStopped);
-    return std::unexpected(StartCut(shared.next.reason));
+    return std::unexpected(StartCut(shared.merge_error, shared.next.reason));
   }
   shared.next.reason = started.error().ToString();
   shared.SetPhaseLocked(CapturePhase::kStopped);
@@ -161,6 +168,7 @@ Result<void> Capture::CheckElevated() const { return shared_->sessions->CheckEle
 
 bool Capture::Stop() {
   Shared& shared = *shared_;
+  const Shared::ReplacedRelease release(shared);
   std::unique_lock lock(shared.mutex);
   const steady_clock::time_point deadline = shared.environment.stop_clock() + shared.stop_bound;
   while (shared.phase.load() == CapturePhase::kStarting ||
@@ -208,8 +216,7 @@ bool Capture::Stop() {
     if (shared.merge_task) {
       shared.merge_task->Cancel();
     }
-    ++shared.run_id;               // What that merge still reports is of no run,
-    shared.next.clearing = false;  // and a Clear it had to do is dropped.
+    ++shared.run_id;  // What that merge still reports is of no run.
   }
   try {
     if (!ended && shared.next.reason.empty()) {
@@ -232,7 +239,8 @@ void Capture::Clear() {
   const std::int64_t from = shared.environment.now();
   const Shared::ReplacedRelease release(shared);
   const std::scoped_lock lock(shared.mutex);
-  if (shared.merge_running) {
+  // The merge of a stopped capture can still run, but takes no more orders.
+  if (shared.merge_running && shared.phase.load() != CapturePhase::kStopped) {
     shared.orders.clear_from = from;
     shared.next.clearing = true;
     shared.changed.notify_all();

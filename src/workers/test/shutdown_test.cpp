@@ -307,6 +307,10 @@ TEST(JoinExpiryChild, DISABLED_IgnoresStopAtSystemShutdown) {
   RunIgnoresStopChild(Trigger::kSystemShutdown);
 }
 
+TEST(JoinExpiryChild, DISABLED_IgnoresStopAtEndSession) {
+  RunIgnoresStopChild(Trigger::kEndSession);
+}
+
 // The text after `prefix` to the end of its line in `output`; empty when `prefix` is missing.
 [[nodiscard]] std::string ValueAfter(const std::string& output, const std::string& prefix) {
   const std::size_t at = output.find(prefix);
@@ -351,11 +355,11 @@ TEST(ShutdownTest, JoinExpiryReportsTheSurvivorAndEndsTheProcess) {
   EXPECT_LT(child->ended - started, kExpiryBound);
 }
 
-// Windows ends the process about 5 s after these events: the sessions are stopped by then.
-TEST(ShutdownTest, JoinExpiryLeavesTimeForTheSessionsWhereWindowsEndsTheProcess) {
+// Windows can end the process about 5 s after these events: the sessions are stopped by then.
+TEST(ShutdownTest, JoinExpiryLeavesTimeForTheSessionsWhereWindowsCanEndTheProcess) {
   constexpr std::chrono::seconds kSystemBound{5};
-  for (const wchar_t* name :
-       {L"IgnoresStopAtConsoleClose", L"IgnoresStopAtLogoff", L"IgnoresStopAtSystemShutdown"}) {
+  for (const wchar_t* name : {L"IgnoresStopAtConsoleClose", L"IgnoresStopAtLogoff",
+                              L"IgnoresStopAtSystemShutdown", L"IgnoresStopAtEndSession"}) {
     const Result<test_support::ChildOutcome> child = test_support::RunThisExecutable(
         test_support::DisabledTestArguments(L"JoinExpiryChild", name), kChildBound);
     ASSERT_TRUE(child.has_value()) << ::testing::PrintToString(child.error().ToString());

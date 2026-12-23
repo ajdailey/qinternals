@@ -30,6 +30,7 @@ using services::CaptureStatus;
 using services::CaptureUpdate;
 using Lines = std::vector<std::wstring>;
 
+constexpr std::uint32_t kErrorOutOfMemory = 14;
 constexpr std::uint32_t kErrorDiskFull = 112;
 constexpr std::uint64_t kEvents = 70;
 constexpr std::uint64_t kDiscarded = 9;
@@ -184,7 +185,7 @@ TEST_F(CaptureCommandTest, AFailedStartEndsTheCommandInEveryState) {
     err_.clear();
     Start({.output = L"mock.csv", .seconds = kSeconds});
     service_.current() = At(0ms, status);
-    service_.Started(std::unexpected(Error::Win32(services::kErrorCancelled, L"mock merge")));
+    service_.Started(std::unexpected(Error::Win32(kErrorOutOfMemory, L"mock merge")));
     EXPECT_EQ(finished_, 1);
     EXPECT_EQ(Finish(), kHandlesFailed);
     ASSERT_EQ(err_.size(), 1U);

@@ -193,6 +193,28 @@ TEST(FilesTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
   EXPECT_EQ(guard.Delta(), kUnchanged);
 }
 
+// The move fails beside a reader that shares delete access too, and the check tells it first.
+TEST(FilesTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
+  const ScopedTempDir dir;
+  const std::wstring path = (dir.path() / L"rows.csv").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
+  for (const DWORD sharing : {DWORD{FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE},
+                              DWORD{FILE_SHARE_DELETE}, DWORD{FILE_SHARE_READ}}) {
+    const wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ, sharing, nullptr,
+                                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    ASSERT_TRUE(reader) << sharing;
+    const Result<void> checked = CheckReplaceable(path);
+    ASSERT_FALSE(checked) << sharing;
+    EXPECT_EQ(checked.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
+    Result<ReplacingFile> file = ReplacingFile::Create(path);
+    ASSERT_TRUE(file);
+    EXPECT_TRUE(file->Write(Bytes("new")));
+    EXPECT_FALSE(file->Commit()) << sharing;
+  }
+  EXPECT_TRUE(CheckReplaceable(path)) << "the readers are closed";
+  EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
+}
+
 TEST(FilesTest, MoveFailsWhileAReaderLacksDeleteSharing) {
   const ScopedTempDir dir;
   const std::wstring from = (dir.path() / L"a").wstring();

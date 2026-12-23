@@ -288,7 +288,7 @@ The file is complete when `qi` prints the number of rows written.
 
 | Option | Effect |
 |---|---|
-| `-o <file.csv>` | Writes the events to this file, replacing an existing one. The name must end in `.csv`. Recording does not start when the existing file is read-only or open in a program that prevents replacing it. Without `-o`, `qi` prints only the counts |
+| `-o <file.csv>` | Writes the events to this file, replacing an existing one. The name must end in `.csv`. Recording does not start when the existing file is read-only or open in another program. Without `-o`, `qi` prints only the counts |
 | `--seconds <n>` | Stops after `n` seconds of recording, a whole number from 1; Ctrl+C stops sooner |
 | `--costly` | Also records volume queries and device control requests, which adds many events. Where Windows does not allow it, stderr reports the reason and the rest is recorded |
 | `--no-stacks` | Records no call stacks. The file is smaller and has no **Stack** column |

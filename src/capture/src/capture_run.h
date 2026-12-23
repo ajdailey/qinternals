@@ -81,6 +81,8 @@ struct Capture::Shared {
   void SetStoreLocked(std::shared_ptr<const EventStore> store);
   // Publishes an empty store in place of the stopped capture's. Under mutex.
   void ClearLocked();
+  // Does a Clear the merge has not done and takes no more; false when there was none. Under mutex.
+  bool EndClearLocked();
   void ReleaseReplaced() noexcept;
   void Measure(Run& run, const detail::Merger& merger);
   // The merge of run `id` ended: the phase it leaves, and why.
@@ -94,7 +96,8 @@ struct Capture::Shared {
   // Publishes `next` as a CaptureView; the store of the last one goes to `replaced` when it is
   // another. Under mutex.
   void PublishLocked();
-  // Also wakes every waiter; without memory for a view, publishes `spare`. Under mutex.
+  // Also wakes every waiter, and at kStopped does a pending Clear; without memory for a view,
+  // publishes `spare`. Under mutex.
   void SetPhaseLocked(CapturePhase to) noexcept;
 
   workers::Workers* workers;
@@ -111,7 +114,8 @@ struct Capture::Shared {
   std::vector<std::shared_ptr<const EventStore>> replaced;
   std::uint64_t run_id = 0;
   bool merge_running = false;
-  bool merge_reported = false;  // The merge of this start told its end.
+  bool merge_reported = false;    // The merge of this start told its end.
+  std::uint32_t merge_error = 0;  // Why it failed, a Win32 code; 0 when it did not.
   bool flush_running = false;
   std::stop_source start_stop;
   Orders orders;

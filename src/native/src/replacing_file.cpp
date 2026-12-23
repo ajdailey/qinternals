@@ -4,8 +4,10 @@
 #include <windows.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <span>
@@ -14,12 +16,12 @@
 #include <utility>
 
 #include "qi/common/error.h"
+#include "replace_tries.h"
 
 namespace qi::native {
 namespace {
 
-constexpr int kMoveTries = 10;
-constexpr DWORD kMoveRetryMilliseconds = 25;
+constexpr DWORD kRetryMilliseconds = 25;
 constexpr std::size_t kFlushBytes = std::size_t{16} << 20;
 
 [[nodiscard]] Error LastError(std::wstring operation) {
@@ -34,6 +36,21 @@ constexpr std::size_t kFlushBytes = std::size_t{16} << 20;
 }
 
 }  // namespace
+
+std::uint32_t TryWhileInUse(const std::stop_token& stop,
+                            const std::function<std::uint32_t()>& attempt) {
+  for (int tries = 1;; ++tries) {
+    if (stop.stop_requested()) {
+      return ERROR_CANCELLED;
+    }
+    const std::uint32_t result = attempt();
+    if ((result != ERROR_SHARING_VIOLATION && result != ERROR_ACCESS_DENIED) ||
+        tries == kReplaceTries) {
+      return result;
+    }
+    Sleep(kRetryMilliseconds);
+  }
+}
 
 struct ReplacingFile::State {
   State(std::wstring target, std::wstring beside)
@@ -107,22 +124,16 @@ Result<void> ReplacingFile::Commit(const std::stop_token& stop) {
   }
   state->file.reset();
   constexpr DWORD kFlags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
-  for (int attempt = 1;; ++attempt) {
-    if (stop.stop_requested()) {
-      return std::unexpected(
-          Error::Win32(ERROR_CANCELLED, std::format(L"replace {}", state->path)));
-    }
-    if (MoveFileExW(state->temporary.c_str(), state->path.c_str(), kFlags) != FALSE) {
-      state->created = false;
-      return {};
-    }
-    const DWORD error = GetLastError();
-    if ((error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) ||
-        attempt == kMoveTries) {
-      return std::unexpected(Error::Win32(error, std::format(L"MoveFileExW({})", state->path)));
-    }
-    Sleep(kMoveRetryMilliseconds);
+  const std::uint32_t moved = TryWhileInUse(stop, [&state]() -> std::uint32_t {
+    return MoveFileExW(state->temporary.c_str(), state->path.c_str(), kFlags) != FALSE
+               ? ERROR_SUCCESS
+               : GetLastError();
+  });
+  if (moved != ERROR_SUCCESS) {
+    return std::unexpected(Error::Win32(moved, std::format(L"MoveFileExW({})", state->path)));
   }
+  state->created = false;
+  return {};
 }
 
 Result<void> CheckReplaceable(const std::wstring& path) {
@@ -130,17 +141,18 @@ Result<void> CheckReplaceable(const std::wstring& path) {
   if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0) {
     return std::unexpected(Error::Win32(ERROR_FILE_READ_ONLY, path));
   }
-  // The name itself, as the move takes it: a link's target is not opened.
-  const wil::unique_hfile file(CreateFileW(
-      path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  if (!file) {
-    Error error = LastError(std::format(L"CreateFileW({}, replace)", path));
-    if (error.code() != ERROR_FILE_NOT_FOUND && error.code() != ERROR_PATH_NOT_FOUND) {
-      return std::unexpected(std::move(error));
-    }
+  const std::uint32_t opened = TryWhileInUse({}, [&path]() -> std::uint32_t {
+    // No sharing: the move fails beside any reader, also one that shares delete access. The name
+    // itself, as the move takes it: a link's target is not opened.
+    const wil::unique_hfile file(CreateFileW(path.c_str(), DELETE, 0, nullptr, OPEN_EXISTING,
+                                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                                             nullptr));
+    return file ? ERROR_SUCCESS : GetLastError();
+  });
+  if (opened == ERROR_SUCCESS || opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND) {
+    return {};
   }
-  return {};
+  return std::unexpected(Error::Win32(opened, std::format(L"CreateFileW({}, replace)", path)));
 }
 
 }  // namespace qi::native

@@ -92,6 +92,7 @@ class ThreadRegistry : public std::enable_shared_from_this<ThreadRegistry> {
   // A thread a join waits for.
   struct Waited {
     ThreadEntry* entry;
+    std::wstring name;
     // A duplicate, so a terminable worker's Terminate can close the entry's handle meanwhile.
     Result<native::OwnedThreadHandle> handle;
     bool exited = false;
@@ -99,6 +100,7 @@ class ThreadRegistry : public std::enable_shared_from_this<ThreadRegistry> {
   };
 
   void Ended(ThreadEntry* entry);
+  // Without mutex_: a thread in background mode can hold it, and runs on once it is raised.
   void Raise(std::vector<Waited>& waited);
   // Removes entries whose thread has exited, with mutex_ held; the caller joins them after
   // releasing it.
