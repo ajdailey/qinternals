@@ -74,7 +74,8 @@ target_link_libraries(qi_native PRIVATE cfgmgr32 iphlpapi ws2_32)
 # for the module tests; loopback sockets for the endpoint tests. Its sources are here because they
 # resolve ntdll exports, load modules and cast socket addresses.
 qi_add_core_library(native_testing src/testing/load_observer.cpp src/testing/loopback_sockets.cpp
-                     src/testing/module_fixtures.cpp src/testing/unlinked_module.cpp)
+                     src/testing/module_fixtures.cpp src/testing/thread_cycles.cpp
+                     src/testing/unlinked_module.cpp)
 target_include_directories(qi_native_testing PUBLIC testing/include PRIVATE src)
 target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi::wil ws2_32)
 
@@ -86,6 +87,7 @@ qi_add_test(
   test/elevation_test.cpp
   test/endpoint_decoders_test.cpp
   test/endpoints_test.cpp
+  test/etw_calls_test.cpp
   test/files_test.cpp
   test/folders_test.cpp
   test/fuzz_corpus_test.cpp

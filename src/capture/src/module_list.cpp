@@ -15,6 +15,10 @@ namespace {
   return module->base;
 }
 
+[[nodiscard]] std::size_t TextBytes(const std::unique_ptr<const ModuleInfo>& module) {
+  return module->path.size() * sizeof(wchar_t);
+}
+
 }  // namespace
 
 std::ptrdiff_t ModuleList::Load(std::uint64_t id, std::uint64_t base, std::uint64_t size,
@@ -26,9 +30,11 @@ std::ptrdiff_t ModuleList::Load(std::uint64_t id, std::uint64_t base, std::uint6
       --first;
     }
   }
+  text_bytes_ += path.size() * sizeof(wchar_t);
   auto last = first;
   while (last != modules_.end() &&
          ((*last)->base < base || (*last)->base - base < size || (*last)->base == base)) {
+    text_bytes_ -= TextBytes(*last);
     ++last;
   }
   const std::ptrdiff_t replaced = std::distance(first, last);
@@ -43,6 +49,7 @@ bool ModuleList::Unload(std::uint64_t base) {
   if (at == modules_.end() || (*at)->base != base) {
     return false;
   }
+  text_bytes_ -= TextBytes(*at);
   modules_.erase(at);
   return true;
 }

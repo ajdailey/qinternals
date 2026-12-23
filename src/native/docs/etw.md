@@ -21,7 +21,8 @@ buffers on demand (`EVENT_TRACE_CONTROL_FLUSH`).
 system-logger session. `EnableFlags` has no flag for them; the group masks of
 `TraceSetInformation(TraceSystemTraceEnableFlagsInfo)` do, eight `ULONG`s whose layout and group bits
 the SDK does not define. The call reads the masks, sets the bit of the pre-operation callbacks, writes
-them and reads them back: it fails with the system's error, or when the bit did not stay.
+them and reads them back: it fails with the system's error, or when the bit did not stay. A failure
+after the write restores the masks read first, so no filter event follows a failed call.
 
 `EnableProvider` passes `ENABLE_TRACE_PARAMETERS` (version 2) to `EnableTraceEx2`, with
 `EVENT_ENABLE_PROPERTY_STACK_TRACE` when the provider asks for stacks. A provider with

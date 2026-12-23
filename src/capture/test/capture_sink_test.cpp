@@ -61,7 +61,7 @@ class ScriptedDecoder final : public Decoder {
 }
 
 TEST(CaptureSinkTest, EventsReachTheChannelWithTheirStacksAndFailuresAreCounted) {
-  auto channel = std::make_shared<RecordChannel>(kDefaultChannelLimits);
+  auto channel = std::make_shared<RecordChannel>(kManifestChannelLimits);
   CaptureSink sink(Scripted(), test::LookupOf(std::nullopt), channel);
   constexpr std::array<std::uint64_t, 3> kFrames{0x7FF6'0000'1000, 0x7FF6'0000'2000,
                                                  0x7FF6'0000'3000};

@@ -341,9 +341,11 @@ settings, the system-logger mode, stacks and state requests are in [docs/etw.md]
   (`ERROR_WMI_INSTANCE_NOT_FOUND`), and keeps it on any other failure. `StopByName` makes the same
   call by the session's name and releases the handle alike. The destructor stops a session still
   held, by its name when the handle fails.
-- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its payload, its
-  stack and its system record are valid during the callback only, and `QueryEventLayout`
-  (`TdhGetEventInformation`) reads the record, so call it there.
+- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its time stays a query
+  performance counter value (`PROCESS_TRACE_MODE_RAW_TIMESTAMP`; without it `ProcessTrace` converts
+  each time to system time). Its payload, its stack and its system record are valid during the
+  callback only, and `QueryEventLayout` (`TdhGetEventInformation`) reads the record, so call it
+  there.
 - `ProcessRealTimeTrace` blocks until its `EtwTrace` closes or the session stops.
 - `ListSessionNames` doubles its `QueryAllTracesW` array on `ERROR_MORE_DATA`, up to 1,024 sessions.
 
@@ -614,6 +616,7 @@ The executable is `qi_native_test` where the area names no other.
 | `FuzzCorpusTest` | The `loader_walk` and `process_params` seeds through their harnesses, each to its expected outcome |
 | `SystemInformationTest` | A cut reply, a name outside it, a parent PID past 32 bits, and a next-entry offset that is unaligned, past the end or inside the same entry are refused |
 | `EndpointDecodersTest` | Each family's row, no rows, a reply shorter than its header, a row count past the reply, bytes past the last row |
+| `EtwCallsTest` | What `OpenRealTimeTrace` asks of `OpenTraceW`: raw event times, and the caller's sink |
 | `EndpointsTest` | 1,000 loopback listeners of this process in one IPv4 TCP table read from a 64-byte first buffer; the owner module of a listener; a UDP socket; the service names of ports 80/TCP and 53/UDP |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `DiskCountersTest` | Over scripted disks: a disk failing every read left out without a listing, the listing again after `kDiskRelist`, a failed listing returned and retried on the next read |
@@ -632,6 +635,7 @@ The executable is `qi_native_test` where the area names no other.
 
 - `LoopbackSocket`: the listeners, connected pairs and UDP sockets on a loopback address with an
   ephemeral port that the endpoint tests open.
+- `ThreadCycles`: the processor time of the calling thread, for the capture's benchmark.
 - The module fixtures the module tests link: a module loaded as a module, without references or as
   an image resource; the unlink routine, which takes one entry out of this process's load-order list
   under the loader lock and relinks it; and a write that links a child's last loader entry back to

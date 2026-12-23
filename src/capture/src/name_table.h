@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "lru_slots.h"
 #include "qi/capture/hash_index.h"
 
 namespace qi::capture::detail {
@@ -51,15 +52,10 @@ class NameTable {
   [[nodiscard]] std::size_t RetainedBytes() const noexcept;
 
  private:
-  static constexpr std::uint32_t kNone = ~std::uint32_t{0};
-
-  // A list through the entries, most recently used first; free entries are chained by `next`.
   struct Entry {
     std::uint64_t address = 0;
     std::int64_t time = 0;
     Name name;
-    std::uint32_t previous = kNone;
-    std::uint32_t next = kNone;
   };
 
   [[nodiscard]] static std::size_t TextBytes(const Name& name) noexcept {
@@ -68,16 +64,12 @@ class NameTable {
   // `at` when its name is not newer than `time`.
   [[nodiscard]] std::optional<std::uint32_t> NotAfter(std::optional<std::uint32_t> at,
                                                       std::int64_t time) const;
-  void Unlink(std::uint32_t at);
-  void LinkFirst(std::uint32_t at);
   void Remove(std::uint32_t at);
 
   NameLimits limits_;
   HashIndex<std::uint64_t> index_;
-  std::vector<Entry> entries_;
-  std::uint32_t first_ = kNone;
-  std::uint32_t last_ = kNone;
-  std::uint32_t free_ = kNone;
+  LruSlots slots_;
+  std::vector<Entry> entries_;  // By slot.
   std::size_t text_bytes_ = 0;
   std::uint64_t evicted_ = 0;
 };

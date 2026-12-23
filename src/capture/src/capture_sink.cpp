@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -17,11 +18,17 @@
 namespace qi::capture {
 
 CaptureSink::CaptureSink(std::vector<std::unique_ptr<Decoder>> decoders, etw::LayoutLookup lookup,
-                         std::shared_ptr<RecordChannel> channel)
-    : decoders_(std::move(decoders)), schemas_(std::move(lookup)), channel_(std::move(channel)) {}
+                         std::shared_ptr<RecordChannel> channel, std::function<void()> first)
+    : decoders_(std::move(decoders)),
+      schemas_(std::move(lookup)),
+      channel_(std::move(channel)),
+      first_(std::move(first)) {}
 
 void CaptureSink::OnEvent(const native::EtwEvent& event) noexcept {
   try {
+    if (first_) {
+      std::exchange(first_, nullptr)();
+    }
     const auto decoder = std::ranges::find_if(
         decoders_,
         [&event](const std::unique_ptr<Decoder>& d) { return d->Reads(event.provider); });

@@ -26,8 +26,8 @@ struct HashAddress {
   [[nodiscard]] std::uint64_t operator()(std::uint64_t key) const noexcept { return MixBits(key); }
 };
 
-// A map from Key to a 32-bit value by open addressing in one buffer, so its bytes are known.
-// kNone is not a value. Not thread-safe.
+// A map from Key to a 32-bit value by open addressing in one buffer, so its bytes are known. The
+// buffer grows and shrinks with the entries. kNone is not a value. Not thread-safe.
 template <typename Key, typename Hash = HashAddress>
 class HashIndex {
   static_assert(std::is_trivially_copyable_v<Key>);
@@ -51,7 +51,7 @@ class HashIndex {
   // Adds the key, or replaces its value.
   void Set(const Key& key, std::uint32_t value) {
     if ((size_ + 1) * 4 > slots_.size() * 3) {
-      Grow();
+      Resize(slots_.empty() ? kFirstSlots : slots_.size() * 2);
     }
     Slot& slot = slots_.at(Probe(key));
     size_ += slot.value == kNone ? 1U : 0U;
@@ -78,11 +78,9 @@ class HashIndex {
       }
     }
     slots_.at(hole) = Slot{};
-  }
-
-  void Clear() {
-    slots_ = {};
-    size_ = 0;
+    if (slots_.size() > kFirstSlots && size_ * kSparse < slots_.size()) {
+      Resize(slots_.size() / 2);
+    }
   }
 
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
@@ -91,6 +89,8 @@ class HashIndex {
 
  private:
   static constexpr std::size_t kFirstSlots = 64;
+  // Under one entry in this many slots, half of them are given back.
+  static constexpr std::size_t kSparse = 8;
 
   [[nodiscard]] std::size_t Home(const Key& key) const {
     return static_cast<std::size_t>(Hash{}(key)) & (slots_.size() - 1);
@@ -103,9 +103,9 @@ class HashIndex {
     }
     return at;
   }
-  void Grow() {
-    std::vector<Slot> old =
-        std::exchange(slots_, std::vector<Slot>(slots_.empty() ? kFirstSlots : slots_.size() * 2));
+  // `slots`: a power of two above the entries.
+  void Resize(std::size_t slots) {
+    const std::vector<Slot> old = std::exchange(slots_, std::vector<Slot>(slots));
     for (const Slot& slot : old) {
       if (slot.value != kNone) {
         slots_.at(Probe(slot.key)) = slot;

@@ -1,5 +1,6 @@
 // CaptureSessions' stops over a fake backend: consumers that outlive the sessions' stop share one
-// deadline, and every later Stop returns that same result; the consumer wait runs outside the
+// deadline, and every later Stop returns that same result; a stop right after the start waits for
+// the consumers to attach; the consumer wait runs outside the
 // session lock (a Start, a second Stop and the shutdown's stop during it); a failed start with a
 // live consumer, and a trace the shutdown closed, read as not drained; the losses come from the
 // stop itself, are reported by the user's stop only and are kept; and a session that fails to stop
@@ -7,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -37,6 +39,8 @@ using test::FakeSource;
 using test::kBound;
 using test::kErrorBadLength;
 using test::kErrorBusy;
+using test::kErrorInvalidParameter;
+using test::kHeld;
 using test::SmallOptions;
 using test::StopResult;
 
@@ -44,9 +48,18 @@ using test::StopResult;
 constexpr std::chrono::seconds kShortWait{3};
 constexpr std::uint32_t kErrorNotRunning = 4201;  // ERROR_WMI_INSTANCE_NOT_FOUND
 
+// Bounds only a defect reaches.
+[[nodiscard]] CaptureOptions PatientOptions() {
+  CaptureOptions options = SmallOptions();
+  options.stop_bound = kHeld;
+  options.attach_bound = kHeld;
+  return options;
+}
+
 class CaptureStopTest : public test::CaptureFixture {
  public:
-  // Polls until one Stop waits for another's result, or kBound passes.
+  // Polls until one Stop waits for another's result or for the consumers to attach, or kBound
+  // passes.
   [[nodiscard]] static bool AStopWaits(const CaptureSessions& sessions) {
     const auto deadline = std::chrono::steady_clock::now() + kBound;
     while (sessions.waiting_stops() != 1 && std::chrono::steady_clock::now() < deadline) {
@@ -235,6 +248,53 @@ TEST_F(CaptureStopTest, ASessionThatNoLongerRunsIsNotStoppedByName) {
   EXPECT_TRUE(sessions.Stop());
   EXPECT_EQ(CountOf(calls_->Taken(), L"session stop by name capture"), 0U);
   EXPECT_EQ(log_.Count(L"WARN"), 0U);
+}
+
+// A session stopped while ProcessTrace attaches to it loses what it holds: the stop waits first.
+TEST_F(CaptureStopTest, AStopRightAfterTheStartWaitsForTheConsumersToAttach) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  const std::shared_ptr<FakeSource> kernel = backend->kernel_source;
+  kernel->HoldProcess();
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  ASSERT_TRUE(sessions.Start(PatientOptions(), std::stop_token()).has_value());
+  auto stopped = std::make_shared<StopResult>();
+  StopOnAWorker(sessions, stopped);
+  EXPECT_TRUE(AStopWaits(sessions));
+  kernel->ReleaseProcess();
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(true));
+  const std::vector<std::wstring> calls = calls_->Taken();
+  const auto at = [&calls](const wchar_t* call) { return std::ranges::find(calls, call); };
+  ASSERT_NE(at(L"stop capture"), calls.end());
+  EXPECT_LT(at(L"deliver kernel"), at(L"stop capture"));
+  EXPECT_FALSE(sessions.drain_error().has_value());
+}
+
+// Past the attach bound the stop goes on, and the consumer's error says what was lost.
+TEST_F(CaptureStopTest, AConsumerThatNeverAttachedIsNotDrained) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->kernel_source->HoldProcess();
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  CaptureOptions options = PatientOptions();
+  options.attach_bound = kDefaultAttachBound;
+  ASSERT_TRUE(sessions.Start(options, std::stop_token()).has_value());
+  auto stopped = std::make_shared<StopResult>();
+  StopOnAWorker(sessions, stopped);
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(false)) << "before half of the stop bound";
+  EXPECT_EQ(sessions.drain_error().transform([](const Error& error) { return error.code(); }),
+            std::optional<std::uint32_t>(kErrorInvalidParameter));
+}
+
+TEST_F(CaptureStopTest, AConsumerThatEndedIsNotWaitedFor) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  const std::shared_ptr<FakeSource> kernel = backend->kernel_source;
+  kernel->HoldProcess();
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  ASSERT_TRUE(sessions.Start(PatientOptions(), std::stop_token()).has_value());
+  auto stopped = std::make_shared<StopResult>();
+  StopOnAWorker(sessions, stopped);
+  EXPECT_TRUE(AStopWaits(sessions));
+  kernel->End(Error::Win32(kErrorBadLength, L"ProcessTrace"));
+  EXPECT_EQ(stopped->Wait(), std::optional<bool>(false));
 }
 
 // A trace that fails during the drain lost its last buffers: not drained, and the error is kept

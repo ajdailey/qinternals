@@ -51,6 +51,26 @@ TEST(EventTextTest, EveryKindButTheMarkerHasItsOwnName) {
   EXPECT_EQ(OperationName(EventKind::kUdpReceive), L"UDP Receive");
 }
 
+[[nodiscard]] std::wstring PathOf(const StoredEvent& fields, std::wstring_view path) {
+  EventStore store{StoreLimits{}};
+  const ProcessInfo process{.id = 1};
+  store.Append({.fields = fields, .process = &process, .path = path});
+  const std::optional<EventRow> row = store.View().At(0);
+  return row ? PathText(*row) : std::wstring(L"no row");
+}
+
+TEST(EventTextTest, APathWithoutItsBeginningOrMissingSaysSo) {
+  EXPECT_EQ(PathOf({.kind = EventKind::kRegOpenKey}, L"\\REGISTRY\\MACHINE"),
+            L"\\REGISTRY\\MACHINE");
+  EXPECT_EQ(PathOf({.kind = EventKind::kRegQueryValue, .flags = event_flag::kPartialPath},
+                   L"ProductName"),
+            L"(not captured)\\ProductName");
+  EXPECT_EQ(PathOf({.kind = EventKind::kFileRead}, {}), L"(not captured)");
+  EXPECT_EQ(PathOf({.kind = EventKind::kRegSetSecurity}, {}), L"(not captured)");
+  EXPECT_EQ(PathOf({.kind = EventKind::kThreadCreate}, {}), L"") << "a thread has no path";
+  EXPECT_EQ(PathOf({.kind = EventKind::kDropped}, {}), L"") << "a marker has no path";
+}
+
 TEST(EventTextTest, AResultIsTheStatusOrWhyThereIsNone) {
   constexpr std::uint32_t kNotFound = 0xC0000034;
   constexpr std::uint32_t kUnnamed = 0xC0ABCDEF;

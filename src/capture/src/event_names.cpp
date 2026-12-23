@@ -8,6 +8,8 @@
 #include <string_view>
 #include <utility>
 
+#include "qi/native/text.h"
+
 namespace qi::capture::detail {
 namespace {
 
@@ -34,19 +36,32 @@ EventNames::EventNames(const NameLimits& limits, const OpenObjects& open)
 }
 
 EventNames::Found EventNames::File(std::uint64_t object, std::uint64_t key, bool learn) {
-  Found by_object = objects_.Find(object);
-  Found by_key = file_keys_.Find(key);
-  if (by_object.name) {
-    // The name record of a key and the create of an object can each be the newer one.
-    if (learn && key != 0 && (!by_key.name || by_key.time < by_object.time)) {
-      file_keys_.Set(key, by_object.name, by_object.time);
-    }
-    return by_object;
+  const Found by_key = file_keys_.Find(key);
+  const Found known = objects_.Find(object);
+  Found found = known;
+  if (known.name && known.time == kBeforeCapture && by_key.name && by_key.time > kBeforeCapture) {
+    found = by_key;
+  } else if (known.name) {
+    found = renames_.After(key, known);
   }
-  if (learn && by_key.name) {
-    objects_.Set(object, by_key.name, by_key.time);
+  if (!found.name) {
+    found = by_key;
   }
-  return by_key;
+  if (!learn) {
+    return found;
+  }
+  if (!found.name) {
+    objects_.Erase(object, known.time);
+    return found;
+  }
+  if (!known.name || found.time != known.time) {
+    objects_.Set(object, found.name, found.time);
+  }
+  // The name record of a key and the create of an object can each be the newer one.
+  if (!by_key.name || by_key.time < found.time) {
+    file_keys_.Set(key, found.name, found.time);
+  }
+  return found;
 }
 
 void EventNames::SetFile(std::uint64_t object, std::uint64_t key, std::wstring path,
@@ -56,13 +71,41 @@ void EventNames::SetFile(std::uint64_t object, std::uint64_t key, std::wstring p
   file_keys_.Set(key, name, time);
 }
 
+void EventNames::RenameFile(std::uint64_t object, std::uint64_t key, Name from, std::wstring to,
+                            std::int64_t time) {
+  Name name = to.empty() ? nullptr : Share(std::move(to));
+  if (name) {
+    objects_.Set(object, name, time);
+    file_keys_.Set(key, name, time);
+  } else {
+    objects_.Erase(object, time);
+    file_keys_.Erase(key, time);
+  }
+  renames_.Add(key, std::move(from), std::move(name), time);
+}
+
 void EventNames::SetFileKey(std::uint64_t key, std::wstring path, std::int64_t time) {
   file_keys_.Set(key, Share(std::move(path)), time);
 }
 
+void EventNames::EraseFileKey(std::uint64_t key, std::wstring_view deleted, std::int64_t time) {
+  const Found known = file_keys_.Find(key);
+  const bool former = known.name ? !native::EqualsIgnoringCase(*known.name, deleted)
+                                 : renames_.WasRenamedFrom(key, deleted);
+  if (!deleted.empty() && former) {
+    return;
+  }
+  file_keys_.Erase(key, time);
+  renames_.Erase(key, time);
+}
+
 EventNames::Found EventNames::Key(std::uint64_t object) {
   Found found = keys_.Find(object);
-  return found.name ? found : blocks_.Find(object);
+  if (found.name && IsWholeKey(*found.name)) {
+    return found;
+  }
+  Found block = blocks_.Find(object);
+  return block.name && (!found.name || IsWholeKey(*block.name)) ? block : found;
 }
 
 void EventNames::SetKey(std::uint64_t object, std::wstring name, std::int64_t time) {
@@ -73,11 +116,14 @@ void EventNames::SetControlBlock(std::uint64_t block, std::wstring name, std::in
   blocks_.Set(block, Share(std::move(name)), time);
 }
 
+bool IsWholeKey(std::wstring_view name) {
+  return name.size() >= kRegistryRoot.size() &&
+         std::ranges::equal(name.substr(0, kRegistryRoot.size()), kRegistryRoot, {}, Upper) &&
+         (name.size() == kRegistryRoot.size() || name.at(kRegistryRoot.size()) == L'\\');
+}
+
 std::wstring JoinKey(std::wstring_view base, std::wstring_view relative) {
-  const bool whole =
-      relative.size() >= kRegistryRoot.size() &&
-      std::ranges::equal(relative.substr(0, kRegistryRoot.size()), kRegistryRoot, {}, Upper);
-  if (base.empty() || whole) {
+  if (base.empty() || IsWholeKey(relative)) {
     return std::wstring(relative);
   }
   std::wstring name(base);

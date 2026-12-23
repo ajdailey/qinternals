@@ -74,6 +74,19 @@ void RundownCollector::AddName(const native::EtwEvent& event) {
   }
 }
 
+void RundownCollector::DeleteName(const native::EtwEvent& event) {
+  const Result<FileNameFields> name = ReadFileName(event.payload, event.pointer_size);
+  if (!name) {
+    Fail(name.error());
+    return;
+  }
+  const auto kept = names_.find(name->file_object);
+  if (kept != names_.end() &&
+      (name->name.empty() || native::EqualsIgnoringCase(kept->second, Utf16(name->name)))) {
+    names_.erase(kept);
+  }
+}
+
 void RundownCollector::AddImage(const native::EtwEvent& event) {
   ++counts_.image_starts;
   const Result<ImageFields> image = ReadImage(event.payload, event.pointer_size);
@@ -127,6 +140,9 @@ void RundownCollector::Add(const native::EtwEvent& event) {
     case file_io::kFileRundown:
       measure(counts_.file_rundown_sizes);
       break;
+    case file_io::kFileDelete:
+      DeleteName(event);
+      return;
     default:
       return;
   }
@@ -194,7 +210,13 @@ RundownCounts RundownCollector::Counts() const {
   }
   for (const auto& [file_key, key] : names) {
     counts.keys_with_two_images += key.two_images ? 1U : 0U;
-    counts.keys_image_not_event += key.image_not_event ? 1U : 0U;
+    if (key.image_not_event) {
+      ++counts.keys_image_not_event;
+      if (counts.name_conflicts.size() < kMostNameConflicts) {
+        counts.name_conflicts.push_back(
+            {.image = std::wstring(key.image), .event = std::wstring(key.event)});
+      }
+    }
   }
   counts.view_keys = names.size();
   counts.keys_without_name = names.size() - named.size();

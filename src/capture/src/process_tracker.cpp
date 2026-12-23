@@ -14,6 +14,7 @@ namespace qi::capture::detail {
 namespace {
 
 constexpr std::uint64_t kKernelHalf = std::uint64_t{1} << 63;
+constexpr wchar_t kLastAscii = 0x7F;
 
 [[nodiscard]] constexpr wchar_t Lower(wchar_t c) noexcept {
   return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c;
@@ -30,6 +31,18 @@ constexpr std::uint64_t kKernelHalf = std::uint64_t{1} << 63;
          std::ranges::equal(file.substr(0, name.size()), name, {}, Lower, Lower);
 }
 
+// Whether a Process event's name can tell that a PID is another process's now. A process without an
+// image file (Idle, a compressed-memory store) has two names, and a name with a byte above ASCII is
+// in a code page the record does not give.
+[[nodiscard]] bool TellsReuse(std::wstring_view name) {
+  return name.contains(L'.') &&
+         std::ranges::none_of(name, [](wchar_t c) { return c > kLastAscii; });
+}
+
+[[nodiscard]] std::size_t TextBytes(const ProcessInfo& info) noexcept {
+  return (info.image.size() + info.command_line.size()) * sizeof(wchar_t);
+}
+
 }  // namespace
 
 ProcessTracker::ProcessTracker(const TrackerLimits& limits, std::int64_t join_window,
@@ -39,7 +52,7 @@ ProcessTracker::ProcessTracker(const TrackerLimits& limits, std::int64_t join_wi
     ProcessInstance& instance = Create(process.key.pid, kBeforeCapture);
     instance.info.key = process.key;
     instance.info.parent_pid = process.parent_pid;
-    instance.info.image = process.name;
+    SetImage(instance, process.name);
   }
 }
 
@@ -122,7 +135,7 @@ ProcessInstance& ProcessTracker::Started(const ProcessKey& key, std::uint32_t pa
   ProcessInstance& process = StartedAt(key, time, Channel::kManifest);
   process.info.key.create_time = key.create_time;
   process.info.parent_pid = parent_pid;
-  process.info.image = std::move(image);
+  SetImage(process, std::move(image));
   return process;
 }
 
@@ -130,7 +143,7 @@ ProcessInstance& ProcessTracker::KernelStarted(KernelProcess record, std::int64_
   ProcessInstance& process = StartedAt({.pid = record.pid}, time, Channel::kKernel);
   if (!process.from_manifest) {
     process.info.parent_pid = record.parent_pid;
-    process.info.image = std::move(record.name);
+    SetImage(process, std::move(record.name));
   }
   return process;
 }
@@ -138,9 +151,8 @@ ProcessInstance& ProcessTracker::KernelStarted(KernelProcess record, std::int64_
 ProcessInstance& ProcessTracker::Running(KernelProcess record, std::int64_t time) {
   ProcessInstance* newest = Newest(record.pid);
   const bool known = newest != nullptr && newest->end == kNotEnded && !newest->unknown;
-  // A process without an image file (Idle, a compressed-memory store) has two names.
-  const bool has_file = record.name.contains(L'.');
-  if (known && (!has_file || SameImage(FileNameOf(newest->info.image), record.name))) {
+  if (known &&
+      (!TellsReuse(record.name) || SameImage(FileNameOf(newest->info.image), record.name))) {
     return *newest;
   }
   // The PID of a listed process that exited before the sessions started.
@@ -149,15 +161,25 @@ ProcessInstance& ProcessTracker::Running(KernelProcess record, std::int64_t time
                                  : Create(record.pid, time);
   process.unknown = false;
   process.info.parent_pid = record.parent_pid;
-  process.info.image = std::move(record.name);
+  SetImage(process, std::move(record.name));
   ++process.info.revision;
   return process;
 }
 
+void ProcessTracker::SetImage(ProcessInstance& process, std::wstring image) {
+  text_bytes_ -= TextBytes(process.info);
+  process.info.image = std::move(image);
+  text_bytes_ += TextBytes(process.info);
+  Trim(process.info.id);
+}
+
 void ProcessTracker::SetCommandLine(ProcessInstance& process, std::wstring command_line) {
   if (!command_line.empty() && process.info.command_line != command_line) {
+    text_bytes_ -= TextBytes(process.info);
     process.info.command_line = std::move(command_line);
+    text_bytes_ += TextBytes(process.info);
     ++process.info.revision;
+    Trim(process.info.id);
   }
 }
 
@@ -176,21 +198,27 @@ void ProcessTracker::End(ProcessInstance& process, std::int64_t time) {
 
 void ProcessTracker::Loaded(ProcessInstance& process, std::uint64_t base, std::uint64_t size,
                             std::wstring path) {
-  while (modules_ >= limits_.modules && !ended_.empty() && ended_.front() != process.info.id) {
+  const auto full = [this] {
+    return modules_ >= limits_.modules || module_text_bytes_ >= limits_.module_text_bytes;
+  };
+  while (full() && !ended_.empty() && ended_.front() != process.info.id) {
     Remove(ended_.front());
   }
-  if (modules_ >= limits_.modules) {
+  if (full()) {
     ++modules_refused_;
     return;
   }
   ModuleList& list = base >= kKernelHalf ? kernel_modules_ : process.modules;
+  module_text_bytes_ -= list.text_bytes();
   modules_ += static_cast<std::size_t>(list.Load(next_module_++, base, size, std::move(path)));
+  module_text_bytes_ += list.text_bytes();
 }
 
 void ProcessTracker::Unloaded(ProcessInstance& process, std::uint64_t base) {
-  if ((base >= kKernelHalf ? kernel_modules_ : process.modules).Unload(base)) {
-    --modules_;
-  }
+  ModuleList& list = base >= kKernelHalf ? kernel_modules_ : process.modules;
+  module_text_bytes_ -= list.text_bytes();
+  modules_ -= list.Unload(base) ? 1U : 0U;
+  module_text_bytes_ += list.text_bytes();
 }
 
 const ModuleInfo* ProcessTracker::ModuleAt(const ProcessInstance& process,
@@ -198,8 +226,17 @@ const ModuleInfo* ProcessTracker::ModuleAt(const ProcessInstance& process,
   return (address >= kKernelHalf ? kernel_modules_ : process.modules).Find(address);
 }
 
+std::size_t ProcessTracker::RetainedBytes() const noexcept {
+  constexpr std::size_t kInstance = sizeof(ProcessInstance) + kNodeBytes;
+  constexpr std::size_t kNewest = (2 * sizeof(std::uint32_t)) + kNodeBytes;
+  constexpr std::size_t kModule = sizeof(ModuleInfo) + sizeof(void*);
+  return (instances_.size() * kInstance) + (newest_.size() * kNewest) +
+         (ended_.size() * sizeof(std::uint32_t)) + (modules_ * kModule) + text_bytes_ +
+         module_text_bytes_;
+}
+
 void ProcessTracker::Trim(std::uint32_t keep) {
-  while (instances_.size() > limits_.instances) {
+  while (instances_.size() > limits_.instances || text_bytes_ > limits_.text_bytes) {
     std::uint32_t victim = instances_.begin()->first;
     for (const std::uint32_t id : ended_ | std::views::take(2)) {
       if (id != keep) {
@@ -219,6 +256,8 @@ void ProcessTracker::Remove(std::uint32_t id) {
   if (found != instances_.end()) {
     const ProcessInstance& process = found->second;
     modules_ -= process.modules.size();
+    module_text_bytes_ -= process.modules.text_bytes();
+    text_bytes_ -= TextBytes(process.info);
     const auto newest = newest_.find(process.info.key.pid);
     if (newest != newest_.end() && newest->second == id) {
       newest_.erase(newest);

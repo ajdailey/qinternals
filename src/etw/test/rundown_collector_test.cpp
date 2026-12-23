@@ -13,6 +13,7 @@
 #include "qi/etw/classic_events.h"
 #include "qi/etw/map_file_rundown.h"
 #include "qi/native/etw_calls.h"
+#include "qi/test_support/rundown_report.h"
 #include "rundown_events.h"
 
 namespace qi::etw {
@@ -170,6 +171,43 @@ TEST(RundownCollectorTest, AnImagesNameStandsOverANameEventThatDiffers) {
   EXPECT_EQ(counts.keys_without_name, 0U);
 }
 
+// The report lists the first of them, without the names of users.
+TEST(RundownCollectorTest, TheKeysNamedApartAreListedUpToABound) {
+  constexpr std::uint64_t kKeys = kMostNameConflicts + 2;
+  RundownCollector collector;
+  for (std::uint64_t i = 1; i <= kKeys; ++i) {
+    const test::View view{.base = i * kLowBase, .key = i, .pid = kOtherPid};
+    const std::vector<std::byte> map = MapPayload(view);
+    const std::vector<std::byte> name =
+        NamePayload(i, L"\\Device\\HarddiskVolume9\\Users\\mockuser\\b.dll");
+    const std::vector<std::byte> image =
+        ImagePayload({.base = view.base, .pid = kOtherPid}, kImagePath);
+    collector.Add(FileIo(file_io::kMapFileRundownStart, map));
+    collector.Add(FileIo(file_io::kFileRundown, name));
+    collector.Add(Image(image));
+    collector.Add(FileIo(file_io::kMapFileRundownEnd, map));
+  }
+  const RundownCounts counts = collector.Counts();
+  EXPECT_EQ(counts.keys_image_not_event, kKeys);
+  ASSERT_EQ(counts.name_conflicts.size(), kMostNameConflicts);
+  EXPECT_EQ(counts.name_conflicts.front(),
+            (NameConflict{.image = kImagePath,
+                          .event = L"\\Device\\HarddiskVolume9\\Users\\mockuser\\b.dll"}));
+  const std::wstring lines = test_support::NameConflictLines(counts);
+  EXPECT_TRUE(
+      lines.starts_with(L"\n  image \\Device\\HarddiskVolume9\\mock\\a.dll, name event "
+                        L"\\Device\\HarddiskVolume9\\Users\\(user)\\b.dll\n"))
+      << lines;
+  EXPECT_FALSE(lines.contains(L"mockuser"));
+}
+
+TEST(RundownCollectorTest, AReportNamesNoUser) {
+  EXPECT_EQ(test_support::WithoutUserNames(L"\\Device\\V\\USERS\\mock name\\x\\users\\other"),
+            L"\\Device\\V\\USERS\\(user)\\x\\users\\(user)");
+  EXPECT_EQ(test_support::WithoutUserNames(L"\\Device\\V\\Windows\\a.dll"),
+            L"\\Device\\V\\Windows\\a.dll");
+}
+
 // An image names nothing once its own view is gone, and a view without an end event has no name:
 // the key or the base can be another file's.
 TEST(RundownCollectorTest, AnImageWhoseViewHasNoEndEventNamesNothing) {
@@ -278,6 +316,33 @@ TEST(RundownCollectorTest, OnlyAFileRundownNameNeedsItsViewFirst) {
   const std::vector<std::byte> cut(sizeof(std::uint64_t));
   collector.Add(FileIo(file_io::kFileRundown, cut));
   EXPECT_EQ(collector.Counts().decode_failures, 1U) << "refused before its key is looked up";
+}
+
+// A rename logs the old name's delete, then the new name's create.
+TEST(RundownCollectorTest, ADeletedNameNamesNothing) {
+  const std::vector<std::byte> old = NamePayload(kNamedKey, kOtherPath);
+  const std::vector<std::byte> renamed = NamePayload(kNamedKey, kImagePath);
+  const auto name_after = [&](const std::vector<native::EtwEvent>& names) {
+    RundownCollector collector;
+    for (const native::EtwEvent& event : names) {
+      collector.Add(event);
+    }
+    const std::vector<std::byte> view =
+        MapPayload({.base = kLowBase, .key = kNamedKey, .pid = kOtherPid});
+    collector.Add(FileIo(file_io::kMapFileRundownStart, view));
+    collector.Add(FileIo(file_io::kMapFileRundownEnd, view));
+    return collector.Views().front().nt_path;
+  };
+  const native::EtwEvent created = FileIo(file_io::kFileCreate, old);
+  const native::EtwEvent deleted = FileIo(file_io::kFileDelete, old);
+  const native::EtwEvent replaced = FileIo(file_io::kFileCreate, renamed);
+  EXPECT_EQ(name_after({created, deleted}), L"");
+  EXPECT_EQ(name_after({created, deleted, replaced}), kImagePath);
+  EXPECT_EQ(name_after({created, replaced, deleted}), kImagePath) << "a later create replaced it";
+  RundownCollector collector;
+  const std::vector<std::byte> cut(sizeof(std::uint64_t));
+  collector.Add(FileIo(file_io::kFileDelete, cut));
+  EXPECT_EQ(collector.Counts().decode_failures, 1U);
 }
 
 // The name is copied whole: longer than any block searched at a time, and past ASCII.

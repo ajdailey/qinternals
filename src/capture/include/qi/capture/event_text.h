@@ -9,6 +9,8 @@
 
 namespace qi::capture {
 
+// The words below are fixed data that the window, qi and CSV files share: they are not localized.
+
 // What a field no source reports reads.
 inline constexpr std::wstring_view kNotCaptured = L"(not captured)";
 
@@ -20,6 +22,11 @@ inline constexpr std::wstring_view kNotCaptured = L"(not captured)";
 [[nodiscard]] std::wstring ResultText(const StoredEvent& event);
 // "<n> events dropped (buffer full)".
 [[nodiscard]] std::wstring MarkerText(const StoredEvent& marker);
+
+// The row's path. A registry path whose key is unknown (event_flag::kPartialPath) follows
+// kNotCaptured, which stands alone for a file or registry operation without a name. Empty for the
+// other operations that have no path.
+[[nodiscard]] std::wstring PathText(const EventRow& row);
 
 struct DetailField {
   std::wstring_view name;

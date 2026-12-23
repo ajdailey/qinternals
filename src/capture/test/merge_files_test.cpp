@@ -105,6 +105,39 @@ TEST(MergeFilesTest, AReusedIrpPairsEachUseWithItsOwnCompletion) {
   EXPECT_EQ(rows.at(2).event.duration, 1);
 }
 
+// The completion of the first operation and the start of the next one on its IRP were lost: the
+// next completion is the second's.
+TEST(MergeFilesTest, ACompletionPastAGapInItsChannelJoinsNothing) {
+  constexpr std::int64_t kTook = 500;
+  for (const Channel lossy : {Channel::kManifest, Channel::kKernel}) {
+    MergeRig rig;
+    Rec map = Make(Operation::kMapFile, Source::kKernelFile, kT + 1);
+    map.record.key = kKey;
+    rig.Add(FileCreate(kT, kPathA));
+    rig.Add(map, lossy == Channel::kKernel ? 2 : 0);
+    rig.Add(FileEnd(kT + kTook, {.status = kNotFound}), lossy == Channel::kManifest ? 2 : 0);
+    const std::vector<Row> rows = rig.Finish();
+    ASSERT_EQ(rows.size(), 3U);
+    const bool lost = lossy == Channel::kManifest;
+    EXPECT_EQ(rows.at(0).Has(event_flag::kUnpaired), lost);
+    EXPECT_EQ(rows.at(0).event.duration, lost ? kNoDuration : kTook);
+    EXPECT_EQ(rows.at(0).event.status, lost ? 0U : kNotFound);
+    EXPECT_EQ(rig.merger().Counters().lone_ends, lost ? 1U : 0U);
+  }
+}
+
+TEST(MergeFilesTest, APathBeforeAGapJoinsNoOperationAfterIt) {
+  Rec target = FileOp(Operation::kFileRenamePath, kT);
+  target.detail = kPathB;
+  MergeRig rig;
+  rig.Add(target);
+  rig.Add(FileOp(Operation::kFileSetInformation, kT + 1), 1);
+  const std::vector<Row> rows = rig.Finish();
+  ASSERT_EQ(rows.size(), 2U);
+  EXPECT_EQ(rows.at(1).event.kind, EventKind::kFileSetInformation);
+  EXPECT_EQ(rig.merger().Counters().lone_paths, 1U);
+}
+
 TEST(MergeFilesTest, ARenamesPathJoinsItFromEitherSideAndNamesLaterOperations) {
   for (const std::int64_t path_time : {1009, 1011}) {
     Rec target = FileOp(Operation::kFileRenamePath, path_time);
@@ -251,6 +284,45 @@ TEST(MergeFilesTest, AnOperationThroughSeveralFiltersIsOneRow) {
   EXPECT_EQ(rows.at(2).event.time, kAgain);
   EXPECT_EQ(rows.at(3).event.kind, EventKind::kDeviceControl);
   EXPECT_FALSE(rows.at(1).Has(event_flag::kHasStatus));
+}
+
+// Several threads' passes interleave, those of two of them on one IRP and object address.
+TEST(MergeFilesTest, InterleavedThreadsEachHaveOneRowAnOperation) {
+  constexpr std::uint32_t kThreads = 64;
+  detail::MergeOptions options = test::MillisecondOptions();
+  options.max_filter_threads = kThreads;
+  MergeRig rig(options);
+  std::int64_t time = kT;
+  for (int operation = 0; operation < 2; ++operation) {
+    for (const std::uint64_t routine : {1, 2, 3}) {
+      for (std::uint32_t thread = 1; thread <= kThreads; ++thread) {
+        Rec call = Filter(time++, {.routine = routine});
+        call.record.tid = 4 * thread;
+        rig.Add(call);
+      }
+    }
+  }
+  EXPECT_EQ(rig.Finish().size(), 2 * kThreads);
+  EXPECT_EQ(rig.merger().Counters().filter_threads_evicted, 0U);
+}
+
+TEST(MergeFilesTest, PastTheFilterThreadsTheOneSilentLongestGoesAndIsCounted) {
+  detail::MergeOptions options = test::MillisecondOptions();
+  options.max_filter_threads = 2;
+  MergeRig rig(options);
+  std::int64_t time = kT;
+  const auto call = [&](std::uint32_t tid, std::uint64_t routine) {
+    Rec made = Filter(time++, {.routine = routine});
+    made.record.tid = tid;
+    rig.Add(made);
+  };
+  call(1, 1);
+  call(2, 1);
+  call(1, 2);  // A repeat: thread 2 is the one silent longest.
+  call(3, 1);  // Takes its place.
+  call(1, 3);
+  EXPECT_EQ(rig.Finish().size(), 3U);
+  EXPECT_EQ(rig.merger().Counters().filter_threads_evicted, 1U);
 }
 
 }  // namespace

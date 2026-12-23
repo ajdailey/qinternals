@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "event_names.h"
+#include "filter_passes.h"
 #include "process_tracker.h"
 #include "qi/capture/event.h"
 #include "qi/capture/event_store.h"
@@ -40,8 +42,13 @@ struct MergeOptions {
   NameLimits names{};
   TrackerLimits processes{};
   // The whole command line of a running process, for one the kernel's record cut; nullopt when it
-  // cannot be read. Called on the merge thread.
-  std::function<std::optional<std::wstring>(std::uint32_t pid)> read_command_line{};
+  // cannot be read. Called by ReadCommandLines.
+  std::function<std::optional<RunningCommandLine>(std::uint32_t pid)> read_command_line{};
+};
+
+// What one Merger::Advance stores at most.
+struct MostRows {
+  std::size_t count = std::numeric_limits<std::size_t>::max();
 };
 
 // Joins both channels' records into the store's rows in time order: each operation with its
@@ -58,8 +65,13 @@ class Merger {
   }
 
   void Add(Channel channel, const RawRecord& record, const PartReader& parts);
-  // Stores the rows of every record whose window has passed at `now`.
-  void Advance(std::int64_t now);
+  // Stores the rows of the records whose window has passed at `now`, at most `most` records;
+  // whether more are due.
+  bool Advance(std::int64_t now, MostRows most = {});
+  // Reads the whole command lines of at most `most` held records that have a cut one; whether more
+  // are waiting. A record stored before its turn keeps the cut one. Each read queries the process
+  // and can wait on its memory.
+  bool ReadCommandLines(std::size_t most);
   // Stores the first `count` held records whatever their time; whether any is left. For the end of
   // a capture, once both channels are empty.
   [[nodiscard]] bool Flush(std::size_t count);
@@ -69,6 +81,8 @@ class Merger {
   // The time of the last record stored; the lowest value before the first.
   [[nodiscard]] std::int64_t last_time() const noexcept { return last_time_; }
   [[nodiscard]] MergeCounters Counters() const noexcept;
+  // The merge's own parts.
+  [[nodiscard]] MergeBytes RetainedBytes() const noexcept;
 
  private:
   void ProcessFirst();
@@ -79,6 +93,9 @@ class Merger {
   void OnRegistry(const HeldRecord& held);
   void OnProcessStart(HeldRecord& held, std::uint32_t slot);
   void OnKernelProcessStart(const HeldRecord& held);
+  // The whole command line read for `held`, when its process is the one created at `create_time`
+  // (0: unknown), else the record's own.
+  [[nodiscard]] std::wstring CommandLineOf(const HeldRecord& held, std::uint64_t create_time) const;
   void OnProcess(const HeldRecord& held);
   void OnNetwork(const HeldRecord& held);
   void OnMap(const HeldRecord& held);
@@ -107,16 +124,8 @@ class Merger {
   std::int64_t last_time_ = std::numeric_limits<std::int64_t>::min();
   std::int64_t gap_ = kBeforeCapture;  // The latest gap in either channel.
   MergeCounters counters_;
-
-  // One pass of an operation through the attached filters, by thread.
-  struct FilterPass {
-    std::uint32_t tid = 0;
-    std::uint64_t irp = 0;
-    std::uint64_t object = 0;
-    std::uint64_t first_routine = 0;
-    std::uint32_t major = 0;
-  };
-  std::vector<FilterPass> filter_passes_;
+  FilterPasses filter_passes_;
+  std::deque<std::uint32_t> cut_;  // Held records whose command line ReadCommandLines has to read.
 
   std::vector<std::uint64_t> addresses_;
   std::vector<DraftFrame> frames_;

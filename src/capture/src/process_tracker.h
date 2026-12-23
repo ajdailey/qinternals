@@ -35,9 +35,12 @@ struct ProcessInstance {
 struct TrackerLimits {
   static constexpr std::size_t kInstances = 65536;
   static constexpr std::size_t kModules = 262144;
+  static constexpr std::size_t kTextBytes = std::size_t{64} << 20;
 
   std::size_t instances = kInstances;
   std::size_t modules = kModules;
+  std::size_t text_bytes = kTextBytes;         // Of the instances' images and command lines,
+  std::size_t module_text_bytes = kTextBytes;  // and of the modules' paths.
 };
 
 // What the kernel session's record of a process says; the name is the ANSI file name.
@@ -50,7 +53,8 @@ struct KernelProcess {
 // Every process instance of the capture by PID and time, so a record of a reused PID is attributed
 // to the instance that ran at its time. An instance starts with the start list, a start record of
 // either session, the kernel session's rundown, or the first record of an unknown PID. Bounded:
-// past a limit the instance that ended first goes, then the oldest, each counted.
+// past a limit the instance that ended first goes, then the oldest, each counted; a module past its
+// limits is refused once no ended instance is left to go.
 class ProcessTracker {
  public:
   // `join_window`: how far apart one start's records of the two sessions may be.
@@ -79,10 +83,14 @@ class ProcessTracker {
   void Gap(std::int64_t time) noexcept { gap_ = time; }
 
   [[nodiscard]] std::size_t size() const noexcept { return instances_.size(); }
+  // Counts each map node as its value and kNodeBytes.
+  [[nodiscard]] std::size_t RetainedBytes() const noexcept;
   [[nodiscard]] std::uint64_t evicted() const noexcept { return evicted_; }
   [[nodiscard]] std::uint64_t modules_refused() const noexcept { return modules_refused_; }
 
  private:
+  static constexpr std::size_t kNodeBytes = 48;
+
   // The newest instance of `pid`, or null.
   [[nodiscard]] ProcessInstance* Newest(std::uint32_t pid);
   [[nodiscard]] ProcessInstance* Find(std::uint32_t id);
@@ -93,6 +101,7 @@ class ProcessTracker {
   // The instance a start record at `time` belongs to: one the other session's record, or an earlier
   // record of the PID, made, else a new one.
   ProcessInstance& StartedAt(const ProcessKey& key, std::int64_t time, Channel from);
+  void SetImage(ProcessInstance& process, std::wstring image);
   void End(ProcessInstance& process, std::int64_t time);
   void Trim(std::uint32_t keep);
   void Remove(std::uint32_t id);
@@ -106,6 +115,8 @@ class ProcessTracker {
   std::uint32_t next_id_ = 1;
   std::uint64_t next_module_ = 1;
   std::size_t modules_ = 0;
+  std::size_t text_bytes_ = 0;
+  std::size_t module_text_bytes_ = 0;
   std::int64_t gap_ = kBeforeCapture;
   std::uint64_t evicted_ = 0;
   std::uint64_t modules_refused_ = 0;

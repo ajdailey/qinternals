@@ -1,5 +1,6 @@
 #include "name_table.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -19,23 +20,16 @@ void NameTable::Set(std::uint64_t address, Name name, std::int64_t time) {
     text_bytes_ = text_bytes_ - TextBytes(entry.name) + TextBytes(name);
     entry.name = std::move(name);
     entry.time = time;
-    Unlink(*known);
-    LinkFirst(*known);
+    slots_.Touch(*known);
   } else {
-    if (free_ == kNone) {
-      entries_.emplace_back();
-      free_ = static_cast<std::uint32_t>(entries_.size() - 1);
-    }
-    const std::uint32_t at = free_;
+    const std::uint32_t at = slots_.Acquire();
+    entries_.resize(std::max(entries_.size(), std::size_t{at} + 1));
     index_.Set(address, at);
-    Entry& entry = entries_.at(at);
-    free_ = entry.next;
     text_bytes_ += TextBytes(name);
-    entry = Entry{.address = address, .time = time, .name = std::move(name)};
-    LinkFirst(at);
+    entries_.at(at) = {.address = address, .time = time, .name = std::move(name)};
   }
   while (index_.size() > limits_.entries || (text_bytes_ > limits_.bytes && index_.size() > 1)) {
-    Remove(last_);
+    Remove(slots_.oldest());
     ++evicted_;
   }
 }
@@ -56,41 +50,22 @@ NameTable::Found NameTable::Find(std::uint64_t address) {
   if (!known) {
     return {};
   }
-  if (first_ != *known) {
-    Unlink(*known);
-    LinkFirst(*known);
-  }
+  slots_.Touch(*known);
   const Entry& entry = entries_.at(*known);
   return {.name = entry.name, .time = entry.time};
 }
 
 std::size_t NameTable::RetainedBytes() const noexcept {
-  return (entries_.capacity() * sizeof(Entry)) + index_.RetainedBytes() + text_bytes_;
-}
-
-void NameTable::Unlink(std::uint32_t at) {
-  Entry& entry = entries_.at(at);
-  (entry.previous != kNone ? entries_.at(entry.previous).next : first_) = entry.next;
-  (entry.next != kNone ? entries_.at(entry.next).previous : last_) = entry.previous;
-  entry.previous = kNone;
-  entry.next = kNone;
-}
-
-void NameTable::LinkFirst(std::uint32_t at) {
-  Entry& entry = entries_.at(at);
-  entry.next = first_;
-  (first_ != kNone ? entries_.at(first_).previous : last_) = at;
-  first_ = at;
+  return (entries_.capacity() * sizeof(Entry)) + slots_.RetainedBytes() + index_.RetainedBytes() +
+         text_bytes_;
 }
 
 void NameTable::Remove(std::uint32_t at) {
-  Unlink(at);
+  slots_.Release(at);
   Entry& entry = entries_.at(at);
   index_.Erase(entry.address);
   text_bytes_ -= TextBytes(entry.name);
   entry = Entry{};
-  entry.next = free_;
-  free_ = at;
 }
 
 }  // namespace qi::capture::detail

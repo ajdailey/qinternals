@@ -63,10 +63,19 @@ struct ProviderEvents {
   std::uint64_t events = 0;
 };
 
+// The two names of one file key: its image's, which stands, and its name event's.
+struct NameConflict {
+  std::wstring image{};
+  std::wstring event{};
+
+  friend bool operator==(const NameConflict&, const NameConflict&) = default;
+};
+inline constexpr std::size_t kMostNameConflicts = 8;
+
 // What one rundown delivered and lost.
 struct RundownCounts {
   // FileIo events by opcode: 39 (MapFileDCStart) one per view, 40 (MapFileDCEnd) one per view still
-  // mapped at the stop, 0, 32 and 36 the file names.
+  // mapped at the stop, 0, 32 and 36 the file names, 35 a name's delete.
   std::array<std::uint64_t, kOpcodes> file_io{};
   PayloadSizes name_sizes{};             // Payloads of Name (0),
   PayloadSizes file_create_sizes{};      // FileCreate (32),
@@ -79,11 +88,14 @@ struct RundownCounts {
   std::uint64_t views_without_end = 0;
   std::uint64_t keys_with_two_images = 0;  // File keys left unnamed: two images name them apart.
   std::uint64_t keys_image_not_event = 0;  // Keys whose image name stands over the name event's.
-  std::uint64_t view_keys = 0;             // Distinct file keys of the views,
-  std::uint64_t keys_without_name = 0;     // and those with no named view.
-  std::uint64_t decode_failures = 0;       // Map, name and image events that did not decode,
-  std::optional<Error> first_failure{};    // and the first one's error.
-  std::uint64_t lost_notices = 0;          // RT_LostEvent events.
+  // The first kMostNameConflicts of those, by key. Not in ToText: they are paths of the user's
+  // files.
+  std::vector<NameConflict> name_conflicts{};
+  std::uint64_t view_keys = 0;           // Distinct file keys of the views,
+  std::uint64_t keys_without_name = 0;   // and those with no named view.
+  std::uint64_t decode_failures = 0;     // Map, name and image events that did not decode,
+  std::optional<Error> first_failure{};  // and the first one's error.
+  std::uint64_t lost_notices = 0;        // RT_LostEvent events.
   // The stop call's counters; nullopt when the stop did not return them.
   std::optional<native::EtwLosses> losses{};
   std::chrono::milliseconds start_to_stop{0};
@@ -126,7 +138,9 @@ class RundownCollector {
   //   process, base and size. It stands over a name event that differs (case aside), which is
   //   counted: a hard link gives one file two names;
   // - the key's name event's when no image names it.
-  // A key whose images' names differ, and key 0, name nothing.
+  // A key whose images' names differ, and key 0, name nothing. A name event alone can give a former
+  // path of the file, moved or replaced since (seen on 26300): a caller that acts on the file must
+  // compare its identity first.
   [[nodiscard]] std::vector<MappedView> Views() const;
   // The counts of the events added; the losses and times are the run's to fill.
   [[nodiscard]] RundownCounts Counts() const;
@@ -156,6 +170,9 @@ class RundownCollector {
 
   void AddMap(const native::EtwEvent& event);
   void AddName(const native::EtwEvent& event);
+  // A FileDelete: the key loses that name, unless a later event has given it another. A rename logs
+  // one for the old name, then a FileCreate for the new.
+  void DeleteName(const native::EtwEvent& event);
   void AddImage(const native::EtwEvent& event);
   void Fail(const Error& error);
   void CountOther(const native::Guid& provider);

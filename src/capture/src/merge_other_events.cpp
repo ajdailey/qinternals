@@ -37,14 +37,17 @@ void Merger::OnRegistry(const HeldRecord& held) {
   const bool failed = (row.flags & event_flag::kHasStatus) != 0 && row.status >= kFirstFailure;
   const std::wstring name = Utf16Text(held.Bytes(Part::kName));
   const std::wstring second = Utf16Text(held.Bytes(Part::kDetail));
-  const auto before_gap = [this](const EventNames::Found& found) {
-    return found.name && found.time < gap_ ? event_flag::kNameBeforeGap : std::uint8_t{0};
+  // A name the table gave can be older than a gap. One without a base is the end of the key's name,
+  // and so is every name joined to it.
+  const auto name_flags = [this](const EventNames::Found& found, const std::wstring& path) {
+    return static_cast<std::uint8_t>(
+        (found.name && found.time < gap_ ? event_flag::kNameBeforeGap : 0U) |
+        (!path.empty() && !IsWholeKey(path) ? event_flag::kPartialPath : 0U));
   };
   if (record.operation == Operation::kRegCreateKey || record.operation == Operation::kRegOpenKey) {
-    const EventNames::Found base = names_.Key(record.key);
-    std::wstring path =
-        JoinKey(base.name && second.empty() ? std::wstring_view(*base.name) : second, name);
-    row.flags |= second.empty() ? before_gap(base) : std::uint8_t{0};
+    const EventNames::Found base = second.empty() ? names_.Key(record.key) : EventNames::Found{};
+    std::wstring path = JoinKey(base.name ? std::wstring_view(*base.name) : second, name);
+    row.flags |= name_flags(base, path);
     Store(held, row, processes_.At(record.pid, row.time), path);
     if (failed || held.late) {
       names_.EraseKey(record.object, record.time);
@@ -54,9 +57,9 @@ void Merger::OnRegistry(const HeldRecord& held) {
     return;
   }
   const EventNames::Found found = names_.Key(record.object);
-  row.flags |= before_gap(found);
   // The event's own key name is set in rundown records only.
   const std::wstring path = JoinKey(found.name ? std::wstring_view(*found.name) : name, second);
+  row.flags |= name_flags(found, path);
   Store(held, row, processes_.At(record.pid, row.time), path);
   if (record.operation == Operation::kRegCloseKey) {
     names_.EraseKey(record.object, record.time);
@@ -78,8 +81,7 @@ void Merger::OnProcessStart(HeldRecord& held, std::uint32_t slot) {
     if (after.record.operation == Operation::kKernelProcessStart) {
       after.used = true;
       child.from_kernel = true;
-      processes_.SetCommandLine(
-          child, after.joined ? *after.joined : Utf16Text(after.Bytes(Part::kDetail)));
+      processes_.SetCommandLine(child, CommandLineOf(after, record.value));
     }
     break;
   }
@@ -92,6 +94,14 @@ void Merger::OnProcessStart(HeldRecord& held, std::uint32_t slot) {
   Store(held, start, processes_.At(info.key.pid, record.time), info.image, info.command_line);
 }
 
+std::wstring Merger::CommandLineOf(const HeldRecord& held, std::uint64_t create_time) const {
+  std::wstring own = Utf16Text(held.Bytes(Part::kDetail));
+  // The PID can be another process's by the time of the read.
+  const bool same = held.joined && create_time != 0 && held.joined_create_time == create_time &&
+                    held.joined->starts_with(own);
+  return same ? *held.joined : own;
+}
+
 void Merger::OnKernelProcessStart(const HeldRecord& held) {
   const RawRecord& record = held.record;
   KernelProcess named{
@@ -99,8 +109,13 @@ void Merger::OnKernelProcessStart(const HeldRecord& held) {
   ProcessInstance& process = record.operation == Operation::kKernelProcessStart
                                  ? processes_.KernelStarted(std::move(named), record.time)
                                  : processes_.Running(std::move(named), record.time);
-  processes_.SetCommandLine(process,
-                            held.joined ? *held.joined : Utf16Text(held.Bytes(Part::kDetail)));
+  std::uint64_t create_time = process.info.key.create_time;
+  if (create_time == 0 && held.next != kNoSlot) {
+    // The other session's record of this start can be the later one.
+    const RawRecord& after = held_.At(held.next).record;
+    create_time = after.operation == Operation::kProcessStart ? after.value : 0;
+  }
+  processes_.SetCommandLine(process, CommandLineOf(held, create_time));
 }
 
 void Merger::OnProcess(const HeldRecord& held) {

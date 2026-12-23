@@ -31,6 +31,7 @@
 #include "qi/capture/event_store.h"
 #include "qi/capture/open_objects.h"
 #include "qi/common/expected.h"
+#include "qi/native/performance_clock.h"
 #include "qi/native/probes.h"
 #include "qi/native/testing/loopback_sockets.h"
 #include "qi/test_support/qi_threads.h"
@@ -94,10 +95,11 @@ class CaptureRowsAdminTest : public ::testing::Test {
     static_cast<void>(std::fputs(
         std::format(
             "{}: events {}, dropped {}, late {}, early {}, unpaired {}, lone completions {}, "
-            "lone paths {}, peak held {}, lag {} ms, retained {} bytes\n",
+            "lone paths {}, peak held {}, lag {} ms, retained {} bytes and {} outside the store\n",
             label, view->events, view->dropped, view->merge.late, view->merge.early,
             view->merge.unpaired, view->merge.lone_ends, view->merge.lone_paths,
-            view->merge.peak_held, view->lag.count(), view->retained.Total())
+            view->merge.peak_held, view->lag.count(), view->retained.Total(),
+            view->merge_bytes.Total())
             .c_str(),
         stderr));
   }
@@ -135,7 +137,9 @@ TEST_F(CaptureRowsAdminTest, EachActionIsARowWithItsPathResultProcessAndStack) {
   }
 
   DWORD written = 0;
+  const std::int64_t before_write = native::PerformanceCounterNow();
   EXPECT_TRUE(WriteFile(file.get(), "mock", 4, &written, nullptr));
+  const std::int64_t after_write = native::PerformanceCounterNow();
   EXPECT_EQ(written, 4U);
   key.SetValue(1);
   {
@@ -166,6 +170,8 @@ TEST_F(CaptureRowsAdminTest, EachActionIsARowWithItsPathResultProcessAndStack) {
   EXPECT_TRUE(Succeeded(*write));
   EXPECT_EQ(write->event().size, 4U);
   EXPECT_GE(write->event().duration, 0);
+  EXPECT_GE(write->event().time, before_write) << "the rows and the merge share one clock";
+  EXPECT_LE(write->event().time + write->event().duration, after_write);
   EXPECT_FALSE(write->Frames().empty());
   EXPECT_NE(write->Process().create_time, 0U);
 

@@ -31,6 +31,11 @@ inline constexpr std::chrono::seconds kDefaultStopBound{5};
 inline constexpr std::wstring_view kManifestSessionKind = L"capture";
 inline constexpr std::wstring_view kKernelSessionKind = L"kernel";
 
+// ProcessTrace needs a moment to attach: a session stopped with no delay after the start failed it
+// with ERROR_INVALID_PARAMETER in 10 of 10 runs, one stopped 5 ms after in none (Windows 11 26300).
+// The bound leaves room for a loaded host.
+inline constexpr std::chrono::milliseconds kDefaultAttachBound{250};
+
 // What a capture starts with. The buffers and flush timer are provisional until the event rates
 // are measured.
 struct CaptureOptions {
@@ -42,10 +47,13 @@ struct CaptureOptions {
   std::uint32_t minimum_buffers = etw::kDefaultMinimumBuffers;
   std::uint32_t maximum_buffers = etw::kDefaultMaximumBuffers;
   std::chrono::seconds flush_timer{1};
-  ChannelLimits manifest_channel = kDefaultChannelLimits;
-  ChannelLimits kernel_channel = kDefaultChannelLimits;
+  ChannelLimits manifest_channel = kManifestChannelLimits;
+  ChannelLimits kernel_channel = kKernelChannelLimits;
   // How long a stop waits for both consumers to drain, once both sessions are stopped.
   std::chrono::milliseconds stop_bound{kDefaultStopBound};
+  // How long after a consumer's ProcessTrace call a stop still waits for its first event, inside
+  // stop_bound, before it stops the sessions.
+  std::chrono::milliseconds attach_bound{kDefaultAttachBound};
 };
 
 // QInternals-capture-<pid>-<create time>: Kernel-File (kFileKeywords, the file name rundown),

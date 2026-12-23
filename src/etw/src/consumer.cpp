@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -72,6 +73,7 @@ class RealTimeSource final : public TraceSource {
 struct Consumer::State {
   std::shared_ptr<TraceSource> source;
   ConsumerEnded ended;
+  std::function<void()> calling;
   std::atomic<bool> closed{false};
   std::atomic<bool> drained{false};  // Process returned before any Close.
   std::mutex mutex;                  // Guards finished and failure; held for no call.
@@ -115,7 +117,8 @@ Consumer& Consumer::operator=(Consumer&& other) noexcept {
 Consumer::~Consumer() { Close(); }
 
 Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view kind,
-                                 std::shared_ptr<TraceSource> source, ConsumerEnded ended) {
+                                 std::shared_ptr<TraceSource> source, ConsumerEnded ended,
+                                 std::function<void()> calling) {
   // Marks the task finished when the task closure is destroyed: after the task returns or throws,
   // after Workers skips a task whose thread first runs past shutdown step 2, and when Workers
   // refuses the thread.
@@ -135,11 +138,15 @@ Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view ki
   auto state = std::make_shared<State>();
   state->source = std::move(source);
   state->ended = std::move(ended);
+  state->calling = std::move(calling);
   const workers::OperationHandle thread = workers.Dedicated(
       std::format(L"etw-{}", kind),
       [state, finish = std::make_shared<FinishOnDestroy>(state)](const std::stop_token& stop) {
         // Shutdown step 2 stops the token: closing the source ends ProcessTrace.
         const std::stop_callback on_stop(stop, [&state]() noexcept { state->Close(); });
+        if (state->calling) {
+          state->calling();
+        }
         const Result<void> processed = state->source->Process();
         if (state->closed.load()) {
           return;

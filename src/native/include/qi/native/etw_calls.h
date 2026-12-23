@@ -63,7 +63,7 @@ struct EtwEvent {
   std::uint8_t opcode = 0;
   std::uint32_t pid = 0;
   std::uint32_t tid = 0;
-  std::int64_t timestamp = 0;                        // Query performance counter units.
+  std::int64_t timestamp = 0;  // A query performance counter value, never system time.
   std::size_t pointer_size = sizeof(std::uint64_t);  // 4 for an event a 32-bit process logged.
   std::span<const std::byte> payload{};
   // The stack the session captured for the event (EVENT_HEADER_EXT_TYPE_STACK_TRACE64 or 32): the

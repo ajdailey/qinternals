@@ -16,9 +16,25 @@ struct MergeCounters {
   std::uint64_t names_evicted = 0;  // Names dropped at a table's bound.
   std::uint64_t processes_evicted = 0;
   std::uint64_t modules_refused = 0;
-  std::size_t held = 0;  // Records in the window now, and at most.
+  std::uint64_t filter_threads_evicted = 0;  // Filter passes dropped at their bound.
+  std::size_t held = 0;                      // Records in the window now, and at most.
   std::size_t peak_held = 0;
-  std::size_t held_bytes = 0;  // Their parts now.
+  std::size_t held_bytes = 0;  // Their parts and joined texts now.
+};
+
+// The capture's memory outside its store, each part with a bound ("Bounds" in
+// src/capture/README.md).
+struct MergeBytes {
+  std::size_t window = 0;     // The records held, with their parts.
+  std::size_t names = 0;      // Files and registry keys, and the renames.
+  std::size_t processes = 0;  // With their modules.
+  std::size_t filter_passes = 0;
+  std::size_t channels = 0;      // Both queues, allocated at the start.
+  std::size_t open_objects = 0;  // The start's snapshot, kept until the next start.
+
+  [[nodiscard]] std::size_t Total() const noexcept {
+    return window + names + processes + filter_passes + channels + open_objects;
+  }
 };
 
 }  // namespace qi::capture

@@ -329,6 +329,16 @@ std::wstring MarkerText(const StoredEvent& marker) {
                      marker.value == 1 ? L"event" : L"events");
 }
 
+std::wstring PathText(const EventRow& row) {
+  const StoredEvent& event = row.event();
+  const std::wstring_view path = row.Path();
+  if ((event.flags & event_flag::kPartialPath) != 0) {
+    return std::format(L"{}\\{}", kNotCaptured, path);
+  }
+  const bool named = event.kind >= EventKind::kFileCreate && event.kind < EventKind::kProcessCreate;
+  return std::wstring(path.empty() && named ? kNotCaptured : path);
+}
+
 std::vector<DetailField> DetailFields(const EventRow& row) {
   Fields fields;
   const EventKind kind = row.event().kind;

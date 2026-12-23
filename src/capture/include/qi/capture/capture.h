@@ -12,6 +12,7 @@
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/event_segment.h"
 #include "qi/capture/event_store.h"
+#include "qi/capture/known_process.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/merge_counters.h"
 #include "qi/common/expected.h"
@@ -39,7 +40,8 @@ enum class CapturePhase : std::uint8_t {
   kStopping,  // Stop drains the consumers, then the merge.
 };
 
-// A capture at one moment. Immutable.
+// A capture at one moment. Immutable. It holds its store: after a start or a clear, the last one to
+// let go of an older view frees up to the store's limit, so drop such a view on a worker.
 struct CaptureView {
   CapturePhase phase = CapturePhase::kStopped;
   // Advanced by each start and each clear: a new store.
@@ -51,6 +53,7 @@ struct CaptureView {
   LossCounts losses{};        // Every reason, read once a second and at the stop.
   MergeCounters merge{};
   StoreBytes retained{};
+  MergeBytes merge_bytes{};  // The capture's memory outside the store.
   // How far the last row stored is behind the clock while records are held; the reorder window at
   // least.
   std::chrono::milliseconds lag{0};
@@ -67,14 +70,15 @@ struct CaptureEnvironment {
   std::function<native::PerformanceClock()> clock;
   std::function<std::int64_t()> now;  // Performance counter.
   // MergeOptions::read_command_line.
-  std::function<std::optional<std::wstring>(std::uint32_t pid)> read_command_line;
+  std::function<std::optional<RunningCommandLine>(std::uint32_t pid)> read_command_line;
 };
 [[nodiscard]] CaptureEnvironment SystemCaptureEnvironment();
 
 // The activity capture: both sessions (CaptureSessions), the merge of their channels into an
 // EventStore on qi-capture-merge, and qi-capture-flush, which hands the sessions' partly filled
 // buffers over every kFlushPeriod. The merge publishes a CaptureView every kViewPeriod. A merge
-// that fails (out of memory) stops the sessions and leaves kFailed with its reason. Thread-safe.
+// that fails (out of memory) stops the sessions and leaves kFailed with its reason. A store that a
+// start or a clear replaced is freed on the I/O pool, not by the caller or the merge. Thread-safe.
 class Capture {
  public:
   Capture(workers::Workers& workers, LogSink& log, std::unique_ptr<CaptureBackend> backend,

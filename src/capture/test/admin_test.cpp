@@ -87,6 +87,12 @@ constexpr ChannelLimits kTestChannel{
   return options;
 }
 
+// Why the last stop read as not drained, for a failed assertion to print.
+[[nodiscard]] std::wstring DrainError(const CaptureSessions& sessions) {
+  const std::optional<Error> error = sessions.drain_error();
+  return error ? error->ToString() : L"no drain error";
+}
+
 // What the test drain saw of one source.
 struct Seen {
   bool file = false;
@@ -258,7 +264,7 @@ class CaptureAdminTest : public ::testing::Test {
     EXPECT_EQ(sessions.state(), CaptureState::kRunning);
     const LossCounts losses = sessions.PollLosses();
     EXPECT_EQ(losses.decoder_threw, 0U);
-    EXPECT_TRUE(sessions.Stop());
+    EXPECT_TRUE(sessions.Stop()) << DrainError(sessions);
     EXPECT_TRUE(NoOwnSessionAfter(kBound));
   }
 
@@ -340,7 +346,18 @@ TEST_F(CaptureAdminTest, TheOpenHandleSnapshotNamesObjectsOpenedBeforeTheStart) 
     const std::wstring* key_name = FindOpenObject(open->keys, key_object);
     ASSERT_NE(key_name, nullptr);
     EXPECT_NE(key_name->find(L"QInternalsTest"), std::wstring::npos);
-    EXPECT_TRUE(sessions->Stop());
+    EXPECT_TRUE(sessions->Stop()) << DrainError(*sessions);
+  }
+}
+
+// A stop with no delay after the start comes while ProcessTrace still attaches.
+TEST_F(CaptureAdminTest, AStopRightAfterTheStartLosesNothing) {
+  constexpr int kCycles = 20;
+  std::unique_ptr<CaptureSessions> sessions = Sessions();
+  for (int cycle = 0; cycle < kCycles; ++cycle) {
+    const Result<void> started = sessions->Start(TestOptions(), std::stop_token());
+    ASSERT_TRUE(started.has_value()) << started.error().ToString();
+    EXPECT_TRUE(sessions->Stop()) << "cycle " << cycle << ": " << DrainError(*sessions);
   }
 }
 

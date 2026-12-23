@@ -24,6 +24,7 @@ constexpr std::uint32_t kErrorCancelled = 1223;
 constexpr std::uint32_t kErrorInvalidState = 5023;
 constexpr std::chrono::seconds kThreadEndBound{1};
 constexpr std::chrono::milliseconds kSessionStopFloor{100};
+constexpr int kEndPart = 10;
 
 using std::chrono::steady_clock;
 
@@ -80,6 +81,7 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
       return phase == CapturePhase::kStopped || phase == CapturePhase::kFailed;
     };
     const auto threads_ended = [&shared] { return !shared.merge_running && !shared.flush_running; };
+    const Shared::ReplacedRelease release(shared);
     std::unique_lock lock(shared.mutex);
     // The last run's threads can outlast its stop by a moment.
     const bool ended =
@@ -148,7 +150,7 @@ bool Capture::Stop() {
     if (seen == CapturePhase::kStarting) {
       shared.start_stop.request_stop();
     }
-    if (!shared.changed.wait_until(lock, deadline + kMergeEndBound + kThreadEndBound,
+    if (!shared.changed.wait_until(lock, deadline,
                                    [&shared, seen] { return shared.phase.load() != seen; })) {
       return false;
     }
@@ -179,10 +181,10 @@ bool Capture::Stop() {
   }
   shared.orders.finish = true;
   shared.orders.drained = drained;
-  shared.orders.deadline = deadline;
+  shared.orders.deadline = deadline - std::min(kMergeEndShare, shared.stop_bound / kEndPart);
   shared.changed.notify_all();
-  const bool ended = shared.changed.wait_until(lock, deadline + kMergeEndBound,
-                                               [&shared] { return !shared.merge_running; });
+  const bool ended =
+      shared.changed.wait_until(lock, deadline, [&shared] { return !shared.merge_running; });
   if (!ended) {
     if (shared.merge_task) {
       shared.merge_task->Cancel();
@@ -201,21 +203,16 @@ bool Capture::Stop() {
 void Capture::Clear() {
   Shared& shared = *shared_;
   const std::int64_t from = shared.environment.now();
+  const Shared::ReplacedRelease release(shared);
   const std::scoped_lock lock(shared.mutex);
   if (shared.merge_running) {
     shared.orders.clear_from = from;
     shared.changed.notify_all();
     return;
   }
-  if (!shared.next.store || shared.phase.load() == CapturePhase::kStarting) {
-    return;
+  if (shared.phase.load() != CapturePhase::kStarting) {
+    shared.ClearLocked();
   }
-  shared.next.store = std::make_shared<EventStore>(shared.next.store->limits());
-  ++shared.next.generation;
-  shared.next.events = 0;
-  shared.next.discarded = 0;
-  shared.next.retained = {};
-  shared.PublishLocked();
 }
 
 }  // namespace qi::capture

@@ -13,11 +13,15 @@ qi_add_core_library(
   src/event_segment.cpp
   src/event_store.cpp
   src/event_text.cpp
+  src/file_renames.cpp
+  src/filter_passes.cpp
   src/kernel_decoder.cpp
   src/losses.cpp
+  src/lru_slots.cpp
   src/manifest_decoders.cpp
   src/merge_file_events.cpp
   src/merge_other_events.cpp
+  src/merge_pump.cpp
   src/merger.cpp
   src/module_list.cpp
   src/name_table.cpp
@@ -44,6 +48,7 @@ qi_add_test(
   test/capture_sessions_test.cpp
   test/capture_sink_test.cpp
   test/capture_stop_test.cpp
+  test/capture_store_test.cpp
   test/capture_test.cpp
   test/event_store_test.cpp
   test/event_text_test.cpp
@@ -52,7 +57,10 @@ qi_add_test(
   test/losses_test.cpp
   test/manifest_decoders_test.cpp
   test/merge_files_test.cpp
+  test/merge_memory_test.cpp
+  test/merge_names_test.cpp
   test/merge_order_test.cpp
+  test/merge_pump_test.cpp
   test/merge_registry_process_test.cpp
   test/name_table_test.cpp
   test/record_channel_test.cpp
@@ -75,6 +83,6 @@ target_link_libraries(qi_capture_admin_test PRIVATE qi::test_support qi::native_
 
 # The merge and store at a capture's rate, run by hand and not a test: qi_capture_bench
 # [records per second] [seconds].
-qi_add_executable(qi_capture_bench CORE test/bench/merge_bench.cpp)
+qi_add_executable(qi_capture_bench CORE test/bench/bench_records.cpp test/bench/merge_bench.cpp)
 target_include_directories(qi_capture_bench PRIVATE src)
-target_link_libraries(qi_capture_bench PRIVATE qi::capture qi::workers)
+target_link_libraries(qi_capture_bench PRIVATE qi::capture qi::workers qi::native_testing)

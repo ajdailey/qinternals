@@ -1,14 +1,12 @@
 // qi_capture_bench [records per second] [seconds]
 //
-// Merges and stores synthetic records: once as fast as one thread can, then at the given rate
-// (323,000 records a second for 20 s by default) with a producer thread for each channel, as a
-// capture runs. Prints the records per second of the first, and of the second the deepest queue,
-// what was dropped, the merge's busy share and the store's bytes. Of every 100 records, 24 are file
-// operations and their completions and 5 registry operations, both operations with 20-frame
-// stacks; the others are the kernel session's initiations and filter callbacks.
+// Merges and stores synthetic records (bench_records.h): once as fast as one thread can, then at
+// the given rate (323,000 records a second for 20 s by default) with a producer thread for each
+// channel. Both run the capture's own loop (detail::MergePump). Prints the records per second of
+// the first, and of the second the merge's share of a core, its longest turn in wall and processor
+// time, each channel's deepest queue and what was dropped; of both, the bytes retained.
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -18,6 +16,7 @@
 #include <cstdlib>
 #include <exception>
 #include <format>
+#include <functional>
 #include <limits>
 #include <span>
 #include <stop_token>
@@ -25,16 +24,17 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
-#include <vector>
 
+#include "bench_records.h"
+#include "merge_pump.h"
 #include "merger.h"
-#include "qi/capture/decoders.h"
 #include "qi/capture/event_store.h"
 #include "qi/capture/merge_counters.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/raw_record.h"
 #include "qi/capture/record_channel.h"
 #include "qi/common/log_sink.h"
+#include "qi/native/testing/thread_cycles.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
 
@@ -45,16 +45,6 @@ using std::chrono::steady_clock;
 
 constexpr std::uint64_t kDefaultRate = 323'000;
 constexpr std::uint64_t kDefaultSeconds = 20;
-constexpr std::int64_t kFrequency = 10'000'000;
-constexpr std::size_t kFrames = 20;
-constexpr std::size_t kFiles = 5000;
-constexpr std::uint64_t kCycle = 100;
-constexpr std::uint64_t kFileShare = 24;  // Of kCycle: operations and completions.
-constexpr std::uint64_t kManifestShare = 29;
-constexpr std::uint64_t kAddresses = 0xFFFF'A000'0000'0000;
-constexpr std::uint64_t kUserCode = 0x7FF6'0000'0000;
-constexpr std::uint64_t kSpacing = 0x100;
-constexpr std::uint64_t kTurnRecords = 65536;
 
 class NoLog final : public LogSink {
  public:
@@ -73,7 +63,7 @@ void Print(const std::string& text) {
 }
 
 [[nodiscard]] std::int64_t Ticks(steady_clock::duration time) {
-  return static_cast<std::int64_t>(Seconds(time) * static_cast<double>(kFrequency));
+  return static_cast<std::int64_t>(Seconds(time) * static_cast<double>(bench::kFrequency));
 }
 
 struct Load {
@@ -81,94 +71,9 @@ struct Load {
   std::uint64_t seconds = kDefaultSeconds;
 };
 
-// Makes the records of one run. The parts view its buffers.
-class Generator {
- public:
-  Generator() {
-    constexpr std::size_t kDirectories = 100;
-    constexpr std::uint64_t kStep = 0x1234;
-    for (std::size_t i = 0; i < kFiles; ++i) {
-      std::vector<std::byte>& path = paths_.emplace_back();
-      for (const char c : std::format(R"(\Device\HarddiskVolume9\mock\directory{}\file{}.txt)",
-                                      i % kDirectories, i)) {
-        path.push_back(static_cast<std::byte>(c));
-        path.push_back(std::byte{0});
-      }
-    }
-    for (std::size_t i = 0; i < kFrames; ++i) {
-      stack_.at(i) = kUserCode + (i * kStep);
-    }
-  }
-
-  // Whether record `number` comes through the manifest channel.
-  [[nodiscard]] static bool IsManifest(std::uint64_t number) noexcept {
-    return number % kCycle < kManifestShare;
-  }
-
-  [[nodiscard]] Draft Make(std::uint64_t number, steady_clock::duration at) const {
-    constexpr std::uint64_t kProcesses = 50;
-    constexpr std::uint64_t kThreads = 400;
-    constexpr std::uint64_t kIrps = 1000;
-    constexpr std::uint64_t kPerFile = 8;  // Four operations and their completions.
-    const std::uint64_t place = number % kCycle;
-    const std::uint64_t cycle = number / kCycle;
-    Draft draft;
-    RawRecord& record = draft.record;
-    record.time = Ticks(at);
-    record.pid = static_cast<std::uint32_t>(4 * (1 + (number % kProcesses)));
-    record.tid = static_cast<std::uint32_t>(4 * (1 + (number % kThreads)));
-    if (place < kFileShare) {
-      // Four operations on a file: its create, then three reads.
-      const std::uint64_t pair = (cycle * kFileShare / 2) + (place / 2);
-      const std::uint64_t file = (cycle + (place / kPerFile)) % kFiles;
-      record.source = Source::kFile;
-      record.irp = kAddresses + ((pair % kIrps) * kSpacing);
-      if (place % 2 == 1) {
-        record.operation = Operation::kFileOperationEnd;
-        record.flags = record_flag::kHasStatus;
-        return draft;
-      }
-      record.operation = place % kPerFile == 0 ? Operation::kFileCreate : Operation::kFileRead;
-      record.object = kAddresses + ((kFiles + file) * kSpacing);
-      record.key = kAddresses + (((2 * kFiles) + file) * kSpacing);
-      if (record.operation == Operation::kFileCreate) {
-        draft.parts.at(PartIndex(Part::kName)) = paths_.at(file);
-      }
-      AddStack(draft);
-      return draft;
-    }
-    if (place < kManifestShare) {
-      record.source = Source::kRegistry;
-      record.operation = Operation::kRegOpenKey;
-      record.flags = record_flag::kHasStatus;
-      record.object = kAddresses + (number % kFiles);
-      draft.parts.at(PartIndex(Part::kName)) = paths_.at((cycle + place) % kFiles);
-      AddStack(draft);
-      return draft;
-    }
-    record.source = Source::kKernelFile;
-    record.object = kAddresses + ((kFiles + (cycle % kFiles)) * kSpacing);
-    record.key = kAddresses + (((2 * kFiles) + (cycle % kFiles)) * kSpacing);
-    record.irp = kAddresses + ((number % kIrps) * kSpacing);
-    record.operation =
-        place % 4 == 0 ? Operation::kFilterOperation : Operation::kKernelFileOperation;
-    record.info = irp_major::kDeviceControl;
-    return draft;
-  }
-
- private:
-  void AddStack(Draft& draft) const {
-    draft.record.stack_frame_bytes = sizeof(std::uint64_t);
-    draft.parts.at(PartIndex(Part::kStack)) = std::as_bytes(std::span(stack_));
-  }
-
-  std::vector<std::vector<std::byte>> paths_;
-  std::array<std::uint64_t, kFrames> stack_{};
-};
-
 [[nodiscard]] detail::MergeOptions Options() {
   detail::MergeOptions options;
-  options.frequency = kFrequency;
+  options.frequency = bench::kFrequency;
   return options;
 }
 
@@ -176,67 +81,117 @@ class Generator {
   return DefaultStoreLimits(std::numeric_limits<std::uint64_t>::max());
 }
 
-void PrintStore(const EventStore& store, const MergeCounters& counters) {
+void PrintStore(const EventStore& store, const detail::Merger& merger) {
+  const MergeBytes merge = merger.RetainedBytes();
   const StoreBytes bytes = store.RetainedBytes();
   Print(std::format(
       "  rows {}, discarded {}, held at most {} records\n"
       "  retained {} bytes: chunks {}, strings {}, processes {}, modules {}, frames {}, "
-      "indexes {}\n",
-      store.Stored(), store.Discarded(), counters.peak_held, bytes.Total(), bytes.chunks,
-      bytes.strings, bytes.processes, bytes.modules, bytes.frames, bytes.indexes));
+      "indexes {}\n"
+      "  merge {} bytes: window {}, names {}, processes {}, filter passes {}\n",
+      store.Stored(), store.Discarded(), merger.Counters().peak_held, bytes.Total(), bytes.chunks,
+      bytes.strings, bytes.processes, bytes.modules, bytes.frames, bytes.indexes, merge.Total(),
+      merge.window, merge.names, merge.processes, merge.filter_passes));
 }
 
-// Moves `channel`'s records into the merger, a turn's at most, as the capture does; how many.
-std::uint64_t Drain(RecordChannel& channel, Channel which, detail::Merger& merger) {
-  std::uint64_t taken = 0;
-  while (taken < kTurnRecords &&
-         channel.TryPop([&](const RawRecord& record, const PartReader& parts) {
-           merger.Add(which, record, parts);
-         })) {
-    ++taken;
+// Loads the modules that the records' stacks lie in.
+void LoadImages(const bench::Records& records, RecordChannel& manifest, detail::Merger& merger) {
+  for (std::uint64_t number = 0; number < bench::Records::Images(); ++number) {
+    manifest.Push(records.Image(number));
+    static_cast<void>(manifest.TryPop([&](const RawRecord& record, const PartReader& parts) {
+      merger.Add(Channel::kManifest, record, parts);
+    }));
   }
-  return taken;
 }
 
-void FlatOut(const Generator& generator, const Load& load) {
+// The cycles ThreadCycles counts in a second of this thread's run, the most of several short
+// spins: a spin that was preempted counts fewer.
+[[nodiscard]] double CyclesPerSecond() {
+  constexpr int kSpins = 20;
+  constexpr std::chrono::milliseconds kSpin{5};
+  double most = 1;
+  for (int i = 0; i < kSpins; ++i) {
+    const auto begin = steady_clock::now();
+    const std::uint64_t cycles = native::testing::ThreadCycles();
+    while (steady_clock::now() - begin < kSpin) {
+    }
+    const auto ran = static_cast<double>(native::testing::ThreadCycles() - cycles);
+    most = std::max(most, ran / Seconds(steady_clock::now() - begin));
+  }
+  return most;
+}
+
+// The wall and processor time since its construction on this thread.
+class Timer {
+ public:
+  [[nodiscard]] double Wall() const { return Seconds(steady_clock::now() - begin_); }
+  [[nodiscard]] double Processor(double cycles_per_second) const {
+    return static_cast<double>(native::testing::ThreadCycles() - cycles_) / cycles_per_second;
+  }
+
+ private:
+  steady_clock::time_point begin_ = steady_clock::now();
+  std::uint64_t cycles_ = native::testing::ThreadCycles();
+};
+
+// The wall and processor time of the pump's turns.
+struct Turns {
+  double wall = 0;
+  double processor = 0;
+  double longest_wall = 0;
+  double longest_processor = 0;
+
+  void Add(double turn_wall, double turn_processor) noexcept {
+    wall += turn_wall;
+    processor += turn_processor;
+    longest_wall = std::max(longest_wall, turn_wall);
+    longest_processor = std::max(longest_processor, turn_processor);
+  }
+};
+
+void FlatOut(const bench::Records& records, const Load& load) {
   EventStore store(Limits());
   detail::Merger merger(Options(), OpenObjects{}, {}, store);
-  RecordChannel manifest(kDefaultChannelLimits);
-  RecordChannel kernel(kDefaultChannelLimits);
-  constexpr std::uint64_t kTurn = 8192;
+  RecordChannel manifest(kManifestChannelLimits);
+  RecordChannel kernel(kKernelChannelLimits);
+  LoadImages(records, manifest, merger);
   const std::uint64_t total = load.rate * load.seconds;
-  const auto at = [&load](std::uint64_t number) {
-    return std::chrono::duration_cast<steady_clock::duration>(std::chrono::duration<double>(
-        static_cast<double>(number) / static_cast<double>(load.rate)));
-  };
-  steady_clock::duration merging{};
+  std::int64_t time = 0;
+  const std::function<std::int64_t()> now = [&time] { return time; };
+  detail::MergePump pump({.kernel = &kernel, .manifest = &manifest}, merger, now);
+  const double cycles_per_second = CyclesPerSecond();
+  Turns turns;
   for (std::uint64_t number = 0; number < total;) {
-    const std::uint64_t end = std::min(number + kTurn, total);
+    const std::uint64_t end = std::min(number + detail::MergePump::kChannelRecords, total);
     for (; number < end; ++number) {
-      const Draft draft = generator.Make(number, at(number));
-      (Generator::IsManifest(number) ? manifest : kernel).Push(draft);
+      time = static_cast<std::int64_t>(static_cast<double>(number) * bench::kFrequency /
+                                       static_cast<double>(load.rate));
+      Draft draft = records.Make(number);
+      draft.record.time = time;
+      (bench::Records::IsManifest(number) ? manifest : kernel).Push(draft);
     }
-    const auto begin = steady_clock::now();
-    static_cast<void>(Drain(kernel, Channel::kKernel, merger));
-    static_cast<void>(Drain(manifest, Channel::kManifest, merger));
-    merger.Advance(Ticks(at(number)));
-    merging += steady_clock::now() - begin;
+    for (bool idle = false; !idle;) {
+      const Timer timer;
+      idle = pump.Run().idle;
+      turns.Add(timer.Wall(), timer.Processor(cycles_per_second));
+    }
   }
   const std::size_t held = merger.Counters().held;
-  const auto begin = steady_clock::now();
-  while (merger.Flush(kTurn)) {
+  const Timer timer;
+  while (merger.Flush(detail::MergePump::kTurnStores)) {
   }
-  const steady_clock::duration last = steady_clock::now() - begin;
-  merging += last;
+  const double last = timer.Wall();
+  turns.Add(last, timer.Processor(cycles_per_second));
   Print(std::format(
-      "flat out: {} records in {:.2f} s: {:.0f} records/s; the {} held at the end "
-      "stored in {:.2f} s\n",
-      total, Seconds(merging), static_cast<double>(total) / Seconds(merging), held, Seconds(last)));
-  PrintStore(store, merger.Counters());
+      "flat out: {} records in {:.2f} s: {:.0f} records/s, {:.0f} a second of processor time; the "
+      "{} held at the end stored in {:.2f} s\n",
+      total, turns.wall, static_cast<double>(total) / turns.wall,
+      static_cast<double>(total) / turns.processor, held, last));
+  PrintStore(store, merger);
 }
 
 // Pushes one channel's share of `load`.
-void Produce(const Generator& generator, RecordChannel& channel, bool manifest, const Load& load,
+void Produce(const bench::Records& records, RecordChannel& channel, bool manifest, const Load& load,
              steady_clock::time_point begin) {
   constexpr std::chrono::milliseconds kBeat{10};
   std::uint64_t number = 0;
@@ -245,58 +200,66 @@ void Produce(const Generator& generator, RecordChannel& channel, bool manifest, 
     const auto until =
         static_cast<std::uint64_t>(Seconds(due - begin) * static_cast<double>(load.rate));
     for (; number < until; ++number) {
-      if (Generator::IsManifest(number) == manifest) {
-        channel.Push(generator.Make(number, steady_clock::now() - begin));
+      if (bench::Records::IsManifest(number) == manifest) {
+        Draft draft = records.Make(number);
+        draft.record.time = Ticks(steady_clock::now() - begin);
+        channel.Push(draft);
       }
     }
   }
 }
 
-void AtRate(const Generator& generator, const Load& load) {
+void AtRate(const bench::Records& records, const Load& load) {
   constexpr std::chrono::milliseconds kIdle{25};  // The capture's wait on empty channels.
   constexpr double kPercent = 100;
+  constexpr double kMilliseconds = 1000;
   NoLog log;
   EventStore store(Limits());
   detail::Merger merger(Options(), OpenObjects{}, {}, store);
-  RecordChannel manifest(kDefaultChannelLimits);
-  RecordChannel kernel(kDefaultChannelLimits);
+  RecordChannel manifest(kManifestChannelLimits);
+  RecordChannel kernel(kKernelChannelLimits);
+  LoadImages(records, manifest, merger);
+  const double cycles_per_second = CyclesPerSecond();
   std::atomic<int> producing{2};
   workers::Workers workers({}, log);
   const auto begin = steady_clock::now();
   for (const bool is_manifest : {true, false}) {
     static_cast<void>(workers.Dedicated(is_manifest ? L"bench-manifest" : L"bench-kernel",
                                         [&, is_manifest](const std::stop_token& /*stop*/) {
-                                          Produce(generator, is_manifest ? manifest : kernel,
+                                          Produce(records, is_manifest ? manifest : kernel,
                                                   is_manifest, load, begin);
                                           --producing;
                                         }));
   }
-  std::size_t deepest = 0;
+  const std::function<std::int64_t()> now = [begin] { return Ticks(steady_clock::now() - begin); };
+  detail::MergePump pump({.kernel = &kernel, .manifest = &manifest}, merger, now);
+  Turns turns;
+  std::size_t deepest_kernel = 0;
+  std::size_t deepest_manifest = 0;
   std::uint64_t taken = 0;
-  steady_clock::duration busy{};
   while (producing.load() != 0 || manifest.Queued() + kernel.Queued() != 0) {
-    const auto turn = steady_clock::now();
-    deepest = std::max({deepest, manifest.Queued(), kernel.Queued()});
-    const std::uint64_t turn_records =
-        Drain(kernel, Channel::kKernel, merger) + Drain(manifest, Channel::kManifest, merger);
-    taken += turn_records;
-    const bool emptied = turn_records < kTurnRecords;
-    if (emptied) {
-      merger.Advance(Ticks(turn - begin));
-    }
-    busy += steady_clock::now() - turn;
-    if (emptied) {
+    deepest_kernel = std::max(deepest_kernel, kernel.Queued());
+    deepest_manifest = std::max(deepest_manifest, manifest.Queued());
+    const Timer timer;
+    const detail::MergePump::Turn turn = pump.Run();
+    turns.Add(timer.Wall(), timer.Processor(cycles_per_second));
+    taken += turn.taken;
+    if (turn.idle) {
       std::this_thread::sleep_for(kIdle);
     }
   }
   const double elapsed = Seconds(steady_clock::now() - begin);
-  Print(
-      std::format("at {} records/s for {} s: {:.0f} records/s taken, merge busy {:.1f} %, deepest "
-                  "queue {}, dropped {}, late {}\n",
-                  load.rate, load.seconds, static_cast<double>(taken) / elapsed,
-                  kPercent * Seconds(busy) / elapsed, deepest,
-                  manifest.Losses().dropped + kernel.Losses().dropped, merger.Counters().late));
-  PrintStore(store, merger.Counters());
+  Print(std::format(
+      "at {} records/s for {} s: {:.0f} records/s taken, merge busy {:.1f} % of a core in wall "
+      "time and {:.1f} % in processor time\n"
+      "  longest turn {:.1f} ms in wall time, {:.1f} ms in processor time\n"
+      "  deepest queue: kernel {} of {}, manifest {} of {}; dropped {}, late {}\n",
+      load.rate, load.seconds, static_cast<double>(taken) / elapsed,
+      kPercent * turns.wall / elapsed, kPercent * turns.processor / elapsed,
+      kMilliseconds * turns.longest_wall, kMilliseconds * turns.longest_processor, deepest_kernel,
+      kernel.limits().records, deepest_manifest, manifest.limits().records,
+      manifest.Losses().dropped + kernel.Losses().dropped, merger.Counters().late));
+  PrintStore(store, merger);
   workers.Shutdown(workers::Trigger::kRunEnd);
 }
 
@@ -323,9 +286,9 @@ int main(int argc, char** argv) {
                                  .seconds = qi::capture::Number(
                                      arguments.subspan(std::min<std::size_t>(1, arguments.size())),
                                      qi::capture::kDefaultSeconds)};
-    const qi::capture::Generator generator;
-    qi::capture::FlatOut(generator, load);
-    qi::capture::AtRate(generator, load);
+    const qi::capture::bench::Records records;
+    qi::capture::FlatOut(records, load);
+    qi::capture::AtRate(records, load);
     return EXIT_SUCCESS;
   } catch (const std::exception& error) {
     static_cast<void>(std::fputs(error.what(), stderr));

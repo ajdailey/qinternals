@@ -4,7 +4,6 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <optional>
 #include <span>
@@ -15,6 +14,7 @@
 #include "qi/capture/hash_index.h"
 #include "qi/capture/raw_record.h"
 #include "qi/capture/record_channel.h"
+#include "slot_pool.h"
 
 namespace qi::capture::detail {
 
@@ -34,24 +34,34 @@ inline constexpr std::uint32_t kNoSlot = ~std::uint32_t{0};
 struct HeldRecord {
   RawRecord record;
   std::vector<std::byte> bytes;  // Its parts, one after another.
-  // What a joined record adds to it: a rename, link or delete path, or a whole command line.
-  std::unique_ptr<std::wstring> joined;
+  // What a joined record or a read adds to it (SetJoined): a rename, link or delete path, or a
+  // whole command line, with the create time of the process that was read.
+  std::unique_ptr<const std::wstring> joined;
+  std::uint64_t joined_create_time = 0;
   std::uint32_t previous = kNoSlot;  // Its chain, in merge order.
   std::uint32_t next = kNoSlot;
+  std::uint32_t queued = kNoSlot;  // The record after it in its channel's run.
+  std::uint32_t gap = 0;           // Its channel's gaps before it: a join ends where this changes.
   Channel channel = Channel::kKernel;
   Operation joined_from = Operation::kNone;
   bool late = false;  // Older than a record already taken when it arrived.
   bool used = false;  // Joined to an earlier record: it has no row or effect of its own.
+  bool cut = false;   // Its command line is cut, and the whole one not read yet.
 
   [[nodiscard]] MergeOrder Order() const noexcept {
     return {.time = record.time, .channel = channel, .sequence = record.sequence};
   }
   [[nodiscard]] std::span<const std::byte> Bytes(Part part) const;
+  // Its parts and joined text.
+  [[nodiscard]] std::size_t TextBytes() const noexcept {
+    return bytes.size() + (joined ? joined->size() * sizeof(wchar_t) : 0);
+  }
 };
 
 // The records of both channels held until their time leaves the reorder window, given out in
 // MergeOrder. Records that belong together are chained in that order: an IRP's operations,
-// completions and paths, and a process's start and exit records by PID. Not thread-safe.
+// completions and paths, and a process's start and exit records by PID. After a burst the slots are
+// given back while records stay held (SlotPool). Not thread-safe.
 class ReorderWindow {
  public:
   // Copies the record in; its slot stays valid until Release.
@@ -62,15 +72,27 @@ class ReorderWindow {
   void TakeFirst();
   // Frees a taken record's slot.
   void Release(std::uint32_t slot);
+  void SetJoined(HeldRecord& held, std::wstring text);
 
-  [[nodiscard]] HeldRecord& At(std::uint32_t slot) { return slots_.at(slot); }
+  [[nodiscard]] HeldRecord& At(std::uint32_t slot) { return slots_.At(slot); }
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
+  // The held records' parts and joined texts.
   [[nodiscard]] std::size_t bytes() const noexcept { return bytes_; }
+  [[nodiscard]] std::size_t RetainedBytes() const noexcept {
+    return slots_.RetainedBytes() + bytes_ + (heap_.capacity() * sizeof(Entry)) +
+           chains_.RetainedBytes();
+  }
 
  private:
   struct Entry {
     MergeOrder order;
     std::uint32_t slot = kNoSlot;
+  };
+
+  // A channel's records that arrived in order, linked by `queued`.
+  struct Run {
+    std::uint32_t first = kNoSlot;
+    std::uint32_t last = kNoSlot;
   };
 
   [[nodiscard]] static std::uint64_t ChainOf(const RawRecord& record) noexcept;
@@ -79,13 +101,12 @@ class ReorderWindow {
   // Where First stands: a run's front, or the heap.
   [[nodiscard]] std::size_t FirstSource() const;
 
-  std::deque<HeldRecord> slots_;
-  std::vector<std::uint32_t> free_;
-  // A channel's records that arrived in order, and a min-heap of the others.
-  std::array<std::deque<Entry>, kChannels> runs_;
-  std::vector<Entry> heap_;
-  HashIndex<std::uint64_t> chains_;  // Each chain's last slot.
-  std::optional<MergeOrder> taken_;  // The latest order given out.
+  SlotPool<HeldRecord> slots_;
+  std::array<Run, kChannels> runs_;
+  std::vector<Entry> heap_;                      // The records of no run, the first on top.
+  std::array<std::uint32_t, kChannels> gaps_{};  // Gaps met so far.
+  HashIndex<std::uint64_t> chains_;              // Each chain's last slot.
+  std::optional<MergeOrder> taken_;              // The latest order given out.
   std::size_t size_ = 0;
   std::size_t bytes_ = 0;
 };

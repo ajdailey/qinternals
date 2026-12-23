@@ -229,5 +229,20 @@ TEST(MergeOrderTest, AStoreSetLaterTakesOnlyLaterRowsWithTheNamesKept) {
   EXPECT_EQ(rows.at(0).path, L"\\Device\\Mock\\a.txt");
 }
 
+// A gap from before a Clear belongs to the rows it removed.
+TEST(MergeOrderTest, AMarkerFromBeforeTheNewStoresTimeIsLeftOut) {
+  MergeRig rig;
+  EventStore second{StoreLimits{}};
+  rig.Add(ThreadStart(kT, Thread{1}), 3);
+  rig.Add(ThreadStart(kT + 2, Thread{2}), 4);
+  rig.merger().SetStore(second, kT + 1);
+  static_cast<void>(rig.Finish());
+  const std::vector<Row> rows = test::RowsOf(second);
+  ASSERT_EQ(rows.size(), 2U);
+  EXPECT_EQ(rows.at(0).event.kind, EventKind::kDropped);
+  EXPECT_EQ(rows.at(0).event.value, 4U);
+  EXPECT_EQ(rows.at(1).event.value, 2U);
+}
+
 }  // namespace
 }  // namespace qi::capture

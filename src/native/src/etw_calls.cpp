@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "etw_owner_access.h"
+#include "etw_trace_logfile.h"
 
 namespace qi::native {
 namespace {
@@ -274,16 +275,22 @@ Result<void> StopSessionByName(const std::wstring& name) {
   return {};
 }
 
-Result<EtwTrace> OpenRealTimeTrace(const std::wstring& session_name, EtwEventSink& sink) {
-  std::wstring name = session_name;  // OpenTraceW takes a writable string.
+EVENT_TRACE_LOGFILEW detail::RealTimeLogfile(std::wstring& name, EtwEventSink& sink) {
   EVENT_TRACE_LOGFILEW logfile{};
   logfile.LoggerName = name.data();
   // ProcessTraceMode and EventRecordCallback are members of anonymous unions.
-  const ULONG mode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+  const ULONG mode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD |
+                     PROCESS_TRACE_MODE_RAW_TIMESTAMP;
   WriteAt(logfile, offsetof(EVENT_TRACE_LOGFILEW, ProcessTraceMode), mode);
   const PEVENT_RECORD_CALLBACK callback = OnEventRecord;
   WriteAt(logfile, offsetof(EVENT_TRACE_LOGFILEW, EventRecordCallback), callback);
   logfile.Context = &sink;
+  return logfile;
+}
+
+Result<EtwTrace> OpenRealTimeTrace(const std::wstring& session_name, EtwEventSink& sink) {
+  std::wstring name = session_name;  // OpenTraceW takes a writable string.
+  EVENT_TRACE_LOGFILEW logfile = detail::RealTimeLogfile(name, sink);
   const PROCESSTRACE_HANDLE handle = OpenTraceW(&logfile);
   if (handle == INVALID_PROCESSTRACE_HANDLE) {
     return std::unexpected(

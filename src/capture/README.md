@@ -12,11 +12,11 @@ accounting. The merge and the store are in [docs/merge.md](docs/merge.md). A cor
 |---|---|
 | `capture.h` | `Capture`, `CapturePhase`, `CaptureView`, `CaptureEnvironment`: the whole capture |
 | `event_store.h`, `event.h` | `EventStore`, `StoreView`, `EventRow`, `StoreLimits`; `StoredEvent`, `EventKind`, `event_flag` |
-| `event_text.h` | `OperationName`, `ResultText`, `DetailFields`, `MarkerText` |
-| `merge_counters.h` | `MergeCounters` |
+| `event_text.h` | `OperationName`, `ResultText`, `PathText`, `DetailFields`, `MarkerText`: one list of words for the window, `qi` and CSV files, not localized |
+| `merge_counters.h` | `MergeCounters`, `MergeBytes` |
 | `capture_sessions.h` | `CaptureSessions`, `CaptureState`, `CaptureBackend` (an `etw::SessionBackend` with the open objects and layouts), `MakeSystemCaptureBackend` |
 | `capture_specs.h` | `CaptureOptions`, `ManifestSessionSpec`, `KernelSessionSpec`, the keywords and classic flags |
-| `open_objects.h`, `known_process.h` | `OpenObjects`, `KnownProcess`, `OpenObjectSource`, `MakeSystemOpenObjects` |
+| `open_objects.h`, `known_process.h` | `OpenObjects`, `KnownProcess`, `RunningCommandLine`, `OpenObjectSource`, `MakeSystemOpenObjects` |
 | `decoders.h` | `Decoder`, `ManifestDecoders`, `KernelDecoders`, the manifest provider GUIDs |
 | `capture_sink.h` | `CaptureSink`, the consumer callback |
 | `raw_record.h` | `RawRecord`, `Draft`, `Source`, `Operation`, `Part`, `record_flag` |
@@ -32,12 +32,13 @@ from a worker.
 
 | Thread | Work | Ends |
 |---|---|---|
-| `qi-capture-merge` | Takes both channels in turns of up to 65,536 records, stores the rows whose window passed, publishes a `CaptureView` every 100 ms; waits 25 ms on empty channels | `Stop`, once everything is stored or its bound passed; shutdown step 2; the destructor |
+| `qi-capture-merge` | Runs `detail::MergePump` turns, publishes a `CaptureView` every 100 ms; waits 25 ms when a turn leaves nothing to do | `Stop`, once everything is stored or its bound passed; shutdown step 2; the destructor |
 | `qi-capture-flush` | `CaptureSessions::TryFlush` every 250 ms, `TryPollLosses` every fourth time | `Stop`; shutdown step 2; the destructor |
 
 - `Stop` ends the flush, stops the sessions and waits for both consumers, then has the merge take
   what the channels hold, store the whole window and add the trailing gaps. `stop_bound` (5 s) covers
-  all of it: the sessions get it less 2.5 s, and `Stop` waits at most 500 ms past it for the thread.
+  all of it: the sessions get it less 2.5 s, and the merge stops storing 500 ms (at most a tenth of
+  the bound) before its end, so that its thread ends in time.
   It returns true when every record delivered is stored; otherwise `CaptureView::reason` says what is
   missing.
 - `CaptureView::losses` has the losses polled while running, then those the stop returned.
@@ -48,7 +49,12 @@ from a worker.
   one flush of both sessions in progress. A flush that fails logs one WARN per capture.
 - A merge that throws (out of memory) logs an ERROR, stops the sessions and leaves `kFailed`.
 - `Clear` puts an empty store in place at the merge's next turn and advances the generation. Names,
-  processes and `dropped` stay; rows of events before the call are left out.
+  processes and `dropped` stay; rows of events before the call are left out. A `Clear` after the
+  merge's last turn takes effect when its thread ends.
+- The store that a start or a `Clear` replaces is freed on the I/O pool (`capture release`), outside
+  the capture's lock. A `CaptureView` or `StoreView` holds its store too: the last holder frees up
+  to the store's limit, so release an old one on a worker.
+- `CaptureView::retained` has the store's bytes, `merge_bytes` the capture's others ("Bounds").
 
 | `CapturePhase` | When |
 |---|---|
@@ -56,6 +62,11 @@ from a worker.
 | `kStarting`, `kRunning`, `kStopping` | During `Start`; after it; during `Stop` |
 | `kEnded` | A session ended by itself. `Stop` leaves it |
 | `kFailed` | The merge failed. `Stop` or `Start` leaves it |
+
+One `MergePump` turn takes at most 8,192 records from each channel, reads at most 8 command lines
+and stores at most 32,768 records, so the merge looks at the queues, the orders and the clock
+between short pieces of work. While a channel is not empty, a turn stores nothing newer than the
+last record taken from it.
 
 `CaptureView` is immutable. `view()` and `phase()` do not wait for either thread.
 
@@ -99,11 +110,17 @@ error, without another probe by that object.
 
 `Stop`:
 
-1. Under the lock: stops both sessions (each consumer receives the last buffers, then
+1. Without the lock: waits until each consumer has had its first event, has ended, or called
+   `ProcessTrace` 250 ms ago (`CaptureOptions::attach_bound`), at most half the stop bound. A session
+   stopped while `ProcessTrace` still attaches to it fails that call with `ERROR_INVALID_PARAMETER`,
+   and its buffered events are lost: measured on 26300 with no delay after the start, not from 5 ms
+   on. Shutdown step 4 and the destructor do not wait. A consumer that fails so all the same reads as
+   not drained.
+2. Under the lock: stops both sessions (each consumer receives the last buffers, then
    `ProcessTrace` returns), keeps the losses the stop calls return and enters `kStopping`.
-2. Without the lock: waits for both consumers under one deadline (`CaptureOptions::stop_bound`,
-   5 s).
-3. Under the lock: closes both traces, which ends a consumer still running past the deadline,
+3. Without the lock: waits for both consumers under one deadline (`CaptureOptions::stop_bound`,
+   5 s, from the call).
+4. Under the lock: closes both traces, which ends a consumer still running past the deadline,
    reports the losses (the WARNs) and enters `kStopped`.
 
 `Stop` returns true when both consumers had drained (`etw::Consumer::Drained`) before their traces
@@ -115,7 +132,7 @@ returns the last capture's result, so it stays false after a stop that timed out
 a failed start with a running consumer. Shutdown step 2 closes both traces, so a `Stop` waiting for
 the consumers then, or after the shutdown of a running capture, returns false. Each consumer reports its end with
 its capture's generation: an end after the stop began, or of an earlier capture, does not set
-`ended()`. During step 2:
+`ended()`. During step 3:
 
 - `Start` fails at once with `ERROR_BUSY`; nothing queues.
 - A second `Stop` runs no second sequence: it waits for the first and returns its result (false
@@ -126,7 +143,7 @@ The session calls of `Start`, `Stop` and `PollLosses` run under an `etw::Session
 ([etw](../etw/README.md#session-lock)), never the snapshot or the consumer wait. Shutdown step 4 and
 the destructor wait 1 s for it, then stop both sessions by name (`StopByName`) and log one WARN.
 With the lock, they stop both sessions and close both traces at once, with no consumer wait and no
-loss report; during a `Stop`'s step 2 they stop both sessions by name instead, and that `Stop`
+loss report; during a `Stop`'s step 3 they stop both sessions by name instead, and that `Stop`
 closes its traces when its wait ends. Shutdown step 2 closes both traces through the consumer
 threads' stop tokens before step 4 stops the sessions, so a capture running at quit loses its last
 flush interval, and the losses that causes are not reported. The step holds the sessions weakly, so
@@ -220,22 +237,43 @@ No line is logged per event.
 
 | Bound | Value | Past it |
 |---|---|---|
-| Records per channel | 262,144 (32 MiB), provisional until the event rates are measured | Dropped, with a gap marker |
+| Records, kernel channel | 1,048,576 (128 MiB): 4.5 s at 230,000 a second, provisional until the event rates are measured | Dropped, with a gap marker |
+| Records, manifest channel | 262,144 (32 MiB), provisional | Dropped, with a gap marker |
 | Parts per channel | 32 MiB, provisional | Dropped, with a gap marker |
 | Parts per record | 128 KiB | Counted oversized, not stored |
 | Open-handle snapshot | 262,144 objects, 10 s | The rest unnamed; `incomplete` says why |
 | Consumer wait at stop | 5 s for both consumers (`stop_bound`), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
-| Reorder window | 2 s, 1,048,576 records, 256 MiB of parts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
+| Reorder window | 2 s, 1,048,576 records, 256 MiB of parts and joined texts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
 | Name tables (file objects, file keys, key objects, KCBs) | 524,288 names and 64 MiB of text each | The one unused longest goes, counted (`names_evicted`) |
-| Process instances | 65,536 | The one ended first goes, then the oldest, counted (`processes_evicted`) |
-| Loaded modules, all processes | 262,144 | The load is not kept, counted (`modules_refused`): its frames have no module |
+| File renames | 16,384, 8 MiB of names; one object follows at most the last 256 of its file | The oldest goes, counted (`names_evicted`): objects opened before it keep the old name |
+| Threads in a filter pass | 4,096 | The one silent longest goes, counted (`filter_threads_evicted`): its operation in progress can have a second row |
+| Command lines read per turn | 8 | The next turn reads on; a record stored first keeps the cut text |
+| Process instances | 65,536, 64 MiB of images and command lines | The one ended first goes, then the oldest, counted (`processes_evicted`) |
+| Loaded modules, all processes | 262,144, 64 MiB of paths | The load is not kept, counted (`modules_refused`): its frames have no module |
 | Event store | `StoreLimits::bytes`; by default an eighth of the physical memory, at most 1 GiB; at least 8 MiB | The oldest chunk is released, its rows counted `discarded` |
 | Frames per stored stack | 256 | Cut; ETW records at most 192 |
 | Stored string | 65,535 characters | Cut |
-| Capture stop | `stop_bound` (5 s) for the consumers and the merge, plus 500 ms | `Stop` returns false with the reason |
+| Consumers attaching at a stop | 250 ms after each `ProcessTrace` call (`attach_bound`) | The session is stopped; a consumer that fails reads as not drained |
+| Capture stop | `stop_bound` (5 s) for the consumers, the merge and its thread's end | `Stop` returns false with the reason |
 | Capture start after a stop | 1 s for the last run's threads | `Start` fails with `ERROR_INVALID_STATE` |
 | Session lock at shutdown step 4 | 1 s | Both sessions stopped by name, one WARN |
 | Session buffers | 1 MiB, 64 to 1024 (64 MiB to 1 GiB of nonpaged pool per session), flush 1 s, provisional | The session counts lost events |
+
+The memory outside the store is bounded by about 1.3 GiB and the open objects' names, computed from
+the bounds above. `CaptureView::merge_bytes` has what is in use:
+
+| `MergeBytes` | At most |
+|---|---|
+| `window` | 516 MiB: 196 MiB of slots, 256 MiB of parts, 64 MiB of indexes |
+| `names` | 410 MiB: about 100 MiB a table, 10 MiB of renames |
+| `processes` | 160 MiB, modules included |
+| `filter_passes` | 1 MiB |
+| `channels` | 224 MiB: 160 MiB kernel, 64 MiB manifest, allocated at the start |
+| `open_objects` | 262,144 names, kept until the next start |
+
+A name that several entries share counts once for each. The window's slots, 1,024 to a block, are
+freed as blocks empty, but for 32 blocks (6 MiB), while records stay held; its indexes shrink with
+their entries.
 
 ## Fuzz target
 
@@ -257,17 +295,23 @@ seeds to the corpus.
 | `ManifestDecodersTest`, `KernelDecoderTest` | Synthetic events for every operation each decoder reads, manifest and classic; cut payloads, missing fields and versions without a schema fail; other ids decode to nothing without a schema lookup |
 | `CaptureSinkTest` | A record with its stack, a refusal counted, a throw counted and the next event decoded, another provider ignored |
 | `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; during the open-handle snapshot a `Stop` returning at once and canceling the start, a second start keeping its capture, also when the first snapshot ends during the second's, a quit; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`) |
-| `CaptureStopTest` | Over the same backend: two consumers that outlive the stop sharing one deadline, and the later `Stop` still false, also after a failed start and when the shutdown closed the traces; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence and either result, the destructor's stop by name at once; the losses taken from the stop, reported by the user's stop, kept until the next start, and not reported by the shutdown's; a session that fails to stop stopped by name; a consumer that fails during the drain reads as not drained, its error kept until the next start |
+| `CaptureStopTest` | Over the same backend: a stop right after the start that waits for the consumers to attach, one past the attach bound, and one whose consumer ended; two consumers that outlive the stop sharing one deadline, and the later `Stop` still false, also after a failed start and when the shutdown closed the traces; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence and either result, the destructor's stop by name at once; the losses taken from the stop, reported by the user's stop, kept until the next start, and not reported by the shutdown's; a session that fails to stop stopped by name; a consumer that fails during the drain reads as not drained, its error kept until the next start |
+| `CaptureStoreTest` | `Capture` over the same backend: a `Clear` during the merge's last turn; a replaced store freed on the I/O pool, not by the merge, `Clear` or `Start`; `merge_bytes` running and stopped; a stop that ends in its bound beside a merge that does not end |
 | `CaptureTest` | `Capture` over the same backend: both threads per start and none after a stop, the destructor and the shutdown; a start right after a stop; the sessions' losses in the view; the flushes; the costly option on, or unavailable after one probe; a stop during the snapshot, during a full queue (the queue's rows and the trailing gap), past its bound and beside another stop; a session that ends by itself; a merge that throws; `Clear` running and stopped |
-| `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object, KCB and PID, equal times, late and early records, gaps |
+| `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object, KCB and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; a cut command line read from its own process only |
+| `MergeNamesTest`, `FileRenamesTest` | A rename seen through the file's other handles and not through a hard link's; a rename without its path; the name delete that a rename logs; a name learned since the start over the snapshot's; a reused and a deleted file key |
+| `MergePumpTest` | What a turn takes, stores and reads at most; no late row while one channel is behind |
+| `MergeMemoryTest`, `SlotPoolTest`, `LruSlotsTest` | A burst's slots given back while records stay held; what each `MergeBytes` part counts; the text bounds |
 | `HashIndexTest`, `NameTableTest`, `ProcessTrackerTest`, `ModuleListTest` | The merge's tables, their bounds and counters |
 | `EventStoreTest`, `StringPoolTest` | A ring that wraps many times within its limit while a view keeps a released chunk; strings reclaimed; `RetainedBytes` against its formula; readers beside the appender |
-| `EventTextTest` | A name for each kind, results, fields no source reports |
+| `EventTextTest` | A name for each kind, results, partial and missing paths, fields no source reports |
 | `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations, the Image seed to its fields |
-| `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), printing the handles each part leaves by object type, then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |
-| `CaptureRowsAdminTest` (`admin`, `qi_capture_admin_test`) | The whole capture: a file write, a value set, a create, a child process with a 3,000-character command line and a UDP send are rows with path, result, process and stack, the file and key opened before the start; the costly option starts or reports unavailable; no session or `qi-` thread after a stop, the destructor and the shutdown |
+| `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. 20 starts each stopped at once drain whole. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), printing the handles each part leaves by object type, then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |
+| `CaptureRowsAdminTest` (`admin`, `qi_capture_admin_test`) | The whole capture: a file write, a value set, a create, a child process with a 3,000-character command line and a UDP send are rows with path, result, process and stack, the file and key opened before the start; the write's time between two performance counter reads around it; the costly option starts or reports unavailable; no session or `qi-` thread after a stop, the destructor and the shutdown |
 
 `qi_capture_bench [records per second] [seconds]` (`test/bench/`), built and not run by the tests,
-merges and stores synthetic records: as fast as one thread can, then at the rate given (323,000 a
-second for 20 s by default) from two producer threads. It prints the records per second, the deepest
-queue, what was dropped and the store's bytes.
+merges and stores synthetic records with `MergePump`: as fast as one thread can, then at the rate
+given (323,000 a second for 20 s by default) from two producer threads. The operations have 16,384
+different 20-frame stacks over 4,200 loaded modules. It prints the records per second, the merge's
+share of a core and its longest turn in wall and processor time, each channel's deepest queue, what
+was dropped, and the bytes of the store and the merge.

@@ -56,10 +56,11 @@ class Consumer {
   ~Consumer();
 
   // Starts the thread. Fails with ERROR_CANCELLED once Workers' shutdown has begun, and the source
-  // is closed.
+  // is closed. `calling` runs on that thread right before Process; it must not throw.
   [[nodiscard]] static Result<Consumer> Start(workers::Workers& workers, std::wstring_view kind,
                                               std::shared_ptr<TraceSource> source,
-                                              ConsumerEnded ended);
+                                              ConsumerEnded ended,
+                                              std::function<void()> calling = {});
 
   // Closes the source; `ended` does not run after this, unless it is already running. Idempotent.
   void Close() noexcept;

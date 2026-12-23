@@ -2,6 +2,7 @@
 
 #include <wil/resource.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -16,6 +17,7 @@
 #include "qi/capture/capture_sink.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/decoders.h"
+#include "qi/capture/event.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/record_channel.h"
@@ -72,6 +74,7 @@ std::uint64_t CaptureSessions::Shared::BeginStartLocked(const CaptureOptions& wi
   const std::scoped_lock view(view_mutex);
   ended.reset();
   drain_error.reset();
+  attaching = {};
   filter = {};
   manifest_channel.reset();
   kernel_channel.reset();
@@ -107,29 +110,38 @@ Result<void> CaptureSessions::Shared::StartSessionsLocked(
     return std::unexpected(kernel_session.error());
   }
   kernel = *std::move(kernel_session);
-  const auto consumer_ended = [weak, mine](const Error& error) {
-    if (const std::shared_ptr<Shared> alive = weak.lock()) {
-      alive->MarkEnded(mine, error);
-    }
+  // Each of these runs on the consumer's thread.
+  const auto on_consumer = [weak, mine](auto mark, Channel from) {
+    return [weak, mine, mark, from](const auto&... error) {
+      if (const std::shared_ptr<Shared> alive = weak.lock()) {
+        (*alive.*mark)(mine, from, error...);
+      }
+    };
   };
   Result<std::shared_ptr<etw::TraceSource>> manifest_source = manifest->Open(
-      std::make_shared<CaptureSink>(ManifestDecoders(), backend->Layouts(), manifest_records));
+      std::make_shared<CaptureSink>(ManifestDecoders(), backend->Layouts(), manifest_records,
+                                    on_consumer(&Shared::MarkAttached, Channel::kManifest)));
   if (!manifest_source) {
     return std::unexpected(manifest_source.error());
   }
   Result<std::shared_ptr<etw::TraceSource>> kernel_source = kernel->Open(
-      std::make_shared<CaptureSink>(KernelDecoders(), backend->Layouts(), kernel_records));
+      std::make_shared<CaptureSink>(KernelDecoders(), backend->Layouts(), kernel_records,
+                                    on_consumer(&Shared::MarkAttached, Channel::kKernel)));
   if (!kernel_source) {
     return std::unexpected(kernel_source.error());
   }
   Result<etw::Consumer> manifest_drain =
-      etw::Consumer::Start(*workers, L"manifest", *std::move(manifest_source), consumer_ended);
+      etw::Consumer::Start(*workers, L"manifest", *std::move(manifest_source),
+                           on_consumer(&Shared::MarkEnded, Channel::kManifest),
+                           on_consumer(&Shared::MarkCalling, Channel::kManifest));
   if (!manifest_drain) {
     return std::unexpected(manifest_drain.error());
   }
   manifest_consumer = *std::move(manifest_drain);
   Result<etw::Consumer> kernel_drain =
-      etw::Consumer::Start(*workers, L"kernel", *std::move(kernel_source), consumer_ended);
+      etw::Consumer::Start(*workers, L"kernel", *std::move(kernel_source),
+                           on_consumer(&Shared::MarkEnded, Channel::kKernel),
+                           on_consumer(&Shared::MarkCalling, Channel::kKernel));
   if (!kernel_drain) {
     return std::unexpected(kernel_drain.error());
   }
@@ -218,10 +230,16 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
 
 bool CaptureSessions::Stop() {
   const std::shared_ptr<Shared> owner = shared_;
+  const auto begun = std::chrono::steady_clock::now();
+  const std::uint64_t mine = owner->WaitForAttach(begun);
   std::optional<Shared::Draining> draining;
   std::shared_ptr<Shared::StopRun> joined;
   {
     const std::unique_lock lock = owner->session_lock.Lock();
+    if (mine != 0 && mine != owner->generation.load() &&
+        owner->state.load() != CaptureState::kStopping) {
+      return owner->last_drained.load();  // Another stop ended that capture during the wait.
+    }
     switch (owner->state.load()) {
       case CaptureState::kStopped:
         return owner->last_drained.load();
@@ -235,7 +253,7 @@ bool CaptureSessions::Stop() {
         break;
       }
       default:
-        draining = owner->BeginStopLocked();
+        draining = owner->BeginStopLocked(begun);
         break;
     }
   }

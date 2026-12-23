@@ -1,14 +1,12 @@
 // The capture's two threads: the merge and the flush.
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -16,8 +14,10 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "capture_run.h"
+#include "merge_pump.h"
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/log_sink.h"
@@ -33,16 +33,27 @@ constexpr std::uint32_t kErrorCancelled = 1223;
 constexpr std::int64_t kMillisecondsPerSecond = 1000;
 // The merge looks at empty channels again after this long.
 constexpr milliseconds kIdleWait{25};
-// Records one turn takes from a channel, and stores of the window at a stop, between two looks at
-// the orders.
-constexpr std::size_t kTurnRecords = 65536;
+// Records of the window a stop stores between two looks at its bound.
+constexpr std::size_t kFlushRecords = detail::MergePump::kTurnStores;
 // The flush thread reads the losses every so many flushes: once a second.
 constexpr unsigned kFlushesPerLossRead = 4;
 constexpr std::wstring_view kCutShort = L"the capture was cut short: the program closes";
 
+[[nodiscard]] std::size_t BytesOf(const OpenObjects& open) noexcept {
+  std::size_t bytes = open.processes.capacity() * sizeof(KnownProcess);
+  for (const std::vector<OpenObject>* objects : {&open.files, &open.keys}) {
+    bytes += objects->capacity() * sizeof(OpenObject);
+    for (const OpenObject& object : *objects) {
+      bytes += object.name.capacity() * sizeof(wchar_t);
+    }
+  }
+  return bytes;
+}
+
 }  // namespace
 
-// Marks a thread ended when its task is destroyed, whether it ran or the shutdown skipped it.
+// Marks a thread ended when its task is destroyed, whether it ran or the shutdown skipped it. Does
+// nothing when the thread was never marked as running.
 class Capture::Shared::ThreadMark {
  public:
   ThreadMark(std::shared_ptr<Shared> shared, bool Shared::* running)
@@ -52,20 +63,42 @@ class Capture::Shared::ThreadMark {
   ThreadMark(ThreadMark&&) noexcept = default;
   ThreadMark& operator=(ThreadMark&&) = delete;
   ~ThreadMark() {
-    if (shared_) {
-      const std::scoped_lock lock(shared_->mutex);
-      std::invoke(running_, *shared_) = false;
-      if (running_ == &Shared::merge_running && !shared_->merge_reported) {
+    if (!shared_) {
+      return;
+    }
+    const ReplacedRelease release(*shared_);
+    const std::scoped_lock lock(shared_->mutex);
+    if (!std::exchange(std::invoke(running_, *shared_), false)) {
+      return;
+    }
+    if (running_ == &Shared::merge_running) {
+      if (!shared_->merge_reported) {
         // Skipped: the shutdown began before it ran.
         shared_->MergeEndedLocked(false, std::move(skipped_));
       }
-      shared_->changed.notify_all();
+      EndMergeLocked();
     }
+    shared_->changed.notify_all();
   }
 
   [[nodiscard]] Shared& shared() const noexcept { return *shared_; }
 
  private:
+  // The merge's memory is freed, and a Clear that came after its last turn is still to do.
+  void EndMergeLocked() const noexcept {
+    try {
+      MergeBytes& bytes = shared_->next.merge_bytes;
+      bytes = {.channels = bytes.channels, .open_objects = bytes.open_objects};
+      if (std::exchange(shared_->orders.clear_from, std::nullopt)) {
+        shared_->ClearLocked();
+      } else {
+        shared_->PublishLocked();
+      }
+    } catch (...) {
+      return;  // Without memory for an empty store the rows stay.
+    }
+  }
+
   std::shared_ptr<Shared> shared_;
   bool Shared::* running_;
   std::wstring skipped_{kCutShort};  // Made here: the destructor must not allocate.
@@ -73,6 +106,9 @@ class Capture::Shared::ThreadMark {
 
 Result<void> Capture::Shared::StartThreads(const std::shared_ptr<Shared>& self,
                                            const std::shared_ptr<Run>& run) {
+  // Before the flags: a mark that cannot be made leaves none set.
+  ThreadMark merge_mark(self, &Shared::merge_running);
+  ThreadMark flush_mark(self, &Shared::flush_running);
   {
     const std::scoped_lock lock(mutex);
     orders = {};
@@ -80,8 +116,6 @@ Result<void> Capture::Shared::StartThreads(const std::shared_ptr<Shared>& self,
     merge_reported = false;
     flush_running = true;
   }
-  ThreadMark merge_mark(self, &Shared::merge_running);
-  ThreadMark flush_mark(self, &Shared::flush_running);
   const workers::OperationHandle merging = workers->Dedicated(
       L"capture-merge", [mark = std::move(merge_mark), run](const std::stop_token& stop) {
         mark.shared().Merge(*run, stop);
@@ -116,6 +150,7 @@ void Capture::Shared::Merge(Run& run, const std::stop_token& stop) noexcept {
     options.frequency = run.clock.frequency;
     options.read_command_line = environment.read_command_line;
     detail::Merger merger(options, *run.open, run.open->processes, *run.store);
+    run.open_bytes = BytesOf(*run.open);
     run.open.reset();
     MergeUntilStopped(run, merger, stop);
   } catch (...) {
@@ -125,7 +160,8 @@ void Capture::Shared::Merge(Run& run, const std::stop_token& stop) noexcept {
 
 void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
                                         const std::stop_token& stop) {
-  std::array<std::int64_t, kChannels> last{};
+  detail::MergePump pump({.kernel = run.kernel.get(), .manifest = run.manifest.get()}, merger,
+                         environment.now);
   steady_clock::time_point next_view = steady_clock::now();
   while (!stop.stop_requested()) {
     Orders now_ordered;
@@ -137,11 +173,9 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
     if (now_ordered.clear_from) {
       ReplaceStore(run, merger, *now_ordered.clear_from);
     }
-    const std::int64_t now = environment.now();  // Before the channels are read.
-    const bool emptied = Drain(run, merger, last);
-    merger.Advance(emptied ? now : std::min({now, last.front(), last.back()}));
-    if (now_ordered.finish && (emptied || steady_clock::now() >= now_ordered.deadline)) {
-      const bool complete = emptied && FinishStore(run, merger, now_ordered, stop);
+    const detail::MergePump::Turn turn = pump.Run();
+    if (now_ordered.finish && (turn.emptied || steady_clock::now() >= now_ordered.deadline)) {
+      const bool complete = turn.emptied && FinishStore(run, merger, now_ordered, stop);
       Measure(run, merger);
       MergeEnded(run.id, complete, complete ? L"" : L"the stop's bound came before every row");
       return;
@@ -150,7 +184,7 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
       Measure(run, merger);
       next_view = steady_clock::now() + kViewPeriod;
     }
-    if (emptied && !now_ordered.finish) {
+    if (turn.idle && !now_ordered.finish) {
       std::unique_lock lock(mutex);
       static_cast<void>(changed.wait_for(lock, stop, kIdleWait, [this] {
         return orders.finish || orders.clear_from.has_value();
@@ -161,32 +195,9 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
   MergeEnded(run.id, false, std::wstring(kCutShort));
 }
 
-bool Capture::Shared::Drain(Run& run, detail::Merger& merger,
-                            std::array<std::int64_t, kChannels>& last) {
-  bool emptied = true;
-  const auto drain = [&](RecordChannel& channel, Channel which) {
-    std::int64_t& latest = last.at(static_cast<std::size_t>(which));
-    latest = std::numeric_limits<std::int64_t>::max();
-    std::int64_t time = latest;
-    for (std::size_t i = 0; i < kTurnRecords; ++i) {
-      if (!channel.TryPop([&](const RawRecord& record, const PartReader& parts) {
-            time = record.time;
-            merger.Add(which, record, parts);
-          })) {
-        return;
-      }
-    }
-    latest = time;  // More may be queued: nothing newer than this is safe to store.
-    emptied = false;
-  };
-  drain(*run.kernel, Channel::kKernel);
-  drain(*run.manifest, Channel::kManifest);
-  return emptied;
-}
-
 bool Capture::Shared::FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
                                   const std::stop_token& stop) {
-  while (merger.Flush(kTurnRecords)) {
+  while (merger.Flush(kFlushRecords)) {
     if (stop.stop_requested() || steady_clock::now() >= ordered.deadline) {
       return false;
     }
@@ -204,8 +215,41 @@ void Capture::Shared::ReplaceStore(Run& run, detail::Merger& merger, std::int64_
   run.store = std::move(store);
   const std::scoped_lock lock(mutex);
   if (run.id == run_id) {
-    ++next.generation;
-    next.store = run.store;
+    SetStoreLocked(run.store);
+  }
+}
+
+void Capture::Shared::SetStoreLocked(std::shared_ptr<const EventStore> store) {
+  replaced.push_back(next.store);
+  next.store = std::move(store);
+  ++next.generation;
+}
+
+void Capture::Shared::ClearLocked() {
+  if (next.store) {
+    SetStoreLocked(std::make_shared<EventStore>(next.store->limits()));
+    next.events = 0;
+    next.discarded = 0;
+    next.retained = {};
+    PublishLocked();
+  }
+}
+
+void Capture::Shared::ReleaseReplaced() noexcept {
+  try {
+    std::vector<std::shared_ptr<const EventStore>> stores;
+    {
+      const std::scoped_lock lock(mutex);
+      stores.swap(replaced);
+    }
+    if (!stores.empty()) {
+      // A pool that refuses the task frees them here.
+      static_cast<void>(workers->Submit(
+          workers::Pool::kIo, L"capture release",
+          [held = std::move(stores)](const std::stop_token& /*stop*/) mutable { held.clear(); }));
+    }
+  } catch (...) {
+    return;  // No thread for the task: they are freed already.
   }
 }
 
@@ -213,8 +257,12 @@ void Capture::Shared::Measure(Run& run, const detail::Merger& merger) {
   const std::int64_t now = environment.now();
   const MergeCounters counters = merger.Counters();
   const std::uint64_t dropped = run.manifest->Losses().dropped + run.kernel->Losses().dropped;
+  MergeBytes bytes = merger.RetainedBytes();
+  bytes.channels = run.manifest->RetainedBytes() + run.kernel->RetainedBytes();
+  bytes.open_objects = run.open_bytes;
   const bool ended = sessions->state() == CaptureState::kEnded;
   const std::optional<Error> error = ended ? sessions->ended() : std::nullopt;
+  const ReplacedRelease release(*this);
   const std::scoped_lock lock(mutex);
   if (run.id != run_id) {
     return;
@@ -224,6 +272,7 @@ void Capture::Shared::Measure(Run& run, const detail::Merger& merger) {
   next.dropped = dropped;
   next.merge = counters;
   next.retained = run.store->RetainedBytes();
+  next.merge_bytes = bytes;
   const bool behind = counters.held != 0 && merger.last_time() > 0;
   next.lag = milliseconds(
       behind ? (now - merger.last_time()) * kMillisecondsPerSecond / run.clock.frequency : 0);
@@ -309,7 +358,12 @@ void Capture::Shared::FlushUntilStopped(const std::stop_token& stop) {
 
 void Capture::Shared::PublishLocked() {
   next.phase = phase.load();
-  view.store(std::make_shared<const CaptureView>(next));
+  auto made = std::make_shared<const CaptureView>(next);
+  const std::shared_ptr<const CaptureView> last = view.load();
+  if (last->store && last->store != next.store) {
+    replaced.push_back(last->store);
+  }
+  view.store(std::move(made));
 }
 
 void Capture::Shared::SetPhaseLocked(CapturePhase to) noexcept {

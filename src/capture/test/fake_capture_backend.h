@@ -50,6 +50,7 @@ inline constexpr std::uint32_t kErrorBadLength = 24;
 inline constexpr std::uint32_t kErrorBusy = 170;
 inline constexpr std::uint32_t kErrorCancelled = 1223;
 inline constexpr std::uint32_t kErrorInvalidState = 5023;
+inline constexpr std::uint32_t kErrorInvalidParameter = 87;
 inline constexpr ChannelLimits kSmall{.records = 16, .bytes = 4096, .max_record_bytes = 1024};
 
 // What the fake backend was asked, in order.
@@ -76,6 +77,19 @@ class FakeSource final : public etw::TraceSource {
 
   Result<void> Process() override {
     std::unique_lock lock(mutex_);
+    changed_.wait(lock, [this] { return !held_ || closed_ || drained_ || failure_.has_value(); });
+    if (held_ && drained_) {
+      return std::unexpected(Error::Win32(kErrorInvalidParameter, L"ProcessTrace"));
+    }
+    if (!held_ && !closed_ && !drained_ && sink_) {
+      if (logs_first_) {
+        calls_->Add(L"deliver " + kind_);  // Without a hold its place in the order varies.
+      }
+      const std::shared_ptr<native::EtwEventSink> sink = sink_;
+      lock.unlock();
+      sink->OnEvent({});  // Of no provider a decoder reads. A real trace's first takes longer.
+      lock.lock();
+    }
     changed_.wait(lock, [this] { return closed_ || drained_ || failure_.has_value(); });
     if (failure_) {
       return std::unexpected(*failure_);
@@ -112,6 +126,18 @@ class FakeSource final : public etw::TraceSource {
     drained_ = false;
     failure_.reset();
   }
+  // Process does not read its session until ReleaseProcess; a session that stops first fails it
+  // with ERROR_INVALID_PARAMETER, as ProcessTrace fails. Set before a start.
+  void HoldProcess() {
+    const std::scoped_lock lock(mutex_);
+    held_ = true;
+    logs_first_ = true;
+  }
+  void ReleaseProcess() {
+    const std::scoped_lock lock(mutex_);
+    held_ = false;
+    changed_.notify_all();
+  }
   void End(const Error& error) {
     const std::scoped_lock lock(mutex_);
     failure_ = error;
@@ -145,6 +171,8 @@ class FakeSource final : public etw::TraceSource {
   bool closed_ = false;
   bool drained_ = false;
   bool outlives_stop_ = false;
+  bool held_ = false;
+  bool logs_first_ = false;  // It was held once: the first event goes into the calls.
   std::optional<Error> failure_;
   std::shared_ptr<native::EtwEventSink> sink_;
   std::function<void(native::EtwEventSink&)> last_buffers_;

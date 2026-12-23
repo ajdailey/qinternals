@@ -3,8 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <deque>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,10 +24,6 @@ constexpr std::size_t kCutCommandLine = 1023;
                                                            : Utf16Text(held.Bytes(Part::kName));
 }
 
-[[nodiscard]] std::wstring DetailText(const HeldRecord& held) {
-  return Utf16Text(held.Bytes(Part::kDetail));
-}
-
 }  // namespace
 
 Merger::Merger(const MergeOptions& options, const OpenObjects& open,
@@ -36,7 +33,7 @@ Merger::Merger(const MergeOptions& options, const OpenObjects& open,
       store_(&store),
       names_(options.names, open),
       processes_(options.processes, window_, running),
-      filter_passes_(std::max<std::size_t>(options.max_filter_threads, 1)) {}
+      filter_passes_(options.max_filter_threads) {}
 
 void Merger::Add(Channel channel, const RawRecord& record, const PartReader& parts) {
   const std::uint32_t slot = held_.Add(channel, record, parts);
@@ -47,12 +44,8 @@ void Merger::Add(Channel channel, const RawRecord& record, const PartReader& par
                                   record.operation == Operation::kKernelProcessRundown;
   if (names_command_line && options_.read_command_line &&
       held.Bytes(Part::kDetail).size() >= kCutCommandLine * 2) {
-    // Read now, while the process most likely still runs.
-    const std::wstring cut = DetailText(held);
-    std::optional<std::wstring> whole = options_.read_command_line(record.pid);
-    if (whole && whole->size() > cut.size() && whole->starts_with(cut)) {
-      held.joined = std::make_unique<std::wstring>(*std::move(whole));
-    }
+    cut_.push_back(slot);
+    held.cut = true;
   }
   counters_.peak_held = std::max(counters_.peak_held, held_.size());
   while (held_.size() > options_.max_held || held_.bytes() > options_.max_held_bytes) {
@@ -61,11 +54,29 @@ void Merger::Add(Channel channel, const RawRecord& record, const PartReader& par
   }
 }
 
-void Merger::Advance(std::int64_t now) {
+bool Merger::Advance(std::int64_t now, MostRows most) {
   for (std::uint32_t first = held_.First();
        first != kNoSlot && now - held_.At(first).record.time >= window_; first = held_.First()) {
+    if (most.count == 0) {
+      return true;
+    }
+    --most.count;
     ProcessFirst();
   }
+  return false;
+}
+
+bool Merger::ReadCommandLines(std::size_t most) {
+  for (; most != 0 && !cut_.empty(); --most) {
+    HeldRecord& held = held_.At(cut_.front());
+    cut_.pop_front();
+    held.cut = false;
+    if (std::optional<RunningCommandLine> whole = options_.read_command_line(held.record.pid)) {
+      held_.SetJoined(held, std::move(whole->text));
+      held.joined_create_time = whole->create_time;
+    }
+  }
+  return !cut_.empty();
 }
 
 bool Merger::Flush(std::size_t count) {
@@ -87,14 +98,25 @@ MergeCounters Merger::Counters() const noexcept {
   counters.processes_evicted = processes_.evicted();
   counters.modules_refused = processes_.modules_refused();
   counters.held = held_.size();
+  counters.filter_threads_evicted = filter_passes_.evicted();
   counters.held_bytes = held_.bytes();
   return counters;
+}
+
+MergeBytes Merger::RetainedBytes() const noexcept {
+  return {.window = held_.RetainedBytes() + (cut_.size() * sizeof(std::uint32_t)),
+          .names = names_.RetainedBytes(),
+          .processes = processes_.RetainedBytes(),
+          .filter_passes = filter_passes_.RetainedBytes()};
 }
 
 void Merger::ProcessFirst() {
   const std::uint32_t slot = held_.First();
   HeldRecord& held = held_.At(slot);
   held_.TakeFirst();
+  if (held.cut) {
+    std::erase(cut_, slot);
+  }
   if (held.record.dropped_before != 0) {
     StoreMarker(held.channel, held.record.time, held.record.dropped_before);
   }
@@ -163,10 +185,10 @@ void Merger::OnName(const HeldRecord& held) {
   const RawRecord& record = held.record;
   switch (record.operation) {
     case Operation::kFileNameDelete:
-      names_.EraseFileKey(record.key, record.time);
+      names_.EraseFileKey(record.key, NameText(held), record.time);
       return;
     case Operation::kKernelFileNameDelete:
-      names_.EraseFileKey(record.object, record.time);
+      names_.EraseFileKey(record.object, NameText(held), record.time);
       return;
     case Operation::kKcbNameDelete:
       names_.EraseControlBlock(record.object, record.time);

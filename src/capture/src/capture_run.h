@@ -1,15 +1,16 @@
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <vector>
 
 #include "merger.h"
 #include "qi/capture/capture.h"
@@ -17,10 +18,12 @@
 
 namespace qi::capture {
 
-// The part of a stop the merge has at least: storing what the window and the channels hold.
+// The part of a stop the merge has at least: storing what the window and the channels hold, and its
+// thread's end.
 inline constexpr std::chrono::milliseconds kMergeStopShare{2500};
-// How long a stop waits past its bound for the merge's thread to see it.
-inline constexpr std::chrono::milliseconds kMergeEndBound{500};
+// The last part of a stop's bound, in which the merge stores no more and its thread ends: this
+// long, or a tenth of a shorter bound.
+inline constexpr std::chrono::milliseconds kMergeEndShare{500};
 
 // What the capture's callers share with its two threads. `mutex` guards the members under it, for
 // their reads and writes only: never across a session call, a store call or a wait.
@@ -33,6 +36,7 @@ struct Capture::Shared {
     std::shared_ptr<const OpenObjects> open;
     std::shared_ptr<EventStore> store;
     native::PerformanceClock clock;
+    std::size_t open_bytes = 0;  // The open objects' memory, which the sessions keep.
   };
   // What a turn of the merge does besides its records.
   struct Orders {
@@ -43,6 +47,20 @@ struct Capture::Shared {
   };
 
   class ThreadMark;
+  // Hands the stores in `replaced` to the I/O pool at the end of its scope: declare it before the
+  // lock, so that none is freed under it.
+  class ReplacedRelease {
+   public:
+    explicit ReplacedRelease(Shared& shared) noexcept : shared_(&shared) {}
+    ReplacedRelease(const ReplacedRelease&) = delete;
+    ReplacedRelease& operator=(const ReplacedRelease&) = delete;
+    ReplacedRelease(ReplacedRelease&&) = delete;
+    ReplacedRelease& operator=(ReplacedRelease&&) = delete;
+    ~ReplacedRelease() { shared_->ReleaseReplaced(); }
+
+   private:
+    Shared* shared_;
+  };
 
   Shared(workers::Workers& pool, LogSink& sink, std::unique_ptr<CaptureBackend> backend,
          CaptureEnvironment env);
@@ -54,13 +72,15 @@ struct Capture::Shared {
   void MergeUntilStopped(Run& run, detail::Merger& merger, const std::stop_token& stop);
   void FlushUntilStopped(const std::stop_token& stop);
 
-  // One turn over both channels; false when it left records in one.
-  [[nodiscard]] static bool Drain(Run& run, detail::Merger& merger,
-                                  std::array<std::int64_t, kChannels>& last);
   // Stores what is held, then the trailing gaps; false when `deadline` or `stop` came first.
   [[nodiscard]] static bool FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
                                         const std::stop_token& stop);
   void ReplaceStore(Run& run, detail::Merger& merger, std::int64_t from);
+  // The next view's store; the last one goes to `replaced`. Under mutex.
+  void SetStoreLocked(std::shared_ptr<const EventStore> store);
+  // Publishes an empty store in place of the stopped capture's. Under mutex.
+  void ClearLocked();
+  void ReleaseReplaced() noexcept;
   void Measure(Run& run, const detail::Merger& merger);
   // The merge of run `id` ended: the phase it leaves, and why.
   void MergeEnded(std::uint64_t id, bool complete, std::wstring reason) noexcept;
@@ -70,7 +90,8 @@ struct Capture::Shared {
   // A failed start's threads: both end without storing more.
   void CancelThreads() noexcept;
 
-  // Publishes `next` as a CaptureView. Under mutex.
+  // Publishes `next` as a CaptureView; the store of the last one goes to `replaced` when it is
+  // another. Under mutex.
   void PublishLocked();
   // Also wakes every waiter; without memory for a view, publishes `spare`. Under mutex.
   void SetPhaseLocked(CapturePhase to) noexcept;
@@ -85,6 +106,8 @@ struct Capture::Shared {
   std::mutex mutex;
   std::condition_variable_any changed;
   CaptureView next;  // What PublishLocked copies, with `phase`.
+  // Stores no view has from here on. Each can be as large as the store's limit.
+  std::vector<std::shared_ptr<const EventStore>> replaced;
   std::uint64_t run_id = 0;
   bool merge_running = false;
   bool merge_reported = false;  // The merge of this start told its end.

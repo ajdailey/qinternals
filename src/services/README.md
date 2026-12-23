@@ -550,6 +550,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `network counters stop` | Continuous | `NetworkCountersService::Stop`: the last one's posted stop |
 | `etw-{}` | Continuous | `etw::Consumer`'s `qi-etw-<kind>` thread: `qi-etw-network`; `qi-etw-rundown`, inside a module snapshot's task; `qi-etw-manifest` and `qi-etw-kernel`, started by `capture::CaptureSessions` |
 | `capture-merge`, `capture-flush` | Continuous | `capture::Capture::Start`: the capture's two threads |
+| `capture release` | Continuous | `capture::Capture`: frees the store that a start or a clear replaced |
 
 ## Testing
 

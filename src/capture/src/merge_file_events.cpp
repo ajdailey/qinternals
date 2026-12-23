@@ -87,6 +87,9 @@ void Merger::JoinFile(HeldRecord& held, std::uint32_t slot, StoredEvent& row) {
   row.flags |= event_flag::kUnpaired;
   for (std::uint32_t at = held_.At(slot).next; at != kNoSlot; at = held_.At(at).next) {
     HeldRecord& after = held_.At(at);
+    if (after.gap != held.gap) {
+      return;  // This one's completion may be lost, and the next one another use's.
+    }
     if (after.used) {
       continue;
     }
@@ -109,7 +112,7 @@ void Merger::JoinFile(HeldRecord& held, std::uint32_t slot, StoredEvent& row) {
       return;  // The IRP's next use: this one's completion was lost.
     }
     after.used = true;
-    held.joined = std::make_unique<std::wstring>(Utf16Text(after.Bytes(Part::kDetail)));
+    held_.SetJoined(held, Utf16Text(after.Bytes(Part::kDetail)));
     held.joined_from = record.operation;
   }
 }
@@ -117,12 +120,15 @@ void Merger::JoinFile(HeldRecord& held, std::uint32_t slot, StoredEvent& row) {
 void Merger::OnPath(HeldRecord& held, std::uint32_t slot) {
   for (std::uint32_t at = held_.At(slot).next; at != kNoSlot; at = held_.At(at).next) {
     HeldRecord& after = held_.At(at);
+    if (after.gap != held.gap) {
+      break;
+    }
     if (after.used) {
       continue;
     }
     if (SetsInformation(after.record.operation) && after.record.object == held.record.object &&
         !after.joined) {
-      after.joined = std::make_unique<std::wstring>(Utf16Text(held.Bytes(Part::kDetail)));
+      held_.SetJoined(after, Utf16Text(held.Bytes(Part::kDetail)));
       after.joined_from = held.record.operation;
       return;
     }
@@ -159,11 +165,9 @@ void Merger::OnFile(HeldRecord& held, std::uint32_t slot) {
   if (record.operation == Operation::kFileClose) {
     names_.EraseFile(record.object, record.time);
   } else if (held.joined_from == Operation::kFileRenamePath && succeeded && !held.late) {
-    names_.SetFile(record.object, record.key, std::move(detail), record.time);
+    names_.RenameFile(record.object, record.key, found.name, std::move(detail), record.time);
   } else if (record.operation == Operation::kFileRename && !held.joined && succeeded) {
-    // Renamed to a path no record gives: better no name than the old one.
-    names_.EraseFile(record.object, record.time);
-    names_.EraseFileKey(record.key, record.time);
+    names_.RenameFile(record.object, record.key, found.name, {}, record.time);
   }
 }
 
@@ -188,20 +192,9 @@ void Merger::OnMap(const HeldRecord& held) {
 
 void Merger::OnFilter(const HeldRecord& held) {
   const RawRecord& record = held.record;
-  // Every attached filter reports the operation in turn, on the operation's thread. The routine
-  // that began the pass comes again only with the next operation.
-  FilterPass& pass = filter_passes_.at(MixBits(record.tid) % filter_passes_.size());
-  const bool repeat = pass.tid == record.tid && pass.irp == record.irp &&
-                      pass.object == record.object && pass.major == record.info &&
-                      pass.first_routine != record.value;
-  if (repeat) {
+  if (filter_passes_.Repeats(record)) {
     return;
   }
-  pass = {.tid = record.tid,
-          .irp = record.irp,
-          .object = record.object,
-          .first_routine = record.value,
-          .major = record.info};
   StoredEvent row = RowOf(held, FilterKind(record.info));
   row.value = 0;  // The callback's address.
   row.info = 0;

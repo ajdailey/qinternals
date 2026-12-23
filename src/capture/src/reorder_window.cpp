@@ -7,14 +7,17 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
 namespace qi::capture::detail {
 namespace {
 
-// An emptied window frees its slots past this many, so a burst's memory does not stay.
-constexpr std::size_t kKeptSlots = 65536;
+// The heap keeps room for this many entries; past it, room for more than four times its entries is
+// given back.
+constexpr std::size_t kKeptHeap = 4096;
+constexpr std::size_t kSparse = 4;
 constexpr std::uint64_t kNoChain = 0;
 
 }  // namespace
@@ -41,12 +44,8 @@ std::uint64_t ReorderWindow::ChainOf(const RawRecord& record) noexcept {
 
 std::uint32_t ReorderWindow::Add(Channel channel, const RawRecord& record,
                                  const PartReader& parts) {
-  if (free_.empty()) {
-    slots_.emplace_back();
-    free_.push_back(static_cast<std::uint32_t>(slots_.size() - 1));
-  }
-  const std::uint32_t slot = free_.back();
-  HeldRecord& held = slots_.at(slot);
+  const std::uint32_t slot = slots_.Acquire();
+  HeldRecord& held = slots_.At(slot);
   held.record = record;
   held.channel = channel;
   std::size_t size = 0;
@@ -61,16 +60,21 @@ std::uint32_t ReorderWindow::Add(Channel channel, const RawRecord& record,
       offset += length;
     }
   }
+  const auto from = static_cast<std::size_t>(channel);
+  gaps_.at(from) += record.dropped_before != 0 ? 1U : 0U;
+  held.gap = gaps_.at(from);
   const Entry entry{.order = held.Order(), .slot = slot};
   held.late = taken_ && entry.order < *taken_;
-  std::deque<Entry>& run = runs_.at(static_cast<std::size_t>(channel));
-  if (run.empty() || run.back().order < entry.order) {
-    run.push_back(entry);
+  Run& run = runs_.at(from);
+  if (run.first == kNoSlot) {
+    run = {.first = slot, .last = slot};
+  } else if (slots_.At(run.last).Order() < entry.order) {
+    slots_.At(run.last).queued = slot;
+    run.last = slot;
   } else {
     heap_.push_back(entry);
     std::ranges::push_heap(heap_, std::ranges::greater{}, &Entry::order);
   }
-  free_.pop_back();
   Link(slot);
   ++size_;
   bytes_ += size;
@@ -81,9 +85,12 @@ std::size_t ReorderWindow::FirstSource() const {
   std::size_t first = kChannels + 1;
   std::optional<MergeOrder> lowest;
   for (std::size_t i = 0; i < kChannels; ++i) {
-    if (!runs_.at(i).empty() && (!lowest || runs_.at(i).front().order < *lowest)) {
-      first = i;
-      lowest = runs_.at(i).front().order;
+    if (const std::uint32_t slot = runs_.at(i).first; slot != kNoSlot) {
+      const MergeOrder order = slots_.At(slot).Order();
+      if (!lowest || order < *lowest) {
+        first = i;
+        lowest = order;
+      }
     }
   }
   return !heap_.empty() && (!lowest || heap_.front().order < *lowest) ? kChannels : first;
@@ -92,44 +99,46 @@ std::size_t ReorderWindow::FirstSource() const {
 std::uint32_t ReorderWindow::First() const {
   const std::size_t source = FirstSource();
   if (source < kChannels) {
-    return runs_.at(source).front().slot;
+    return runs_.at(source).first;
   }
   return source == kChannels ? heap_.front().slot : kNoSlot;
 }
 
 void ReorderWindow::TakeFirst() {
   const std::size_t source = FirstSource();
-  Entry entry;
+  std::uint32_t slot = kNoSlot;
   if (source < kChannels) {
-    entry = runs_.at(source).front();
-    runs_.at(source).pop_front();
+    slot = runs_.at(source).first;
+    runs_.at(source).first = slots_.At(slot).queued;
   } else if (source == kChannels) {
     std::ranges::pop_heap(heap_, std::ranges::greater{}, &Entry::order);
-    entry = heap_.back();
+    slot = heap_.back().slot;
     heap_.pop_back();
+    if (heap_.capacity() > kKeptHeap && heap_.size() * kSparse < heap_.capacity()) {
+      heap_.shrink_to_fit();
+    }
   } else {
     return;
   }
-  taken_ = taken_ ? std::max(*taken_, entry.order) : entry.order;
+  const MergeOrder order = slots_.At(slot).Order();
+  taken_ = taken_ ? std::max(*taken_, order) : order;
 }
 
 void ReorderWindow::Release(std::uint32_t slot) {
   Unlink(slot);
-  HeldRecord& held = slots_.at(slot);
-  bytes_ -= held.bytes.size();
-  held = HeldRecord{};
-  free_.push_back(slot);
+  bytes_ -= slots_.At(slot).TextBytes();
+  slots_.Release(slot);
   --size_;
-  if (size_ == 0 && slots_.size() > kKeptSlots) {
-    slots_.clear();
-    free_ = {};
-    heap_ = {};
-    chains_.Clear();
-  }
+}
+
+void ReorderWindow::SetJoined(HeldRecord& held, std::wstring text) {
+  bytes_ -= held.TextBytes();
+  held.joined = std::make_unique<const std::wstring>(std::move(text));
+  bytes_ += held.TextBytes();
 }
 
 void ReorderWindow::Link(std::uint32_t slot) {
-  HeldRecord& held = slots_.at(slot);
+  HeldRecord& held = slots_.At(slot);
   const std::uint64_t chain = ChainOf(held.record);
   if (chain == kNoChain) {
     return;
@@ -137,33 +146,33 @@ void ReorderWindow::Link(std::uint32_t slot) {
   // Records of one chain arrive in order but for a few, so the place is near the end.
   std::uint32_t before = chains_.Find(chain).value_or(kNoSlot);
   std::uint32_t after = kNoSlot;
-  while (before != kNoSlot && held.Order() < slots_.at(before).Order()) {
+  while (before != kNoSlot && held.Order() < slots_.At(before).Order()) {
     after = before;
-    before = slots_.at(before).previous;
+    before = slots_.At(before).previous;
   }
   held.previous = before;
   held.next = after;
   if (before != kNoSlot) {
-    slots_.at(before).next = slot;
+    slots_.At(before).next = slot;
   }
   if (after != kNoSlot) {
-    slots_.at(after).previous = slot;
+    slots_.At(after).previous = slot;
   } else {
     chains_.Set(chain, slot);
   }
 }
 
 void ReorderWindow::Unlink(std::uint32_t slot) {
-  HeldRecord& held = slots_.at(slot);
+  HeldRecord& held = slots_.At(slot);
   const std::uint64_t chain = ChainOf(held.record);
   if (chain == kNoChain) {
     return;
   }
   if (held.previous != kNoSlot) {
-    slots_.at(held.previous).next = held.next;
+    slots_.At(held.previous).next = held.next;
   }
   if (held.next != kNoSlot) {
-    slots_.at(held.next).previous = held.previous;
+    slots_.At(held.next).previous = held.previous;
   } else if (held.previous != kNoSlot) {
     chains_.Set(chain, held.previous);
   } else {

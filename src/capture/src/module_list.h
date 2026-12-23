@@ -21,9 +21,12 @@ class ModuleList {
   // The image that holds `address`, or null.
   [[nodiscard]] const ModuleInfo* Find(std::uint64_t address) const;
   [[nodiscard]] std::size_t size() const noexcept { return modules_.size(); }
+  // The paths' bytes.
+  [[nodiscard]] std::size_t text_bytes() const noexcept { return text_bytes_; }
 
  private:
   std::vector<std::unique_ptr<const ModuleInfo>> modules_;  // By base; none overlap.
+  std::size_t text_bytes_ = 0;
 };
 
 }  // namespace qi::capture::detail

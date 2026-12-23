@@ -83,6 +83,8 @@ inline constexpr std::uint8_t kLate = 0x04;
 // The path or process name was learned before a gap, so an event the gap swallowed may have ended
 // its use.
 inline constexpr std::uint8_t kNameBeforeGap = 0x08;
+// A registry path whose key is unknown: only the end of the name, as the operation gave it.
+inline constexpr std::uint8_t kPartialPath = 0x10;
 }  // namespace event_flag
 
 // The channel a record came through; also the order of records with one time stamp.
@@ -92,7 +94,7 @@ inline constexpr std::size_t kChannels = 2;
 inline constexpr std::int64_t kNoDuration = -1;
 
 // One row as an EventChunk stores it. The ids and rows are those of the chunk's segment. The
-// number fields per kind are in src/capture/README.md.
+// number fields per kind are in src/capture/docs/merge.md.
 struct StoredEvent {
   std::int64_t time = 0;                // Query performance counter units,
   std::int64_t duration = kNoDuration;  // as is the time from the operation to its completion.

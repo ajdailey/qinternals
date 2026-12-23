@@ -14,4 +14,10 @@ struct KnownProcess {
   std::wstring name{};  // The image's file name.
 };
 
+// The command line of a running process, and which process it was read from.
+struct RunningCommandLine {
+  std::uint64_t create_time = 0;  // FILETIME.
+  std::wstring text{};
+};
+
 }  // namespace qi::capture

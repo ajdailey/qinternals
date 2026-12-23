@@ -42,22 +42,31 @@ constexpr ULONG kFilterInitiation = 0x00080000;  // Callback initiation; no comp
   return masks;
 }
 
+[[nodiscard]] ULONG WriteMasks(const EtwSession& session, GroupMasks& masks) noexcept {
+  return TraceSetInformation(session.handle(), TraceSystemTraceEnableFlagsInfo, masks.data(),
+                             kGroupMaskBytes);
+}
+
 }  // namespace
 
 Result<void> EnableFilterEvents(const EtwSession& session) {
-  const Result<GroupMasks> before = ReadMasks(session);
+  Result<GroupMasks> before = ReadMasks(session);
   if (!before) {
     return std::unexpected(before.error());
   }
   GroupMasks wanted = *before;
   wanted.at(kFilterMask) |= kFilterInitiation;
-  const ULONG status = TraceSetInformation(session.handle(), TraceSystemTraceEnableFlagsInfo,
-                                           wanted.data(), kGroupMaskBytes);
+  const ULONG status = WriteMasks(session, wanted);
   if (status != ERROR_SUCCESS) {
     return std::unexpected(
         Error::Win32(status, std::format(L"TraceSetInformation(enable flags {})", session.name())));
   }
   const Result<GroupMasks> after = ReadMasks(session);
+  if (!after || (after->at(kFilterMask) & kFilterInitiation) == 0) {
+    // Without the check the events may be on: a failure must leave them off. The write's own
+    // failure changes nothing here.
+    static_cast<void>(WriteMasks(session, *before));
+  }
   if (!after) {
     return std::unexpected(after.error());
   }

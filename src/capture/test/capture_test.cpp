@@ -311,7 +311,7 @@ TEST_F(CaptureTest, AStopDuringAFullQueueStoresTheQueueAndTheTrailingGap) {
 TEST_F(CaptureTest, AStopStoresAQueueOfSeveralTurns) {
   constexpr std::uint64_t kDelivered = 250'000;
   const std::shared_ptr<const CaptureView> view =
-      StopFull(*this, {.delivered = kDelivered, .channel = kDefaultChannelLimits});
+      StopFull(*this, {.delivered = kDelivered, .channel = kManifestChannelLimits});
   EXPECT_EQ(view->events, kDelivered);
   EXPECT_EQ(view->dropped, 0U);
   EXPECT_TRUE(view->complete);

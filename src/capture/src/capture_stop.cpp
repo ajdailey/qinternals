@@ -1,5 +1,8 @@
+#include <wil/resource.h>
+
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -11,6 +14,7 @@
 #include "capture_shared.h"
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
+#include "qi/capture/event.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/record_channel.h"
 #include "qi/common/error.h"
@@ -82,7 +86,9 @@ CaptureSessions::Shared::Shared(workers::Workers& pool, LogSink& sink,
                    {.locked = [this] { ShutdownStopLocked(); },
                     .by_name = [this] { return StopByName(); }}) {}
 
-void CaptureSessions::Shared::MarkEnded(std::uint64_t mine, const Error& error) noexcept {
+void CaptureSessions::Shared::MarkEnded(std::uint64_t mine, Channel from,
+                                        const Error& error) noexcept {
+  MarkAttached(mine, from);
   try {
     // BeginStartLocked takes the same mutex: the generation cannot advance to a new start between
     // the check and the exchange.
@@ -100,6 +106,63 @@ void CaptureSessions::Shared::MarkEnded(std::uint64_t mine, const Error& error) 
   } catch (...) {
     return;  // Out of memory copying the text: the state has moved.
   }
+}
+
+void CaptureSessions::Shared::MarkCalling(std::uint64_t mine, Channel from) noexcept {
+  try {
+    const std::scoped_lock lock(view_mutex);
+    if (mine == generation.load()) {
+      attaching.at(static_cast<std::size_t>(from)).called = std::chrono::steady_clock::now();
+    }
+  } catch (...) {
+    return;  // The lock failed: a stop counts from its own start.
+  }
+  attached.notify_all();
+}
+
+void CaptureSessions::Shared::MarkAttached(std::uint64_t mine, Channel from) noexcept {
+  try {
+    const std::scoped_lock lock(view_mutex);
+    if (mine == generation.load()) {
+      attaching.at(static_cast<std::size_t>(from)).done = true;
+    }
+  } catch (...) {
+    return;  // The lock failed: a stop waits to its bound.
+  }
+  attached.notify_all();
+}
+
+std::uint64_t CaptureSessions::Shared::WaitForAttach(std::chrono::steady_clock::time_point begun) {
+  std::uint64_t mine = 0;
+  auto limit = begun;
+  std::chrono::milliseconds bound{};
+  {
+    const std::unique_lock lock = session_lock.Lock();
+    const CaptureState now = state.load();
+    if (now != CaptureState::kRunning && now != CaptureState::kEnded) {
+      return 0;
+    }
+    mine = generation.load();
+    bound = options.attach_bound;
+    limit += options.stop_bound / 2;
+  }
+  std::unique_lock view(view_mutex);
+  ++waiting_stops;
+  const auto waited = wil::scope_exit([this]() noexcept { --waiting_stops; });
+  while (generation.load() == mine) {
+    auto until = begun;
+    for (const Attaching& consumer : attaching) {
+      if (!consumer.done) {
+        until = std::max(until, consumer.called.value_or(begun) + bound);
+      }
+    }
+    until = std::min(until, limit);
+    if (std::chrono::steady_clock::now() >= until) {
+      break;
+    }
+    attached.wait_until(view, until);
+  }
+  return mine;
 }
 
 void CaptureSessions::Shared::StopSessionsLocked() noexcept {
@@ -160,12 +223,12 @@ void CaptureSessions::Shared::ShutdownStopLocked() noexcept {
   }
 }
 
-CaptureSessions::Shared::Draining CaptureSessions::Shared::BeginStopLocked() {
+CaptureSessions::Shared::Draining CaptureSessions::Shared::BeginStopLocked(
+    std::chrono::steady_clock::time_point begun) {
   Draining draining{.manifest = std::nullopt,
                     .kernel = std::nullopt,
                     .run = std::make_shared<StopRun>(
-                        StopRun{.deadline = std::chrono::steady_clock::now() + options.stop_bound,
-                                .drained = std::nullopt})};
+                        StopRun{.deadline = begun + options.stop_bound, .drained = std::nullopt})};
   {
     const std::scoped_lock view(view_mutex);
     stop_run = draining.run;
