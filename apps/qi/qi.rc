@@ -142,6 +142,7 @@ BEGIN
     IDS_CAPTURE_IN_USE "the file is open in another program. Close it there or give -o another file name. (Win32 error {})"
     IDS_CAPTURE_ACCESS_DENIED "Windows denied access to it. Check that the file is not read-only or open in another program and that you can create files in its folder, or give -o another file name. (Win32 error {})"
     IDS_CAPTURE_DISK_FULL "the disk is full. Free some space or give -o a file name on another disk. (Win32 error {})"
+    IDS_CAPTURE_NEW_FILE_IN_USE "another program, for example a virus scanner, has the new file open. Run the command again, or give -o a file name in another folder. (Win32 error {})"
 END
 
 #include "../about_strings.rc"

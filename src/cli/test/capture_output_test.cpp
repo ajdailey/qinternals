@@ -79,7 +79,7 @@ TEST(CaptureOutputTest, AFileThatIsNotWrittenHasItsProblemOrTheFailedCall) {
   };
   EXPECT_EQ(line(kErrorPathNotFound), L"mock.csv failed: no folder 3");
   EXPECT_EQ(line(services::kErrorFileReadOnly), L"mock.csv failed: read-only 6009");
-  EXPECT_EQ(line(services::kErrorSharingViolation), L"mock.csv failed: open 32");
+  EXPECT_EQ(line(services::kErrorSharingViolation), L"mock.csv failed: new file open 32");
   EXPECT_EQ(line(kErrorAccessDenied), L"mock.csv failed: denied 5");
   EXPECT_EQ(line(kErrorHandleDiskFull), L"mock.csv failed: full 39");
   EXPECT_EQ(line(kErrorDiskFull), L"mock.csv failed: full 112");

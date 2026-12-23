@@ -15,6 +15,8 @@
 #include "csv_rows.h"
 #include "qi/capture/event_store.h"
 #include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 #include "qi/native/replacing_file.h"
 #include "qi/native/text.h"
 
@@ -32,7 +34,7 @@ constexpr std::string_view kLineEnd = "\r\n";
 
 }  // namespace
 
-CsvExporter::CsvExporter(CsvFormat format) : format_(std::move(format)) {}
+CsvExporter::CsvExporter(CsvFormat format, LogSink* log) : format_(std::move(format)), log_(log) {}
 
 std::wstring CsvExporter::Header() const {
   constexpr std::int32_t kMinutesPerHour = 60;
@@ -49,7 +51,7 @@ Result<CsvFile> CsvExporter::Write(const StoreView& rows, const std::wstring& pa
   const auto canceled = [] {
     return std::unexpected(Error::Win32(kErrorCancelled, L"export of the capture canceled"));
   };
-  Result<native::ReplacingFile> file = native::ReplacingFile::Create(path);
+  Result<native::ReplacingFile> file = native::ReplacingFile::Create(path, log_);
   if (!file) {
     return std::unexpected(file.error());
   }

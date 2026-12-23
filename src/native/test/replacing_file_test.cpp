@@ -20,12 +20,14 @@
 #include "qi/common/expected.h"
 #include "qi/native/files.h"
 #include "qi/test_support/handle_count_guard.h"
+#include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
 namespace qi::native {
 namespace {
 
 using test_support::HandleCountGuard;
+using test_support::RecordingLogSink;
 using test_support::ScopedTempDir;
 
 constexpr std::optional<std::int64_t> kUnchanged = 0;
@@ -123,6 +125,62 @@ TEST(ReplacingFileTest, AFileThatCannotReplaceItsTargetTakesTheFirstFreeName) {
   ASSERT_TRUE(entries);
   EXPECT_EQ(entries->size(), 3U);
   EXPECT_EQ(guard.Delta(), kUnchanged);
+}
+
+// MoveOrKeep tells the file in use by these errors: a source held without delete sharing is a
+// sharing violation, whatever is at the target; a target that is open is found by a move that
+// replaces nothing, and refused as access denied by one that replaces.
+TEST(ReplacingFileTest, TheMovesErrorsTellWhichFileIsInUse) {
+  const ScopedTempDir dir;
+  const std::wstring from = (dir.path() / L"new.tmp").wstring();
+  const std::wstring to = (dir.path() / L"rows.csv").wstring();
+  ASSERT_TRUE(WriteFileReplacing(from, Bytes("new")));
+  const auto move = [&from, &to](DWORD flags) {
+    return MoveFileExW(from.c_str(), to.c_str(), flags) != FALSE ? DWORD{ERROR_SUCCESS}
+                                                                 : GetLastError();
+  };
+  const auto open = [](const std::wstring& path) {
+    return wil::unique_hfile(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  };
+  for (const bool target : {false, true}) {
+    if (target) {
+      ASSERT_TRUE(WriteFileReplacing(to, Bytes("old")));
+    }
+    const wil::unique_hfile holder = open(from);
+    ASSERT_TRUE(holder);
+    EXPECT_EQ(move(0), DWORD{ERROR_SHARING_VIOLATION}) << target;
+    EXPECT_EQ(move(MOVEFILE_REPLACE_EXISTING), DWORD{ERROR_SHARING_VIOLATION}) << target;
+  }
+  const wil::unique_hfile reader = open(to);
+  ASSERT_TRUE(reader);
+  EXPECT_EQ(move(0), DWORD{ERROR_ALREADY_EXISTS});
+  EXPECT_EQ(move(MOVEFILE_REPLACE_EXISTING), DWORD{ERROR_ACCESS_DENIED});
+}
+
+// DeleteFileW refuses a read-only file with the error of a file in use.
+TEST(ReplacingFileTest, ATemporaryFileThatCannotBeDeletedIsLogged) {
+  const ScopedTempDir dir;
+  const std::wstring path = (dir.path() / L"rows.csv").wstring();
+  RecordingLogSink log;
+  {
+    const Result<ReplacingFile> deleted = ReplacingFile::Create(path, &log);
+    ASSERT_TRUE(deleted);
+  }
+  EXPECT_TRUE(log.Lines().empty());
+  std::wstring temporary;
+  {
+    const Result<ReplacingFile> file = ReplacingFile::Create(path, &log);
+    ASSERT_TRUE(file);
+    const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
+    ASSERT_TRUE(entries);
+    ASSERT_EQ(entries->size(), 1U);
+    temporary = (dir.path() / entries->front().name).wstring();
+    ASSERT_NE(SetFileAttributesW(temporary.c_str(), FILE_ATTRIBUTE_READONLY), FALSE);
+  }
+  ASSERT_NE(SetFileAttributesW(temporary.c_str(), FILE_ATTRIBUTE_NORMAL), FALSE) << "it stays";
+  EXPECT_EQ(log.Lines().size(), 1U);
+  EXPECT_EQ(log.Count(temporary), 1U);
 }
 
 // Every name is taken, and a stop requested before the commit: the file is deleted.

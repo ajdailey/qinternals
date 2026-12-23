@@ -89,7 +89,8 @@ Result<CaptureTexts> LoadCaptureTexts() {
           .and_then([&] { return load(IDS_CAPTURE_READ_ONLY, texts.read_only); })
           .and_then([&] { return load(IDS_CAPTURE_IN_USE, texts.in_use); })
           .and_then([&] { return load(IDS_CAPTURE_ACCESS_DENIED, texts.access_denied); })
-          .and_then([&] { return load(IDS_CAPTURE_DISK_FULL, texts.disk_full); });
+          .and_then([&] { return load(IDS_CAPTURE_DISK_FULL, texts.disk_full); })
+          .and_then([&] { return load(IDS_CAPTURE_NEW_FILE_IN_USE, texts.new_file_in_use); });
   if (!loaded) {
     return std::unexpected(loaded.error());
   }
@@ -167,7 +168,10 @@ std::wstring CaptureStartFailure(const controllers::CaptureFailure& failure, boo
 
 std::wstring CaptureExportFailure(const controllers::CaptureFailure& failure,
                                   std::wstring_view path, const CaptureTexts& texts) {
-  const std::wstring* problem = FileProblem(failure.code, texts);
+  // A file at `path` that is open is refused with "access denied".
+  const std::wstring* problem = failure.code == services::kErrorSharingViolation
+                                    ? &texts.new_file_in_use
+                                    : FileProblem(failure.code, texts);
   return CaptureLine(texts.export_failed, path,
                      problem != nullptr ? FormatText(*problem, failure.code) : failure.text);
 }

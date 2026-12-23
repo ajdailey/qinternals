@@ -43,6 +43,18 @@ TEST(TextCacheTest, ATextWithoutRoomClearsTheOthers) {
   EXPECT_FALSE(cache.Find(0).has_value());
 }
 
+TEST(TextCacheTest, AnEmptyTextIsKeptBesideAFullBlock) {
+  const std::string full(TextCache::kBlockBytes, 'x');
+  TextCache cache;
+  cache.Set(1, full);
+  cache.Set(2, "");
+  EXPECT_EQ(cache.Find(2), "");
+  cache.Set(3, "three");
+  EXPECT_EQ(cache.Find(1), full);
+  EXPECT_EQ(cache.Find(2), "");
+  EXPECT_EQ(cache.Find(3), "three");
+}
+
 TEST(TextCacheTest, ATextLongerThanABlockAndALargeNumberAreNotKept) {
   TextCache cache;
   cache.Set(1, "one");

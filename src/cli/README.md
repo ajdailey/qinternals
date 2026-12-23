@@ -81,10 +81,10 @@ words are in the string table (`LoadCaptureTexts`).
 | Ctrl+C or Ctrl+Break before recording has started | The start is canceled; exit code 1 |
 | The first one while recording | The recording stops and the file is written |
 | One during the write, the first | A line states that another one cancels the write |
-| A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A |
+| A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A. One that comes after the finished file has its name, but before the result is shown, still prints that nothing was written: the `-o` file has been replaced, or a file such as `mock (2).csv` stays, which no line names |
 | Logoff, system shutdown | Windows ends `qi.exe` without an event (Documented, `HandlerRoutine`: only services receive one). The sessions outlive it until the next `etw::CleanStale` |
 | The existing `-o` file cannot be replaced | A line that names the file written beside it; exit code 0 |
-| The start or the write fails | A line with the reason; exit code 1. For a missing folder, a file that is read-only or open, denied access and a full disk it says what is wrong with the `-o` file and what to do |
+| The start or the write fails | A line with the reason; exit code 1. For a missing folder, a file that is read-only or open, denied access and a full disk it says what is wrong with the `-o` file and what to do; for a finished file that another program holds it says that |
 | The capture ends by itself, or its stop is incomplete | A line with the reason; the file is written; exit code 0 |
 | The stop fails | A line with the error; the file is written; exit code 0 |
 

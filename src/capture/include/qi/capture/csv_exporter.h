@@ -8,6 +8,7 @@
 
 #include "qi/capture/event_store.h"
 #include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 #include "qi/native/performance_clock.h"
 
 namespace qi::capture {
@@ -42,19 +43,21 @@ class CsvExporter {
   // Rows written so far, and of how many; called after each chunk written to the file.
   using Progress = std::function<void(std::uint64_t written, std::uint64_t total)>;
 
-  explicit CsvExporter(CsvFormat format);
+  // `log`, if not null, is ReplacingFile::Create's.
+  explicit CsvExporter(CsvFormat format, LogSink* log = nullptr);
 
   [[nodiscard]] std::wstring Header() const;
 
   // Writes `rows` to a native::ReplacingFile and puts it at `path` last, or beside a file there
   // that cannot be replaced (ReplacingFile::CommitOrKeep). Fails with ERROR_CANCELLED once `stop`
   // is requested, looked at every 1,024 rows and by CommitOrKeep, or with the file's error; `path`
-  // is then as it was, with no file of ours beside it. Blocks: call it from a worker.
+  // is then as it was, and the temporary file is deleted. Blocks: call it from a worker.
   [[nodiscard]] Result<CsvFile> Write(const StoreView& rows, const std::wstring& path,
                                       const std::stop_token& stop, const Progress& progress) const;
 
  private:
   CsvFormat format_;
+  LogSink* log_;
 };
 
 }  // namespace qi::capture

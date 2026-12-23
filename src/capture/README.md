@@ -204,14 +204,15 @@ fixed data, as `event_text.h`'s are.
 - Every row's local time uses the one UTC offset the header states, so a change to or from daylight
   saving time during a capture does not repeat or skip an hour.
 - NT paths and key names go through `CsvFormat::path_text`, `paths::PathMap::ToDisplay` in the
-  programs. It is called once for a path in a segment of the store and again after the cache of
-  paths was full, so a drive letter that changes during an export can show in later rows only.
+  programs. It is called once in a segment of the store for a path of the Path column, and again after
+  the cache of paths was full, but for each row for a path in Detail. So after a drive letter
+  changes during an export, a row can have the old letter in Path and the new one in Detail.
 - `CsvRows` builds the text of a frame, a path and a process once for a segment, and a row from
   them.
 - The rows go to a `native::ReplacingFile` in the target's folder, which replaces the target last. A
   target that cannot be replaced stays, and the file takes a free name beside it (`CsvFile::path`,
   [native](../native/README.md#files-and-folders)). A stop request, looked at every 1,024 rows and
-  before each try of a move, or a failed write leaves the target as it was and no other file.
+  before each try of a move, or a failed write leaves the target as it was and deletes the new file.
 
 ## Records
 
@@ -309,7 +310,7 @@ No line is logged per event.
 | Loaded modules, all processes | 262,144, 64 MiB of paths | The load is not kept, counted (`modules_refused`): its frames have no module |
 | Event store | `StoreLimits::bytes`; by default an eighth of the physical memory, at most 1 GiB; at least 8 MiB | The oldest chunk is released, its rows counted `discarded` |
 | Frames in a segment of the store | 1,048,576; its frame index at most 48 MiB | A new segment, whose index starts with room for as many frames while that takes at most a sixteenth of the store's bytes |
-| Index of a segment's stack parts | A thirty-second of the store's bytes: 32 MiB at 1 GiB | It takes no more parts: a new one's frames are looked up one by one, a known one's still as a whole |
+| Index of a segment's stack parts | A thirty-second of the store's bytes: 32 MiB at 1 GiB | It takes no more parts: a new one's frames are looked up one by one, a known one's still as a whole. The index counts toward the store's bytes and can end a segment earlier, so the store can hold fewer rows |
 | Frames per stored stack, and per part of one | 256 | Cut |
 | The two parts of a stack | The reorder window | The row keeps the kernel part, marked `kHalfStack` and counted (`half_stacks`); the user part is dropped, counted (`lone_stacks`) |
 | Stored string | 65,535 characters | Cut |
@@ -378,7 +379,7 @@ seeds to the corpus.
 | `StackIndexTest` | Parts told apart by their addresses, modules and length, also those with one hash; the bound |
 | `EventTextTest` | A name for each kind, results, partial and missing paths, cut command lines, fields no source reports |
 | `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a target that cannot be replaced; a canceled and a failed export leave the target as it was and no other file |
-| `CsvRowsTest`, `TextCacheTest` | Each line against one built field by field with nothing kept (`csv_reference.h`), byte for byte: every operation, names with commas, quotes, line breaks, formulas and non-ASCII text, times and durations, across segments; paths past the cache's bound; what the cache keeps and clears |
+| `CsvRowsTest`, `TextCacheTest` | Each line against one built field by field with nothing kept (`csv_reference.h`), byte for byte: every operation, names with commas, quotes, line breaks, formulas and non-ASCII text, times and durations, across segments; a lone surrogate, an embedded NUL; paths past the cache's bound; what the cache keeps and clears |
 | `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations, the Image seed also to its fields |
 | `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. 4 starts each stopped at once drain whole. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), printing the handles each part leaves by object type, then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |
 | `CaptureRowsAdminTest` (`admin`, `qi_capture_admin_test`) | The whole capture: a file write, a value set, a create, a child process with a 3,000-character command line and a UDP send are rows with path, result, process and stack, the write's with a frame in `ntdll.dll`, loaded long before, and with kernel and user frames, the file and key opened before the start; the write's time between two performance counter reads around it; the costly option starts or reports unavailable; no session or `qi-` thread after a stop, the destructor and the shutdown |

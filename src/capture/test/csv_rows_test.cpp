@@ -163,6 +163,35 @@ TEST(CsvRowsTest, EveryRowHasTheReferencesBytes) {
   EXPECT_GT(Compare(format, store), kSegments);
 }
 
+// A row whose path, detail and image have `character` between ASCII ones, in the reference's bytes.
+[[nodiscard]] std::string RowWith(wchar_t character) {
+  const std::wstring text = std::format(L"\\a{}b", character);
+  const ProcessInfo process{.id = 1, .key = {.pid = 4}, .image = text};
+  EventStore store{StoreLimits{}};
+  store.Append({.fields = {.kind = EventKind::kRegSetValue},
+                .process = &process,
+                .path = text,
+                .detail = text});
+  EXPECT_EQ(Compare(Format(), store), 1U);
+  std::string line;
+  const StoreView view = store.View();
+  if (const std::optional<EventRow> row = view.At(0)) {
+    detail::CsvRows(Format()).Append(*row, line);
+  }
+  return line;
+}
+
+TEST(CsvRowsTest, ALoneSurrogateIsTheReplacementCharacter) {
+  EXPECT_NE(RowWith(wchar_t{0xD800})
+                .find("\\a\xEF\xBF\xBD"
+                      "b,"),
+            std::string::npos);
+}
+
+TEST(CsvRowsTest, AnEmbeddedNulIsKept) {
+  EXPECT_NE(RowWith(L'\0').find(std::string("\\a") + '\0' + "b,"), std::string::npos);
+}
+
 // A path is asked for once in a segment, whatever rows name it.
 TEST(CsvRowsTest, APathIsShownOncePerSegment) {
   const ProcessInfo process{.id = 1, .key = {.pid = 4}, .image = L"mock.exe"};

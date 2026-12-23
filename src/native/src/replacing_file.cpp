@@ -16,6 +16,8 @@
 #include <utility>
 
 #include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 #include "replace_tries.h"
 
 namespace qi::native {
@@ -37,14 +39,20 @@ constexpr std::size_t kFlushBytes = std::size_t{16} << 20;
              : std::unexpected(LastError(std::format(L"FlushFileBuffers({})", path)));
 }
 
-// Moves `from` to `to`, tried while a file is in use. ERROR_SUCCESS or the last error.
-[[nodiscard]] std::uint32_t Move(const std::wstring& from, const std::wstring& to, DWORD flags,
-                                 const std::stop_token& stop) {
-  return TryWhileInUse(stop, [&from, &to, flags]() -> std::uint32_t {
-    return MoveFileExW(from.c_str(), to.c_str(), flags | MOVEFILE_WRITE_THROUGH) != FALSE
-               ? ERROR_SUCCESS
-               : GetLastError();
-  });
+// One move of `from` to `to`. ERROR_SUCCESS or its error.
+[[nodiscard]] std::uint32_t Move(const std::wstring& from, const std::wstring& to, bool replace) {
+  const DWORD over = replace ? DWORD{MOVEFILE_REPLACE_EXISTING} : DWORD{0};
+  return MoveFileExW(from.c_str(), to.c_str(), over | MOVEFILE_WRITE_THROUGH) != FALSE
+             ? ERROR_SUCCESS
+             : GetLastError();
+}
+
+[[nodiscard]] bool InUse(std::uint32_t code) noexcept {
+  return code == ERROR_SHARING_VIOLATION || code == ERROR_ACCESS_DENIED;
+}
+
+[[nodiscard]] bool Exists(std::uint32_t code) noexcept {
+  return code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS;
 }
 
 // `path` with " (number)" before its extension.
@@ -68,17 +76,53 @@ std::uint32_t TryWhileInUse(const std::stop_token& stop,
       return ERROR_CANCELLED;
     }
     const std::uint32_t result = attempt();
-    if ((result != ERROR_SHARING_VIOLATION && result != ERROR_ACCESS_DENIED) ||
-        tries == kReplaceTries) {
+    if (!InUse(result) || tries == kReplaceTries) {
       return result;
     }
     Sleep(kRetryMilliseconds);
   }
 }
 
+Result<std::wstring> MoveOrKeep(const std::wstring& from, const std::wstring& path,
+                                const std::stop_token& stop, const MoveCall& move) {
+  const auto tried = [&stop, &move](const std::wstring& to, bool replace) {
+    return TryWhileInUse(stop, [&move, &to, replace] { return move(to, replace); });
+  };
+  std::uint32_t refused = tried(path, true);
+  if (InUse(refused)) {
+    // `from` or the file at `path` can be the one in use. A move that replaces nothing tells which:
+    // it opens `from` alone, and finds a file at `path` only once it has.
+    const std::uint32_t moved = tried(path, false);
+    if (moved == ERROR_SHARING_VIOLATION) {
+      return std::unexpected(MoveError(moved, from));
+    }
+    refused = Exists(moved) ? tried(path, true) : moved;
+  }
+  if (refused == ERROR_SUCCESS) {
+    return path;
+  }
+  if (!InUse(refused)) {
+    return std::unexpected(MoveError(refused, path));
+  }
+  for (int number = kFirstBeside; number <= kLastBeside; ++number) {
+    std::wstring beside = Numbered(path, number);
+    const std::uint32_t moved = tried(beside, false);
+    if (moved == ERROR_SUCCESS) {
+      return beside;
+    }
+    if (moved == ERROR_CANCELLED) {
+      return std::unexpected(MoveError(moved, beside));
+    }
+    if (!Exists(moved)) {
+      break;
+    }
+  }
+  return std::unexpected(MoveError(refused, path));
+}
+
 struct ReplacingFile::State {
-  State(std::wstring target, std::wstring beside)
-      : path(std::move(target)), temporary(std::move(beside)) {}
+  State(std::wstring target, std::wstring beside, LogSink* sink)
+      : path(std::move(target)), temporary(std::move(beside)), log(sink) {}
   State(const State&) = delete;
   State& operator=(const State&) = delete;
   State(State&&) = delete;
@@ -86,20 +130,40 @@ struct ReplacingFile::State {
   ~State() {
     file.reset();
     if (created) {
+      Delete();
+    }
+  }
+
+  void Delete() const noexcept {
+    try {
+      const std::uint32_t deleted = TryWhileInUse({}, [this]() -> std::uint32_t {
+        return DeleteFileW(temporary.c_str()) != FALSE ? ERROR_SUCCESS : GetLastError();
+      });
+      if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND && log != nullptr &&
+          log->Enabled(LogLevel::kWarn)) {
+        log->Write(
+            LogLevel::kWarn, L"native",
+            std::format(
+                L"the temporary file stays: {}",
+                Error::Win32(deleted, std::format(L"DeleteFileW({})", temporary)).ToString()));
+      }
+    } catch (...) {
+      // No memory for the line or the tries.
       static_cast<void>(DeleteFileW(temporary.c_str()));
     }
   }
 
   std::wstring path;
   std::wstring temporary;
+  LogSink* log;  // Null: a file that stays is not logged.
   wil::unique_hfile file;
   std::size_t unflushed = 0;  // Bytes written since the last flush.
   bool created = false;       // The temporary file is there, for the destructor to delete.
 };
 
-Result<ReplacingFile> ReplacingFile::Create(const std::wstring& path) {
+Result<ReplacingFile> ReplacingFile::Create(const std::wstring& path, LogSink* log) {
   auto state =
-      std::make_unique<State>(path, std::format(L"{}.{}.tmp", path, GetCurrentProcessId()));
+      std::make_unique<State>(path, std::format(L"{}.{}.tmp", path, GetCurrentProcessId()), log);
   // CREATE_NEW, the name itself: a planted link at the temporary name is removed, never written
   // through.
   static_cast<void>(DeleteFileW(state->temporary.c_str()));
@@ -156,9 +220,9 @@ Result<void> ReplacingFile::Commit(const std::stop_token& stop) {
     return std::unexpected(finished.error());
   }
   State& state = **finished;
-  if (const std::uint32_t moved =
-          Move(state.temporary, state.path, MOVEFILE_REPLACE_EXISTING, stop);
-      moved != ERROR_SUCCESS) {
+  const std::uint32_t moved =
+      TryWhileInUse(stop, [&state] { return Move(state.temporary, state.path, true); });
+  if (moved != ERROR_SUCCESS) {
     return std::unexpected(MoveError(moved, state.path));
   }
   state.created = false;
@@ -171,29 +235,12 @@ Result<std::wstring> ReplacingFile::CommitOrKeep(const std::stop_token& stop) {
     return std::unexpected(finished.error());
   }
   State& state = **finished;
-  const std::uint32_t refused = Move(state.temporary, state.path, MOVEFILE_REPLACE_EXISTING, stop);
-  if (refused == ERROR_SUCCESS) {
-    state.created = false;
-    return state.path;
-  }
-  if (refused != ERROR_SHARING_VIOLATION && refused != ERROR_ACCESS_DENIED) {
-    return std::unexpected(MoveError(refused, state.path));
-  }
-  for (int number = kFirstBeside; number <= kLastBeside; ++number) {
-    std::wstring beside = Numbered(state.path, number);
-    const std::uint32_t moved = Move(state.temporary, beside, 0, stop);
-    if (moved == ERROR_SUCCESS) {
-      state.created = false;
-      return beside;
-    }
-    if (moved == ERROR_CANCELLED) {
-      return std::unexpected(MoveError(moved, beside));
-    }
-    if (moved != ERROR_ALREADY_EXISTS && moved != ERROR_FILE_EXISTS) {
-      break;
-    }
-  }
-  return std::unexpected(MoveError(refused, state.path));
+  Result<std::wstring> put =
+      MoveOrKeep(state.temporary, state.path, stop, [&state](const std::wstring& to, bool replace) {
+        return Move(state.temporary, to, replace);
+      });
+  state.created = !put;
+  return put;
 }
 
 Result<void> CheckReplaceable(const std::wstring& path) {

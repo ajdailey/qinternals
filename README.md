@@ -317,8 +317,10 @@ The CSV file has one row for each event, with these columns:
 - Closing the console window ends the recording without writing the file.
 - Signing out or shutting down Windows ends `qi` without writing the file. After a sign-out, Windows
   can continue to record in the background. To stop it, run `qi --version` as administrator.
-- If Windows ends `qi` while it writes the file, an incomplete file named `<file.csv>.<number>.tmp`
-  can stay in the same folder. Delete it.
+- If Windows ends `qi` while it writes the file, or another program holds the new file open, a file
+  named `<file.csv>.<number>.tmp` can stay in the same folder. Delete it.
+- If you cancel just as `qi` completes the file, `qi` can report that the file was not written although
+  it was. Check the folder for the file and for a new one such as `mock (2).csv`.
 
 | Exit code | Meaning |
 |---|---|

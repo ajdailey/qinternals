@@ -47,6 +47,7 @@ struct CaptureTexts {
   std::wstring in_use;
   std::wstring access_denied;
   std::wstring disk_full;
+  std::wstring new_file_in_use;  // The finished file, not the one at the path. {}: the error code.
 };
 
 // Every string of CaptureTexts from the running executable; fails with the first that cannot be

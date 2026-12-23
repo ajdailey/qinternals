@@ -40,7 +40,8 @@ namespace qi::cli::test {
           .read_only = L"read-only {}",
           .in_use = L"open {}",
           .access_denied = L"denied {}",
-          .disk_full = L"full {}"};
+          .disk_full = L"full {}",
+          .new_file_in_use = L"new file open {}"};
 }
 
 }  // namespace qi::cli::test

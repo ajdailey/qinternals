@@ -67,6 +67,7 @@ class CaptureCore {
   CaptureCore(const CaptureContext& context, detail::CaptureParts parts)
       : workers_(context.workers),
         dispatcher_(context.dispatcher),
+        log_(context.log),
         options_(parts.options),
         limits_(parts.limits),
         path_text_(std::move(parts.path_text)),
@@ -76,6 +77,7 @@ class CaptureCore {
 
   [[nodiscard]] workers::Workers& workers() const noexcept { return *workers_; }
   [[nodiscard]] workers::Dispatcher& dispatcher() const noexcept { return *dispatcher_; }
+  [[nodiscard]] LogSink* log() const noexcept { return log_; }
   [[nodiscard]] capture::Capture& capture() noexcept { return capture_; }
 
   // On a worker.
@@ -185,7 +187,7 @@ class CaptureCore {
 
  private:
   // Whether a file can be put at `path` now; an empty one is not looked at.
-  [[nodiscard]] static Result<void> CheckFile(const std::wstring& path) {
+  [[nodiscard]] Result<void> CheckFile(const std::wstring& path) const {
     if (path.empty()) {
       return {};
     }
@@ -196,7 +198,7 @@ class CaptureCore {
     if (Result<void> replaceable = native::CheckReplaceable(path); !replaceable) {
       return replaceable;
     }
-    const Result<native::ReplacingFile> tried = native::ReplacingFile::Create(path);
+    const Result<native::ReplacingFile> tried = native::ReplacingFile::Create(path, log_);
     return tried ? Result<void>() : std::unexpected(tried.error());
   }
 
@@ -207,6 +209,7 @@ class CaptureCore {
 
   workers::Workers* workers_;
   workers::Dispatcher* dispatcher_;
+  LogSink* log_;
   capture::CaptureOptions options_;
   capture::StoreLimits limits_;
   std::function<std::wstring(std::wstring_view)> path_text_;
@@ -229,7 +232,7 @@ class CaptureCore {
   format.offset_minutes = native::LocalTimeAt(format.clock.system_time).offset_minutes;
   steady_clock::time_point next = steady_clock::now();
   Result<capture::CsvFile> file =
-      capture::CsvExporter(std::move(format))
+      capture::CsvExporter(std::move(format), core.log())
           .Write(rows.view, path, stop, [&](std::uint64_t written, std::uint64_t total) {
             if (steady_clock::now() < next) {
               return;

@@ -7,17 +7,21 @@
 #include <string>
 
 #include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 
 namespace qi::native {
 
 // A file written in parts and moved into place whole. Create makes `<path>.<pid>.tmp` in the same
 // folder (a file or link already at that name is deleted first, never written through); Commit
 // moves it over `path`. Until then `path` is unchanged, and the destructor deletes the temporary
-// file; a process that ends first leaves it, and only a process with the same PID deletes it later.
+// file, tried as Commit's move while another program has it open (at most 250 ms). One that stays,
+// or that a process ended first leaves, is deleted later only by a process with the same PID.
 // Every call blocks: use it on a worker.
 class ReplacingFile {
  public:
-  [[nodiscard]] static Result<ReplacingFile> Create(const std::wstring& path);
+  // `log` gets a WARN with the name of a temporary file that stays; it must outlive the object.
+  [[nodiscard]] static Result<ReplacingFile> Create(const std::wstring& path,
+                                                    LogSink* log = nullptr);
 
   ReplacingFile(ReplacingFile&& other) noexcept;
   ReplacingFile& operator=(ReplacingFile&& other) noexcept;
@@ -34,10 +38,13 @@ class ReplacingFile {
   // `stop` is looked at after the flush and before each try: ERROR_CANCELLED once requested. The
   // last call: after a failure `path` is unchanged and the temporary file is deleted.
   [[nodiscard]] Result<void> Commit(const std::stop_token& stop = {});
-  // Commit, but a file that cannot be replaced after those tries does not lose this one: it is
-  // moved to the first free name of `<name> (2)<extension>` to `<name> (999)<extension>` in the
-  // same folder, each move tried as Commit's and never over an existing file. Returns the path the
-  // file has. When that fails too, the error is the replace's; ERROR_CANCELLED as in Commit.
+  // Commit, but a file at `path` that cannot be replaced does not lose this one: it is moved to the
+  // first free name of `<name> (2)<extension>` to `<name> (999)<extension>` in the same folder,
+  // never over an existing file. Another name is taken only when `path` itself is refused: after
+  // Commit's tries, a move that replaces nothing, and Commit's tries again if a file is there.
+  // Each move is tried as Commit's. Returns the path the file has. ERROR_SHARING_VIOLATION when
+  // another program has the temporary file open; when no free name can be had, the error of the
+  // replace; ERROR_CANCELLED as in Commit.
   [[nodiscard]] Result<std::wstring> CommitOrKeep(const std::stop_token& stop = {});
 
  private:

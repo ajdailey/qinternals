@@ -13,6 +13,9 @@ std::optional<std::string_view> TextCache::Find(std::uint32_t number) const {
     return std::nullopt;
   }
   const Ref& ref = refs_.at(number);
+  if (ref.size == 0) {
+    return std::string_view();  // Its place can be past the last block.
+  }
   const std::size_t at = ref.at - 1;
   return std::string_view(blocks_.at(at / kBlockBytes)).substr(at % kBlockBytes, ref.size);
 }
