@@ -1,6 +1,8 @@
 #pragma once
 
+#include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -127,22 +129,28 @@ class UnavailableDeviceNameFallback final : public DeviceNameFallback {
   std::wstring reason_;
 };
 
-// `names` (NtObjectNameCall) on the terminable worker: a call still blocked at the worker's
-// deadline after entering the query ends the thread and answers kPendingIo. A refusal
+// `names` (NtObjectNameCall) on the terminable worker: a call still blocked at the deadline
+// (`deadline` when given and shorter, else the worker's) after entering the query ends the thread
+// and answers kPendingIo. A refusal
 // RefusedByDriver accepts runs `devices` in the same region and under the same deadline, and its
 // device name stands for the name; when it fails too, the name query's error stands. Owns both
 // calls; the worker outlives it.
 class TerminableNameQuery final : public NameQuery {
  public:
   TerminableNameQuery(workers::TerminableWorker& worker, std::unique_ptr<ObjectNameCall> names,
-                      std::unique_ptr<DeviceNameFallback> devices)
-      : worker_(&worker), names_(std::move(names)), devices_(std::move(devices)) {}
+                      std::unique_ptr<DeviceNameFallback> devices,
+                      std::optional<std::chrono::milliseconds> deadline = std::nullopt)
+      : worker_(&worker),
+        names_(std::move(names)),
+        devices_(std::move(devices)),
+        deadline_(deadline) {}
   [[nodiscard]] HandleName Query(void* handle) override;
 
  private:
   workers::TerminableWorker* worker_;
   std::unique_ptr<ObjectNameCall> names_;
   std::unique_ptr<DeviceNameFallback> devices_;
+  std::optional<std::chrono::milliseconds> deadline_;
 };
 
 class UnavailableNameQuery final : public NameQuery {
@@ -189,9 +197,11 @@ struct NameSources {
 };
 
 // The Nt sources whose interface the probe report lists available, Unavailable ones otherwise.
-// The name query and its device-name fallback run on `worker`, which outlives the sources.
-[[nodiscard]] NameSources ChooseNameSources(const native::ProbeReport& report,
-                                            workers::TerminableWorker& worker);
+// The name query and its device-name fallback run on `worker`, which outlives the sources, each
+// within `deadline` as TerminableNameQuery takes it.
+[[nodiscard]] NameSources ChooseNameSources(
+    const native::ProbeReport& report, workers::TerminableWorker& worker,
+    std::optional<std::chrono::milliseconds> deadline = std::nullopt);
 
 // kFailed with `error`'s text.
 [[nodiscard]] HandleName FailedName(const Error& error);

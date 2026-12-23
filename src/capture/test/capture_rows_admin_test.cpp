@@ -95,11 +95,12 @@ class CaptureRowsAdminTest : public ::testing::Test {
     static_cast<void>(std::fputs(
         std::format(
             "{}: events {}, dropped {}, late {}, early {}, unpaired {}, lone completions {}, "
-            "lone paths {}, peak held {}, lag {} ms, retained {} bytes and {} outside the store\n",
+            "lone paths {}, half stacks {}, lone user stacks {}, peak held {}, lag {} ms, retained "
+            "{} bytes and {} outside the store\n",
             label, view->events, view->dropped, view->merge.late, view->merge.early,
             view->merge.unpaired, view->merge.lone_ends, view->merge.lone_paths,
-            view->merge.peak_held, view->lag.count(), view->retained.Total(),
-            view->merge_bytes.Total())
+            view->merge.half_stacks, view->merge.lone_stacks, view->merge.peak_held,
+            view->lag.count(), view->retained.Total(), view->merge_bytes.Total())
             .c_str(),
         stderr));
   }
@@ -124,6 +125,18 @@ class CaptureRowsAdminTest : public ::testing::Test {
     const std::optional<ModuleRow> module = row.Module(frame.module);
     return module && row.Text(module->path).ends_with(file);
   });
+}
+
+// The row's frames, one a line, with their modules: tells a row without user frames from one whose
+// module is missing.
+[[nodiscard]] std::wstring FrameText(const EventRow& row) {
+  std::wstring text = std::format(L"{} frames\n", row.Frames().size());
+  for (const FrameRow& frame : row.Frames()) {
+    const std::optional<ModuleRow> module = row.Module(frame.module);
+    text += std::format(L"  0x{:016X} {}\n", frame.address,
+                        module ? row.Text(module->path) : std::wstring_view(L"(no module)"));
+  }
+  return text;
 }
 
 TEST_F(CaptureRowsAdminTest, EachActionIsARowWithItsPathResultProcessAndStack) {
@@ -176,7 +189,14 @@ TEST_F(CaptureRowsAdminTest, EachActionIsARowWithItsPathResultProcessAndStack) {
   EXPECT_GE(write->event().time, before_write) << "the rows and the merge share one clock";
   EXPECT_LE(write->event().time + write->event().duration, after_write);
   // Loaded long before the start: its rundown names it.
-  EXPECT_TRUE(HasFrameIn(*write, L"\\ntdll.dll"));
+  EXPECT_TRUE(HasFrameIn(*write, L"\\ntdll.dll")) << FrameText(*write);
+  // Windows gives the two parts of a write's stack in two events.
+  constexpr std::uint64_t kKernelHalf = std::uint64_t{1} << 63U;
+  const std::vector<FrameRow> frames = write->Frames();
+  const auto in_kernel = [](const FrameRow& frame) { return frame.address >= kKernelHalf; };
+  EXPECT_TRUE(std::ranges::any_of(frames, in_kernel)) << FrameText(*write);
+  EXPECT_FALSE(std::ranges::all_of(frames, in_kernel)) << FrameText(*write);
+  EXPECT_EQ(write->event().flags & event_flag::kHalfStack, 0);
   EXPECT_NE(write->Process().create_time, 0U);
 
   const std::optional<EventRow> value = WaitFor([&](const EventRow& row) {

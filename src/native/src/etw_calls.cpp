@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -21,6 +20,7 @@
 #include <vector>
 
 #include "etw_owner_access.h"
+#include "etw_stack.h"
 #include "etw_trace_logfile.h"
 
 namespace qi::native {
@@ -33,8 +33,6 @@ constexpr std::size_t kFirstSessionSlots = 64;
 constexpr std::size_t kMaxSessionSlots = 1024;
 constexpr std::size_t kPointer32 = 4;
 constexpr std::size_t kPointer64 = 8;
-// EVENT_EXTENDED_ITEM_STACK_TRACE64 and 32 start with a 64-bit match id.
-constexpr std::size_t kStackMatchIdBytes = 8;
 
 // EVENT_TRACE_PROPERTIES with room for the session and log file names.
 struct Properties {
@@ -71,34 +69,6 @@ struct Properties {
   return out;
 }
 
-// The event's stack trace item, if it has one: a 64-bit match id, then the return addresses.
-void ReadStack(const EVENT_RECORD& record, EtwEvent& event) {
-  if (record.ExtendedData == nullptr) {
-    return;
-  }
-  const std::span<const EVENT_HEADER_EXTENDED_DATA_ITEM> items(record.ExtendedData,
-                                                               record.ExtendedDataCount);
-  for (const EVENT_HEADER_EXTENDED_DATA_ITEM& item : items) {
-    std::size_t frame_bytes = 0;
-    if (item.ExtType == EVENT_HEADER_EXT_TYPE_STACK_TRACE64) {
-      frame_bytes = kPointer64;
-    } else if (item.ExtType == EVENT_HEADER_EXT_TYPE_STACK_TRACE32) {
-      frame_bytes = kPointer32;
-    } else {
-      continue;
-    }
-    if (item.DataPtr == 0 || item.DataSize < kStackMatchIdBytes) {
-      return;
-    }
-    const std::size_t frames = (item.DataSize - kStackMatchIdBytes) / frame_bytes;
-    const std::span<const std::byte> data(
-        std::bit_cast<const std::byte*>(static_cast<std::uintptr_t>(item.DataPtr)), item.DataSize);
-    event.stack = data.subspan(kStackMatchIdBytes, frames * frame_bytes);
-    event.stack_frame_bytes = frame_bytes;
-    return;
-  }
-}
-
 void WINAPI OnEventRecord(PEVENT_RECORD record) {
   if (record == nullptr || record->UserContext == nullptr) {
     return;
@@ -123,7 +93,10 @@ void WINAPI OnEventRecord(PEVENT_RECORD record) {
     event.payload = std::span(static_cast<const std::byte*>(record->UserData),
                               static_cast<std::size_t>(record->UserDataLength));
   }
-  ReadStack(*record, event);
+  detail::EtwStackBuffer buffer;  // Not cleared: ReadStack returns what it wrote.
+  const detail::EtwStack stack = detail::ReadStack(*record, buffer);
+  event.stack = stack.addresses;
+  event.stack_match = stack.match;
   event.record = record;
   static_cast<EtwEventSink*>(record->UserContext)->OnEvent(event);
 }
@@ -199,6 +172,16 @@ Result<void> EnableProvider(const EtwSession& session, const EtwProvider& provid
   ENABLE_TRACE_PARAMETERS parameters{};
   parameters.Version = ENABLE_TRACE_PARAMETERS_VERSION_2;
   parameters.EnableProperty = provider.stacks ? EVENT_ENABLE_PROPERTY_STACK_TRACE : 0;
+  std::vector<std::byte> stack_filter;
+  EVENT_FILTER_DESCRIPTOR filter{};
+  if (provider.stacks && !provider.stack_events.empty()) {
+    stack_filter = detail::StackFilter(provider.stack_events);
+    filter.Ptr = reinterpret_cast<std::uintptr_t>(stack_filter.data());
+    filter.Size = static_cast<ULONG>(stack_filter.size());
+    filter.Type = EVENT_FILTER_TYPE_STACKWALK;
+    parameters.EnableFilterDesc = &filter;
+    parameters.FilterDescCount = 1;
+  }
   ULONG status = EnableTraceEx2(session.handle(), &id, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
                                 provider.level, provider.keywords, 0, 0, &parameters);
   if (status != ERROR_SUCCESS) {

@@ -28,6 +28,7 @@ qi_add_test(
   test/rundown_collector_test.cpp
   test/schema_cache_test.cpp
   test/session_name_test.cpp
+  test/session_test.cpp
   test/session_lock_test.cpp)
 target_include_directories(qi_etw_test PRIVATE test)
 target_link_libraries(qi_etw_test PRIVATE qi::test_support)

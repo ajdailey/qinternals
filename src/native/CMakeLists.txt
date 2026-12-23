@@ -11,6 +11,7 @@ qi_add_core_library(
   src/etw_calls.cpp
   src/etw_filter_events.cpp
   src/etw_owners.cpp
+  src/etw_stack.cpp
   src/files.cpp
   src/folder_security.cpp
   src/folders.cpp
@@ -89,6 +90,7 @@ qi_add_test(
   test/endpoint_decoders_test.cpp
   test/endpoints_test.cpp
   test/etw_calls_test.cpp
+  test/etw_stack_test.cpp
   test/files_test.cpp
   test/folders_test.cpp
   test/fuzz_corpus_test.cpp

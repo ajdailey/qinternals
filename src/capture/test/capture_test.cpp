@@ -352,6 +352,25 @@ TEST_F(CaptureTest, AClearTakesANewStoreRunningOrStopped) {
   EXPECT_NE(capture->view()->store, stopped->store);
 }
 
+// The stop's own bound is longer than the shutdown's: the shutdown closes the traces the stop waits
+// for, and both end within the join bound.
+TEST_F(CaptureTest, AShutdownDuringAStopKeepsItsOwnBound) {
+  EXPECT_GT(kDefaultStopBound, workers::kDefaultJoinBound);
+  const std::unique_ptr<Capture> capture = Make(OutlivingBackend());
+  CaptureOptions options = test::SmallOptions();
+  options.stop_bound = test::kHeld;
+  ASSERT_TRUE(Start(*capture, options).has_value());
+  const auto stopped = std::make_shared<test::StopResult>();
+  StopOnAWorker(*capture, stopped);
+  ASSERT_TRUE(Eventually([&] { return capture->phase() == CapturePhase::kStopping; }));
+  const auto begin = std::chrono::steady_clock::now();
+  workers_.Shutdown(workers::Trigger::kWindowClose);
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, workers::kDefaultJoinBound);
+  EXPECT_EQ(stopped->Wait(), std::optional(false)) << "the last buffers were not delivered";
+  EXPECT_EQ(log_.Count(L"still running"), 0U);
+  EXPECT_EQ(capture->phase(), CapturePhase::kStopped);
+}
+
 TEST_F(CaptureTest, TheShutdownEndsARunningCapture) {
   const std::unique_ptr<Capture> capture = Make(Backend());
   ASSERT_TRUE(Start(*capture).has_value());

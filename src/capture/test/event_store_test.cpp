@@ -266,6 +266,35 @@ TEST(EventStoreTest, AStoreAtItsLeastLimitFillsItsSegments) {
   EXPECT_LT(segments, kMostSegments);
 }
 
+// Under a small limit an index as large as the last segment's would take the room of rows.
+TEST(EventStoreTest, ASmallStoreKeepsNoIndexAheadOfItsFrames) {
+  constexpr std::size_t kLimit = std::size_t{8} << 20;
+  constexpr std::size_t kRowFrames = 35;
+  constexpr std::uint64_t kRows = 20'000;
+  EventStore store{{.bytes = kLimit}};
+  const ProcessInfo process;
+  const ModuleInfo module;
+  constexpr std::uint64_t kFull = 10'000;  // The limit is reached by then.
+  std::uint64_t least = kRows;
+  std::uint64_t address = kModuleBase;
+  for (std::uint64_t i = 0; i < kRows; ++i) {
+    std::array<DraftFrame, kRowFrames> frames;
+    for (DraftFrame& frame : frames) {
+      frame = {.address = address++, .module = &module};
+    }
+    store.Append({.fields = {.kind = EventKind::kFileRead},
+                  .process = &process,
+                  .path = {},
+                  .detail = {},
+                  .frames = frames});
+    if (i >= kFull) {
+      least = std::min(least, store.Stored() - store.Discarded());
+    }
+  }
+  constexpr std::uint64_t kLeastKept = 2000;  // 2,197 rows; 1,642 with the index reserved.
+  EXPECT_GT(least, kLeastKept);
+}
+
 TEST(EventStoreTest, MarkersAreNeitherStoredEventsNorDiscarded) {
   EventStore store{{.bytes = StoreLimits::kMinimumBytes, .chunk_bytes = kSmallChunk}};
   const ProcessInfo process = MockProcess();

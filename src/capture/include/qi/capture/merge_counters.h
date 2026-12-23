@@ -13,6 +13,8 @@ struct MergeCounters {
   std::uint64_t unpaired = 0;       // Operations stored without their completion.
   std::uint64_t lone_ends = 0;      // Completions without an operation in the window.
   std::uint64_t lone_paths = 0;     // Rename, link and delete paths without their operation.
+  std::uint64_t half_stacks = 0;    // Rows whose stack lacks its user part.
+  std::uint64_t lone_stacks = 0;    // User parts without their operation in the window.
   std::uint64_t names_evicted = 0;  // Names dropped at a table's bound.
   std::uint64_t processes_evicted = 0;
   std::uint64_t modules_refused = 0;

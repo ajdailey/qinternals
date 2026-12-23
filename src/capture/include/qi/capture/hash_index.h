@@ -48,16 +48,15 @@ class HashIndex {
     return value != kNone ? std::optional<std::uint32_t>(value) : std::nullopt;
   }
 
+  // The bytes of an index with room for `entries`.
+  [[nodiscard]] static constexpr std::size_t BytesFor(std::size_t entries) noexcept {
+    return SlotsFor(entries) * sizeof(Slot);
+  }
   // Room for `entries` without growing, for an empty index.
   void Reserve(std::size_t entries) {
-    if (entries == 0) {
-      return;
+    if (entries != 0) {
+      Resize(SlotsFor(entries));
     }
-    std::size_t slots = kFirstSlots;
-    while ((entries + 1) * 4 > slots * 3) {
-      slots *= 2;
-    }
-    Resize(slots);
   }
 
   // Adds the key, or replaces its value.
@@ -104,6 +103,13 @@ class HashIndex {
   // Under one entry in this many slots, half of them are given back.
   static constexpr std::size_t kSparse = 8;
 
+  [[nodiscard]] static constexpr std::size_t SlotsFor(std::size_t entries) noexcept {
+    std::size_t slots = kFirstSlots;
+    while ((entries + 1) * 4 > slots * 3) {
+      slots *= 2;
+    }
+    return slots;
+  }
   [[nodiscard]] std::size_t Home(const Key& key) const {
     return static_cast<std::size_t>(Hash{}(key)) & (slots_.size() - 1);
   }

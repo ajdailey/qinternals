@@ -47,6 +47,7 @@ struct HeldRecord {
   bool late = false;  // Older than a record already taken when it arrived.
   bool used = false;  // Joined to an earlier record: it has no row or effect of its own.
   bool cut = false;   // Its command line is cut, and the whole one not read yet.
+  std::uint64_t stack_match = 0;  // The other part of its stack has this id and has not come.
 
   [[nodiscard]] MergeOrder Order() const noexcept {
     return {.time = record.time, .channel = channel, .sequence = record.sequence};
@@ -73,6 +74,9 @@ class ReorderWindow {
   // Frees a taken record's slot.
   void Release(std::uint32_t slot);
   void SetJoined(HeldRecord& held, std::wstring text);
+  // Puts the two parts of a stack together, when `slot` has one and the other is held: the user
+  // part's addresses go behind the kernel part's, and its record is used.
+  void JoinStacks(std::uint32_t slot);
 
   [[nodiscard]] HeldRecord& At(std::uint32_t slot) { return slots_.At(slot); }
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
@@ -80,7 +84,7 @@ class ReorderWindow {
   [[nodiscard]] std::size_t bytes() const noexcept { return bytes_; }
   [[nodiscard]] std::size_t RetainedBytes() const noexcept {
     return slots_.RetainedBytes() + bytes_ + (heap_.capacity() * sizeof(Entry)) +
-           chains_.RetainedBytes();
+           chains_.RetainedBytes() + stacks_.RetainedBytes();
   }
 
  private:
@@ -106,6 +110,7 @@ class ReorderWindow {
   std::vector<Entry> heap_;                      // The records of no run, the first on top.
   std::array<std::uint32_t, kChannels> gaps_{};  // Gaps met so far.
   HashIndex<std::uint64_t> chains_;              // Each chain's last slot.
+  HashIndex<std::uint64_t> stacks_;              // By stack_match, the parts not joined.
   std::optional<MergeOrder> taken_;              // The latest order given out.
   std::size_t size_ = 0;
   std::size_t bytes_ = 0;

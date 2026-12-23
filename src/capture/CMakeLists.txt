@@ -64,6 +64,7 @@ qi_add_test(
   test/merge_order_test.cpp
   test/merge_pump_test.cpp
   test/merge_registry_process_test.cpp
+  test/merge_stacks_test.cpp
   test/name_table_test.cpp
   test/record_channel_test.cpp
   test/spsc_queue_test.cpp

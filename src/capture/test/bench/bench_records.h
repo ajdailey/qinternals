@@ -13,10 +13,11 @@ namespace qi::capture::bench {
 
 inline constexpr std::int64_t kFrequency = 10'000'000;  // Of the records' times.
 
-// Of every 100 records, 24 are file operations and their completions and 5 registry operations. As
-// the sink leaves them, each operation has a stack of 35 frames, the mean measured, and a
-// completion none: one stack of 16,384, over the modules of the process and the kernel's. The
-// others are the kernel session's initiations and filter callbacks. Its records view its buffers.
+// Of every 100 records, 24 are file operations and their completions, 5 registry operations and 2
+// the user parts of two of the operations' stacks. As the sink leaves them, each operation has a
+// stack of 28 frames, the mean measured, or the kernel part of one, and a completion none: one
+// stack of 16,384, over the modules of the process and the kernel's. The others are the kernel
+// session's initiations and filter callbacks. Its records view its buffers.
 class Records {
  public:
   Records();
@@ -30,12 +31,20 @@ class Records {
   [[nodiscard]] static bool IsManifest(std::uint64_t number) noexcept;
 
  private:
-  static constexpr std::size_t kFrames = 35;
+  static constexpr std::size_t kFrames = 28;
+  static constexpr std::size_t kKernelFrames = 14;  // Of each stack, the innermost.
+  // A match id, then a half of a stack.
+  using StackPart = std::array<std::uint64_t, 1 + kKernelFrames>;
+  static_assert(kFrames == 2 * kKernelFrames);
 
   void AddStack(Draft& draft, std::uint64_t number) const;
+  // One part of the two-part stack `number`.
+  static void AddStackPart(Draft& draft, const std::vector<StackPart>& parts, std::uint64_t number);
 
   std::vector<std::vector<std::byte>> paths_;
   std::vector<std::array<std::uint64_t, kFrames>> stacks_;
+  std::vector<StackPart> kernel_parts_;
+  std::vector<StackPart> user_parts_;
 };
 
 }  // namespace qi::capture::bench

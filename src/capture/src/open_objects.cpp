@@ -49,7 +49,7 @@ class SystemOpenObjects final : public OpenObjectSource {
     }
     const snapshot::HandleSnapshot& table = **taken;
     names::NameResolver resolver(
-        names::ChooseNameSources(report_, *names_worker_),
+        names::ChooseNameSources(report_, *names_worker_, kOpenObjectNameWait),
         [&table](std::uint32_t pid) {
           const snapshot::HandleProcess* process = snapshot::FindHandleProcess(table, pid);
           return process != nullptr ? process->name : std::wstring();

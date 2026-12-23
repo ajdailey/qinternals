@@ -184,7 +184,8 @@ struct SessionFaults {
   std::uint32_t lost = 0;          // Losses' events_lost,
   std::uint32_t lost_at_stop = 0;  // and those Stop returns.
   std::optional<Error> stop{};     // Stop's failure.
-  std::optional<Error> enable{};   // EnableProviders' failure.
+  std::optional<Error> enable{};   // EnableProviders' failure,
+  std::optional<Error> refused{};  // and the refused stack filter it returns.
   std::optional<Error> filter{};   // EnableFilterEvents' failure,
   std::optional<Error> flush{};    // and Flush's.
 };
@@ -204,9 +205,12 @@ class FakeSession final : public etw::TraceSession {
     source_->Reopen(std::move(sink));
     return std::shared_ptr<etw::TraceSource>(source_);
   }
-  Result<void> EnableProviders() override {
+  Result<std::optional<Error>> EnableProviders() override {
     calls_->Add(L"enable " + kind_);
-    return faults_.enable ? Result<void>(std::unexpected(*faults_.enable)) : Result<void>();
+    if (faults_.enable) {
+      return std::unexpected(*faults_.enable);
+    }
+    return faults_.refused;
   }
   Result<void> Flush() override {
     calls_->Add(L"flush " + kind_);

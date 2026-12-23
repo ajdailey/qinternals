@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -19,6 +20,19 @@ namespace {
 constexpr std::size_t kKeptHeap = 4096;
 constexpr std::size_t kSparse = 4;
 constexpr std::uint64_t kNoChain = 0;
+
+// Moves the match id in front of the record's stack to its field. Returns the bytes taken out.
+[[nodiscard]] std::size_t TakeStackMatch(HeldRecord& held) {
+  std::uint32_t& size = held.record.part_size.at(PartIndex(Part::kStack));
+  if (size < sizeof(held.stack_match)) {
+    return 0;
+  }
+  const auto stack = held.bytes.end() - static_cast<std::ptrdiff_t>(size);
+  std::memcpy(&held.stack_match, std::to_address(stack), sizeof(held.stack_match));
+  held.bytes.erase(stack, stack + sizeof(held.stack_match));
+  size -= sizeof(held.stack_match);
+  return sizeof(held.stack_match);
+}
 
 }  // namespace
 
@@ -59,6 +73,9 @@ std::uint32_t ReorderWindow::Add(Channel channel, const RawRecord& record,
       parts.CopyTo(part, std::span(held.bytes).subspan(offset, length));
       offset += length;
     }
+  }
+  if ((record.flags & record_flag::kStackMatch) != 0) {
+    size -= TakeStackMatch(held);
   }
   const auto from = static_cast<std::size_t>(channel);
   gaps_.at(from) += record.dropped_before != 0 ? 1U : 0U;
@@ -126,6 +143,10 @@ void ReorderWindow::TakeFirst() {
 
 void ReorderWindow::Release(std::uint32_t slot) {
   Unlink(slot);
+  if (const std::uint64_t match = slots_.At(slot).stack_match;
+      match != 0 && stacks_.Find(match) == slot) {
+    stacks_.Erase(match);
+  }
   bytes_ -= slots_.At(slot).TextBytes();
   slots_.Release(slot);
   --size_;
@@ -135,6 +156,33 @@ void ReorderWindow::SetJoined(HeldRecord& held, std::wstring text) {
   bytes_ -= held.TextBytes();
   held.joined = std::make_unique<const std::wstring>(std::move(text));
   bytes_ += held.TextBytes();
+}
+
+void ReorderWindow::JoinStacks(std::uint32_t slot) {
+  const std::uint64_t match = slots_.At(slot).stack_match;
+  if (match == 0) {
+    return;
+  }
+  const std::optional<std::uint32_t> other = stacks_.Find(match);
+  const auto is_user = [this](std::uint32_t at) {
+    return slots_.At(at).record.operation == Operation::kUserStack;
+  };
+  if (!other || is_user(*other) == is_user(slot)) {
+    stacks_.Set(match, slot);
+    return;
+  }
+  stacks_.Erase(match);
+  HeldRecord& user = slots_.At(is_user(slot) ? slot : *other);
+  HeldRecord& kernel = slots_.At(is_user(slot) ? *other : slot);
+  const std::span<const std::byte> added = user.Bytes(Part::kStack);
+  // The stack is the last part.
+  kernel.bytes.insert(kernel.bytes.end(), added.begin(), added.end());
+  kernel.record.part_size.at(PartIndex(Part::kStack)) += static_cast<std::uint32_t>(added.size());
+  user.bytes = std::vector<std::byte>();
+  user.record.part_size.at(PartIndex(Part::kStack)) = 0;
+  user.used = true;
+  user.stack_match = 0;
+  kernel.stack_match = 0;
 }
 
 void ReorderWindow::Link(std::uint32_t slot) {

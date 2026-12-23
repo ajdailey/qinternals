@@ -24,23 +24,29 @@ session first, then the order their channel delivered, whichever channel arrived
 | File path | File object, else file key | Open objects at the start, creates, renames, `FileCreate` and `FileRundown` names. An object keeps the name it was opened by, brought up to date with later renames of that name through any object of the file |
 | Registry path | Key object, else the KCB at the address | Open objects at the start, opens and creates (joined to their base key), KCB names. A value's name follows the key's path. Without the key's name the path is the end of one, `kPartialPath` |
 | Process | PID and time | An instance per start. A record goes to the instance that ran at its time, so a reused PID never takes the earlier process's name |
-| Command line | PID, both sessions' start records in either order | The kernel record's. Windows cuts it at 512 or 1,024 characters by build, so one of 511 or more is read from the process, and kept when it continues the record's text and the process has the create time of the start or of the start's process list. Otherwise the record's text stays, and at a length that can be a cut one (511, 512, 1,023, 1,024) the rows that show it carry `kCutCommandLine` |
-| Stack module | Address, in the modules loaded at the row's time | The images and drivers of the start's rundown, then each load and unload. Kernel addresses use the drivers |
+| Command line | PID, both sessions' start records in either order | The kernel record's. Windows cuts it at 512 or 1,024 characters by build, so one of 511 or more is read from the process, and kept when it continues the record's text and the process has the create time of the start or of the start's process list. Otherwise the record's text stays, and at a length that can be a cut one (511, 512, 1,023, 1,024) the process's rows carry `kCutCommandLine` and the rows with it in their detail `kCutDetail` |
+| User part of a stack | Match id, in either order | The addresses of the user part, behind the kernel part's ([below](#stacks-in-two-parts)) |
+| Stack module | Address, in the modules loaded at the row's time | The images and drivers of the start's rundown, whatever the time of its record, then each load and unload. Kernel addresses use the drivers |
 
 A name ends with its object: a file object at its close or a failed create, a file key at its name's
-delete, a key object at its close or a failed open, a KCB at its delete. A rename logs the old name's delete inside
-the operation, which ends nothing: a delete between the rename and its completion, or of the name the
-rename took from the key. Any other delete ends the key's name whatever its spelling, as a file opened
-by its short name is deleted by its long one. A rename without a path removes the old name from every
-object that had it. A name learned before a gap stays in use, and its rows carry `kNameBeforeGap`:
-the gap can hold the event that ended it. An ended process takes no record after a gap.
+delete, a key object at its close or a failed open, a KCB at its delete. A rename logs the old
+name's delete inside the operation, which ends nothing: a delete between the rename and its
+completion, or of the name the rename took from the key. Any other delete ends the key's name
+whatever its spelling, as a file opened by its short name is deleted by its long one. A rename whose
+completion was lost takes the first delete of its old name as its own; a second one ends the name. A
+rename without a path removes the old name from every object that had it. A name learned before a
+gap stays in use, and its rows carry `kNameBeforeGap`: the gap can hold the event that ended it. An
+ended process takes no record after a gap.
 
 - Two hard links share a file key. The key has one name, the newest, so a map row, which has the key
-  alone, can show the other link's.
-- A name of the open objects gives way to a name its file key learned after the start when the two end
-  in different file names, case aside: the object can have been closed and used again before the
+  alone, can show the other link's. The delete of the link whose name the key has leaves the key
+  without a name until the next open, although the other link stays.
+- A name of the open objects gives way to a name its file key learned after the start when the two
+  end in different file names, case aside: the object can have been closed and used again before the
   sessions started. With one file name it stays, as the key's is then another hard link's or an
-  earlier path of the file. A link with another file name still takes its place.
+  earlier path of the file. An object used again before the sessions started for a file of the same
+  name in another folder therefore keeps the earlier file's path. A link with another file name
+  still takes its place.
 - A rename whose completion was lost can have failed. It is applied when the key's next name is its
   target, and dropped when that is another name.
 - A handle opened by a file's short name does not follow a rename.
@@ -50,10 +56,21 @@ the gap can hold the event that ended it. An ended process takes no record after
 - A process listed at the start keeps its name when the kernel session's record has a byte above
   ASCII in its name: the record does not say in which code page.
 
-The kernel session's start rundown lists the images each process and the kernel had loaded, with their
-NT paths. A listed image that overlaps one known already is older and left out, and the process's own
-gives its path to a process known by file name only. An image loaded between that rundown and the
-start of the manifest providers is in neither, so its frames have an address and no module.
+The kernel session's start rundown lists the images each process and the kernel had loaded, with
+their NT paths. It goes on after the first events, so an image of a process in the start's list
+applies when its record arrives, inside the 2 s window: it names the frames of rows with earlier
+times too. An address that held another image, unloaded before the rundown came to the process, then
+has the listed one's name in rows before that unload. The images of any other process apply at their
+time.
+
+- A listed image that overlaps one known already is older and left out.
+- The process's own image gives its path to a process known by file name only.
+- A listed process that exited before the sessions started, and whose PID another process has: the
+  other one's rundown record moves the images to it.
+- The kernel session's loads and unloads make no row. They cover the time before the manifest
+  providers started; a load that the manifest session reported first adds nothing. When the kernel
+  session's unload comes first, the manifest session's row still has the path, for the last 64
+  unloads.
 
 ## Sources
 
@@ -67,8 +84,22 @@ start of the manifest providers is in neither, so its frames have an address and
 | Network | Kernel-Network | Result, duration |
 
 The system logger's other records name things and make no row: file key names, KCB names, and the
-command lines of starts and of processes running at the start, with the images they had loaded. `event_text.h` gives "(not captured)"
-for a field no source reports.
+command lines of starts and of processes running at the start, with the images they had loaded.
+`event_text.h` gives "(not captured)" for a field no source reports.
+
+## Stacks in two parts
+
+A file operation's stack can come in two records with one match id ([native
+etw.md](../../native/docs/etw.md#stacks)). The window finds the other part by that id, whichever
+record comes first, and puts the user part's addresses behind the kernel part's. A user part makes
+no row. As an id is unique in its session, a gap between the two records does not keep them apart.
+
+- An operation whose window passes first keeps its kernel part, with `kHalfStack`, and is counted
+  (`half_stacks`).
+- A user part whose operation is stored, was dropped or never came is dropped and counted
+  (`lone_stacks`).
+- Where Windows refused the stack filter, completions have two parts as well. Such a record keeps
+  its match id without the stack, so its user part ends with it uncounted.
 
 ## Row fields
 

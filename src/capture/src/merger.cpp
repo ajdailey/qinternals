@@ -41,12 +41,18 @@ void Merger::Add(Channel channel, const RawRecord& record, const PartReader& par
   HeldRecord& held = held_.At(slot);
   ++counters_.records;
   counters_.late += held.late ? 1U : 0U;
+  held_.JoinStacks(slot);
   const bool names_command_line = record.operation == Operation::kKernelProcessStart ||
                                   record.operation == Operation::kKernelProcessRundown;
   if (names_command_line && options_.read_command_line &&
       held.Bytes(Part::kDetail).size() >= kCutCommandLine * 2) {
     cut_.push_back(slot);
     held.cut = true;
+  }
+  // It was loaded before the rundown came to it, and so for the rows before the record too.
+  if (record.operation == Operation::kKernelImageRundown) {
+    held.used = processes_.ListedAtStart(
+        record.pid, {.base = record.key, .size = record.value, .path = NameText(held)});
   }
   counters_.peak_held = std::max(counters_.peak_held, held_.size());
   while (held_.size() > options_.max_held || held_.bytes() > options_.max_held_bytes) {
@@ -133,6 +139,9 @@ void Merger::Join(HeldRecord& held, std::uint32_t slot) {
     case Operation::kFileOperationEnd:
       ++counters_.lone_ends;
       return;
+    case Operation::kUserStack:
+      ++counters_.lone_stacks;
+      return;
     case Operation::kFileDeletePath:
     case Operation::kFileRenamePath:
     case Operation::kFileSetLinkPath:
@@ -160,6 +169,16 @@ void Merger::Join(HeldRecord& held, std::uint32_t slot) {
       processes_.Listed(
           processes_.At(held.record.pid, held.record.time),
           {.base = held.record.key, .size = held.record.value, .path = NameText(held)});
+      return;
+    case Operation::kKernelImageLoad:
+      if (!held.late) {  // Its unload may have passed already.
+        processes_.KernelLoaded(
+            processes_.At(held.record.pid, held.record.time),
+            {.base = held.record.key, .size = held.record.value, .path = NameText(held)});
+      }
+      return;
+    case Operation::kKernelImageUnload:
+      processes_.KernelUnloaded(processes_.At(held.record.pid, held.record.time), held.record.key);
       return;
     case Operation::kMapFile:
     case Operation::kUnmapFile:
@@ -254,7 +273,11 @@ void Merger::Store(const HeldRecord& held, StoredEvent row, const ProcessInstanc
     row.flags |= event_flag::kNameBeforeGap;
   }
   row.flags |= process.info.command_line_cut ? event_flag::kCutCommandLine : std::uint8_t{0};
-  ReadStack(held.Bytes(Part::kStack), held.record.stack_frame_bytes, addresses_);
+  ReadStack(held.Bytes(Part::kStack), addresses_);
+  if (held.stack_match != 0 && !addresses_.empty()) {
+    row.flags |= event_flag::kHalfStack;
+    ++counters_.half_stacks;
+  }
   frames_.clear();
   for (const std::uint64_t address : addresses_) {
     frames_.push_back({.address = address, .module = processes_.ModuleAt(process, address)});

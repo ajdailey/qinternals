@@ -94,10 +94,12 @@ void Merger::OnProcessStart(HeldRecord& held, std::uint32_t slot) {
   const ProcessInfo info = child.info;
   StoredEvent create = RowOf(held, EventKind::kProcessCreate);
   create.value = info.key.pid;
-  create.flags |= info.command_line_cut ? event_flag::kCutCommandLine : std::uint8_t{0};
+  const std::uint8_t cut = info.command_line_cut ? event_flag::kCutDetail : std::uint8_t{0};
+  create.flags |= cut;
   Store(held, create, processes_.At(info.parent_pid, record.time), info.image, info.command_line);
   StoredEvent start = RowOf(held, EventKind::kProcessStart);
   start.value = 0;
+  start.flags |= cut;
   Store(held, start, processes_.At(info.key.pid, record.time), info.image, info.command_line);
 }
 
@@ -157,8 +159,8 @@ void Merger::OnProcess(const HeldRecord& held) {
       if (load) {
         path = Utf16Text(held.Bytes(Part::kName));
         processes_.Loaded(process, record.key, record.value, path);
-      } else if (const ModuleInfo* module = processes_.ModuleAt(process, record.key)) {
-        path = module->path;
+      } else {
+        path = processes_.UnloadPath(process, record.key);
       }
       StoredEvent row = RowOf(held, load ? EventKind::kImageLoad : EventKind::kImageUnload);
       row.value2 = record.key;

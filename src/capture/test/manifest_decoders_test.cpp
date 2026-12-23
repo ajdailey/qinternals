@@ -361,5 +361,40 @@ TEST(ManifestDecodersTest, OtherProvidersAndIdsDecodeToNothingWithoutALookup) {
   EXPECT_EQ(lookups, 0);
 }
 
+TEST(ManifestDecodersTest, TheEventOfAUserStackIsAUserPartWithoutALookup) {
+  constexpr std::uint16_t kUserStack = 18;
+  constexpr std::uint64_t kMatch = 0x2B242BA;
+  EventBuilder built;
+  etw::SchemaCache none = SchemasOf(std::nullopt);
+  native::EtwEvent event = built.Event(kKernelEventTracingProvider, kUserStack);
+  event.stack_match = kMatch;
+  const Result<std::optional<Draft>> part = test::DecodeWith(ManifestDecoders(), event, none);
+  ASSERT_TRUE(part.has_value() && part->has_value());
+  const RawRecord record = part->value_or(Draft{}).record;
+  EXPECT_EQ(record.operation, Operation::kUserStack);
+  EXPECT_EQ(record.source, Source::kEventTracing);
+  EXPECT_EQ(record.time, test::kMockTime);
+
+  native::EtwEvent whole = event;
+  whole.stack_match = 0;
+  native::EtwEvent other = event;
+  other.id = kUserStack + 1;
+  for (const native::EtwEvent& unread : {whole, other}) {
+    const Result<std::optional<Draft>> nothing = test::DecodeWith(ManifestDecoders(), unread, none);
+    ASSERT_TRUE(nothing.has_value());
+    EXPECT_FALSE(nothing->has_value());
+  }
+}
+
+// Kernel-File 10, 11, 24, 26 to 28 and 30 name files or complete operations.
+TEST(ManifestDecodersTest, OnlyTheEventsThatMakeARowAskForAStack) {
+  EXPECT_EQ(FileStackEvents(), (std::vector<std::uint16_t>{12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+                                                           22, 23, 25, 29, 31, 32, 33, 34}));
+  EXPECT_EQ(RegistryStackEvents(),
+            (std::vector<std::uint16_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}));
+  constexpr std::size_t kMostIds = 64;  // MAX_EVENT_FILTER_EVENT_ID_COUNT.
+  EXPECT_LE(FileStackEvents().size(), kMostIds);
+}
+
 }  // namespace
 }  // namespace qi::capture

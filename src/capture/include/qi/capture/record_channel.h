@@ -29,7 +29,7 @@ struct ChannelLimits {
 // records a second, about 230,000 of them the kernel session's. At the mean parts of a record
 // ("Bounds" in src/capture/README.md) each channel's records fill before its parts do:
 // - Kernel: 1,048,576 records (128 MiB) hold 4.5 s, 32 MiB of parts 24 s at 6 bytes a record.
-// - Manifest: 262,144 records (32 MiB) hold 2.8 s, 64 MiB of parts 3.5 s at 200 bytes a record.
+// - Manifest: 262,144 records (32 MiB) hold 2.6 s, 64 MiB of parts 4.0 s at 165 bytes a record.
 // 128 KiB per record covers a 32,767-character path, a command line and a stack.
 inline constexpr ChannelLimits kManifestChannelLimits{.records = std::size_t{1} << 18,
                                                       .bytes = std::size_t{64} << 20,

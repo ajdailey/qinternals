@@ -41,6 +41,7 @@ struct Rec {
   std::wstring name{};
   std::wstring detail{};
   std::vector<std::uint64_t> stack{};
+  std::uint64_t stack_match = 0;
 };
 
 [[nodiscard]] inline Rec Make(Operation operation, Source source, std::int64_t time) {
@@ -198,8 +199,13 @@ inline constexpr unsigned kCharByteMask = 0xFF;
 inline void Push(RecordChannel& channel, const Rec& rec) {
   const std::vector<std::byte> name = NameBytes(rec);
   const std::vector<std::byte> detail = Utf16(rec.detail);
-  Draft draft{.record = rec.record, .parts = {name, detail, std::as_bytes(std::span(rec.stack))}};
-  draft.record.stack_frame_bytes = rec.stack.empty() ? 0 : sizeof(std::uint64_t);
+  std::vector<std::uint64_t> stack = rec.stack;
+  Draft draft{.record = rec.record, .parts = {}};
+  if (rec.stack_match != 0) {
+    stack.insert(stack.begin(), rec.stack_match);
+    draft.record.flags |= record_flag::kStackMatch;
+  }
+  draft.parts = {name, detail, std::as_bytes(std::span(stack))};
   channel.Push(draft);
 }
 

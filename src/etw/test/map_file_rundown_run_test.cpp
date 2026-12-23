@@ -120,7 +120,7 @@ class RundownSession final : public TraceSession {
                                               state_->fails);
     return std::shared_ptr<TraceSource>(source_);
   }
-  Result<void> EnableProviders() override { return {}; }
+  Result<std::optional<Error>> EnableProviders() override { return std::nullopt; }
   Result<void> Flush() override { return {}; }
   Result<void> EnableFilterEvents() override { return {}; }
   Result<native::EtwLosses> Losses() override { return native::EtwLosses{}; }

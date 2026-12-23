@@ -14,6 +14,7 @@ enum class Source : std::uint8_t {
   kRegistry,        // Microsoft-Windows-Kernel-Registry.
   kProcess,         // Microsoft-Windows-Kernel-Process.
   kNetwork,         // Microsoft-Windows-Kernel-Network.
+  kEventTracing,    // Microsoft-Windows-Kernel-EventTracing.
   kKernelFile,      // FileIo (system logger).
   kKernelRegistry,  // Registry (system logger).
   kKernelProcess,   // Process (system logger).
@@ -82,6 +83,8 @@ enum class Operation : std::uint8_t {
   kTcpCopy,
   kUdpSend,
   kUdpReceive,
+  // Kernel-EventTracing.
+  kUserStack,  // The user part of an earlier record's stack: the one with its match id.
   // System logger.
   kKernelFileName,  // A file object or key named (Name, FileCreate, FileRundown).
   kKernelFileNameDelete,
@@ -96,15 +99,37 @@ enum class Operation : std::uint8_t {
   kKernelProcessRundown,
   kKernelProcessEnd,
   kKernelImageRundown,  // An image loaded when the session started.
+  kKernelImageLoad,
+  kKernelImageUnload,
   // A file system filter called before a volume query or device I/O control: the costly option.
   kFilterOperation,
 };
+
+// Whether a record can be a row, and so its stack a row's. A completion, a path, a name and a
+// second session's image load only complete others.
+[[nodiscard]] constexpr bool MakesRow(Operation operation) noexcept {
+  switch (operation) {
+    case Operation::kFileName:
+    case Operation::kFileNameDelete:
+    case Operation::kFileOperationEnd:
+    case Operation::kFileDeletePath:
+    case Operation::kFileRenamePath:
+    case Operation::kFileSetLinkPath:
+    case Operation::kRegKeyName:
+    case Operation::kUserStack:
+    case Operation::kKernelImageLoad:
+    case Operation::kKernelImageUnload:
+      return false;
+    default:
+      return true;
+  }
+}
 
 // The variable-length parts of a record, kept in its channel's byte ring.
 enum class Part : std::uint8_t {
   kName,    // UTF-16LE: a path, key name or image name; ANSI where the flags say so.
   kDetail,  // UTF-16LE: a second name (value name, rename target, command line); network addresses.
-  kStack,   // Return addresses, stack_frame_bytes each, innermost first.
+  kStack,   // Return addresses, 8 bytes each, innermost first; the match id first with kStackMatch.
 };
 inline constexpr std::size_t kPartCount = 3;
 
@@ -112,6 +137,8 @@ namespace record_flag {
 inline constexpr std::uint8_t kHasStatus = 0x01;  // `status` was in the event.
 inline constexpr std::uint8_t kIpv6 = 0x02;       // Network addresses are 16 bytes, not 4.
 inline constexpr std::uint8_t kAnsiName = 0x04;   // The name part is ANSI (classic image names).
+// The stack part starts with the event's 8-byte match id: the stack is one part of two.
+inline constexpr std::uint8_t kStackMatch = 0x08;
 }  // namespace record_flag
 
 // One decoded event: fixed size and trivially copyable, so a bounded queue holds it without
@@ -137,7 +164,6 @@ struct RawRecord {
   Source source = Source::kFile;
   Operation operation = Operation::kNone;
   std::uint8_t flags = 0;
-  std::uint8_t stack_frame_bytes = 0;                   // 8 or 4; 0 without a stack.
   std::array<std::uint64_t, kPartCount> part_offset{};  // Byte ring positions, by Part.
   std::array<std::uint32_t, kPartCount> part_size{};
 };

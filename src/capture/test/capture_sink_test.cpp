@@ -12,6 +12,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -71,12 +72,10 @@ TEST(CaptureSinkTest, EventsReachTheChannelWithTheirStacksAndFailuresAreCounted)
   CaptureSink sink(Scripted(), test::LookupOf(std::nullopt), channel);
   constexpr std::array<std::uint64_t, 3> kFrames{0x7FF6'0000'1000, 0x7FF6'0000'2000,
                                                  0x7FF6'0000'3000};
-  const std::span<const std::byte> frames = std::as_bytes(std::span(kFrames));
   native::EtwEvent event;
   event.provider = kMockProvider;
   event.pid = test::kMockPid;
-  event.stack = frames;
-  event.stack_frame_bytes = sizeof(std::uint64_t);
+  event.stack = kFrames;
   sink.OnEvent(event);
   native::EtwEvent refused = event;
   refused.id = kRefused;
@@ -88,7 +87,6 @@ TEST(CaptureSinkTest, EventsReachTheChannelWithTheirStacksAndFailuresAreCounted)
   other.provider = native::Guid{};
   sink.OnEvent(other);
   event.stack = {};
-  event.stack_frame_bytes = 0;
   sink.OnEvent(event);
 
   const LossCounts losses = channel->Losses();
@@ -101,9 +99,8 @@ TEST(CaptureSinkTest, EventsReachTheChannelWithTheirStacksAndFailuresAreCounted)
   }
   ASSERT_EQ(popped.size(), 2U);
   EXPECT_EQ(popped.at(0).first.pid, test::kMockPid);
-  EXPECT_EQ(popped.at(0).first.stack_frame_bytes, sizeof(std::uint64_t));
+  const std::span<const std::byte> frames = std::as_bytes(std::span(kFrames));
   EXPECT_EQ(popped.at(0).second, std::vector<std::byte>(frames.begin(), frames.end()));
-  EXPECT_EQ(popped.at(1).first.stack_frame_bytes, 0U);
   EXPECT_TRUE(popped.at(1).second.empty());
 }
 
@@ -111,8 +108,7 @@ TEST(CaptureSinkTest, OnlyARecordThatMakesARowKeepsItsStack) {
   constexpr std::array<std::uint64_t, 1> kFrame{0x7FF6'0000'1000};
   native::EtwEvent event;
   event.provider = kMockProvider;
-  event.stack = std::as_bytes(std::span(kFrame));
-  event.stack_frame_bytes = sizeof(std::uint64_t);
+  event.stack = kFrame;
   const auto kept = [&event](Operation operation) {
     const auto channel = std::make_shared<RecordChannel>(kManifestChannelLimits);
     CaptureSink(Scripted(operation), test::LookupOf(std::nullopt), channel).OnEvent(event);
@@ -132,6 +128,32 @@ TEST(CaptureSinkTest, OnlyARecordThatMakesARowKeepsItsStack) {
                                     Operation::kRegOpenKey, Operation::kProcessStart}) {
     EXPECT_TRUE(kept(operation)) << static_cast<int>(operation);
   }
+}
+
+// The channel has the match id in front of the addresses; a completion keeps the id alone, so that
+// the user part that follows it ends with it.
+TEST(CaptureSinkTest, AStackInTwoPartsKeepsItsMatchId) {
+  constexpr std::uint64_t kMatch = 0x2B242BA;
+  constexpr std::array<std::uint64_t, 2> kFrames{0x7FF6'0000'1000, 0x7FF6'0000'2000};
+  native::EtwEvent event;
+  event.provider = kMockProvider;
+  event.stack = kFrames;
+  event.stack_match = kMatch;
+  const auto words = [&event](Operation operation) {
+    const auto channel = std::make_shared<RecordChannel>(kManifestChannelLimits);
+    CaptureSink(Scripted(operation), test::LookupOf(std::nullopt), channel).OnEvent(event);
+    std::vector<std::uint64_t> read;
+    EXPECT_TRUE(channel->TryPop([&read](const RawRecord& record, const PartReader& parts) {
+      EXPECT_NE(record.flags & record_flag::kStackMatch, 0);
+      read.resize(parts.Size(Part::kStack) / sizeof(std::uint64_t));
+      parts.CopyTo(Part::kStack, std::as_writable_bytes(std::span(read)));
+    }));
+    return read;
+  };
+  const std::vector<std::uint64_t> whole{kMatch, kFrames.at(0), kFrames.at(1)};
+  EXPECT_EQ(words(Operation::kFileRead), whole);
+  EXPECT_EQ(words(Operation::kUserStack), whole);
+  EXPECT_EQ(words(Operation::kFileOperationEnd), std::vector<std::uint64_t>{kMatch});
 }
 
 }  // namespace

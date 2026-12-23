@@ -49,6 +49,11 @@ bool ModuleList::Overlaps(std::uint64_t base, std::uint64_t size) const {
   return Find(base) != nullptr || (after != modules_.end() && (*after)->base - base < size);
 }
 
+bool ModuleList::Has(std::uint64_t base, std::uint64_t size) const {
+  const ModuleInfo* module = Find(base);
+  return module != nullptr && module->base == base && module->size == size;
+}
+
 bool ModuleList::Unload(std::uint64_t base) {
   const auto at = std::ranges::lower_bound(modules_, base, {}, BaseOf);
   if (at == modules_.end() || (*at)->base != base) {

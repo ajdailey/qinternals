@@ -19,7 +19,6 @@ namespace qi::capture::detail {
 [[nodiscard]] std::wstring AddressPair(const RawRecord& record, std::span<const std::byte> source,
                                        std::span<const std::byte> destination);
 // The return addresses of a stack part into `addresses`.
-void ReadStack(std::span<const std::byte> stack, std::size_t frame_bytes,
-               std::vector<std::uint64_t>& addresses);
+void ReadStack(std::span<const std::byte> stack, std::vector<std::uint64_t>& addresses);
 
 }  // namespace qi::capture::detail

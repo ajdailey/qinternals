@@ -212,17 +212,29 @@ using detail::WithLayout;
                     });
 }
 
-// Image: the start rundown, which lists what each process and the kernel had loaded. Loads and
-// unloads after it come from Kernel-Process. Decoded by etw::ReadImage, as the map-file rundown is.
+// Image: the start rundown, which lists what each process and the kernel had loaded, and the loads
+// and unloads after it, which Kernel-Process reports from its own start only. Decoded by
+// etw::ReadImage, as the map-file rundown is.
 [[nodiscard]] Result<std::optional<Draft>> DecodeImage(const native::EtwEvent& event) {
-  if (event.opcode != etw::image_op::kRundownStart) {
-    return std::nullopt;
+  Operation operation = Operation::kNone;
+  switch (event.opcode) {
+    case etw::image_op::kRundownStart:
+      operation = Operation::kKernelImageRundown;
+      break;
+    case etw::image_op::kLoad:
+      operation = Operation::kKernelImageLoad;
+      break;
+    case etw::image_op::kUnload:
+      operation = Operation::kKernelImageUnload;
+      break;
+    default:
+      return std::nullopt;
   }
   const Result<etw::ImageFields> image = etw::ReadImage(event.payload, event.pointer_size);
   if (!image) {
     return std::unexpected(image.error());
   }
-  Draft draft = StartDraft(event, Source::kKernelImage, Operation::kKernelImageRundown);
+  Draft draft = StartDraft(event, Source::kKernelImage, operation);
   draft.record.pid = image->pid;
   draft.record.key = image->base;
   draft.record.value = image->size;

@@ -1,5 +1,7 @@
 #include "bench_records.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -16,8 +18,9 @@ namespace {
 constexpr std::size_t kFiles = 5000;
 constexpr std::size_t kStacks = 16384;
 constexpr std::uint64_t kCycle = 100;
-constexpr std::uint64_t kFileShare = 24;  // Of kCycle: operations and completions.
-constexpr std::uint64_t kManifestShare = 29;
+constexpr std::uint64_t kFileShare = 24;       // Of kCycle: operations and completions.
+constexpr std::uint64_t kOperationShare = 29;  // With the registry operations.
+constexpr std::uint64_t kManifestShare = 31;   // With the user parts.
 constexpr std::uint64_t kAddresses = 0xFFFF'A000'0000'0000;
 constexpr std::uint64_t kSpacing = 0x100;
 
@@ -27,7 +30,9 @@ constexpr std::uint64_t kDrivers = 200;  // and of the kernel.
 constexpr std::uint64_t kUserCode = 0x7FF6'0000'0000;
 constexpr std::uint64_t kKernelCode = 0xFFFF'F800'0000'0000;
 constexpr std::uint64_t kModuleBytes = 0x100000;
-constexpr std::size_t kKernelFrames = 6;  // Of each stack, the innermost.
+constexpr std::uint64_t kStackPairs = 2;  // Of kCycle: user parts, each of one of the first reads.
+// A match id comes again after this many: 10 s at the default rate, past the reorder window.
+constexpr std::size_t kMatches = 65536;
 
 [[nodiscard]] std::uint32_t Pid(std::uint64_t process) noexcept {
   return static_cast<std::uint32_t>(4 * (1 + process));
@@ -54,6 +59,16 @@ Records::Records() {
       stack.at(i) = i < kKernelFrames ? kKernelCode + ((mixed % kDrivers) * kModuleBytes) + offset
                                       : kUserCode + ((mixed % kModules) * kModuleBytes) + offset;
     }
+  }
+  kernel_parts_.resize(kMatches);
+  user_parts_.resize(kMatches);
+  for (std::size_t i = 0; i < kMatches; ++i) {
+    const std::span<const std::uint64_t> stack(stacks_.at(i % kStacks));
+    kernel_parts_.at(i).front() = i + 1;
+    user_parts_.at(i).front() = i + 1;
+    std::ranges::copy(stack.first(kKernelFrames),
+                      std::span(kernel_parts_.at(i)).subspan(1).begin());
+    std::ranges::copy(stack.last(kKernelFrames), std::span(user_parts_.at(i)).subspan(1).begin());
   }
 }
 
@@ -102,10 +117,20 @@ Draft Records::Make(std::uint64_t number) const {
     if (record.operation == Operation::kFileCreate) {
       draft.parts.at(PartIndex(Part::kName)) = paths_.at(file);
     }
-    AddStack(draft, number);
+    if (place % kPerFile == 2 && place / kPerFile < kStackPairs) {
+      AddStackPart(draft, kernel_parts_, (cycle * kStackPairs) + (place / kPerFile));
+    } else {
+      AddStack(draft, number);
+    }
     return draft;
   }
-  if (place < kManifestShare) {
+  if (place >= kOperationShare && place < kManifestShare) {
+    record.source = Source::kEventTracing;
+    record.operation = Operation::kUserStack;
+    AddStackPart(draft, user_parts_, (cycle * kStackPairs) + (place - kOperationShare));
+    return draft;
+  }
+  if (place < kOperationShare) {
     record.source = Source::kRegistry;
     record.operation = Operation::kRegOpenKey;
     record.flags = record_flag::kHasStatus;
@@ -123,8 +148,13 @@ Draft Records::Make(std::uint64_t number) const {
   return draft;
 }
 
+void Records::AddStackPart(Draft& draft, const std::vector<StackPart>& parts,
+                           std::uint64_t number) {
+  draft.record.flags = static_cast<std::uint8_t>(draft.record.flags | record_flag::kStackMatch);
+  draft.parts.at(PartIndex(Part::kStack)) = std::as_bytes(std::span(parts.at(number % kMatches)));
+}
+
 void Records::AddStack(Draft& draft, std::uint64_t number) const {
-  draft.record.stack_frame_bytes = sizeof(std::uint64_t);
   draft.parts.at(PartIndex(Part::kStack)) =
       std::as_bytes(std::span(stacks_.at(MixBits(number) % kStacks)));
 }

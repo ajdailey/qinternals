@@ -19,6 +19,8 @@ class ModuleList {
   std::ptrdiff_t Load(std::uint64_t id, std::uint64_t base, std::uint64_t size, std::wstring path);
   // Whether an image overlaps `size` bytes at `base`.
   [[nodiscard]] bool Overlaps(std::uint64_t base, std::uint64_t size) const;
+  // Whether an image of `size` bytes is at `base`.
+  [[nodiscard]] bool Has(std::uint64_t base, std::uint64_t size) const;
   // Whether an image was there.
   bool Unload(std::uint64_t base);
   // The image that holds `address`, or null.

@@ -321,6 +321,58 @@ TEST(MergeProcessTest, TheImagesOfTheStartsRundownNameFramesAndMakeNoRow) {
   EXPECT_EQ(rows.back().path, L"early.dll") << "a listed image's unload has its path";
 }
 
+[[nodiscard]] OpenObjects ListedProcess() {
+  OpenObjects open;
+  open.processes.push_back(
+      {.key = {.pid = kPid, .create_time = kCreateTime}, .parent_pid = 4, .name = L"mock.exe"});
+  return open;
+}
+
+// The rundown goes on after the first rows: an image it lists later was loaded all along.
+TEST(MergeProcessTest, AListedImageNamesTheFramesOfRowsBeforeItsRecord) {
+  MergeRig rig(test::MillisecondOptions(), ListedProcess());
+  rig.AddAll({QueryAt(kT, {kUserAddress}), Listed(kUserAddress, L"mock.dll", kT + (3 * kStep)),
+              QueryAt(kT + (4 * kStep), {kUserAddress}),
+              Image(Operation::kImageUnload, kUserAddress, L"", kT + (4 * kStep) + 1),
+              QueryAt(kT + (4 * kStep) + 2, {kUserAddress})});
+  const std::vector<Row> rows = rig.Finish();
+  ASSERT_EQ(rows.size(), 4U);
+  EXPECT_EQ(rows.at(0).modules, (std::vector<std::wstring>{L"mock.dll"}));
+  EXPECT_EQ(rows.at(1).modules, (std::vector<std::wstring>{L"mock.dll"}));
+  EXPECT_EQ(rows.at(3).modules, (std::vector<std::wstring>{L""})) << "unloaded";
+}
+
+// A process of the start's list exited before the sessions started, and another has its PID.
+TEST(MergeProcessTest, TheImagesOfAReusedPidGoToItsNewProcess) {
+  for (const std::int64_t at : {kT, kT + 2}) {
+    MergeRig rig(test::MillisecondOptions(), ListedProcess());
+    const Rec running =
+        KernelProcess(Operation::kKernelProcessRundown, at, {.pid = kPid}, L"new.exe", L"new.exe");
+    const Rec exe = Listed(kUserAddress, L"\\Device\\Mock\\new.exe", kT + 1);
+    rig.AddAll(at == kT ? std::vector<Rec>{running, exe} : std::vector<Rec>{exe, running});
+    rig.Add(QueryAt(kT + 3, {kUserAddress}));
+    const std::vector<Row> rows = rig.Finish();
+    ASSERT_EQ(rows.size(), 1U);
+    EXPECT_EQ(rows.front().modules, (std::vector<std::wstring>{L"\\Device\\Mock\\new.exe"})) << at;
+    EXPECT_EQ(rows.front().image, L"\\Device\\Mock\\new.exe") << at;
+  }
+}
+
+// The listed process ended, and the start of the next one with its PID is still held.
+TEST(MergeProcessTest, AnImageListedAfterItsProcessEndedWaitsForTheNextOne) {
+  constexpr std::int64_t kLater = kT + test::kWindow;
+  MergeRig rig(test::MillisecondOptions(), ListedProcess());
+  rig.Add(KernelProcess(Operation::kKernelProcessEnd, kT, {.pid = kPid}, L"mock.exe", L""));
+  static_cast<void>(rig.merger().Advance(kLater));
+  rig.AddAll({KernelProcess(Operation::kKernelProcessStart, kLater, {.pid = kPid}, L"new.exe", L""),
+              Listed(kUserAddress, L"\\Device\\Mock\\new.exe", kLater + 1),
+              QueryAt(kLater + 2, {kUserAddress})});
+  const std::vector<Row> rows = rig.Finish();
+  ASSERT_FALSE(rows.empty());
+  EXPECT_EQ(rows.back().modules, (std::vector<std::wstring>{L"\\Device\\Mock\\new.exe"}));
+  EXPECT_EQ(rows.back().image, L"\\Device\\Mock\\new.exe");
+}
+
 // The rundown can reach the merge after the other session's load.
 TEST(MergeProcessTest, AListedImageDoesNotReplaceALoadedOne) {
   constexpr std::uint64_t kInside = 0x1000;
@@ -332,6 +384,79 @@ TEST(MergeProcessTest, AListedImageDoesNotReplaceALoadedOne) {
     ASSERT_EQ(rows.size(), 2U);
     EXPECT_EQ(rows.back().modules, (std::vector<std::wstring>{L"new.dll"})) << listed;
   }
+}
+
+[[nodiscard]] Rec KernelLoad(std::uint64_t base, std::wstring path, std::int64_t time) {
+  Rec made = Listed(base, std::move(path), time);
+  made.record.operation = Operation::kKernelImageLoad;
+  return made;
+}
+
+// Loaded between the start's rundown and the other session's providers, over an image of the
+// rundown whose unload no record shows.
+TEST(MergeProcessTest, AnImageOnlyTheKernelSessionReportsNamesFramesAndMakesNoRow) {
+  constexpr std::uint64_t kInside = 0x1000;
+  const std::vector<Row> rows = BothOrders(
+      {Listed(kUserAddress, L"old.dll", kT), KernelLoad(kUserAddress + kInside, L"new.dll", kT + 1),
+       QueryAt(kT + 2, {kUserAddress + kInside, kUserAddress})});
+  ASSERT_EQ(rows.size(), 1U);
+  EXPECT_EQ(rows.front().modules, (std::vector<std::wstring>{L"new.dll", L""}));
+}
+
+// A listed DLL is unloaded, and another loaded at its place, before the other session's providers.
+TEST(MergeProcessTest, AnUnloadOnlyTheKernelSessionReportsEndsTheModule) {
+  Rec unload = Listed(kUserAddress, L"old.dll", kT + 2);
+  unload.record.operation = Operation::kKernelImageUnload;
+  const std::vector<Row> rows =
+      BothOrders({Listed(kUserAddress, L"old.dll", kT), QueryAt(kT + 1, {kUserAddress}), unload,
+                  QueryAt(kT + 3, {kUserAddress}), KernelLoad(kUserAddress, L"new.dll", kT + 4),
+                  QueryAt(kT + 5, {kUserAddress})});
+  ASSERT_EQ(rows.size(), 3U);
+  EXPECT_EQ(rows.at(0).modules, (std::vector<std::wstring>{L"old.dll"}));
+  EXPECT_EQ(rows.at(1).modules, (std::vector<std::wstring>{L""}));
+  EXPECT_EQ(rows.at(2).modules, (std::vector<std::wstring>{L"new.dll"}));
+}
+
+// The two sessions time one unload apart, either first; the manifest's row has the path.
+TEST(MergeProcessTest, AnUnloadBothSessionsReportIsOneRowWithItsPath) {
+  for (const std::int64_t kernel_at : {kT + 1, kT + 3}) {
+    Rec unload = Listed(kUserAddress, L"mock.dll", kernel_at);
+    unload.record.operation = Operation::kKernelImageUnload;
+    const std::vector<Row> rows =
+        BothOrders({Image(Operation::kImageLoad, kUserAddress, L"mock.dll", kT), unload,
+                    Image(Operation::kImageUnload, kUserAddress, L"", kT + 2),
+                    QueryAt(kT + 4, {kUserAddress})});
+    ASSERT_EQ(rows.size(), 3U) << kernel_at;
+    EXPECT_EQ(rows.at(1).path, L"mock.dll") << kernel_at;
+    EXPECT_EQ(rows.at(2).modules, (std::vector<std::wstring>{L""}));
+  }
+}
+
+// The two sessions time one load apart, either first; the row and its path come from the
+// manifest's.
+TEST(MergeProcessTest, ALoadBothSessionsReportIsOneRowAndOneModule) {
+  for (const std::int64_t kernel_at : {kT, kT + 2}) {
+    std::vector<Rec> recs{Image(Operation::kImageLoad, kUserAddress, L"mock.dll", kT + 1),
+                          QueryAt(kT + 3, {kUserAddress}),
+                          Image(Operation::kImageUnload, kUserAddress, L"", kT + kStep),
+                          QueryAt(kT + kStep + 1, {kUserAddress})};
+    recs.insert(kernel_at == kT ? recs.begin() : recs.begin() + 1,
+                KernelLoad(kUserAddress, L"mock.dll", kernel_at));
+    const std::vector<Row> rows = BothOrders(recs);
+    ASSERT_EQ(rows.size(), 4U) << kernel_at;
+    EXPECT_EQ(rows.at(0).path, L"mock.dll");
+    EXPECT_EQ(rows.at(1).modules, (std::vector<std::wstring>{L"mock.dll"}));
+    EXPECT_EQ(rows.at(2).path, L"mock.dll");
+    EXPECT_EQ(rows.at(3).modules, (std::vector<std::wstring>{L""})) << "unloaded";
+  }
+}
+
+TEST(MergeProcessTest, AKernelLoadLeavesTheModuleOfTheOtherSession) {
+  const std::vector<Row> rows =
+      BothOrders({Image(Operation::kImageLoad, kUserAddress, L"a.dll", kT),
+                  KernelLoad(kUserAddress, L"b.dll", kT + 1), QueryAt(kT + 2, {kUserAddress})});
+  ASSERT_EQ(rows.size(), 2U);
+  EXPECT_EQ(rows.back().modules, (std::vector<std::wstring>{L"a.dll"}));
 }
 
 // Its image comes before or after the process's own rundown record.

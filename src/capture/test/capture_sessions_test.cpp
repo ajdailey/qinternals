@@ -247,6 +247,19 @@ TEST_F(CaptureSessionsTest, AFlushThatFailsWarnsOncePerCaptureAndNeedsARunningOn
   EXPECT_FALSE(sessions.TryFlush());
 }
 
+TEST_F(CaptureSessionsTest, ARefusedStackFilterWarnsOnceAndTheCaptureRuns) {
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->faults.refused = Error::Win32(test::kErrorBadLength, L"EnableTraceEx2(capture)");
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  for (int start = 0; start < 2; ++start) {
+    ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+    EXPECT_EQ(sessions.state(), CaptureState::kRunning);
+    EXPECT_TRUE(sessions.Stop());
+  }
+  EXPECT_EQ(log_.Count(L"WARN"), 1U);
+  EXPECT_EQ(log_.Count(L"stack filter"), 1U);
+}
+
 TEST_F(CaptureSessionsTest, ASecondStartWhileRunningIsRefused) {
   CaptureSessions sessions(workers_, log_, Backend());
   ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());

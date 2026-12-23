@@ -101,7 +101,7 @@ class SystemCounterSource final : public CounterSource {
     if (!consumer) {
       return std::unexpected(consumer.error());
     }
-    if (Result<void> enabled = (*session)->EnableProviders(); !enabled) {
+    if (const auto enabled = (*session)->EnableProviders(); !enabled) {
       return std::unexpected(enabled.error());
     }
     return std::make_unique<SystemRun>(*std::move(session), *std::move(consumer));

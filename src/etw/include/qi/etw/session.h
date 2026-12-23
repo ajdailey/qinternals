@@ -2,10 +2,13 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/native/etw_calls.h"
@@ -31,6 +34,12 @@ struct SessionSpec {
   bool stacks = true;                   // false enables every provider without its stacks.
 };
 
+// Enables `provider` through `enable`, with its stack filter, and once more without the filter when
+// that fails. Returns why the filter was left out; nullopt when it was not.
+[[nodiscard]] Result<std::optional<Error>> EnableWithStackFilter(
+    const native::EtwProvider& provider,
+    const std::function<Result<void>(const native::EtwProvider&)>& enable);
+
 // One real-time session this process started, stopped when destroyed or by Stop. A move-only
 // owner; not thread-safe.
 class Session {
@@ -43,8 +52,9 @@ class Session {
   [[nodiscard]] static Result<Session> Start(const SessionSpec& spec, const ProcessKey& owner);
   // Enables each provider of the spec, with its stacks while the spec's `stacks` is set. Call it
   // once the consumer is open, so the first buffers have a reader. Fails with the first provider
-  // that fails; the session is stopped then.
-  [[nodiscard]] Result<void> EnableProviders();
+  // that fails; the session is stopped then. A provider whose stack filter Windows refuses is
+  // enabled without it, all its events with stacks: the value is the last such refusal.
+  [[nodiscard]] Result<std::optional<Error>> EnableProviders();
 
   [[nodiscard]] bool IsOpen() const noexcept { return session_.IsOpen(); }
   [[nodiscard]] const std::wstring& name() const noexcept { return session_.name(); }

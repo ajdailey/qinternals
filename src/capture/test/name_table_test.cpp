@@ -142,6 +142,15 @@ TEST(ModuleListTest, AnOverlappingLoadReplacesWhatItCovers) {
   EXPECT_EQ(list.size(), 2U);
 }
 
+TEST(ModuleListTest, AnImageIsThereByItsBaseAndItsSize) {
+  constexpr std::uint64_t kBase = 0x10000;
+  ModuleList list;
+  EXPECT_EQ(list.Load(1, kBase, kModuleBytes, L"a"), 1);
+  EXPECT_TRUE(list.Has(kBase, kModuleBytes));
+  EXPECT_FALSE(list.Has(kBase, kModuleBytes / 2));
+  EXPECT_FALSE(list.Has(kBase + 1, kModuleBytes));
+}
+
 TEST(ModuleListTest, AnUnloadedImageIsNotFound) {
   constexpr std::uint64_t kBase = 0x10000;
   ModuleList list;

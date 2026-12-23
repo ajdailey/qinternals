@@ -19,6 +19,8 @@
 namespace qi::capture {
 namespace {
 
+constexpr std::uint8_t kCutLine = event_flag::kCutDetail;
+
 // "name=value; ..." of the row `fields` makes.
 [[nodiscard]] std::wstring Details(const StoredEvent& fields, std::wstring_view detail = {}) {
   EventStore store{StoreLimits{}};
@@ -105,6 +107,35 @@ TEST(EventTextTest, AFieldNoSourceReportsSaysSo) {
             L"Class=(not captured); Query result=(not captured); ");
   EXPECT_EQ(Details({.info2 = 9, .kind = EventKind::kProcessStart}, L"mock.exe -x"),
             L"Parent PID=9; Command line=mock.exe -x; ");
+}
+
+TEST(EventTextTest, ACutCommandLineSaysSo) {
+  EXPECT_EQ(Details({.info2 = 9, .kind = EventKind::kProcessStart, .flags = kCutLine}, L"mock -x"),
+            L"Parent PID=9; Command line=mock -x (cut short); ");
+  EXPECT_EQ(Details({.value = 7, .kind = EventKind::kProcessCreate, .flags = kCutLine}, L"mock -x"),
+            L"PID=7; Command line=mock -x (cut short); ");
+  EXPECT_EQ(Details({.info2 = 9, .kind = EventKind::kProcessStart, .flags = kCutLine}),
+            L"Parent PID=9; Command line=(not captured); ");
+  EXPECT_EQ(
+      Details({.value = 7, .kind = EventKind::kProcessCreate, .flags = event_flag::kCutCommandLine},
+              L"mock -x"),
+      L"PID=7; Command line=mock -x; ")
+      << "the parent's is cut, not the new process's";
+}
+
+TEST(EventTextTest, AProcessesCommandLineIsWholeCutOrMissing) {
+  const auto text = [](const wchar_t* command_line, std::uint8_t flags) {
+    EventStore store{StoreLimits{}};
+    const ProcessInfo process{.id = 1, .command_line = command_line};
+    store.Append(
+        {.fields = {.kind = EventKind::kThreadCreate, .flags = flags}, .process = &process});
+    const std::optional<EventRow> row = store.View().At(0);
+    return row ? ProcessCommandLine(*row) : std::wstring(L"no row");
+  };
+  EXPECT_EQ(text(L"mock -x", 0), L"mock -x");
+  EXPECT_EQ(text(L"mock -x", event_flag::kCutCommandLine), L"mock -x (cut short)");
+  EXPECT_EQ(text(L"mock -x", event_flag::kCutDetail), L"mock -x");
+  EXPECT_EQ(text(L"", 0), L"(not captured)");
 }
 
 TEST(EventTextTest, AMarkerSaysHowManyEventsWereDropped) {

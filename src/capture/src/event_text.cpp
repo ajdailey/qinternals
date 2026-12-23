@@ -177,6 +177,10 @@ class Fields {
     fields_.push_back({.name = name, .value = std::move(value)});
     return *this;
   }
+  Fields& Path(std::wstring_view name, std::wstring value) {
+    fields_.push_back({.name = name, .value = std::move(value), .nt_path = true});
+    return *this;
+  }
   Fields& Number(std::wstring_view name, std::uint64_t value) {
     return Add(name, std::format(L"{}", value));
   }
@@ -208,8 +212,8 @@ void AddFile(Fields& fields, const EventRow& row) {
       return;
     case EventKind::kFileRename:
     case EventKind::kFileSetLink:
-      fields.Add(L"New path",
-                 event.detail != 0 ? std::wstring(row.Detail()) : std::wstring(kNotCaptured));
+      fields.Path(L"New path",
+                  event.detail != 0 ? std::wstring(row.Detail()) : std::wstring(kNotCaptured));
       return;
     case EventKind::kFileDirectory:
     case EventKind::kFileDirectoryNotify:
@@ -276,10 +280,15 @@ void AddRegistry(Fields& fields, const StoredEvent& event) {
   }
 }
 
+[[nodiscard]] std::wstring CommandLine(std::wstring_view text, bool cut) {
+  return text.empty() ? std::wstring(kNotCaptured)
+                      : std::format(L"{}{}", text, cut ? kCutShort : std::wstring_view());
+}
+
 void AddProcess(Fields& fields, const EventRow& row) {
   const StoredEvent& event = row.event();
   const auto command_line = [&row] {
-    return row.event().detail != 0 ? std::wstring(row.Detail()) : std::wstring(kNotCaptured);
+    return CommandLine(row.Detail(), (row.event().flags & event_flag::kCutDetail) != 0);
   };
   switch (event.kind) {
     case EventKind::kProcessCreate:
@@ -327,6 +336,11 @@ std::wstring ResultText(const StoredEvent& event) {
 std::wstring MarkerText(const StoredEvent& marker) {
   return std::format(L"{} {} dropped (buffer full)", marker.value,
                      marker.value == 1 ? L"event" : L"events");
+}
+
+std::wstring ProcessCommandLine(const EventRow& row) {
+  return CommandLine(row.Text(row.Process().command_line),
+                     (row.event().flags & event_flag::kCutCommandLine) != 0);
 }
 
 std::wstring PathText(const EventRow& row) {

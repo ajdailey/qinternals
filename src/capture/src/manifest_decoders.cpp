@@ -417,7 +417,39 @@ class NetworkDecoder final : public Decoder {
   static constexpr std::uint32_t kErrorInvalidData = 13;  // ERROR_INVALID_DATA
 };
 
+// Kernel-EventTracing: event 18, without a payload, whose stack is the user part of the stack with
+// the same match id.
+class UserStackDecoder final : public Decoder {
+ public:
+  [[nodiscard]] bool Reads(const native::Guid& provider) const override {
+    return provider == kKernelEventTracingProvider;
+  }
+
+  [[nodiscard]] Result<std::optional<Draft>> Decode(const native::EtwEvent& event,
+                                                    etw::SchemaCache& /*schemas*/) const override {
+    constexpr std::uint16_t kUserStack = 18;
+    if (event.id != kUserStack || event.stack_match == 0) {
+      return std::nullopt;
+    }
+    return StartDraft(event, Source::kEventTracing, Operation::kUserStack);
+  }
+};
+
+[[nodiscard]] std::vector<std::uint16_t> StackEvents(std::span<const IdOperation> table) {
+  std::vector<std::uint16_t> ids;
+  for (const IdOperation& entry : table) {
+    if (MakesRow(entry.operation)) {
+      ids.push_back(entry.id);
+    }
+  }
+  return ids;
+}
+
 }  // namespace
+
+std::vector<std::uint16_t> FileStackEvents() { return StackEvents(kFileOperations); }
+
+std::vector<std::uint16_t> RegistryStackEvents() { return StackEvents(kRegistryOperations); }
 
 std::vector<std::unique_ptr<Decoder>> ManifestDecoders() {
   std::vector<std::unique_ptr<Decoder>> decoders;
@@ -425,6 +457,7 @@ std::vector<std::unique_ptr<Decoder>> ManifestDecoders() {
   decoders.push_back(std::make_unique<RegistryDecoder>());
   decoders.push_back(std::make_unique<ProcessDecoder>());
   decoders.push_back(std::make_unique<NetworkDecoder>());
+  decoders.push_back(std::make_unique<UserStackDecoder>());
   return decoders;
 }
 

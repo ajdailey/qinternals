@@ -93,8 +93,6 @@ class Merger {
   void OnRegistry(const HeldRecord& held);
   void OnProcessStart(HeldRecord& held, std::uint32_t slot);
   void OnKernelProcessStart(const HeldRecord& held);
-  // The whole command line read for `held`, when its process is the one created at `create_time`
-  // (0: unknown), else the record's own.
   // The command line of a kernel start record, whole when it was read from the process that
   // `create_time` tells.
   [[nodiscard]] CommandLine CommandLineOf(const HeldRecord& held, std::uint64_t create_time) const;

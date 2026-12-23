@@ -16,7 +16,7 @@
 namespace qi::capture {
 
 inline constexpr std::size_t kEventChunkBytes = std::size_t{1} << 20;
-// A stack is cut here; ETW records at most 192 frames.
+// A stack is cut here.
 inline constexpr std::size_t kMaxFrames = 256;
 
 struct StoreLimits {

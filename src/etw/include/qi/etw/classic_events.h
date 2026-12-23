@@ -89,9 +89,12 @@ inline constexpr std::uint8_t kEnd = 2;
 inline constexpr std::uint8_t kRundownStart = 3;
 }  // namespace process_op
 
-// Image opcodes: the start rundown, one event per image a process has loaded.
+// Image opcodes: the start rundown, one event per image a process has loaded, and each unload and
+// load.
 namespace image_op {
+inline constexpr std::uint8_t kUnload = 2;
 inline constexpr std::uint8_t kRundownStart = 3;
+inline constexpr std::uint8_t kLoad = 10;
 }  // namespace image_op
 
 // A FileIo map event (MapFile, UnmapFile and their rundown). TDH has no schema for these events

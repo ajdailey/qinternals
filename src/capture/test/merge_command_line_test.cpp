@@ -71,8 +71,10 @@ TEST(MergeCommandLineTest, ACutCommandLineIsReadFromTheProcessItIsOf) {
     EXPECT_FALSE(rig.merger().ReadCommandLines(1));
     EXPECT_EQ(reads, with.read ? 1 : 0);
     EXPECT_EQ(rows.at(1).command_line, with.taken ? cut + L" tail" : cut);
+    EXPECT_FALSE(rows.at(0).Has(event_flag::kCutCommandLine)) << "the parent's";
+    EXPECT_EQ(rows.at(1).Has(event_flag::kCutCommandLine), !with.taken);
     for (const Row& row : rows) {
-      EXPECT_EQ(row.Has(event_flag::kCutCommandLine), !with.taken);
+      EXPECT_EQ(row.Has(event_flag::kCutDetail), !with.taken);
     }
   }
 }
@@ -99,6 +101,23 @@ TEST(MergeCommandLineTest, ARunningProcessTakesItsWholeCommandLine) {
     EXPECT_EQ(row.command_line, same ? cut + L" tail" : cut);
     EXPECT_EQ(row.Has(event_flag::kCutCommandLine), !same);
   }
+}
+
+// The parent's cut line does not mark the whole one of the process it starts.
+TEST(MergeCommandLineTest, ACutParentStartsAProcessWhoseLineIsWhole) {
+  constexpr std::size_t kCut = 1023;
+  MergeRig rig;
+  rig.AddAll({KernelProcess(Operation::kKernelProcessRundown, kT, {.pid = kPid}, L"mock.exe",
+                            std::wstring(kCut, L'x')),
+              ProcessStart(kT + 1, {.pid = kChild, .create_time = kCreateTime}, kImage),
+              KernelProcess(Operation::kKernelProcessStart, kT + 2, {.pid = kChild}, L"mock.exe",
+                            L"mock /short")});
+  const std::vector<Row> rows = rig.Finish();
+  ASSERT_EQ(rows.size(), 2U);
+  EXPECT_TRUE(rows.at(0).Has(event_flag::kCutCommandLine)) << "the parent's row";
+  EXPECT_FALSE(rows.at(0).Has(event_flag::kCutDetail));
+  EXPECT_FALSE(rows.at(1).Has(event_flag::kCutCommandLine));
+  EXPECT_FALSE(rows.at(1).Has(event_flag::kCutDetail));
 }
 
 struct Lines {

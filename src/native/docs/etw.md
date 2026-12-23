@@ -29,7 +29,25 @@ after the write restores the masks read first, so no filter event follows a fail
 `rundown_keywords` then gets `EVENT_CONTROL_CODE_CAPTURE_STATE` with those keywords: Kernel-File
 logs its file name rundown.
 
-The callback reads an event's stack from its extended data: the
-`EVENT_HEADER_EXT_TYPE_STACK_TRACE64` or `_STACK_TRACE32` item, a 64-bit match id followed by the
-return addresses, 8 or 4 bytes each, innermost first. `EtwEvent::stack` views the addresses and
-`stack_frame_bytes` gives their size; an event without the item has an empty stack.
+## Stacks
+
+An event's stack is one item of its extended data: `EVENT_HEADER_EXT_TYPE_STACK_TRACE64`, or
+`_STACK_TRACE32`, with a 64-bit match id and then the return addresses, 8 or 4 bytes each, innermost
+first. `EtwEvent::stack` views them as 64-bit values, copied to a buffer of the callback without an
+allocation and cut at `kMaxEtwStackFrames` (256). `EtwEvent::stack_match` is the match id.
+
+The match id is 0 when the item has the whole stack. Where Windows cannot capture the user part with
+the event, the item has the kernel part and an id that is not 0. The user part then follows as the
+stack of an event of its own, with the same id: `Microsoft-Windows-Kernel-EventTracing`
+`{B675EC37-BDB6-4648-BC92-F3FDC74D3CA2}`, event 18, without a payload, from the same process and
+thread. The session gets it without enabling that provider. The match id is documented; the event is
+as measured on 26300, where:
+
+- only Kernel-File events came in two parts, most of them completions;
+- the user part was usually the next event and at most 2.37 s later;
+- no id had more than one kernel and one user part, so an id was unique in its session.
+
+A provider with `stack_events` gets an `EVENT_FILTER_TYPE_STACKWALK` filter
+(`EVENT_FILTER_EVENT_ID`, `FilterIn`, at most 64 ids), so Windows captures the stacks of those
+events only. `EnableProvider` fails when Windows refuses the filter. `etw::EnableWithStackFilter`
+then enables the provider without it.

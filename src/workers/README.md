@@ -80,7 +80,8 @@ with pending synchronous I/O) on a dedicated thread. The call wraps the system c
 `InCall::Run`; what it wraps must not throw, allocate or take a lock. `Run` runs at most once per
 call, since the deadline is armed once: a second `Run` does not run and fails the call.
 
-The deadline (default 250 ms) starts when the call enters `InCall::Run`. Past it the thread is
+The deadline (default 250 ms; a call can shorten its own) starts when the call enters
+`InCall::Run`. Past it the thread is
 ended with `TerminateThread`, a replacement thread starts, INFO is logged and the call returns
 `kAbandoned`. A call that has not entered is never ended, however long it runs: a thread in start-up
 or outside the call can hold the loader or heap lock, and ending it hangs every later thread start
@@ -197,7 +198,7 @@ the test instead of hanging it.
 | `WorkersTest` | Task running: thread names, the wrapper, cancellation, pool size, refusal after shutdown, the timer |
 | `TaskWrapperTest` | A task whose stop came first is skipped, or runs as a `DedicatedUntilRelease` task does |
 | `PoolTest` | A task still queued at the stop runs only with `AtStop::kRun`; a thread that cannot start neither runs a refused task later nor stops an `Every` entry |
-| `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
+| `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended; a call shortens its deadline and does not lengthen it. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
 | `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, and join expiry with exit code 70 within 6 s, also with the loader lock held |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
 | `StackCaptureLockTest` | The walker does not wait on a heap lock another thread holds, the module list and capture not on a held loader lock, nor `Submit` on the loader lock. Allocations are counted in Debug only |

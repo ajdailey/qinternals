@@ -267,6 +267,25 @@ TEST(MergeNamesTest, ARenameWithoutItsCompletionIsDroppedByAnotherName) {
   EXPECT_EQ(LastPath(rig), kPathA) << "the key was used again: the rename may have failed";
 }
 
+// The rename failed: the name's second delete is the file's.
+TEST(MergeNamesTest, ASecondDeleteOfALostRenamesOldNameEndsIt) {
+  std::vector<Rec> recs = LostRename(kPathB);
+  recs.pop_back();  // The key's next name.
+  MergeRig rig;
+  rig.AddAll(recs);
+  rig.Add(Map(kT + kInside + 1));
+  EXPECT_EQ(LastPath(rig), kPathA) << "the first can be the rename's own";
+  MergeRig deleted;
+  deleted.AddAll(recs);
+  deleted.Add(Name(Operation::kFileNameDelete, kT + kInside + 1, kPathA));
+  deleted.Add(Map(kT + kLater));
+  EXPECT_EQ(LastPath(deleted), L"");
+  // The key is another file's now.
+  deleted.Add(Name(Operation::kFileName, kT + kLater + 1, kPathB));
+  deleted.AddAll(Write(kT + (2 * kLater), kOther));
+  EXPECT_EQ(LastPath(deleted), kPathA) << "the rename that failed names no handle";
+}
+
 [[nodiscard]] detail::Name Text(const std::wstring& text) {
   return std::make_shared<const std::wstring>(text);
 }
@@ -298,12 +317,12 @@ TEST(UnconfirmedRenamesTest, OneRenameAKeyAndPastTheirLimitTheOldestGoesAndIsCou
     renames.Add({.key = key, .from = {}, .to = Text(L"new")});
   }
   EXPECT_EQ(renames.evicted(), 1U);
-  EXPECT_EQ(renames.Find(1), nullptr);
+  EXPECT_FALSE(renames.Take(1).has_value());
   const std::optional<detail::FileRename> last = renames.Take(kKeys);
   EXPECT_EQ(*last.value_or(detail::FileRename{.from = {}, .to = Text(L"none")}).to, L"new");
-  EXPECT_EQ(renames.Find(kKeys), nullptr);
+  EXPECT_FALSE(renames.Take(kKeys).has_value());
   EXPECT_EQ(renames.RetainedBytes(),
-            (kKeys - 2) * (sizeof(detail::FileRename) + (3 * sizeof(wchar_t))));
+            (kKeys - 2) * (sizeof(detail::UnconfirmedRenames::Entry) + (3 * sizeof(wchar_t))));
 }
 
 }  // namespace

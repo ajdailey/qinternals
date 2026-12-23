@@ -96,9 +96,7 @@ void EventNames::SetFileKey(std::uint64_t key, std::wstring path, std::int64_t t
 }
 
 void EventNames::EraseFileKey(std::uint64_t key, std::wstring_view deleted, std::int64_t time) {
-  const FileRename* unconfirmed = unconfirmed_.Find(key);
-  const bool renamed = unconfirmed != nullptr && unconfirmed->from &&
-                       native::EqualsIgnoringCase(*unconfirmed->from, deleted);
+  const bool renamed = unconfirmed_.TakeDelete(key, deleted);
   const Found known = file_keys_.Find(key);
   const bool current = known.name && native::EqualsIgnoringCase(*known.name, deleted);
   if (!deleted.empty() && (renamed || (!current && renames_.Deleted(key, deleted, time)))) {

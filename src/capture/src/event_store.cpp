@@ -18,6 +18,9 @@ constexpr std::size_t kDefaultCap = std::size_t{1} << 30;
 constexpr std::uint64_t kMemoryShare = 8;
 // A segment's tables past this share of the limit end the segment.
 constexpr std::size_t kTableShare = 4;
+// A segment starts with the last one's index size within this share of the limit: past it the index
+// would take the room of rows.
+constexpr std::size_t kIndexShare = 16;
 
 void Add(StoreBytes& to, const StoreBytes& bytes) noexcept {
   to.strings += bytes.strings;
@@ -142,7 +145,7 @@ void EventStore::StartSegment() {
     segments_.back().bytes = writer_->RetainedBytes();
     Add(full_, segments_.back().bytes);
   }
-  writer_ = std::make_unique<SegmentWriter>(frames);
+  writer_ = std::make_unique<SegmentWriter>(frames, limits_.bytes / kIndexShare);
   segments_.emplace_back();
   StartChunk();
 }

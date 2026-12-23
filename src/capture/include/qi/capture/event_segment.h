@@ -48,10 +48,13 @@ struct StoreBytes {
 // once. Dropped when the next segment starts.
 class SegmentWriter {
  public:
-  // `frames`: the frames to expect, whose index is allocated here and not grown to.
-  explicit SegmentWriter(std::size_t frames)
+  // `frames`: the frames to expect, whose index is allocated here and not grown to when it takes at
+  // most `most_bytes`.
+  SegmentWriter(std::size_t frames, std::size_t most_bytes)
       : segment_(std::make_shared<EventSegment>()), strings_(segment_->strings) {
-    frames_.Reserve(frames);
+    if (decltype(frames_)::BytesFor(frames) <= most_bytes) {
+      frames_.Reserve(frames);
+    }
   }
 
   // `draft` as a row of this segment, but for its frames.

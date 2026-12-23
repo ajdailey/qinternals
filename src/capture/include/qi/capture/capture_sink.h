@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -12,11 +14,11 @@
 namespace qi::capture {
 
 // One session's consumer callback: each event goes to the decoder that reads its provider, and
-// its draft into the channel, with the event's stack when the operation makes a row. Events of no
-// decoder's provider (the session's own header events) are ignored. A refused event is counted
-// decode failed; a decoder that throws is counted and the consumer goes on. `first` runs once, on
-// the consumer's thread, at the first event of any provider: the trace delivers. Must not throw.
-// Never blocks.
+// its draft into the channel, with the event's stack when the operation makes a row or the event is
+// the user part of a stack. Events of no decoder's provider (the session's own header events) are
+// ignored. A refused event is counted decode failed; a decoder that throws is counted and the
+// consumer goes on. `first` runs once, on the consumer's thread, at the first event of any
+// provider: the trace delivers. Must not throw. Never blocks.
 class CaptureSink final : public native::EtwEventSink {
  public:
   CaptureSink(std::vector<std::unique_ptr<Decoder>> decoders, etw::LayoutLookup lookup,
@@ -30,10 +32,15 @@ class CaptureSink final : public native::EtwEventSink {
   void OnEvent(const native::EtwEvent& event) noexcept override;
 
  private:
+  // The event's stack as the draft's part, behind its match id when it has one.
+  void SetStack(const native::EtwEvent& event, Draft& draft);
+
   std::vector<std::unique_ptr<Decoder>> decoders_;
   etw::SchemaCache schemas_;
   std::shared_ptr<RecordChannel> channel_;
   std::function<void()> first_;  // Empty once it ran.
+  // SetStack's match id and addresses, which the draft views until its push.
+  std::array<std::uint64_t, native::kMaxEtwStackFrames + 1> matched_{};
 };
 
 }  // namespace qi::capture

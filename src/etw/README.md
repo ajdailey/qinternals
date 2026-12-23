@@ -39,7 +39,7 @@ reports.
 | `SessionSpec` field | Effect |
 |---|---|
 | `mode` | `kRealTime` for manifest providers; `kSystemLogger` (`EVENT_TRACE_SYSTEM_LOGGER_MODE`) for the classic kernel events, one of the eight SystemTraceProvider slots |
-| `providers` | Each enabled at its level and keywords; with `stacks`, each event carries its stack; with `rundown_keywords`, the provider's state events are requested after the enable |
+| `providers` | Each enabled at its level and keywords; with `stacks`, each event carries its stack, or those of the ids in `stack_events` only; with `rundown_keywords`, the provider's state events are requested after the enable |
 | `classic_flags` | `EnableFlags` of a system-logger session |
 | `buffer_kib`, `minimum_buffers`, `maximum_buffers` | 1024, 64 and 1024 by default, provisional until the capture's event rates are measured; 0 is the system's choice |
 | `flush_timer` | 1 s by default, whole seconds (the documented `FlushTimer` unit); 0 is the system's choice |
@@ -259,6 +259,7 @@ with no data logs no event. Both observed.
 | Test | Covers |
 |---|---|
 | `SessionNameTest` | A name reads back; every name `CleanStale` must leave alone is refused |
+| `StackFilterTest` | A provider whose stack filter is refused is enabled without it and the refusal returned; a failure without the filter stands |
 | `PayloadReaderTest` | Each sizing rule above and each failure, which every later field shares |
 | `SchemaCacheTest` | One lookup per key; a failure kept |
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |

@@ -157,6 +157,7 @@ struct CaptureSessions::Shared {
   // Why this Windows build does not offer the filter events: found once, by the first start that
   // asks for them.
   std::optional<std::wstring> no_filter_events;
+  bool stack_filter_warned = false;  // Logged once.
   etw::SessionLock session_lock;
 
   // Guards what other threads read; held for no call.

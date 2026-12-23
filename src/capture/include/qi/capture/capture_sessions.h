@@ -62,12 +62,13 @@ struct FilterRows {
 // probe (elevation) and take the open-handle snapshot; under the lock, start both sessions, both
 // consumers (qi-etw-manifest, qi-etw-kernel), then the manifest providers. Stop: under the lock,
 // stop both sessions (each consumer receives its last buffers) and enter kStopping; without it,
-// wait for both consumers under one 5 s deadline; under it, close both traces, report the losses
-// and enter kStopped. The lock (etw::SessionLock) is held across the session calls only. Shutdown
-// step 4 and the destructor wait 1 s for it, then stop both sessions by name and log one WARN; with
-// the lock they stop both sessions and close both traces at once, without the consumer wait or a
-// loss report. A consumer that ends while starting or running moves the state to kEnded at once,
-// and never back; an end after a stop began, or of an earlier capture, does not. Thread-safe.
+// wait for both consumers under one deadline (stop_bound); under it, close both traces, report the
+// losses and enter kStopped. The lock (etw::SessionLock) is held across the session calls only.
+// Shutdown step 4 and the destructor wait 1 s for it, then stop both sessions by name and log one
+// WARN; with the lock they stop both sessions and close both traces at once, without the consumer
+// wait or a loss report. A consumer that ends while starting or running moves the state to kEnded
+// at once, and never back; an end after a stop began, or of an earlier capture, does not.
+// Thread-safe.
 class CaptureSessions {
  public:
   CaptureSessions(workers::Workers& workers, LogSink& log, std::unique_ptr<CaptureBackend> backend);

@@ -157,6 +157,7 @@ ProcessInstance& ProcessTracker::Running(KernelProcess record, std::int64_t time
     return *newest;
   }
   // The PID of a listed process that exited before the sessions started.
+  const std::uint32_t exited = known && newest->start == kBeforeCapture ? newest->info.id : 0;
   ProcessInstance& process = newest != nullptr && newest->unknown && newest->end == kNotEnded
                                  ? *newest
                                  : Create(record.pid, time);
@@ -164,6 +165,9 @@ ProcessInstance& ProcessTracker::Running(KernelProcess record, std::int64_t time
   process.info.parent_pid = record.parent_pid;
   SetImage(process, std::move(record.name));
   ++process.info.revision;
+  if (ProcessInstance* old = exited != 0 ? Find(exited) : nullptr) {
+    process.modules = std::exchange(old->modules, ModuleList());
+  }
   // Its images can have been listed first.
   for (const std::unique_ptr<const ModuleInfo>& module : process.modules.modules()) {
     CompleteImage(process, module->path);
@@ -230,6 +234,23 @@ void ProcessTracker::Listed(ProcessInstance& process, ListedImage image) {
   Loaded(process, image.base, image.size, std::move(image.path));
 }
 
+bool ProcessTracker::ListedAtStart(std::uint32_t pid, ListedImage image) {
+  ProcessInstance* process = Newest(pid);
+  if (process == nullptr || process->start != kBeforeCapture || process->end != kNotEnded) {
+    return false;
+  }
+  Listed(*process, std::move(image));
+  return true;
+}
+
+void ProcessTracker::KernelLoaded(ProcessInstance& process, ListedImage image) {
+  if ((image.base >= kKernelHalf ? kernel_modules_ : process.modules).Has(image.base, image.size)) {
+    return;
+  }
+  CompleteImage(process, image.path);
+  Loaded(process, image.base, image.size, std::move(image.path));
+}
+
 void ProcessTracker::CompleteImage(ProcessInstance& process, std::wstring_view path) {
   if (!process.info.image.contains(L'\\') && path.contains(L'\\') &&
       SameImage(FileNameOf(path), process.info.image)) {
@@ -245,6 +266,34 @@ void ProcessTracker::Unloaded(ProcessInstance& process, std::uint64_t base) {
   module_text_bytes_ += list.text_bytes();
 }
 
+std::uint32_t ProcessTracker::OwnerOf(const ProcessInstance& process, std::uint64_t base) noexcept {
+  return base >= kKernelHalf ? 0 : process.info.id;
+}
+
+void ProcessTracker::KernelUnloaded(ProcessInstance& process, std::uint64_t base) {
+  const ModuleInfo* module = ModuleAt(process, base);
+  if (module == nullptr || module->base != base) {
+    return;
+  }
+  unloads_.push_back({.process = OwnerOf(process, base), .base = base, .path = module->path});
+  if (unloads_.size() > kUnloads) {
+    unloads_.pop_front();
+  }
+  Unloaded(process, base);
+}
+
+std::wstring ProcessTracker::UnloadPath(const ProcessInstance& process, std::uint64_t base) const {
+  if (const ModuleInfo* module = ModuleAt(process, base)) {
+    return module->path;
+  }
+  for (const Unload& unload : unloads_ | std::views::reverse) {
+    if (unload.base == base && unload.process == OwnerOf(process, base)) {
+      return unload.path;
+    }
+  }
+  return {};
+}
+
 const ModuleInfo* ProcessTracker::ModuleAt(const ProcessInstance& process,
                                            std::uint64_t address) const {
   return (address >= kKernelHalf ? kernel_modules_ : process.modules).Find(address);
@@ -254,7 +303,11 @@ std::size_t ProcessTracker::RetainedBytes() const noexcept {
   constexpr std::size_t kInstance = sizeof(ProcessInstance) + kNodeBytes;
   constexpr std::size_t kNewest = (2 * sizeof(std::uint32_t)) + kNodeBytes;
   constexpr std::size_t kModule = sizeof(ModuleInfo) + sizeof(void*);
-  return (instances_.size() * kInstance) + (newest_.size() * kNewest) +
+  std::size_t unloads = unloads_.size() * sizeof(Unload);
+  for (const Unload& unload : unloads_) {
+    unloads += unload.path.size() * sizeof(wchar_t);
+  }
+  return unloads + (instances_.size() * kInstance) + (newest_.size() * kNewest) +
          (ended_.size() * sizeof(std::uint32_t)) + (modules_ * kModule) + text_bytes_ +
          module_text_bytes_;
 }

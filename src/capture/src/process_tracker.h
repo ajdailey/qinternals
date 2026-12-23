@@ -79,7 +79,8 @@ class ProcessTracker {
                            std::int64_t time);
   // The kernel session's start.
   ProcessInstance& KernelStarted(KernelProcess record, std::int64_t time);
-  // The kernel session's record of a process that was running when the session started.
+  // The kernel session's record of a process that was running when the session started. One beside
+  // a process of the start's list, which has exited, takes the images ListedAtStart gave that one.
   ProcessInstance& Running(KernelProcess record, std::int64_t time);
   // An empty one says nothing.
   void SetCommandLine(ProcessInstance& process, CommandLine command_line);
@@ -90,7 +91,17 @@ class ProcessTracker {
   // known already is older news. The process's own image gives its path to a process known by file
   // name only.
   void Listed(ProcessInstance& process, ListedImage image);
+  // Listed for a PID whose newest instance is one of the start's list that has not ended, whatever
+  // the time; whether it is one.
+  [[nodiscard]] bool ListedAtStart(std::uint32_t pid, ListedImage image);
+  // The kernel session's load of an image. Nothing when the other session's load of it came first.
+  void KernelLoaded(ProcessInstance& process, ListedImage image);
   void Unloaded(ProcessInstance& process, std::uint64_t base);
+  // The kernel session's unload of an image. The other session's record of it can come after:
+  // UnloadPath has the path still, for the last kUnloads of them.
+  void KernelUnloaded(ProcessInstance& process, std::uint64_t base);
+  // The path of the image an unload of `base` ends; empty when it is not known.
+  [[nodiscard]] std::wstring UnloadPath(const ProcessInstance& process, std::uint64_t base) const;
   // The image that holds `address` in `process`, or in the kernel for a kernel address.
   [[nodiscard]] const ModuleInfo* ModuleAt(const ProcessInstance& process,
                                            std::uint64_t address) const;
@@ -106,6 +117,15 @@ class ProcessTracker {
 
  private:
   static constexpr std::size_t kNodeBytes = 48;
+  static constexpr std::size_t kUnloads = 64;
+
+  struct Unload {
+    std::uint32_t process = 0;  // Its id; 0 for a kernel image.
+    std::uint64_t base = 0;
+    std::wstring path{};
+  };
+  [[nodiscard]] static std::uint32_t OwnerOf(const ProcessInstance& process,
+                                             std::uint64_t base) noexcept;
 
   // The newest instance of `pid`, or null.
   [[nodiscard]] ProcessInstance* Newest(std::uint32_t pid);
@@ -130,6 +150,7 @@ class ProcessTracker {
   std::unordered_map<std::uint32_t, std::uint32_t> newest_;  // PID to id.
   std::deque<std::uint32_t> ended_;                          // In the order they ended.
   ModuleList kernel_modules_;
+  std::deque<Unload> unloads_;  // KernelUnloaded's, the newest last.
   std::uint32_t next_id_ = 1;
   std::uint64_t next_module_ = 1;
   std::size_t modules_ = 0;

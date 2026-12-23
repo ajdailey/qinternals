@@ -13,6 +13,8 @@ namespace qi::capture {
 
 // What a field no source reports reads.
 inline constexpr std::wstring_view kNotCaptured = L"(not captured)";
+// Follows a command line whose end is missing (event_flag::kCutCommandLine, kCutDetail).
+inline constexpr std::wstring_view kCutShort = L" (cut short)";
 
 // The operation's name in the Activity list and in qi: "CreateFile", "TCP Connect". Empty for a
 // gap marker.
@@ -28,9 +30,13 @@ inline constexpr std::wstring_view kNotCaptured = L"(not captured)";
 // other operations that have no path.
 [[nodiscard]] std::wstring PathText(const EventRow& row);
 
+// The command line of the row's process, with kCutShort after a cut one; kNotCaptured without one.
+[[nodiscard]] std::wstring ProcessCommandLine(const EventRow& row);
+
 struct DetailField {
   std::wstring_view name;
   std::wstring value;
+  bool nt_path = false;  // The value is an NT path.
 };
 // The row's fields besides its columns; the ones the operation has and no source reports read
 // kNotCaptured. Empty for a gap marker.

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "qi/capture/decoders.h"
@@ -242,9 +243,9 @@ TEST(KernelDecoderTest, ProcessEventsCarryTheCommandLineAndAnAnsiImageName) {
   }
 }
 
-// The images that were loaded at the start; later loads come from the other session. The layout is
-// fixed, so no schema is asked for.
-TEST(KernelDecoderTest, OnlyTheImageRundownIsRead) {
+// The images that were loaded at the start and each later load and unload. The layout is fixed, so
+// no schema is asked for.
+TEST(KernelDecoderTest, TheImageRundownTheLoadsAndTheUnloadsAreRead) {
   EventBuilder built;
   built.Pointer(L"ImageBase", kViewBase)
       .Pointer(L"ImageSize", kViewSize)
@@ -256,15 +257,19 @@ TEST(KernelDecoderTest, OnlyTheImageRundownIsRead) {
       .Pointer(L"Reserved1", 0)
       .Pointer(L"Reserved2", 0)
       .Utf16(L"FileName", u"\\Device\\Mock\\a.dll");
-  const Draft draft =
-      Decoded(built, built.Classic(etw::kImageClass, etw::image_op::kRundownStart), false);
-  EXPECT_EQ(draft.record.source, Source::kKernelImage);
-  EXPECT_EQ(draft.record.operation, Operation::kKernelImageRundown);
-  EXPECT_EQ(draft.record.pid, kChildPid);
-  EXPECT_EQ(draft.record.key, kViewBase);
-  EXPECT_EQ(draft.record.value, kViewSize);
-  EXPECT_EQ(PartText(draft, Part::kName), L"\\Device\\Mock\\a.dll");
-  constexpr std::array<std::uint8_t, 3> kOthers{2, 4, 10};  // Unload, end rundown, load.
+  for (const auto& [opcode, operation] :
+       {std::pair(etw::image_op::kRundownStart, Operation::kKernelImageRundown),
+        std::pair(etw::image_op::kLoad, Operation::kKernelImageLoad),
+        std::pair(etw::image_op::kUnload, Operation::kKernelImageUnload)}) {
+    const Draft draft = Decoded(built, built.Classic(etw::kImageClass, opcode), false);
+    EXPECT_EQ(draft.record.source, Source::kKernelImage);
+    EXPECT_EQ(draft.record.operation, operation);
+    EXPECT_EQ(draft.record.pid, kChildPid);
+    EXPECT_EQ(draft.record.key, kViewBase);
+    EXPECT_EQ(draft.record.value, kViewSize);
+    EXPECT_EQ(PartText(draft, Part::kName), L"\\Device\\Mock\\a.dll");
+  }
+  constexpr std::array<std::uint8_t, 2> kOthers{4, 1};  // The end rundown, and none.
   for (const std::uint8_t opcode : kOthers) {
     const Result<std::optional<Draft>> other =
         Decode(built, built.Classic(etw::kImageClass, opcode));

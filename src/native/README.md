@@ -343,9 +343,9 @@ settings, the system-logger mode, stacks and state requests are in [docs/etw.md]
   held, by its name when the handle fails.
 - `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its time stays a query
   performance counter value (`PROCESS_TRACE_MODE_RAW_TIMESTAMP`; without it `ProcessTrace` converts
-  each time to system time). Its payload, its stack and its system record are valid during the
-  callback only, and `QueryEventLayout` (`TdhGetEventInformation`) reads the record, so call it
-  there.
+  each time to system time). Its stack can be one part of two ([docs/etw.md](docs/etw.md#stacks)).
+  Its payload, its stack and its system record are valid during the callback only, and
+  `QueryEventLayout` (`TdhGetEventInformation`) reads the record, so call it there.
 - `ProcessRealTimeTrace` blocks until its `EtwTrace` closes or the session stops.
 - `ListSessionNames` doubles its `QueryAllTracesW` array on `ERROR_MORE_DATA`, up to 1,024 sessions.
 
@@ -617,6 +617,7 @@ The executable is `qi_native_test` where the area names no other.
 | `SystemInformationTest` | A cut reply, a name outside it, a parent PID past 32 bits, and a next-entry offset that is unaligned, past the end or inside the same entry are refused |
 | `EndpointDecodersTest` | Each family's row, no rows, a reply shorter than its header, a row count past the reply, bytes past the last row |
 | `EtwCallsTest` | What `OpenRealTimeTrace` asks of `OpenTraceW`: raw event times, and the caller's sink |
+| `EtwStackTest` | The match id and the addresses of a 64-bit and a 32-bit item, of a cut one and of one past the bound; no item, and an item of another type; the bytes of the stack filter |
 | `EndpointsTest` | 1,000 loopback listeners of this process in one IPv4 TCP table read from a 64-byte first buffer; the owner module of a listener; a UDP socket; the service names of ports 80/TCP and 53/UDP |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `DiskCountersTest` | Over scripted disks: a disk failing every read left out without a listing, the listing again after `kDiskRelist`, a failed listing returned and retried on the next read |

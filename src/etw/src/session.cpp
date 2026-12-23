@@ -2,10 +2,13 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/etw/session_name.h"
@@ -21,6 +24,24 @@ namespace {
 constexpr std::uint32_t kErrorAlreadyExists = 183;  // ERROR_ALREADY_EXISTS
 
 }  // namespace
+
+Result<std::optional<Error>> EnableWithStackFilter(
+    const native::EtwProvider& provider,
+    const std::function<Result<void>(const native::EtwProvider&)>& enable) {
+  const Result<void> filtered = enable(provider);
+  if (filtered) {
+    return std::nullopt;
+  }
+  if (!provider.stacks || provider.stack_events.empty()) {
+    return std::unexpected(filtered.error());
+  }
+  native::EtwProvider plain = provider;
+  plain.stack_events.clear();
+  if (const Result<void> enabled = enable(plain); !enabled) {
+    return std::unexpected(enabled.error());
+  }
+  return filtered.error();
+}
 
 Result<Session> Session::Start(const SessionSpec& spec, const ProcessKey& owner) {
   const std::wstring name = SessionName(spec.kind, owner);
@@ -50,14 +71,22 @@ Result<Session> Session::Start(const SessionSpec& spec, const ProcessKey& owner)
   return Session(*std::move(started), std::move(providers));
 }
 
-Result<void> Session::EnableProviders() {
+Result<std::optional<Error>> Session::EnableProviders() {
+  std::optional<Error> refused;
   for (const native::EtwProvider& provider : providers_) {
-    if (Result<void> enabled = native::EnableProvider(session_, provider); !enabled) {
+    Result<std::optional<Error>> enabled =
+        EnableWithStackFilter(provider, [this](const native::EtwProvider& asked) {
+          return native::EnableProvider(session_, asked);
+        });
+    if (!enabled) {
       session_ = native::EtwSession();
       return std::unexpected(enabled.error());
     }
+    if (*enabled) {
+      refused = *std::move(enabled);
+    }
   }
-  return {};
+  return refused;
 }
 
 Result<void> Session::Flush() const { return native::FlushSession(session_); }

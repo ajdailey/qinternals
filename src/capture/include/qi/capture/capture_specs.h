@@ -18,15 +18,15 @@ inline constexpr std::uint64_t kFileNameKeyword = 0x10;
 inline constexpr std::uint64_t kProcessKeywords = 0x70;
 inline constexpr std::uint64_t kAllKeywords = ~std::uint64_t{0};
 // Classic flags of the kernel session: process (command lines), IMAGE_LOAD (the images loaded
-// before the start), registry (key control block names), VAMAP (view maps), DISK_FILE_IO and
-// FILE_IO_INIT (names for the mapped files). Left out: FILE_IO, whose completions add events and no
-// names, and DISK_IO, which DISK_FILE_IO is documented as needing: on 26300 the name events arrive
-// without it, and nothing here reads a disk event.
+// before the start, and each load after it), registry (key control block names), VAMAP (view maps),
+// DISK_FILE_IO and FILE_IO_INIT (names for the mapped files). Left out: FILE_IO, whose completions
+// add events and no names, and DISK_IO, which DISK_FILE_IO is documented as needing: on 26300 the
+// name events arrive without it, and nothing here reads a disk event.
 inline constexpr std::uint32_t kKernelFlags =
     etw::classic_flag::kProcess | etw::classic_flag::kImageLoad | etw::classic_flag::kRegistry |
     etw::classic_flag::kVaMap | etw::classic_flag::kDiskFileIo | etw::classic_flag::kFileIoInit;
 
-inline constexpr std::chrono::seconds kDefaultStopBound{5};
+inline constexpr std::chrono::seconds kDefaultStopBound{10};
 
 // The kinds of the two sessions (etw::SessionSpec::kind).
 inline constexpr std::wstring_view kManifestSessionKind = L"capture";
@@ -58,8 +58,8 @@ struct CaptureOptions {
 };
 
 // QInternals-capture-<pid>-<create time>: Kernel-File (kFileKeywords, the file name rundown),
-// -Registry (every keyword), both with stacks; -Process (kProcessKeywords) and -Network (every
-// keyword), at the verbose level.
+// -Registry (every keyword), both with the stacks of the events that make a row; -Process
+// (kProcessKeywords) and -Network (every keyword), at the verbose level.
 [[nodiscard]] etw::SessionSpec ManifestSessionSpec(const CaptureOptions& options);
 // QInternals-kernel-<pid>-<create time>: the system logger with kKernelFlags.
 [[nodiscard]] etw::SessionSpec KernelSessionSpec(const CaptureOptions& options);

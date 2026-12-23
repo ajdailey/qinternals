@@ -102,6 +102,7 @@ struct Seen {
   bool process = false;
   bool network = false;
   bool kernel = false;
+  std::uint64_t stacks_not_asked_for = 0;  // Of events that make no row: the filter keeps them out.
 };
 
 class IgnoringSink final : public native::EtwEventSink {
@@ -154,8 +155,12 @@ class CaptureAdminTest : public ::testing::Test {
     const std::shared_ptr<RecordChannel> kernel = sessions.kernel_channel();
     const auto deadline = std::chrono::steady_clock::now() + kBound;
     while (!done() && std::chrono::steady_clock::now() < deadline) {
-      while (manifest->TryPop([&](const RawRecord& record, const PartReader& /*parts*/) {
-        const bool stack = record.stack_frame_bytes != 0;
+      while (manifest->TryPop([&](const RawRecord& record, const PartReader& parts) {
+        const bool part = parts.Size(Part::kStack) != 0;
+        const bool stack = part && MakesRow(record.operation);
+        seen.stacks_not_asked_for +=
+            part && !MakesRow(record.operation) && record.operation != Operation::kUserStack ? 1U
+                                                                                             : 0U;
         if (record.source == Source::kFile && record.pid == self) {
           seen.file = true;
           seen.file_stack = seen.file_stack || stack;
@@ -261,6 +266,9 @@ class CaptureAdminTest : public ::testing::Test {
     EXPECT_TRUE(seen.process);
     EXPECT_TRUE(seen.network);
     EXPECT_TRUE(seen.kernel);
+    static_cast<void>(std::fputs(
+        std::format("stacks of events that make no row: {}\n", seen.stacks_not_asked_for).c_str(),
+        stderr));
     EXPECT_EQ(sessions.state(), CaptureState::kRunning);
     const LossCounts losses = sessions.PollLosses();
     EXPECT_EQ(losses.decoder_threw, 0U);

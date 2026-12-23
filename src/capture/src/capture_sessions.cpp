@@ -148,8 +148,14 @@ Result<void> CaptureSessions::Shared::StartSessionsLocked(
     return std::unexpected(kernel_drain.error());
   }
   kernel_consumer = *std::move(kernel_drain);
-  if (Result<void> enabled = manifest->EnableProviders(); !enabled) {
+  const Result<std::optional<Error>> enabled = manifest->EnableProviders();
+  if (!enabled) {
     return std::unexpected(enabled.error());
+  }
+  if (*enabled && !std::exchange(stack_filter_warned, true)) {
+    log->Write(LogLevel::kWarn, L"capture",
+               L"Windows refused the stack filter, so every file and registry event has a stack: " +
+                   (*enabled)->ToString());
   }
   EnableFilterEventsLocked();
   CaptureState expected = CaptureState::kStarting;

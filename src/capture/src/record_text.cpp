@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <iterator>
 #include <span>
@@ -58,17 +57,10 @@ std::wstring AddressPair(const RawRecord& record, std::span<const std::byte> sou
                      Endpoint(destination, ipv6, record.info & kPortMask));
 }
 
-void ReadStack(std::span<const std::byte> stack, std::size_t frame_bytes,
-               std::vector<std::uint64_t>& addresses) {
-  addresses.clear();
-  if (frame_bytes != sizeof(std::uint64_t) && frame_bytes != sizeof(std::uint32_t)) {
-    return;
-  }
-  for (; stack.size() >= frame_bytes; stack = stack.subspan(frame_bytes)) {
-    std::uint64_t address = 0;  // Little-endian, as every supported Windows is.
-    std::memcpy(&address, stack.data(), frame_bytes);
-    addresses.push_back(address);
-  }
+void ReadStack(std::span<const std::byte> stack, std::vector<std::uint64_t>& addresses) {
+  addresses.resize(stack.size() / sizeof(std::uint64_t));
+  const std::span<std::byte> to = std::as_writable_bytes(std::span(addresses));
+  std::ranges::copy(stack.first(to.size()), to.begin());
 }
 
 }  // namespace qi::capture::detail

@@ -2,7 +2,10 @@
 
 #include <wil/resource.h>
 
+#include <algorithm>
+#include <chrono>
 #include <format>
+#include <optional>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -100,7 +103,8 @@ void TerminableWorker::Run(const std::stop_token& stop) {
   }
 }
 
-CallOutcome TerminableWorker::Call(CallFunction call) {
+CallOutcome TerminableWorker::Call(CallFunction call,
+                                   std::optional<std::chrono::milliseconds> deadline) {
   {
     std::unique_lock lock(mutex_);
     changed_.wait(lock, [this] { return !busy_; });
@@ -121,16 +125,16 @@ CallOutcome TerminableWorker::Call(CallFunction call) {
     }
     changed_.notify_all();
   });
-  return Await();
+  return Await(std::min(deadline.value_or(deadline_), deadline_));
 }
 
-CallOutcome TerminableWorker::Await() {
+CallOutcome TerminableWorker::Await(std::chrono::milliseconds deadline) {
   const auto finished = [this] {
     return failed_.load() ? CallOutcome::kFailed : CallOutcome::kCompleted;
   };
   // Before the call enters InCall::Run the thread is never ended: no deadline.
   if (native::KernelEvent::WaitForEither(entered_, done_, std::nullopt) == 1 ||
-      done_.WaitFor(deadline_)) {
+      done_.WaitFor(deadline)) {
     return finished();
   }
   CallState expected = CallState::kInCall;
@@ -160,7 +164,7 @@ CallOutcome TerminableWorker::Await() {
     log_->Write(LogLevel::kInfo, detail::kLogComponent,
                 std::format(L"{}: call abandoned after {} ms in its blocking call ({} abandoned); "
                             L"{}",
-                            name_, deadline_.count(), count,
+                            name_, deadline.count(), count,
                             replaced ? L"thread replaced" : L"no replacement, shutting down"));
   }
   return CallOutcome::kAbandoned;

@@ -1,5 +1,6 @@
 #include "qi/names/name_sources.h"
 
+#include <chrono>
 #include <expected>
 #include <format>
 #include <memory>
@@ -41,14 +42,16 @@ Result<std::wstring> UnavailableDeviceNameFallback::Name() const {
 }
 
 HandleName TerminableNameQuery::Query(void* handle) {
-  const workers::CallOutcome outcome = worker_->Call([this, handle](workers::InCall& in_call) {
-    in_call.Run([this, handle]() noexcept {
-      names_->Run(handle);
-      if (names_->RefusedByDriver()) {
-        devices_->Run(handle);
-      }
-    });
-  });
+  const workers::CallOutcome outcome = worker_->Call(
+      [this, handle](workers::InCall& in_call) {
+        in_call.Run([this, handle]() noexcept {
+          names_->Run(handle);
+          if (names_->RefusedByDriver()) {
+            devices_->Run(handle);
+          }
+        });
+      },
+      deadline_);
   switch (outcome) {
     case workers::CallOutcome::kCompleted: {
       Result<std::wstring> name = names_->Name();
@@ -84,8 +87,8 @@ HandleName NtKeyNameQuery::Query(void* key) {
 
 HandleName UnavailableKeyNameQuery::Query(void* /*key*/) { return UnavailableName(reason_); }
 
-NameSources ChooseNameSources(const native::ProbeReport& report,
-                              workers::TerminableWorker& worker) {
+NameSources ChooseNameSources(const native::ProbeReport& report, workers::TerminableWorker& worker,
+                              std::optional<std::chrono::milliseconds> deadline) {
   NameSources sources;
   if (std::optional<std::wstring> reason =
           native::UnavailableReason(report, native::kObjectTypesProbe)) {
@@ -105,7 +108,7 @@ NameSources ChooseNameSources(const native::ProbeReport& report,
       devices = std::make_unique<NtDeviceNameFallback>();
     }
     sources.names = std::make_unique<TerminableNameQuery>(
-        worker, std::make_unique<NtObjectNameCall>(), std::move(devices));
+        worker, std::make_unique<NtObjectNameCall>(), std::move(devices), deadline);
   }
   if (std::optional<std::wstring> reason =
           native::UnavailableReason(report, native::kKeyNameProbe)) {

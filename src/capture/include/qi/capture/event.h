@@ -85,9 +85,14 @@ inline constexpr std::uint8_t kLate = 0x04;
 inline constexpr std::uint8_t kNameBeforeGap = 0x08;
 // A registry path whose key is unknown: only the end of the name, as the operation gave it.
 inline constexpr std::uint8_t kPartialPath = 0x10;
-// The command line of the row's process, or the one in the row's detail, can be cut: it has a
-// length at which Windows cuts one, and could not be read from the process.
+// The command line of the row's process can be cut: it has a length at which Windows cuts one, and
+// could not be read from the process.
 inline constexpr std::uint8_t kCutCommandLine = 0x20;
+// So can the one in the row's detail: a process create's, which is the new process's.
+inline constexpr std::uint8_t kCutDetail = 0x40;
+// The stack has its kernel part only: Windows gave the user part apart, and it did not come within
+// the reorder window.
+inline constexpr std::uint8_t kHalfStack = 0x80;
 }  // namespace event_flag
 
 // The channel a record came through; also the order of records with one time stamp.
