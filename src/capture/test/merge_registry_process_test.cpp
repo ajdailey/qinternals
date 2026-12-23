@@ -256,9 +256,9 @@ TEST(MergeProcessTest, ACutCommandLineIsReadFromTheProcessWhenItContinuesTheCutO
 
 TEST(MergeProcessTest, AStacksFramesNameTheModulesLoadedAtItsTime) {
   constexpr std::uint64_t kDriver = 0xFFFF'F800'0000'0000;
-  constexpr std::uint64_t kNoModule = kUserAddress + 0x20000;
+  constexpr std::uint64_t kUnmapped = kUserAddress + 0x20000;
   Rec key = RegistryOp(Operation::kRegQueryKey, kT + 2, {.object = kKeyObject});
-  key.stack = {kDriver + 1, kUserAddress, kNoModule};
+  key.stack = {kDriver + 1, kUserAddress, kUnmapped};
   Rec later = key;
   later.record.time = kT + kStep + 2;
   Rec driver = Image(Operation::kImageLoad, kDriver, L"mock.sys", kT);

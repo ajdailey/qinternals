@@ -235,8 +235,8 @@ TEST_F(CaptureTest, AMergeThatFailsStopsTheSessionsAndNeverReadsRunning) {
 TEST_F(CaptureTest, ConsumersThatDoNotDrainLeaveTheStopIncompleteInItsBound) {
   const std::unique_ptr<Capture> capture = Make(OutlivingBackend());
   CaptureOptions options = test::SmallOptions();
-  constexpr std::chrono::milliseconds kBound{200};
-  options.stop_bound = kBound;
+  constexpr std::chrono::milliseconds kStopBound{200};
+  options.stop_bound = kStopBound;
   ASSERT_TRUE(Start(*capture, options).has_value());
   EXPECT_FALSE(capture->Stop());
   EXPECT_EQ(capture->phase(), CapturePhase::kStopped);
