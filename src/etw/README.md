@@ -112,7 +112,7 @@ native tests' `QInternals-Test-...` sessions, other programs' sessions.
 
 `CleanStale(LogSink&)` logs each stopped session at INFO and each failure at WARN. Unelevated it
 lists nothing, since a standard user can neither start such a session nor stop one. `qinternals.exe`
-calls it in its start-up task, `qi.exe` in each command's.
+calls it in its start-up task, `qi.exe` in each command's except `capture --load`.
 
 ## Schemas and payloads
 

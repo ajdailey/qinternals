@@ -42,7 +42,6 @@ struct LoadedRows {
   std::vector<StoredChunk> chunks{};
   std::uint64_t next = 0;     // The number of the next row.
   std::uint64_t markers = 0;  // Gap markers among the rows.
-  std::size_t segments = 0;
   StoreBytes retained{};
 };
 
@@ -59,7 +58,8 @@ class QicSegmentReader {
   [[nodiscard]] Result<void> Read(std::span<const IndexEntry> entries, LoadedRows& to);
 
  private:
-  [[nodiscard]] Result<void> ReadTable(const IndexEntry& entry);
+  // Adds the records of `entry` to their table.
+  [[nodiscard]] Result<void> ReadTable(const IndexEntry& entry, const LoadedRows& to);
   [[nodiscard]] Result<void> ReadChunk(const IndexEntry& entry, LoadedRows& to) const;
   // Whether `ordinal` is 0 or names a string.
   [[nodiscard]] bool IsText(std::uint32_t ordinal) const noexcept {
@@ -67,8 +67,11 @@ class QicSegmentReader {
   }
   // What is wrong with a row; null for nothing.
   [[nodiscard]] const wchar_t* ProblemOf(const StoredEvent& row) const;
-  // ERROR_FILE_TOO_LARGE when what `to` holds and this segment pass the limit.
-  [[nodiscard]] Result<void> CheckRoom(const LoadedRows& to) const;
+  // ERROR_FILE_TOO_LARGE when what `to` holds, this segment, its strings_ and `more` bytes pass the
+  // limit.
+  [[nodiscard]] Result<void> CheckRoom(const LoadedRows& to, std::size_t more = 0) const;
+  // Room in strings_ for `count` more, once CheckRoom allows it.
+  [[nodiscard]] Result<void> ReserveStrings(std::size_t count, const LoadedRows& to);
 
   SectionLoader* loader_;
   const native::PerformanceClock* clock_;

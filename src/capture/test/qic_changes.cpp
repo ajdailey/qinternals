@@ -50,6 +50,15 @@ constexpr std::uint32_t kKindPastTheLast = 9;
   return {.at = detail::kRowBytes + field.at, .width = field.width};
 }
 
+// Sets a field of the first section of `kind` to the first string ordinal the table does not have.
+[[nodiscard]] std::function<void(QicParts&, QicFaults&)> PastTheStrings(SectionKind kind,
+                                                                        FieldAt field) {
+  return [=](QicParts& parts, QicFaults&) {
+    const std::uint64_t last = parts.First(SectionKind::kStrings).entry.count;
+    SetBytes(parts.First(kind).content, field, last + 1);
+  };
+}
+
 class Changes {
  public:
   void Add(const char* name, std::function<void(QicParts&, QicFaults&)> make,
@@ -100,12 +109,13 @@ std::vector<Change> HeaderChanges() {
   to.Add("filter", Field(kHeader, field::header::kFilter, 3), kLimit);
   to.Add("first row", Field(kCounts, field::counts::kFirst, detail::kMostRowNumber + 1), kLimit);
   to.Add("rows", Field(kCounts, field::counts::kRows, 1), L"rows instead of 1");
-  to.Add("discarded", Field(kCounts, field::counts::kDiscarded, detail::kMostRowNumber + 1),
+  to.Add("more discarded than rows before the first", Field(kCounts, field::counts::kDiscarded, 1),
          kLimit);
   to.Add("first loss", Field(kCounts, field::counts::kFirstLoss, detail::kMostLosses + 1), kLimit);
   to.Add("last loss", Field(kCounts, field::counts::kLastLoss, detail::kMostLosses + 1), kLimit);
   to.Add("elapsed", Field(kCounts, field::counts::kElapsed, detail::kMostElapsed + 1), kLimit);
   to.Add("complete", Field(kCounts, field::counts::kComplete, 2), kLimit);
+  to.Add("ended", Field(kCounts, field::counts::kEnded, 2), kLimit);
   to.Add("reason past the end", Field(kCounts, field::counts::kReason, kFarUnits), kLimit);
   to.Add(
       "reason too long",
@@ -371,11 +381,24 @@ std::vector<Change> RecordChanges() {
          L"the time of row 1");
   to.Add("duration below 0", Field(kChunk, InRowOne(field::row::kDuration), kHuge),
          L"the time of row 1");
+  to.Add("duration below none", Field(kChunk, InRowOne(field::row::kDuration), kMinusTwo),
+         L"the time of row 1");
   to.Add("process", Field(kChunk, InRowOne(field::row::kProcess), kPastTheProcesses),
          L"the process of row 1");
   to.Add("process of a marker", Field(kChunk, field::row::kProcess, 1), L"the process of row 0");
-  to.Add("path", Field(kChunk, InRowOne(field::row::kPath), kNumber), L"the text of row 1");
-  to.Add("detail", Field(kChunk, InRowOne(field::row::kDetail), kNumber), L"the text of row 1");
+  to.Add("path of a marker", Field(kChunk, field::row::kPath, 1), L"the marker of row 0");
+  to.Add("detail of a marker", Field(kChunk, field::row::kDetail, 1), L"the marker of row 0");
+  to.Add("duration of a marker", Field(kChunk, field::row::kDuration, 0), L"the marker of row 0");
+  to.Add(
+      "stack of a marker",
+      [](QicParts& parts, QicFaults&) {
+        Bytes& content = parts.First(SectionKind::kChunk).content;
+        SetBytes(content, field::row::kFrames, 1);
+        content.resize(content.size() + detail::kFrameNumberBytes);
+      },
+      L"the marker of row 0");
+  to.Add("path", PastTheStrings(kChunk, InRowOne(field::row::kPath)), L"the text of row 1");
+  to.Add("detail", PastTheStrings(kChunk, InRowOne(field::row::kDetail)), L"the text of row 1");
   to.Add(
       "more frames than a stack has",
       [](QicParts& parts, QicFaults&) {
@@ -393,7 +416,7 @@ std::vector<Change> RecordChanges() {
         QicPart& chunk = parts.First(SectionKind::kChunk);
         SetBytes(chunk.content,
                  {.at = chunk.entry.count * detail::kRowBytes, .width = detail::kFrameNumberBytes},
-                 kNumber);
+                 parts.First(SectionKind::kFrames).entry.count);
       },
       L"the stack of row 1");
   to.Add(
@@ -412,10 +435,10 @@ std::vector<Change> RecordChanges() {
       L"more frames");
   to.Add("module of a frame", Field(SectionKind::kFrames, field::frame_row::kModule, 1),
          L"record 0");
-  to.Add("path of a module", Field(SectionKind::kModules, field::module_row::kPath, kNumber),
+  to.Add("path of a module", PastTheStrings(SectionKind::kModules, field::module_row::kPath),
          L"record 0");
-  to.Add("image", Field(SectionKind::kProcesses, field::process_row::kImage, kNumber), L"record 0");
-  to.Add("command line", Field(SectionKind::kProcesses, field::process_row::kCommandLine, kNumber),
+  to.Add("image", PastTheStrings(SectionKind::kProcesses, field::process_row::kImage), L"record 0");
+  to.Add("command line", PastTheStrings(SectionKind::kProcesses, field::process_row::kCommandLine),
          L"record 0");
   to.Add("empty text", Field(SectionKind::kStrings, field::text::kUnits, 0), L"record 0");
   to.Add("text past the end",

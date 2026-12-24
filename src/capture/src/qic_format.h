@@ -90,7 +90,7 @@ inline constexpr std::uint64_t kMostElapsed = 10'000'000'000'000;  // Millisecon
 [[nodiscard]] constexpr bool TimesFit(const native::PerformanceClock& clock,
                                       const StoredEvent& row) noexcept {
   return row.time >= 0 && row.time <= kMostCounter && CountsFit(clock, row.time - clock.counter) &&
-         CountsFit(clock, row.duration);
+         row.duration >= kNoDuration && CountsFit(clock, row.duration);
 }
 
 }  // namespace qi::capture::detail

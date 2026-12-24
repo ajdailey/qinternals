@@ -13,6 +13,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stop_token>
@@ -27,6 +28,7 @@
 #include "qi/capture/capture_file.h"
 #include "qi/capture/csv_exporter.h"
 #include "qi/capture/event.h"
+#include "qi/capture/event_chunk.h"
 #include "qi/capture/event_segment.h"
 #include "qi/capture/event_store.h"
 #include "qi/capture/qic_reader.h"
@@ -171,6 +173,7 @@ TEST_F(QicWriterTest, TheFactsOfTheCaptureComeBack) {
   EXPECT_EQ(facts.losses, want.losses);
   EXPECT_EQ(facts.elapsed_ms, want.elapsed_ms);
   EXPECT_EQ(facts.complete, want.complete);
+  EXPECT_EQ(facts.ended, want.ended);
   EXPECT_EQ(facts.reason, want.reason);
   EXPECT_EQ(facts.filter_reason, want.filter_reason);
 }
@@ -203,7 +206,8 @@ TEST_F(QicWriterTest, AViewOfAFullStoreIsSavedWithWhatItMisses) {
   EXPECT_TRUE(test::CsvOf(loaded->rows, test::FormatOf(loaded->facts)) == direct);
   // Tables without what released rows named, and no chunk with unused room.
   EXPECT_GT(loaded->retained.chunks, 0U);
-  EXPECT_LE(loaded->retained.Total(), store.RetainedBytes().Total());
+  // A store does not count its segment objects.
+  EXPECT_LE(loaded->retained.Total() - loaded->retained.segments, store.RetainedBytes().Total());
 }
 
 // Chunks, frames and strings of more than one section each, and the longest text.
@@ -246,6 +250,35 @@ TEST_F(QicWriterTest, ContentLargerThanASectionIsSplit) {
             parts.all(), [kind](const test::QicPart& part) { return part.entry.kind == kind; }),
         1);
   }
+}
+
+// As a store's view just after the release of every row before its new chunk.
+TEST_F(QicWriterTest, ACaptureWithoutRowsKeepsItsPlace) {
+  constexpr std::uint64_t kNext = 100;
+  constexpr std::uint64_t kReleased = 98;
+  const StoreView rows(std::make_shared<const StoreView::Catalog>(
+      StoreView::Catalog{.chunks = {{.first = kNext,
+                                     .chunk = std::make_shared<EventChunk>(kEventChunkBytes),
+                                     .segment = std::make_shared<EventSegment>()}},
+                         .discarded = kReleased}));
+  const LoadedCapture loaded = SaveAndLoad(rows);
+  EXPECT_EQ(loaded.rows.first(), kNext);
+  EXPECT_EQ(loaded.rows.end(), kNext);
+  EXPECT_FALSE(loaded.rows.At(kNext).has_value());
+  EXPECT_EQ(loaded.rows.discarded(), kReleased);
+  EXPECT_EQ(loaded.events, kReleased);
+}
+
+// Both reasons go to a console: a file must not control it or write lines of its own there.
+TEST_F(QicWriterTest, AReasonIsReadWithoutControlCharacters) {
+  CaptureFacts facts = test::MockFacts();
+  facts.reason = L"a\x1b[2J\r\nqi: b\x7f\x9b";
+  facts.filter_reason = L"c\t\x0085";
+  ASSERT_TRUE(QicWriter(facts).Write(StoreView(), Path(), {}, &NoProgress).has_value());
+  const Result<LoadedCapture> loaded = QicReader().Load(Path(), {});
+  ASSERT_TRUE(loaded.has_value()) << loaded.error().ToString();
+  EXPECT_EQ(loaded->facts.reason, L"a [2J  qi: b  ");
+  EXPECT_EQ(loaded->facts.filter_reason, L"c  ");
 }
 
 // The names a PC gives paths: only those the strings use, and a drive that came later.
@@ -295,6 +328,27 @@ TEST_F(QicWriterTest, TheFileHasTheNamesItsPathsUseAndNoOthers) {
     none.See(text);
   }
   EXPECT_EQ(none.used(), PathNames{});
+}
+
+// A network path has no drive to look for again: one read of the names at the start is all.
+TEST_F(QicWriterTest, NetworkPathsReadTheNamesOnce) {
+  PathNames names{
+      .drives = {{.letter = L'Z', .device = L"\\Device\\LanmanRedirector\\;Z:0\\server\\share"}}};
+  std::size_t reads = 0;
+  detail::PathNameUse use([&](std::wstring_view) {
+    ++reads;
+    return names;
+  });
+  for (const wchar_t* text : {L"\\Device\\Mup\\server\\share\\a", L"\\device\\MUP",
+                              L"\\Device\\LanmanRedirector\\server\\share\\b"}) {
+    use.See(text);
+  }
+  EXPECT_EQ(use.used(), PathNames{});
+  use.See(L"\\Device\\LanmanRedirector\\;Z:0\\server\\share\\c");
+  EXPECT_EQ(use.used(), names) << "a mapped drive";
+  EXPECT_EQ(reads, 1U);
+  use.See(L"\\Device\\MupMock\\d");
+  EXPECT_EQ(reads, 2U);
 }
 
 TEST_F(QicWriterTest, NamesOverTheirLimitsAreLeftOut) {

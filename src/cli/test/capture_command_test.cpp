@@ -142,6 +142,7 @@ TEST_F(CaptureCommandTest, ACaptureThatEndsByItselfIsWrittenAndSaidSo) {
   Record({.output = L"mock.csv"});
   CaptureUpdate ended = At(3s, CaptureStatus::kEnded);
   ended.reason = L"a session ended";
+  ended.ended = true;
   service_.Update(ended);
   EXPECT_TRUE(service_.exports().empty());  // Its last events are not stored yet.
   ended.status = CaptureStatus::kStopped;
@@ -245,7 +246,8 @@ TEST_F(CaptureCommandTest, AFailedStopIsSaidAndTheFileWritten) {
 TEST_F(CaptureCommandTest, ALoadPrintsTheCountsOfTheFileAndWritesTheCsv) {
   Start({.output = L"mock.csv", .load = L"mock.qic"});
   EXPECT_TRUE(service_.starts().empty());
-  EXPECT_EQ(service_.loads(), Lines{L"mock.qic"});
+  EXPECT_EQ(service_.loads(),
+            (std::vector{services::CaptureLoad{.file = L"mock.qic", .output = L"mock.csv"}}));
   EXPECT_EQ(err_, Lines{L"reading mock.qic"});
   service_.Loaded(CaptureUpdate{.status = CaptureStatus::kStopped,
                                 .events = kEvents,
@@ -254,7 +256,9 @@ TEST_F(CaptureCommandTest, ALoadPrintsTheCountsOfTheFileAndWritesTheCsv) {
                                 .elapsed = kBound,
                                 .costly = services::CostlyRows::kUnavailable,
                                 .costly_reason = L"mock build",
-                                .reason = L"mock reason"});
+                                .reason = L"mock reason",
+                                .ended = true,
+                                .complete = false});
   EXPECT_EQ(service_.exports(), Lines{L"mock.csv"});
   service_.Exported(services::ExportedFile{.rows = kEvents, .path = L"mock.csv"});
   EXPECT_EQ(finished_, 1);
@@ -289,6 +293,14 @@ TEST_F(CaptureCommandTest, AFailedAndACanceledLoadSayWhyAndFail) {
   EXPECT_EQ(Finish(), kHandlesFailed);
   EXPECT_EQ(err_, (Lines{L"reading mock.qic", L"mock.qic not read"}));
   EXPECT_TRUE(service_.exports().empty());
+
+  err_.clear();
+  service_.current().file_refused = true;
+  Start({.output = L"mock.csv", .load = L"mock.qic"});
+  service_.Loaded(std::unexpected(Error::Win32(services::kErrorFileReadOnly, L"mock")));
+  EXPECT_EQ(finished_, 3);
+  EXPECT_EQ(Finish(), kHandlesFailed);
+  EXPECT_EQ(err_, (Lines{L"reading mock.qic", L"mock.csv failed: read-only 6009"}));
 }
 
 }  // namespace

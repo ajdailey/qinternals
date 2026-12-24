@@ -64,6 +64,9 @@ struct CaptureView {
   native::PerformanceClock clock{};     // The start, for the rows' times.
   // Why the phase is kEnded or kFailed, or what the last stop left out: the first of them.
   std::wstring reason{};
+  // Whether the recording ended by itself, kEnded or kFailed, also once a stop has made it
+  // kStopped.
+  bool ended = false;
   // Whether the last stop stored every record delivered; true before one.
   bool complete = true;
 };

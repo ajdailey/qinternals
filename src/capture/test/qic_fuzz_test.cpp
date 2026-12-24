@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <span>
@@ -26,6 +27,7 @@
 #include "qi/common/expected.h"
 #include "qi/native/files.h"
 #include "qi/test_support/scoped_temp_dir.h"
+#include "qic_format.h"
 #include "qic_load_input.h"
 #include "qic_parts.h"
 
@@ -89,10 +91,10 @@ TEST(QicFuzzTest, ReplaysTheCorpus) {
   EXPECT_GT(files, 0U);
 }
 
-// The committed file is one of version 1, its sections uncompressed: the each_kind.qic that the
-// next test writes. It loads in every later version, and today's writer gives the same content.
+// The committed file has its sections uncompressed: the each_kind.bin that the next test writes. A
+// format that changes needs it written again.
 TEST(QicFuzzTest, TheCommittedFileIsWhatTheWriterGives) {
-  const Bytes committed = Read(std::filesystem::path(QI_QIC_LOAD_CORPUS) / L"each_kind.qic");
+  const Bytes committed = Read(std::filesystem::path(QI_QIC_LOAD_CORPUS) / L"each_kind.bin");
   const Result<LoadedCapture> loaded = QicReader().Load(committed, {});
   ASSERT_TRUE(loaded.has_value()) << loaded.error().ToString();
   EXPECT_EQ(loaded->rows.end(), kEachKind);
@@ -105,16 +107,48 @@ TEST(QicFuzzTest, TheGeneratedSeedsLoadAndAreWritten) {
   const Bytes each_kind = Saved(kEachKind, StoreLimits{});
   const Bytes segments = Saved(kSeveralSegments, kTiny);
   const Bytes empty = Saved(0, StoreLimits{});
-  const std::map<std::wstring, Bytes> seeds{{L"each_kind.qic", test::QicParts(each_kind).File()},
-                                            {L"each_kind_compressed.qic", each_kind},
-                                            {L"segments_compressed.qic", segments},
-                                            {L"segments.qic", test::QicParts(segments).File()},
-                                            {L"empty.qic", empty}};
+  const std::map<std::wstring, Bytes> seeds{{L"each_kind.bin", test::QicParts(each_kind).File()},
+                                            {L"each_kind_compressed.bin", each_kind},
+                                            {L"segments_compressed.bin", segments},
+                                            {L"segments.bin", test::QicParts(segments).File()},
+                                            {L"empty.bin", empty}};
   for (const auto& [name, bytes] : seeds) {
     EXPECT_TRUE(QicReader().Load(bytes, {}).has_value());
     Replay(bytes);
     WriteSeed(name, bytes);
   }
+}
+
+// The mutator's file: the change alone differs, and it meets the check of its record.
+TEST(QicFuzzTest, AChangedSectionGivesAFileThatFits) {
+  const Bytes packed = Saved(kEachKind, StoreLimits{});
+  const Bytes stored = test::QicParts(packed).File();
+  const std::size_t sections = test::QicParts(packed).all().size();
+  std::size_t refused = 0;
+  for (std::size_t pick = 0; pick < sections; ++pick) {
+    EXPECT_TRUE(fuzz::WithChangedSection(packed, pick, [](std::span<std::byte>) {}) == stored);
+    const Bytes changed = fuzz::WithChangedSection(packed, pick, [](std::span<std::byte> content) {
+      const auto end = content.last(std::min<std::size_t>(content.size(), 4));
+      std::ranges::transform(end, end.begin(), std::bit_not());
+    });
+    ASSERT_EQ(changed.size(), stored.size());
+    EXPECT_FALSE(changed == stored);
+    const Result<LoadedCapture> loaded = QicReader().Load(changed, {});
+    refused += loaded ? 0U : 1U;
+    EXPECT_TRUE(loaded || loaded.error().operation().find(L"hash") == std::wstring::npos);
+  }
+  EXPECT_GT(refused, 0U);
+  EXPECT_TRUE(fuzz::WithChangedSection(Bytes(3), 0, [](std::span<std::byte>) {}).empty());
+}
+
+// A reader that lets a number past its table through ends the target.
+TEST(QicFuzzTest, ANumberPastItsTableIsSafeInTheTarget) {
+  constexpr std::size_t kFirstChunk = 2;  // After the header and the counts.
+  constexpr test::FieldAt kProcess{.at = detail::kRowBytes + test::field::row::kProcess.at,
+                                   .width = test::field::row::kProcess.width};
+  Replay(fuzz::WithChangedSection(
+      Saved(kEachKind, StoreLimits{}), kFirstChunk,
+      [&](std::span<std::byte> content) { test::SetBytes(content, kProcess, kEachKind); }));
 }
 
 // A changed byte of a resealed file passes the hashes and meets the check behind them.

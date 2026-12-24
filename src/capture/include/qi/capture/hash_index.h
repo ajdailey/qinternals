@@ -22,12 +22,19 @@ namespace qi::capture {
   return value ^ (value >> kShift3);
 }
 
+// A random value, the same for as long as the process runs: whoever chooses keys, as the writer of
+// a capture file does, cannot tell which of them share a slot.
+[[nodiscard]] std::uint64_t HashSeed();
+
 struct HashAddress {
-  [[nodiscard]] std::uint64_t operator()(std::uint64_t key) const noexcept { return MixBits(key); }
+  [[nodiscard]] std::uint64_t operator()(std::uint64_t key, std::uint64_t seed) const noexcept {
+    return MixBits(key ^ seed);
+  }
 };
 
 // A map from Key to a 32-bit value by open addressing in one buffer, so its bytes are known. The
-// buffer grows and shrinks with the entries. kNone is not a value. Not thread-safe.
+// buffer grows and shrinks with the entries. Hash mixes a key with HashSeed. kNone is not a value.
+// Not thread-safe.
 template <typename Key, typename Hash = HashAddress>
 class HashIndex {
   static_assert(std::is_trivially_copyable_v<Key>);
@@ -96,6 +103,10 @@ class HashIndex {
 
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
   [[nodiscard]] std::size_t capacity() const noexcept { return slots_.size(); }
+  // The slots a Find of `key` looks at.
+  [[nodiscard]] std::size_t ProbesOf(const Key& key) const {
+    return slots_.empty() ? 0 : ((Probe(key) - Home(key)) & (slots_.size() - 1)) + 1;
+  }
   [[nodiscard]] std::size_t RetainedBytes() const noexcept { return slots_.size() * sizeof(Slot); }
 
  private:
@@ -111,7 +122,7 @@ class HashIndex {
     return slots;
   }
   [[nodiscard]] std::size_t Home(const Key& key) const {
-    return static_cast<std::size_t>(Hash{}(key)) & (slots_.size() - 1);
+    return static_cast<std::size_t>(Hash{}(key, seed_)) & (slots_.size() - 1);
   }
   // The slot holding `key`, or the empty one that ends its run.
   [[nodiscard]] std::size_t Probe(const Key& key) const {
@@ -131,6 +142,7 @@ class HashIndex {
     }
   }
 
+  std::uint64_t seed_ = HashSeed();
   std::vector<Slot> slots_;  // A power of two.
   std::size_t size_ = 0;
 };

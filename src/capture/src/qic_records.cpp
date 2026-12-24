@@ -6,11 +6,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "byte_fields.h"
 #include "qi/capture/capture_file.h"
 #include "qi/capture/event.h"
 #include "qi/capture/losses.h"
+#include "qi/common/one_line.h"
 #include "qic_format.h"
 
 namespace qi::capture::detail {
@@ -189,6 +191,7 @@ void PutCounts(const RowCounts& rows, const CaptureFacts& facts, ByteWriter& to)
   ForEachLoss(facts.losses, [&to](std::uint64_t count) { to.Put(std::min(count, kMostLosses)); });
   to.Put(std::min(facts.elapsed_ms, kMostElapsed));
   to.Put(static_cast<std::uint32_t>(facts.complete ? 1 : 0));
+  to.Put(static_cast<std::uint32_t>(facts.ended ? 1 : 0));
   to.PutText(Reason(facts.reason));
   to.PutText(Reason(facts.filter_reason));
 }
@@ -197,7 +200,7 @@ bool TakeCounts(ByteReader& from, RowCounts& rows, CaptureFacts& facts) {
   rows.first = from.Take<std::uint64_t>();
   rows.rows = from.Take<std::uint64_t>();
   rows.discarded = from.Take<std::uint64_t>();
-  bool fits = rows.first <= kMostRowNumber && rows.discarded <= kMostRowNumber;
+  bool fits = rows.first <= kMostRowNumber && rows.discarded <= rows.first;
   ForEachLoss(facts.losses, [&from, &fits](std::uint64_t& count) {
     count = from.Take<std::uint64_t>();
     fits = count <= kMostLosses && fits;
@@ -205,8 +208,11 @@ bool TakeCounts(ByteReader& from, RowCounts& rows, CaptureFacts& facts) {
   facts.elapsed_ms = from.Take<std::uint64_t>();
   fits = facts.elapsed_ms <= kMostElapsed && fits;
   fits = TakeFlag(from, facts.complete) && fits;
-  from.TakeText(kMostReasonUnits, facts.reason);
-  from.TakeText(kMostReasonUnits, facts.filter_reason);
+  fits = TakeFlag(from, facts.ended) && fits;
+  for (std::wstring* reason : {&facts.reason, &facts.filter_reason}) {
+    from.TakeText(kMostReasonUnits, *reason);
+    *reason = OneLine(std::move(*reason));  // For a console, and the file's author chose it.
+  }
   return fits && from.AtEnd();
 }
 

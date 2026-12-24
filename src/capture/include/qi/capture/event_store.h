@@ -76,6 +76,7 @@ class StoreView {
   struct Catalog {
     std::vector<StoredChunk> chunks{};
     std::uint64_t discarded = 0;
+    std::uint64_t next = 0;  // Of no chunks: the number the next row would have.
   };
 
   StoreView() = default;

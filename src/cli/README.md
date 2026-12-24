@@ -83,7 +83,7 @@ enables no privilege and leaves ETW sessions alone.
 | Event | Effect |
 |---|---|
 | Ctrl+C or Ctrl+Break before recording has started, or during a load | The start or the load is canceled; exit code 1 |
-| The load fails | A line with the reason; exit code 1. For another format, a newer version, damage, size, memory, a missing or open file and denied access it says what to do (`CaptureLoadFailure`); the section and the offset are in the log |
+| The load fails | A line with the reason; exit code 1. For another format, another version, damage, size, memory, a missing or open file and denied access it says what to do (`CaptureLoadFailure`); the section and the offset are in the log. The `-o` file is checked first, and its problem is told as for a start |
 | The first one while recording | The recording stops and the file is written |
 | One during the write, the first | A line states that another one cancels the write |
 | A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A. One that comes after the finished file has its name, but before the result is shown, still prints that nothing was written: the `-o` file has been replaced, or a file such as `mock (2).csv` or `mock.csv.<pid>.tmp` stays, which no line names |

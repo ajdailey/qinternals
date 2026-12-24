@@ -19,11 +19,14 @@
 #include <utility>
 #include <vector>
 
+#include "byte_fields.h"
 #include "mock_capture.h"
 #include "qi/capture/capture_file.h"
 #include "qi/capture/event.h"
+#include "qi/capture/event_segment.h"
 #include "qi/capture/event_store.h"
 #include "qi/capture/qic_writer.h"
+#include "qi/capture/string_pool.h"
 #include "qi/common/expected.h"
 #include "qi/native/compression.h"
 #include "qi/native/files.h"
@@ -258,12 +261,43 @@ TEST_F(QicReaderTest, AFilePastTheLimitsIsRefused) {
   EXPECT_EQ(Load(file_, {.content_bytes = content - 1}).code, kErrorFileTooLarge);
   const Result<LoadedCapture> loaded = QicReader().Load(file_, {});
   ASSERT_TRUE(loaded.has_value());
-  const std::uint64_t retained = loaded->retained.Total() + sizeof(EventSegment);
+  EXPECT_EQ(loaded->retained.segments, sizeof(EventSegment));
+  // And the ordinals of the strings, with 0's.
+  const std::uint64_t retained =
+      loaded->retained.Total() +
+      (sizeof(StringId) * (parts.First(SectionKind::kStrings).entry.count + std::uint64_t{1}));
   EXPECT_EQ(Load(file_, {.retained_bytes = retained}).code, 0U);
   EXPECT_EQ(Load(file_, {.retained_bytes = retained - 1}).code, kErrorFileTooLarge);
   // Tables past the limit end the load before a chunk is read.
   parts.First(SectionKind::kChunk).content.back() = kAllBits;
   EXPECT_EQ(Load(parts.File(), {.retained_bytes = 1}).code, kErrorFileTooLarge);
+}
+
+// A section of one string after one of as many as fit doubles the ordinals' table: the old and the
+// new one are then in memory, more than the segment has at its end.
+TEST_F(QicReaderTest, TheRoomToGrowTheStringsTableIsCounted) {
+  constexpr std::uint32_t kStrings = detail::kSectionBytes / detail::kLeastStringBytes;
+  constexpr std::uint64_t kNewTable = std::uint64_t{kStrings} * 2 * sizeof(StringId);
+  QicParts parts(file_);
+  QicPart many = parts.First(SectionKind::kStrings);
+  many.content.clear();
+  detail::ByteWriter to(many.content);
+  for (std::uint32_t i = 0; i < kStrings; ++i) {
+    to.PutText(L"a");
+  }
+  many.entry.count = kStrings;
+  QicPart one = many;
+  one.entry.count = 1;
+  one.content.resize(detail::kLeastStringBytes);
+  parts.all().insert(parts.all().end() - 1, {many, one});
+  const Bytes file = parts.File();
+  const Result<LoadedCapture> loaded = QicReader().Load(file, {});
+  ASSERT_TRUE(loaded.has_value()) << loaded.error().ToString();
+  const StoreBytes& retained = loaded->retained;
+  const std::uint64_t grown = retained.segments + retained.strings + (kNewTable * 3 / 2);
+  ASSERT_GT(grown, retained.Total() + kNewTable + (kNewTable / 8));
+  EXPECT_EQ(Load(file, {.retained_bytes = grown - 1}).code, kErrorFileTooLarge);
+  EXPECT_EQ(Load(file, {.retained_bytes = grown + (kNewTable / 8)}).code, 0U);
 }
 
 // Every segment takes blocks of its own, however few rows it has.

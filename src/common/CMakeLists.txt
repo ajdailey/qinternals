@@ -5,5 +5,5 @@ configure_file(include/qi/common/version.h.in
 target_include_directories(qi_common PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
 
 qi_add_test(common test/csv_test.cpp test/error_test.cpp test/file_extension_test.cpp
-            test/process_key_test.cpp test/version_test.cpp)
+            test/one_line_test.cpp test/process_key_test.cpp test/version_test.cpp)
 target_compile_definitions(qi_common_test PRIVATE "QI_TEST_ARCHITECTURE=\"${QI_ARCH}\"")

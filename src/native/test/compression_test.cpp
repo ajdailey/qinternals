@@ -3,6 +3,7 @@
 #include "qi/native/compression.h"
 
 #include <gtest/gtest.h>
+#include <windows.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -18,7 +19,6 @@ namespace qi::native {
 namespace {
 
 constexpr std::size_t kSize = std::size_t{1} << 20;
-constexpr std::uint32_t kErrorBadCompressionBuffer = 559;
 
 // Bytes that repeat every 251.
 [[nodiscard]] std::vector<std::byte> Repeating(std::size_t size) {
@@ -87,7 +87,8 @@ TEST_F(CompressionTest, AnotherSizeThanTheContentIsRefused) {
     std::vector<std::byte> back(size);
     const Result<void> done = decompressor_->Decompress(small, back);
     ASSERT_FALSE(done.has_value()) << size;
-    EXPECT_EQ(done.error().code(), kErrorBadCompressionBuffer) << done.error().ToString();
+    EXPECT_EQ(done.error().code(), std::uint32_t{ERROR_BAD_COMPRESSION_BUFFER})
+        << done.error().ToString();
   }
   std::vector<std::byte> back(1);
   EXPECT_FALSE(decompressor_->Decompress({}, back).has_value());

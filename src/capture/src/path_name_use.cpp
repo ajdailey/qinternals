@@ -1,6 +1,7 @@
 #include "path_name_use.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -16,6 +17,9 @@ namespace qi::capture::detail {
 namespace {
 
 constexpr std::wstring_view kDevices = L"\\Device\\";
+// Shown as \\server\share without a drive.
+constexpr std::array<std::wstring_view, 2> kNetwork{L"\\Device\\Mup",
+                                                    L"\\Device\\LanmanRedirector"};
 constexpr std::wstring_view kSystemRoot = L"\\SystemRoot";
 constexpr std::wstring_view kUsers = L"\\REGISTRY\\USER\\";
 constexpr std::wstring_view kClasses = L"_Classes";
@@ -45,7 +49,8 @@ void PathNameUse::See(std::wstring_view text) {
   }
   if (StartsWith(text, kDevices)) {
     std::optional<std::size_t> found = DriveOf(text);
-    if (!found) {
+    const auto covers = [text](std::wstring_view prefix) { return Covers(text, prefix); };
+    if (!found && std::ranges::none_of(kNetwork, covers)) {
       known_ = source_(text);
       found = DriveOf(text);
     }

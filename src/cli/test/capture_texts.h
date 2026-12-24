@@ -46,7 +46,7 @@ namespace qi::cli::test {
           .load_failed = L"{0} unread: {1}",
           .load_canceled = L"{} not read",
           .not_capture = L"no capture {}",
-          .newer_version = L"newer {}",
+          .other_version = L"other version {}",
           .damaged = L"damaged {}",
           .too_large = L"large {}",
           .no_memory = L"memory {}",

@@ -85,7 +85,7 @@ class CaptureCore {
         capture_(*context.workers, *context.log, std::move(parts.backend),
                  std::move(parts.environment)),
         updates_(*context.dispatcher, L"capture update"),
-        options_(parts.options) {}
+        recording_{.options = parts.options, .since = {}, .until = {}} {}
 
   [[nodiscard]] workers::Workers& workers() const noexcept { return *workers_; }
   [[nodiscard]] workers::Dispatcher& dispatcher() const noexcept { return *dispatcher_; }
@@ -103,21 +103,29 @@ class CaptureCore {
       file_refused_ = true;
       return std::unexpected(writable.error());
     }
+    const std::uint64_t shown = capture_.view()->generation;
+    Recording last;
     {
       const std::scoped_lock lock(mutex_);
-      since_.reset();
-      until_.reset();
-      options_.stacks = start.stacks;
-      options_.filter_operations = start.costly;
+      last = recording_;
+      recording_.since.reset();
+      recording_.until.reset();
+      recording_.options.stacks = start.stacks;
+      recording_.options.filter_operations = start.costly;
     }
     const capture::CaptureOptions options = Options();
     if (const Result<void> started = capture_.Start(options, limits_, stop); !started) {
+      // Refused before it had a store of its own: the rows are still the last recording's.
+      if (capture_.view()->generation == shown) {
+        const std::scoped_lock lock(mutex_);
+        recording_ = last;
+      }
       return std::unexpected(started.error());
     }
     std::shared_ptr<const LoadedFile> replaced;  // Freed here, outside the lock.
     {
       const std::scoped_lock lock(mutex_);
-      since_ = steady_clock::now();
+      recording_.since = steady_clock::now();
       loaded_.swap(replaced);
     }
     return Update();
@@ -127,21 +135,26 @@ class CaptureCore {
   [[nodiscard]] Result<CaptureUpdate> Stop() {
     {
       const std::scoped_lock lock(mutex_);
-      until_ = steady_clock::now();
+      recording_.until = steady_clock::now();
     }
     try {
       static_cast<void>(capture_.Stop());  // The update has the result.
     } catch (...) {
       const std::scoped_lock lock(mutex_);
-      until_.reset();  // It still records.
+      recording_.until.reset();  // It still records.
       throw;
     }
     return Update();
   }
 
   // On a worker.
-  [[nodiscard]] Result<CaptureUpdate> Load(const std::wstring& path, const std::stop_token& stop) {
-    Result<capture::LoadedCapture> read = capture::QicReader().Load(path, stop);
+  [[nodiscard]] Result<CaptureUpdate> Load(const CaptureLoad& load, const std::stop_token& stop) {
+    file_refused_ = false;
+    if (const Result<void> writable = CheckFile(load.output); !writable) {
+      file_refused_ = true;
+      return std::unexpected(writable.error());
+    }
+    Result<capture::LoadedCapture> read = capture::QicReader().Load(load.file, stop);
     if (!read) {
       if (log_ != nullptr && read.error().code() != kErrorCancelled) {
         log_->Write(LogLevel::kWarn, kComponent, L"load failed: " + read.error().ToString());
@@ -151,7 +164,6 @@ class CaptureCore {
     detail::PathText path_text = detail::PathTextOf(read->names);
     std::shared_ptr<const LoadedFile> held = std::make_shared<const LoadedFile>(
         LoadedFile{.capture = *std::move(read), .path_text = std::move(path_text)});
-    file_refused_ = false;
     {
       const std::scoped_lock lock(mutex_);
       loaded_.swap(held);  // The one before is freed here, outside the lock.
@@ -198,6 +210,7 @@ class CaptureCore {
                                                                       : CostlyRows::kUnavailable,
                          .costly_reason = view->filter.unavailable,
                          .reason = view->reason,
+                         .ended = view->ended,
                          .complete = view->complete,
                          .file_refused = file_refused_};
     update.losses.dropped = std::max(view->dropped, update.losses.dropped);
@@ -243,6 +256,13 @@ class CaptureCore {
   }
 
  private:
+  // The last start's.
+  struct Recording {
+    capture::CaptureOptions options;
+    std::optional<steady_clock::time_point> since;  // The capture runs from here
+    std::optional<steady_clock::time_point> until;  // to here.
+  };
+
   // Whether a file can be put at `path` now; an empty one is not looked at.
   [[nodiscard]] Result<void> CheckFile(const std::wstring& path) const {
     if (path.empty()) {
@@ -275,13 +295,14 @@ class CaptureCore {
   }
   [[nodiscard]] capture::CaptureOptions Options() const {
     const std::scoped_lock lock(mutex_);
-    return options_;
+    return recording_.options;
   }
   [[nodiscard]] milliseconds Elapsed() const {
     const std::scoped_lock lock(mutex_);
-    return since_ ? std::chrono::duration_cast<milliseconds>(until_.value_or(steady_clock::now()) -
-                                                             *since_)
-                  : milliseconds{0};
+    const std::optional<steady_clock::time_point>& since = recording_.since;
+    return since ? std::chrono::duration_cast<milliseconds>(
+                       recording_.until.value_or(steady_clock::now()) - *since)
+                 : milliseconds{0};
   }
 
   workers::Workers* workers_;
@@ -292,13 +313,11 @@ class CaptureCore {
   capture::PathNameSource names_;
   capture::Capture capture_;
   detail::CoalescedWatch<CaptureUpdate> updates_;
-  workers::TimerHandle timer_;                     // The controller thread's.
-  std::atomic<bool> file_refused_{false};          // CaptureUpdate::file_refused.
-  mutable std::mutex mutex_;                       // Guards the members below; held for no call.
-  capture::CaptureOptions options_;                // The last start's.
-  std::optional<steady_clock::time_point> since_;  // The capture runs from here
-  std::optional<steady_clock::time_point> until_;  // to here.
-  std::shared_ptr<const LoadedFile> loaded_;       // Null before a load and after a start.
+  workers::TimerHandle timer_;             // The controller thread's.
+  std::atomic<bool> file_refused_{false};  // CaptureUpdate::file_refused.
+  mutable std::mutex mutex_;               // Guards the members below; held for no call.
+  Recording recording_;
+  std::shared_ptr<const LoadedFile> loaded_;  // Null before a load and after a start.
 };
 
 // Writes the rows of an export and posts its progress.
@@ -393,15 +412,15 @@ class SystemCaptureService final : public CaptureService {
             })));
   }
 
-  Ticket Load(std::wstring path, std::uint64_t generation, BusyGuard busy,
+  Ticket Load(CaptureLoad load, std::uint64_t generation, BusyGuard busy,
               Completion<CaptureUpdate> done) override {
     return detail::TicketOf(core_->workers().Submit(
         workers::Pool::kIo, L"capture load",
         detail::DeliveringTask(
             MakeDelivery(L"capture loaded", generation, std::move(busy), Busy::kBusy,
                          std::move(done)),
-            [core = core_, source = std::move(path)](const std::stop_token& stop) {
-              return core->Load(source, stop);
+            [core = core_, input = std::move(load)](const std::stop_token& stop) {
+              return core->Load(input, stop);
             })));
   }
 

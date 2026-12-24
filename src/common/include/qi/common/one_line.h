@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <string>
 
-namespace qi::enrich::detail {
+namespace qi {
 
-// `text` with each control character a space: a signer or a version resource can hold line breaks
-// and terminal escapes, and its author chose them.
+// `text` with each control character a space: a text whose author is unknown (a signer, a version
+// resource, a capture file) can hold line breaks and terminal escapes.
 [[nodiscard]] inline std::wstring OneLine(std::wstring text) {
   constexpr wchar_t kFirstPrintable = 0x20;
   constexpr wchar_t kDelete = 0x7F;
@@ -17,4 +17,4 @@ namespace qi::enrich::detail {
   return text;
 }
 
-}  // namespace qi::enrich::detail
+}  // namespace qi

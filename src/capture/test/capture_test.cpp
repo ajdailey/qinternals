@@ -201,6 +201,7 @@ TEST_F(CaptureTest, ASessionThatEndsByItselfShowsUntilTheStop) {
   EXPECT_TRUE(capture->view()->reason.contains(L"ProcessTrace")) << capture->view()->reason;
   EXPECT_FALSE(capture->Stop()) << "its last buffers were lost";
   EXPECT_EQ(capture->phase(), CapturePhase::kStopped);
+  EXPECT_TRUE(capture->view()->ended);
   EXPECT_FALSE(capture->view()->complete);
 }
 
@@ -239,8 +240,10 @@ TEST_F(CaptureTest, AMergeThatFailsStopsTheSessionsAndNeverReadsRunning) {
   EXPECT_EQ(log_.Count(L"ERROR"), 1U);
   EXPECT_FALSE(capture.Stop());
   EXPECT_EQ(capture.phase(), CapturePhase::kStopped);
+  EXPECT_TRUE(capture.view()->ended);
   fail->store(false);
   ASSERT_TRUE(Start(capture).has_value()) << "it starts again";
+  EXPECT_FALSE(capture.view()->ended);
   EXPECT_TRUE(capture.view()->complete);
   EXPECT_TRUE(capture.Stop());
 }
@@ -254,6 +257,7 @@ TEST_F(CaptureTest, ConsumersThatDoNotDrainLeaveTheStopIncompleteInItsBound) {
   EXPECT_FALSE(capture->Stop());
   EXPECT_EQ(capture->phase(), CapturePhase::kStopped);
   EXPECT_FALSE(capture->view()->complete);
+  EXPECT_FALSE(capture->view()->ended);
   EXPECT_NE(capture->view()->reason, L"");
 }
 

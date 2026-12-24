@@ -52,7 +52,7 @@ constexpr std::uint32_t kErrorDiskFull = 112;
     case services::kErrorBadFormat:
       return &texts.not_capture;
     case services::kErrorUnknownRevision:
-      return &texts.newer_version;
+      return &texts.other_version;
     case services::kErrorFileCorrupt:
       return &texts.damaged;
     case services::kErrorFileTooLarge:
@@ -121,7 +121,7 @@ Result<CaptureTexts> LoadCaptureTexts() {
           .and_then([&] { return load(IDS_CAPTURE_LOAD_FAILED, texts.load_failed); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_CANCELED, texts.load_canceled); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_FORMAT, texts.not_capture); })
-          .and_then([&] { return load(IDS_CAPTURE_LOAD_VERSION, texts.newer_version); })
+          .and_then([&] { return load(IDS_CAPTURE_LOAD_VERSION, texts.other_version); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_DAMAGED, texts.damaged); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_TOO_LARGE, texts.too_large); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_MEMORY, texts.no_memory); })
@@ -205,6 +205,9 @@ std::wstring CaptureStartFailure(const controllers::CaptureFailure& failure, boo
 
 std::wstring CaptureExportFailure(const controllers::CaptureFailure& failure,
                                   std::wstring_view path, const CaptureTexts& texts) {
+  if (failure.code == services::kErrorDirectoryNotSupported) {
+    return CaptureLine(texts.folder, path);
+  }
   const std::wstring* problem = FileProblem(failure.code, texts);
   return CaptureLine(texts.export_failed, path,
                      problem != nullptr ? FormatText(*problem, failure.code) : failure.text);

@@ -55,6 +55,28 @@ TEST(HashIndexTest, SetsAndErasesAgreeWithAMap) {
   }
 }
 
+// Keys that share a slot in an index without a secret, as the writer of a capture file can choose
+// them: here they spread, so that a lookup looks at few slots.
+TEST(HashIndexTest, KeysChosenForOneSlotSpread) {
+  constexpr std::uint32_t kKeys = 512;
+  constexpr std::uint64_t kSlots = 1024;
+  constexpr std::size_t kMostProbes = 8;  // For a key, on average; chance gives under 2.
+  HashIndex<std::uint64_t> index;
+  std::vector<std::uint64_t> keys;
+  for (std::uint64_t key = 0; keys.size() < kKeys; ++key) {
+    if (MixBits(key) % kSlots == 0) {
+      index.Set(key, static_cast<std::uint32_t>(keys.size()));
+      keys.push_back(key);
+    }
+  }
+  ASSERT_EQ(index.capacity(), kSlots);
+  std::size_t probes = 0;
+  for (const std::uint64_t key : keys) {
+    probes += index.ProbesOf(key);
+  }
+  EXPECT_LE(probes, kKeys * kMostProbes);
+}
+
 TEST(NameTableTest, PastItsEntriesTheOneUnusedLongestGoes) {
   NameTable table({.entries = 3, .bytes = kAmpleBytes});
   for (std::uint64_t address = 1; address <= 3; ++address) {

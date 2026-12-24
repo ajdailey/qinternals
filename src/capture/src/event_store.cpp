@@ -73,8 +73,9 @@ std::optional<ModuleRow> EventRow::Module(std::uint32_t module) const {
 }
 
 StoreView::StoreView(std::shared_ptr<const Catalog> catalog) : catalog_(std::move(catalog)) {
-  if (catalog_ && !catalog_->chunks.empty()) {
-    end_ = catalog_->chunks.back().first + catalog_->chunks.back().chunk->published();
+  if (catalog_) {
+    const std::vector<StoredChunk>& chunks = catalog_->chunks;
+    end_ = chunks.empty() ? catalog_->next : chunks.back().first + chunks.back().chunk->published();
   }
 }
 

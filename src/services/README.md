@@ -30,7 +30,7 @@ name a component call: a component header does not compile in `controllers` (pla
 | `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
 | `handle_service.h` | `HandleService`, `HandleQuery`, `FoundHandle`, `HandleBatch`, `HandleSearchResult`, `MakeHandleService` |
 | `module_service.h` | `ModuleService`, `ModuleQuery`, `ModuleOrder`, `FoundModule`, `ModuleFailure`, `SystemViewsNote`, `ModuleSearchResult`, `MakeModuleService` |
-| `capture_service.h` | `CaptureService`, `CaptureStart`, `CaptureUpdate`, `CaptureStatus`, `CaptureLosses`, `CostlyRows`, `ExportProgress`, `ExportedFile`, `MakeCaptureService` ([CaptureService](docs/capture.md)) |
+| `capture_service.h` | `CaptureService`, `CaptureStart`, `CaptureLoad`, `CaptureUpdate`, `CaptureStatus`, `CaptureLosses`, `CostlyRows`, `ExportProgress`, `ExportedFile`, `MakeCaptureService` ([CaptureService](docs/capture.md)) |
 | `checked_file.h`, `verdict_text.h` | `CheckedFile`, the file of a row; the words of a verdict and of a module's path ([Verdict words](#verdict-words)) |
 | `dotnet_service.h` | `DotNetService`, `MakeDotNetService` |
 | `file_facts_service.h` | `FileFactsService`, `FileFactsFeed`, `FileWants`, `FileAnswer`, `MakeFileFactsService` |
@@ -560,7 +560,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `arrange endpoint snapshot` | Continuous | `NetworkService::Arrange` without one: a new snapshot |
 | `address names` | Continuous | `NetworkService::Resolve`: the addresses of the rows shown |
 | `dns-{}` | Continuous | `enrich::AddressNames`' `qi-dns-<n>` threads: one lookup at a time |
-| `qi capture startup` | Continuous | `qi capture`: `startup::Start`, the stale session cleanup, the probes and `MakeCaptureService` |
+| `qi capture startup` | Continuous | `qi capture`: `startup::Start` and `MakeCaptureService`; for a recording also the stale session cleanup, `SeDebugPrivilege` and the probes |
 | `qi network startup` | Continuous | `qi network`: `startup::Start`, the probes and `MakeNetworkService` |
 | `network counters start` | Continuous | `NetworkCountersService::Count`: the session's start |
 | `network counters join` | Continuous | `NetworkCountersService::Count`: a subscriber joining a running session |

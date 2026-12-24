@@ -110,8 +110,8 @@ template <typename Take>
   }
   loaded.events = counts.discarded + total - rows.markers;
   loaded.retained = rows.retained;
-  loaded.rows = StoreView(std::make_shared<const StoreView::Catalog>(
-      StoreView::Catalog{.chunks = std::move(rows.chunks), .discarded = counts.discarded}));
+  loaded.rows = StoreView(std::make_shared<const StoreView::Catalog>(StoreView::Catalog{
+      .chunks = std::move(rows.chunks), .discarded = counts.discarded, .next = counts.first}));
   return loaded;
 }
 

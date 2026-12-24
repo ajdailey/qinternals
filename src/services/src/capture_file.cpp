@@ -85,6 +85,7 @@ capture::CaptureFacts FactsOf(const capture::CaptureView& view,
       .losses = view.losses,
       .elapsed_ms = static_cast<std::uint64_t>(std::max(elapsed, milliseconds{0}).count()),
       .complete = view.complete,
+      .ended = view.ended,
       .reason = view.reason,
       .filter_reason = view.filter.unavailable};
   // The view's own count is newer than the losses, read once a second.
@@ -111,6 +112,7 @@ CaptureUpdate UpdateOf(const capture::LoadedCapture& loaded) {
                                                              : CostlyRows::kUnavailable,
           .costly_reason = facts.filter_reason,
           .reason = facts.reason,
+          .ended = facts.ended,
           .complete = facts.complete};
 }
 

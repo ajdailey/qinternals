@@ -45,8 +45,9 @@ exports only while neither runs: a start empties the store. `CaptureController` 
 | `losses` | Events with no row: `dropped` (QInternals' buffers full), `unreadable` (not decoded), `events_lost` and `buffers_lost` (reported by Windows) |
 | `elapsed` | From the start's end to the stop's begin |
 | `costly` | Whether volume query and device control rows are recorded; `kUnavailable` with `costly_reason` |
+| `ended` | The capture ended by itself, for `reason`; stays true after its stop and in a loaded capture |
 | `complete` | False when the stop reached its 10 s bound or was cut by the shutdown: the last events are missing, for `reason` |
-| `file_refused` | The last start failed at `CaptureStart::file`, with that error |
+| `file_refused` | The last start failed at `CaptureStart::file`, or the last load at `CaptureLoad::output`, with that error |
 | `reason` | The first cause: a stop that is cut short does not replace why the capture ended |
 
 A `Stop` that fails (out of memory) and leaves the capture running ends no update.
@@ -71,10 +72,11 @@ offset of the capture's start and, of the path map's names, those its paths use.
 ## Load
 
 `Load` reads a capture file with `capture::QicReader` and shows it in place of the last capture. It
-needs no administrator rights and starts no session, probe or snapshot.
+needs no administrator rights and starts no session, probe or snapshot. `CaptureLoad::output`, the
+file to export to, is checked first, as a start checks `CaptureStart::file`.
 
 - `Current`, `Clear` and `Export` are then the loaded capture's. `status` is `kStopped`; the counts,
-  losses, `elapsed`, `complete` and `reason` are those of the recording. A CSV file of it has the
+  losses, `elapsed`, `ended`, `complete` and `reason` are those of the recording. A CSV file of it has the
   drive letters and the zone of the PC that captured.
 - The recorded rows are freed once the file is loaded. A failed or canceled load keeps them, or the
   capture loaded before. A failure is one WARN with the section and the offset.

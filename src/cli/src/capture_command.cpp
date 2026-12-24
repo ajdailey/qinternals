@@ -140,7 +140,8 @@ class CaptureCommand::Output final : public controllers::CaptureView {
       return;
     }
     if (!state.failure.text.empty()) {
-      Print(CaptureLoadFailure(state.failure, load_, texts_));
+      Print(state.capture.file_refused ? CaptureExportFailure(state.failure, path_, texts_)
+                                       : CaptureLoadFailure(state.failure, load_, texts_));
       End(false);
       return;
     }
@@ -162,8 +163,7 @@ class CaptureCommand::Output final : public controllers::CaptureView {
     const services::CaptureUpdate& capture = state.capture;
     if (!state.failure.text.empty()) {
       Print(CaptureLine(texts_.stop_failed, state.failure.text));
-    } else if (capture.status == CaptureStatus::kEnded ||
-               (capture.complete && !capture.reason.empty())) {
+    } else if (capture.ended) {
       Print(CaptureLine(texts_.ended, capture.reason));
     } else if (!capture.complete) {
       Print(CaptureLine(texts_.incomplete, capture.reason));
@@ -239,7 +239,7 @@ void CaptureCommand::Start(services::CaptureService& service, std::function<void
   output_->SetController(*controller_, std::move(finished));
   controller_->Start();
   if (!arguments_.load.empty()) {
-    controller_->LoadCapture(arguments_.load);
+    controller_->LoadCapture({.file = arguments_.load, .output = arguments_.output});
     return;
   }
   controller_->StartCapture(

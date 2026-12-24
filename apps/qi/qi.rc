@@ -150,7 +150,7 @@ BEGIN
     IDS_CAPTURE_LOAD_FAILED "qi: {0} could not be read: {1}"
     IDS_CAPTURE_LOAD_CANCELED "qi: canceled before {} was read"
     IDS_CAPTURE_LOAD_FORMAT "it is not a capture file of QInternals. (Win32 error {})"
-    IDS_CAPTURE_LOAD_VERSION "a newer version of QInternals saved it. Update QInternals and run the command again. (Win32 error {})"
+    IDS_CAPTURE_LOAD_VERSION "another version of QInternals saved it, and this version cannot read it. Load it with the version that saved it. (Win32 error {})"
     IDS_CAPTURE_LOAD_DAMAGED "the file is damaged or incomplete. Use another copy of it, or record again. (Win32 error {})"
     IDS_CAPTURE_LOAD_TOO_LARGE "it holds more events than QInternals can load. (Win32 error {})"
     IDS_CAPTURE_LOAD_MEMORY "there is not enough memory. Close other programs and run the command again. (Win32 error {})"

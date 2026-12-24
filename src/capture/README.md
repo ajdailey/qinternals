@@ -228,10 +228,14 @@ capture as on a recorded one, and its CSV has the same bytes.
   file in place in the same way (`QicFile::path`, `held`). It walks the rows once. A segment's tables
   hold what the rows of the view name, not what released rows named.
 - The writer asks `PathNameSource` for the PC's path names at the start, and again for a device path
-  that no drive covers.
+  that no drive covers, other than a network path (`\Device\Mup`, `\Device\LanmanRedirector`).
 - The reader treats a file as hostile: it checks each offset, length, count, number and enumeration
   before use, allocates nothing by an unchecked length, and gives rows that name only what their
   segment has. It opens the file with `Sharing::kRead`.
+- `HashIndex` mixes a random number of the process into each hash, so a file cannot choose keys that
+  share a slot and make an export of it slow.
+- `CaptureFacts::ended` tells a capture that ended by itself from one that was stopped, as
+  `CaptureView::ended` does for a recording.
 - Both look at their stop before each section, 1 MiB of content at most.
 
 ## Records
@@ -379,7 +383,9 @@ seeds to the corpus.
 
 `fuzz/qic_load` loads its input with `QicReader`, as it is and with the hashes corrected
 (`Resealed`), so that a changed byte also reaches the checks behind the hashes, and writes what loads
-as CSV. The committed corpus holds a file of version 1 with one row of each kind and what the fuzzer
+as CSV with the names in the file. It checks that each row names only what its segment has. Three
+changes in four are to the content of one section of a good file (`WithChangedSection`), the rest to
+the file's bytes. The committed corpus holds a file with one row of each kind and what the fuzzer
 found; `QicFuzzTest` replays it and generates compressed files, one of several segments and an empty
 one into `fuzz-seeds/qic_load`.
 
@@ -403,15 +409,16 @@ one into `fuzz-seeds/qic_load`.
 | `MergePumpTest` | What a turn takes, stores and reads at most; no late row while one channel is behind |
 | `MergeStackModulesTest` | The same addresses again after a module was loaded, unloaded or replaced there, in another process, after a reused PID, and as a half and a whole stack: each row has the modules of its process and time |
 | `MergeMemoryTest`, `SlotPoolTest`, `LruSlotsTest` | A burst's slots given back while records stay held; what each `MergeBytes` part counts; the text bounds |
-| `HashIndexTest`, `NameTableTest`, `ProcessTrackerTest`, `ModuleListTest` | The merge's tables, their bounds and counters |
+| `HashIndexTest`, `NameTableTest`, `ProcessTrackerTest`, `ModuleListTest` | The merge's tables, their bounds and counters; keys chosen for one slot of an index spread |
 | `EventStoreTest`, `StringPoolTest` | A ring that wraps many times within its limit while a view keeps a released chunk; strings reclaimed; `RetainedBytes` against its formula; a segment that ends at its frames, and the next one's index; readers beside the appender |
 | `StackIndexTest` | Parts told apart by their addresses, modules and length, also those with one hash; the bound |
 | `EventTextTest` | A name for each kind, results, partial and missing paths, cut command lines, fields no source reports |
 | `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a target that cannot be replaced; a canceled and a failed export leave the target as it was and no other file |
 | `CsvRowsTest`, `TextCacheTest` | Each line against one built field by field with nothing kept (`csv_reference.h`), byte for byte: every operation, names with commas, quotes, line breaks, formulas and non-ASCII text, times and durations, across segments; a lone surrogate, an embedded NUL; paths past the cache's bound; what the cache keeps and clears |
-| `QicWriterTest` | A save loaded again: each field of every kind of row over several segments, half stacks, gap markers and texts, and the CSV byte for byte; a full store whose rows the ring releases during the save; content larger than a section; the names a file has; a save canceled at each step, two of one target, and one the format does not hold |
-| `QicReaderTest` | A file cut at every byte, with every byte changed, and with each field outside its limit under hashes that fit; sections missing, twice and out of order; a decompression bomb, damaged compression; the limits; a stop |
-| `QicFuzzTest` | The `qic_load` corpus and seeds; the committed file against today's writer |
+| `QicWriterTest` | A save loaded again: each field of every kind of row over several segments, half stacks, gap markers and texts, and the CSV byte for byte; a full store whose rows the ring releases during the save; content larger than a section; the names a file has; a save canceled at each step, two of one target, and one the format does not hold; how the recording ended, a capture without rows, control characters in a reason; the reads of the names for network paths |
+| `QicReaderTest` | A file cut at every byte, with every byte changed, and with each field outside its limit under hashes that fit; sections missing, twice and out of order; a decompression bomb, damaged compression; the limits, with the room to grow a table; a stop |
+| `QicFormatTest` | The kinds, flags and limits in [docs/qic-format.md](docs/qic-format.md) against the code |
+| `QicFuzzTest` | The `qic_load` corpus and seeds; the committed file against the writer; a changed section in a file that fits |
 | `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations, the Image seed also to its fields |
 | `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. 4 starts each stopped at once drain whole. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), printing the handles each part leaves by object type, then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |
 | `CaptureRowsAdminTest` (`admin`, `qi_capture_admin_test`) | The whole capture: a file write, a value set, a create, a child process with a 3,000-character command line and a UDP send are rows with path, result, process and stack, the write's with a frame in `ntdll.dll`, loaded long before, and with kernel and user frames, the file and key opened before the start; the write's time between two performance counter reads around it; the costly option starts or reports unavailable; no session or `qi-` thread after a stop, the destructor and the shutdown |

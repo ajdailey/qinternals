@@ -13,8 +13,8 @@
 
 namespace qi::capture {
 
-// The names this PC gives paths now. A path that no drive of the last answer covers is handed in
-// as `missed`, so that a drive added since is found; empty at first.
+// The names this PC gives paths now. A path that no drive of the last answer covers, other than a
+// network path, is handed in as `missed`, so that a drive added since is found; empty at first.
 using PathNameSource = std::function<PathNames(std::wstring_view missed)>;
 
 // A file QicWriter wrote.

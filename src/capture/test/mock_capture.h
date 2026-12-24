@@ -53,6 +53,7 @@ inline constexpr std::uint32_t kMockGap = 3;
                                               .buffers_lost = 17},
                                    .elapsed_ms = 18'500,
                                    .complete = false,
+                                   .ended = true,
                                    .reason = L"mock reason",
                                    .filter_reason = L"mock build"};
   return kFacts;

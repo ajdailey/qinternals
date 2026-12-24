@@ -73,7 +73,7 @@ Result<void> QicSegmentReader::Read(std::span<const IndexEntry> entries, LoadedR
       if (entry.kind != kind) {
         continue;
       }
-      if (Result<void> read = ReadTable(entry).and_then([&] { return CheckRoom(to); }); !read) {
+      if (Result<void> read = ReadTable(entry, to).and_then([&] { return CheckRoom(to); }); !read) {
         return read;
       }
     }
@@ -86,18 +86,23 @@ Result<void> QicSegmentReader::Read(std::span<const IndexEntry> entries, LoadedR
       return read;
     }
   }
-  ++to.segments;
   to.retained.strings += segment_->strings.RetainedBytes();
   to.retained.processes += segment_->processes.RetainedBytes();
   to.retained.modules += segment_->modules.RetainedBytes();
   to.retained.frames += segment_->frames.RetainedBytes();
+  to.retained.segments += sizeof(EventSegment);
   return {};
 }
 
-Result<void> QicSegmentReader::ReadTable(const IndexEntry& entry) {
+Result<void> QicSegmentReader::ReadTable(const IndexEntry& entry, const LoadedRows& to) {
   const Result<std::span<const std::byte>> content = loader_->Load(entry);
   if (!content) {
     return std::unexpected(content.error());
+  }
+  if (entry.kind == SectionKind::kStrings) {
+    if (Result<void> room = ReserveStrings(entry.count, to); !room) {
+      return room;
+    }
   }
   ByteReader from(*content);
   std::wstring text;
@@ -149,6 +154,11 @@ const wchar_t* QicSegmentReader::ProblemOf(const StoredEvent& row) const {
   if (!IsText(row.path) || !IsText(row.detail)) {
     return L"the text";
   }
+  // As Merger::StoreMarker makes one.
+  if (row.kind == EventKind::kDropped &&
+      (row.path != 0 || row.detail != 0 || row.frames != 0 || row.duration != kNoDuration)) {
+    return L"the marker";
+  }
   return row.frames > kMaxFrames ? L"the stack" : nullptr;
 }
 
@@ -194,11 +204,24 @@ Result<void> QicSegmentReader::ReadChunk(const IndexEntry& entry, LoadedRows& to
   return {};
 }
 
-Result<void> QicSegmentReader::CheckRoom(const LoadedRows& to) const {
-  const std::uint64_t bytes = to.retained.Total() + ((to.segments + 1) * sizeof(EventSegment)) +
-                              segment_->strings.RetainedBytes() +
-                              segment_->processes.RetainedBytes() +
-                              segment_->modules.RetainedBytes() + segment_->frames.RetainedBytes();
+Result<void> QicSegmentReader::ReserveStrings(std::size_t count, const LoadedRows& to) {
+  const std::size_t needed = strings_.size() + count;
+  if (needed <= strings_.capacity()) {
+    return {};
+  }
+  const std::size_t grown = std::max(needed, strings_.capacity() * 2);
+  // The old buffer stays until the new one has its content.
+  return CheckRoom(to, grown * sizeof(StringId)).and_then([&]() -> Result<void> {
+    strings_.reserve(grown);
+    return {};
+  });
+}
+
+Result<void> QicSegmentReader::CheckRoom(const LoadedRows& to, std::size_t more) const {
+  const std::uint64_t bytes =
+      to.retained.Total() + sizeof(EventSegment) + segment_->strings.RetainedBytes() +
+      segment_->processes.RetainedBytes() + segment_->modules.RetainedBytes() +
+      segment_->frames.RetainedBytes() + (strings_.capacity() * sizeof(StringId)) + more;
   return bytes <= retained_bytes_
              ? Result<void>()
              : std::unexpected(Error::Win32(kErrorFileTooLarge, L"capture file in memory"));

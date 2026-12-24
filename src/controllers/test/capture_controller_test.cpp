@@ -309,12 +309,13 @@ TEST_F(CaptureControllerTest, StopWhileStartingCancelsTheStart) {
 
 TEST_F(CaptureControllerTest, ALoadShowsTheFilesCaptureWithItsCommands) {
   EXPECT_EQ(Commands(), "S---L");
-  controller_->LoadCapture(L"mock.qic");
-  EXPECT_EQ(service_.loads(), std::vector<std::wstring>{L"mock.qic"});
+  const services::CaptureLoad load{.file = L"mock.qic", .output = L"mock.csv"};
+  controller_->LoadCapture(load);
+  EXPECT_EQ(service_.loads(), std::vector{load});
   EXPECT_TRUE(state().loading);
   EXPECT_TRUE(service_.load_call().raises_busy());
   EXPECT_EQ(Commands(), "-----");
-  controller_->LoadCapture(L"other.qic");
+  controller_->LoadCapture({.file = L"other.qic"});
   controller_->StartCapture({});
   EXPECT_EQ(service_.loads().size(), 1U);
   EXPECT_TRUE(service_.starts().empty());
@@ -330,26 +331,32 @@ TEST_F(CaptureControllerTest, AFailedOrCanceledLoadKeepsTheLastCapture) {
   EXPECT_EQ(Commands(), "-TCE-");
   service_.Update({.status = CaptureStatus::kEnded, .events = kEvents, .reason = L"mock end"});
   service_.Stopped(Stopped());
-  controller_->LoadCapture(L"mock.qic");
+  controller_->LoadCapture({.file = L"mock.qic"});
   service_.Loaded(std::unexpected(Error::Win32(services::kErrorFileCorrupt, L"mock load")));
   EXPECT_EQ(state().failure.code, services::kErrorFileCorrupt);
   EXPECT_EQ(state().capture.events, kEvents);
   EXPECT_EQ(state().capture.status, CaptureStatus::kEnded);
+  EXPECT_FALSE(state().capture.file_refused);
   EXPECT_EQ(Commands(), "S-CEL");
-  controller_->LoadCapture(L"mock.qic");
+  service_.current().file_refused = true;
+  controller_->LoadCapture({.file = L"mock.qic"});
+  service_.Loaded(std::unexpected(Error::Win32(services::kErrorFileReadOnly, L"mock file")));
+  EXPECT_TRUE(state().capture.file_refused) << "the failure is the output's";
+  EXPECT_EQ(state().capture.events, kEvents);
+  controller_->LoadCapture({.file = L"mock.qic"});
   EXPECT_EQ(state().failure, CaptureFailure{});
   controller_->CancelLoad();
   EXPECT_EQ(service_.load_call().cancels(), 1);
   service_.Loaded(std::unexpected(Canceled()));
   EXPECT_EQ(state().failure, CaptureFailure{});
   EXPECT_EQ(state().capture.events, kEvents);
-  controller_->LoadCapture(L"mock.qic");
+  controller_->LoadCapture({.file = L"mock.qic"});
   service_.Loaded(Stopped(kMoreEvents));
   EXPECT_EQ(state().capture.status, CaptureStatus::kStopped) << "the ended one is gone";
 }
 
 TEST_F(CaptureControllerTest, StopCancelsALoad) {
-  controller_->LoadCapture(L"mock.qic");
+  controller_->LoadCapture({.file = L"mock.qic"});
   controller_->Stop();
   EXPECT_EQ(service_.load_call().cancels(), 1);
   const std::size_t shown = view_.states().size();

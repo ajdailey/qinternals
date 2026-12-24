@@ -92,8 +92,8 @@ class CaptureController final : public ControllerBase {
   void ExportCapture(std::wstring path);
   // Ends an export in progress without a file; nothing otherwise.
   void CancelExport();
-  // Shows the capture file at `path` in place of the last capture, which stays when the load fails.
-  void LoadCapture(std::wstring path);
+  // Shows a capture file in place of the last capture, which stays when the load fails.
+  void LoadCapture(services::CaptureLoad load);
   // Ends a load in progress; nothing otherwise.
   void CancelLoad();
 

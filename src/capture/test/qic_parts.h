@@ -68,7 +68,8 @@ inline constexpr FieldAt kFirstLoss{.at = 24, .width = 8};
 inline constexpr FieldAt kLastLoss{.at = 72, .width = 8};
 inline constexpr FieldAt kElapsed{.at = 80, .width = 8};
 inline constexpr FieldAt kComplete{.at = 88, .width = 4};
-inline constexpr FieldAt kReason{.at = 92, .width = 2};
+inline constexpr FieldAt kEnded{.at = 92, .width = 4};
+inline constexpr FieldAt kReason{.at = 96, .width = 2};
 }  // namespace counts
 namespace names {
 inline constexpr FieldAt kDrives{.at = 0, .width = 4};

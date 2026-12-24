@@ -52,7 +52,7 @@ struct CaptureTexts {
   std::wstring load_failed;    // {0} the path, {1} the error or one of the last eight.
   std::wstring load_canceled;  // {}: the path.
   std::wstring not_capture;    // {}: the Windows error code, as in the seven below.
-  std::wstring newer_version;
+  std::wstring other_version;  // Its format is another than this one reads.
   std::wstring damaged;
   std::wstring too_large;
   std::wstring no_memory;

@@ -167,13 +167,13 @@ void CaptureController::ExportCapture(std::wstring path) {
 
 void CaptureController::CancelExport() { export_ticket_.Cancel(); }
 
-void CaptureController::LoadCapture(std::wstring path) {
+void CaptureController::LoadCapture(services::CaptureLoad load) {
   if (!Enabled(CaptureCommand::kLoad)) {
     return;
   }
   failure_ = {};
   load_ticket_ = service_.Load(
-      std::move(path), NextGeneration(KindOf(Operation::kLoad)),
+      std::move(load), NextGeneration(KindOf(Operation::kLoad)),
       Enter(KindOf(Operation::kLoad), services::Busy::kBusy),
       WhileAlive([this](std::uint64_t generation, Result<services::CaptureUpdate> result) {
         OnLoaded(generation, std::move(result));
@@ -274,8 +274,11 @@ void CaptureController::OnLoaded(std::uint64_t generation, Result<services::Capt
     captured_ = true;
     ended_ = false;
     update_ = *std::move(result);
-  } else if (result.error().code() != services::kErrorCancelled) {
-    failure_ = FailureOf(result.error());
+  } else {
+    update_.file_refused = service_.Current().file_refused;
+    if (result.error().code() != services::kErrorCancelled) {
+      failure_ = FailureOf(result.error());
+    }
   }
   Publish();
 }

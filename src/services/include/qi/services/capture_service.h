@@ -67,9 +67,11 @@ struct CaptureUpdate {
   std::chrono::milliseconds lag{0};      // How far the last row is behind.
   CostlyRows costly = CostlyRows::kOff;
   std::wstring costly_reason{};  // Of kUnavailable.
-  std::wstring reason{};         // Of kEnded, or what the last stop left out.
+  std::wstring reason{};         // Why it ended by itself, or what the last stop left out.
+  bool ended = false;            // It ended by itself: of kEnded, and after its stop or load.
   bool complete = true;          // The last stop stored every event delivered.
-  bool file_refused = false;     // The last start failed at CaptureStart::file, with its error.
+  // The last start or load failed at the file it is to be exported to, with that file's error.
+  bool file_refused = false;
 
   friend bool operator==(const CaptureUpdate&, const CaptureUpdate&) = default;
 };
@@ -82,6 +84,13 @@ struct CaptureStart {
   std::wstring file{};
 
   friend bool operator==(const CaptureStart&, const CaptureStart&) = default;
+};
+
+struct CaptureLoad {
+  std::wstring file{};    // The capture file.
+  std::wstring output{};  // As CaptureStart::file: the load fails before `file` is read.
+
+  friend bool operator==(const CaptureLoad&, const CaptureLoad&) = default;
 };
 
 struct ExportProgress {
@@ -140,12 +149,12 @@ class CaptureService {
   [[nodiscard]] virtual Ticket Export(std::wstring path, std::uint64_t generation, BusyGuard busy,
                                       Updates<ExportProgress> progress,
                                       Completion<ExportedFile> done) = 0;
-  // Busy: loads the capture file at `path` (capture::QicReader) in place of the last capture, on
-  // the I/O pool; starts no session. Current, Clear and Export are then those of the loaded
-  // capture until the next Start that succeeds. The status is kStopped, `complete` and `reason` are
-  // those of its recording. Fails with ERROR_CANCELLED after Cancel or with the reader's error; the
-  // last capture then stays. As a Start, only when stopped.
-  [[nodiscard]] virtual Ticket Load(std::wstring path, std::uint64_t generation, BusyGuard busy,
+  // Busy: loads a capture file (capture::QicReader) in place of the last capture, on the I/O pool;
+  // starts no session. Current, Clear and Export are then those of the loaded capture until the
+  // next Start that succeeds. The status is kStopped; `ended`, `complete` and `reason` are those of
+  // its recording. Fails with ERROR_CANCELLED after Cancel, with the reader's error, or as a Start
+  // does for CaptureLoad::output; the last capture then stays. As a Start, only when stopped.
+  [[nodiscard]] virtual Ticket Load(CaptureLoad load, std::uint64_t generation, BusyGuard busy,
                                     Completion<CaptureUpdate> done) = 0;
 };
 

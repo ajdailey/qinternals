@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "qi/capture/event_store.h"
 #include "qi/capture/qic_reader.h"
 #include "qi/capture/qic_writer.h"
+#include "qi/common/error.h"
 #include "qi/common/version.h"
 #include "qi/native/files.h"
 #include "qi/services/busy.h"
@@ -54,9 +57,11 @@ class CaptureLoadTest : public test::CaptureServiceFixture {
                     .has_value());
   }
 
-  [[nodiscard]] std::shared_ptr<Outcome<CaptureUpdate>> Load(const std::wstring& path) {
+  [[nodiscard]] std::shared_ptr<Outcome<CaptureUpdate>> Load(const std::wstring& path,
+                                                             const std::wstring& output = {}) {
     const auto loaded = std::make_shared<Outcome<CaptureUpdate>>();
-    static_cast<void>(service_->Load(path, kLoad, Enter(Busy::kBusy), Into(loaded)));
+    static_cast<void>(
+        service_->Load({.file = path, .output = output}, kLoad, Enter(Busy::kBusy), Into(loaded)));
     EXPECT_TRUE(Done(loaded));
     EXPECT_EQ(loaded->generation, kLoad);
     return loaded;
@@ -99,6 +104,7 @@ TEST_F(CaptureLoadTest, ALoadedCaptureShowsWhatItsRecordingLeftAndStartsNothing)
       .costly = CostlyRows::kUnavailable,
       .costly_reason = facts.filter_reason,
       .reason = facts.reason,
+      .ended = true,
       .complete = false};
   EXPECT_EQ(*loaded->result, want);
   EXPECT_EQ(service_->Current(), want);
@@ -155,12 +161,29 @@ TEST_F(CaptureLoadTest, AFailedAndACanceledLoadKeepTheLastCapture) {
   EXPECT_EQ(service_->Current(), before);
 
   const auto canceled = std::make_shared<Outcome<CaptureUpdate>>();
-  Ticket ticket = service_->Load(file_, kLoad, Enter(Busy::kBusy), Into(canceled));
+  Ticket ticket = service_->Load({.file = file_}, kLoad, Enter(Busy::kBusy), Into(canceled));
   ticket.Cancel();
   ASSERT_TRUE(Done(canceled));
   // The load can win.
   EXPECT_TRUE(canceled->result.has_value() || canceled->result.error().code() == kErrorCancelled);
   EXPECT_EQ(service_->Current(), before);
+}
+
+// As a recording: before the file is read, so also before what is wrong with it is told.
+TEST_F(CaptureLoadTest, AnOutputThatCannotBeWrittenEndsTheLoadFirst) {
+  Make(Backend());
+  ASSERT_TRUE(Load(file_)->result.has_value());
+  EXPECT_FALSE(service_->Current().file_refused);
+  const CaptureUpdate before = service_->Current();
+  const auto refused = Load(InFolder(L"none.qic"), folder_.path().wstring());
+  ASSERT_FALSE(refused->result.has_value());
+  EXPECT_EQ(refused->result.error().code(), kErrorDirectoryNotSupported);
+  CaptureUpdate want = before;
+  want.file_refused = true;
+  EXPECT_EQ(service_->Current(), want);
+  EXPECT_FALSE(Load(InFolder(L"none.qic"), InFolder(L"mock.csv"))->result.has_value());
+  EXPECT_FALSE(service_->Current().file_refused) << "it is the file to read that is missing";
+  EXPECT_EQ(FilesIn(folder_), 1) << "the check leaves nothing";
 }
 
 TEST_F(CaptureLoadTest, AClearLeavesALoadedCaptureWithoutRows) {
@@ -190,6 +213,70 @@ TEST_F(CaptureLoadTest, ARecordingTakesTheLoadedCapturesPlaceAndALoadTheRecordin
   EXPECT_TRUE(service_->Current().complete);
   ASSERT_TRUE(Load(file_)->result.has_value());
   EXPECT_EQ(service_->Current().events, stored_);
+}
+
+// Through the file, its end is told as it was after the recording's own stop.
+TEST_F(CaptureLoadTest, ARecordingThatEndedByItselfIsLoadedAsOneThatDid) {
+  std::unique_ptr<capture::test::FakeBackend> backend = Backend();
+  const auto source = backend->manifest_source;
+  Make(std::move(backend));
+  for (const bool ends : {true, false}) {
+    static_cast<void>(Start());
+    ASSERT_TRUE(Done(started_));
+    if (ends) {
+      source->End(Error::Win32(capture::test::kErrorBadLength, L"ProcessTrace"));
+      ASSERT_TRUE(Until([this] { return service_->Current().status == CaptureStatus::kEnded; }));
+      EXPECT_TRUE(service_->Current().ended);
+    }
+    Stop();
+    ASSERT_TRUE(Done(stopped_));
+    const CaptureUpdate recorded = service_->Current();
+    EXPECT_EQ(recorded.ended, ends);
+    EXPECT_EQ(recorded.reason.empty(), !ends);
+    const std::wstring path = InFolder(L"ended.qic");
+    ASSERT_TRUE(Export(path)->result.has_value());
+    const auto loaded = Load(path);
+    ASSERT_TRUE(loaded->result.has_value()) << loaded->result.error().ToString();
+    EXPECT_EQ(loaded->result->ended, recorded.ended);
+    EXPECT_EQ(loaded->result->complete, recorded.complete);
+    EXPECT_EQ(loaded->result->reason, recorded.reason);
+  }
+}
+
+// The merge of the last recording outlives its stop: a start is refused before it has replaced the
+// rows, which keep their own options and time.
+TEST_F(CaptureLoadTest, AStartRefusedBesideTheLastRowsKeepsWhatTheyAreFrom) {
+  const auto hold = std::make_shared<std::atomic<bool>>(false);
+  const auto held = std::make_shared<std::atomic<bool>>(false);
+  Make(Backend(), {}, {.now = [hold, held, test = std::this_thread::get_id()] {
+         while (hold->load() && std::this_thread::get_id() != test) {
+           held->store(true);
+           std::this_thread::yield();
+         }
+         return test::kNow;
+       }});
+  static_cast<void>(Start());
+  ASSERT_TRUE(Done(started_));
+  ASSERT_TRUE(Until([this] { return service_->Current().elapsed > std::chrono::milliseconds(0); }));
+  hold->store(true);
+  ASSERT_TRUE(Until([&held] { return held->load(); }));
+  Stop();
+  ASSERT_TRUE(Done(stopped_));
+  const CaptureUpdate before = service_->Current();
+  static_cast<void>(Start({.stacks = false}));
+  EXPECT_TRUE(Done(started_));
+  const CaptureUpdate after = service_->Current();
+  const std::wstring path = InFolder(L"own.qic");
+  const auto exported = Export(path);
+  hold->store(false);
+  ASSERT_FALSE(started_->result.has_value());
+  EXPECT_EQ(started_->result.error().code(), capture::test::kErrorInvalidState);
+  EXPECT_EQ(after, before);
+  ASSERT_TRUE(exported->result.has_value());
+  const Result<capture::LoadedCapture> own = capture::QicReader().Load(path, {});
+  ASSERT_TRUE(own.has_value()) << own.error().ToString();
+  EXPECT_TRUE(own->facts.stacks);
+  EXPECT_EQ(std::chrono::milliseconds(own->facts.elapsed_ms), before.elapsed);
 }
 
 // A recording saved to a capture file tells what this PC and this run are.

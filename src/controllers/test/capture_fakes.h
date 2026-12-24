@@ -58,10 +58,11 @@ class FakeCaptureService final : public services::CaptureService {
     return export_call_.Ticket();
   }
 
-  services::Ticket Load(std::wstring path, std::uint64_t generation, services::BusyGuard busy,
+  services::Ticket Load(services::CaptureLoad load, std::uint64_t generation,
+                        services::BusyGuard busy,
                         services::Completion<services::CaptureUpdate> done) override {
     check_->Check("Load");
-    loads_.push_back(std::move(path));
+    loads_.push_back(std::move(load));
     load_call_.Take(generation, std::move(busy), std::move(done));
     return load_call_.Ticket();
   }
@@ -105,7 +106,7 @@ class FakeCaptureService final : public services::CaptureService {
     return starts_;
   }
   [[nodiscard]] const std::vector<std::wstring>& exports() const noexcept { return exports_; }
-  [[nodiscard]] const std::vector<std::wstring>& loads() const noexcept { return loads_; }
+  [[nodiscard]] const std::vector<services::CaptureLoad>& loads() const noexcept { return loads_; }
   [[nodiscard]] int clears() const noexcept { return clears_; }
   [[nodiscard]] Pending<services::CaptureUpdate>& start_call() noexcept { return start_call_; }
   [[nodiscard]] Pending<services::CaptureUpdate>& stop_call() noexcept { return stop_call_; }
@@ -118,7 +119,7 @@ class FakeCaptureService final : public services::CaptureService {
   services::CaptureUpdate current_{};
   std::vector<services::CaptureStart> starts_;
   std::vector<std::wstring> exports_;
-  std::vector<std::wstring> loads_;
+  std::vector<services::CaptureLoad> loads_;
   int clears_ = 0;
   Pending<services::CaptureUpdate> start_call_;
   Pending<services::CaptureUpdate> stop_call_;

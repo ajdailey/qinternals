@@ -335,7 +335,8 @@ The CSV file has one row for each event, with these columns:
 
 #### Capture files
 
-A capture file keeps everything `qi` recorded, compressed. To convert one to CSV:
+A capture file (`.qic`) contains all events that `qi` kept, compressed. Use it with the version of
+QInternals that saved it: a later version may not open it. To keep a recording, convert it to CSV:
 
 1. Run `qi capture --load <file.qic> -o <file.csv>`, for example
    `qi capture --load C:\Captures\mock.qic -o C:\Captures\mock.csv`. Administrator rights are not
@@ -346,11 +347,15 @@ Without `-o`, `qi` prints only the counts of the recording.
 
 - The CSV file is the same as one written directly after the recording. It has the drive letters and
   the UTC offset of the PC that recorded, also when you convert it on another PC.
-- A capture file contains the paths, command lines and network addresses of the recorded activity, as
-  the CSV file does, and can contain the security identifier (SID) of the user who recorded. A
-  command line can contain a password. Check who can open the file before you share it.
-- A file that is damaged, incomplete or saved by a newer version of QInternals is not read. `qi`
-  prints the reason, and the exit code is 1.
+- Before you share a capture file, note that it contains more than the CSV file:
+  - the command line of every process that has an event, also of one started before the recording. A
+    command line can contain a password;
+  - the full path of each program, and of each DLL in a stack. A path can contain a user name;
+  - the Windows version and the UTC offset of the PC;
+  - the security identifier (SID) of the user who recorded, when a recorded registry path contains
+    it.
+- `qi` does not read a file that is damaged, incomplete or saved in the format of another version of
+  QInternals. It prints the reason, and the exit code is 1.
 
 | Exit code | Meaning |
 |---|---|
@@ -423,7 +428,7 @@ each architecture:
 | Path | Contents |
 |---|---|
 | `apps/` | Entry points, manifests and resources of `qinternals.exe` and `qi.exe` |
-| `src/common/` | Error codes, result type, the `LogSink` interface, process identity, CSV fields and version |
+| `src/common/` | Error codes, result type, the `LogSink` interface, process identity, CSV fields, text on one line and version |
 | [`src/native/`](src/native/README.md) | Native-access library: owner types, scoped token state, undocumented-interface probes and layout tables |
 | [`src/workers/`](src/workers/README.md) | Thread pools, dedicated and terminable threads, the task wrapper, dispatchers and the ordered shutdown |
 | [`src/log/`](src/log/README.md) | App log and debug log file |

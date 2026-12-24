@@ -37,6 +37,7 @@ struct CaptureFacts {
   LossCounts losses{};
   std::uint64_t elapsed_ms = 0;
   bool complete = true;
+  bool ended = false;
   std::wstring reason{};
   std::wstring filter_reason{};  // Of FilterOperations::kUnavailable.
 };

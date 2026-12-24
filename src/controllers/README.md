@@ -486,7 +486,8 @@ stop or load, whether a load is in flight, and the last export.
   can be a free name beside a target that could not be replaced. `CancelExport` gives `kCanceled`, another error
   `kFailed`.
 - `LoadCapture` shows a capture file in place of the last capture. A failed or canceled load keeps the
-  last capture; only a failed one sets `failure`. `CancelLoad` ends it.
+  last capture; only a failed one sets `failure`, and `CaptureUpdate::file_refused` when it is the
+  output file's. `CancelLoad` ends it.
 - `Stop` cancels a start, an export and a load. The program's shutdown stops a running capture.
 
 | Command | Enabled when |

@@ -17,6 +17,7 @@ qi_add_core_library(
   src/event_text.cpp
   src/file_renames.cpp
   src/filter_passes.cpp
+  src/hash_index.cpp
   src/kernel_decoder.cpp
   src/losses.cpp
   src/lru_slots.cpp
@@ -87,6 +88,7 @@ qi_add_test(
   test/name_table_test.cpp
   test/qic_fuzz_test.cpp
   test/qic_changes.cpp
+  test/qic_format_test.cpp
   test/qic_parts.cpp
   test/qic_reader_test.cpp
   test/qic_writer_test.cpp
@@ -100,12 +102,13 @@ target_compile_definitions(
   qi_capture_test
   PRIVATE QI_FUZZ_REPLAY "QI_ETW_PAYLOAD_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/etw_payload/corpus\""
           "QI_ETW_PAYLOAD_GENERATED=L\"${CMAKE_BINARY_DIR}/fuzz-seeds/etw_payload\""
+          "QI_QIC_FORMAT_DOCUMENT=L\"${CMAKE_CURRENT_SOURCE_DIR}/docs/qic-format.md\""
           "QI_QIC_LOAD_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/qic_load/corpus\""
           "QI_QIC_LOAD_GENERATED=L\"${CMAKE_BINARY_DIR}/fuzz-seeds/qic_load\"")
 target_include_directories(qi_capture_test PRIVATE src test
                                                    "${PROJECT_SOURCE_DIR}/fuzz/etw_payload"
                                                    "${PROJECT_SOURCE_DIR}/fuzz/qic_load")
-target_link_libraries(qi_capture_test PRIVATE qi::test_support qi::native_testing)
+target_link_libraries(qi_capture_test PRIVATE qi::test_support qi::native_testing qi::paths)
 
 # Elevated: both capture sessions on this system, the open-handle snapshot and every stop path; the
 # whole capture's rows for a fixture's actions.
