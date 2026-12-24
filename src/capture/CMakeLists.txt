@@ -77,6 +77,7 @@ qi_add_test(
   test/merge_command_line_test.cpp
   test/merge_files_test.cpp
   test/merge_images_test.cpp
+  test/merge_maps_test.cpp
   test/merge_memory_test.cpp
   test/merge_names_test.cpp
   test/merge_network_test.cpp

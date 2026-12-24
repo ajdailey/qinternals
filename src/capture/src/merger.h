@@ -99,6 +99,10 @@ class Merger {
   void OnProcess(const HeldRecord& held);
   void OnNetwork(const HeldRecord& held);
   void OnMap(const HeldRecord& held);
+  // The name of a map's file from the window: that of the first file object to show the map's file
+  // key after it, when the object had that name at the map's time and no close, create, key name or
+  // gap between the two tells of a reuse.
+  [[nodiscard]] EventNames::Found NameShownAfter(const HeldRecord& held);
   void OnFilter(const HeldRecord& held);
   // A path record that came before its operation: joined to it.
   void OnPath(HeldRecord& held, std::uint32_t slot);

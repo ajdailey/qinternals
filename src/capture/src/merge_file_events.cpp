@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -11,12 +12,14 @@
 #include "file_renames.h"
 #include "merger.h"
 #include "qi/capture/decoders.h"
+#include "qi/native/text.h"
 #include "record_text.h"
 
 namespace qi::capture::detail {
 namespace {
 
 constexpr std::uint32_t kFirstFailure = 0x80000000;  // Warnings and errors.
+constexpr int kMostLookedAt = 256;  // Records of a file key that NameShownAfter looks at.
 
 [[nodiscard]] bool SetsInformation(Operation operation) noexcept {
   return operation == Operation::kFileSetInformation || operation == Operation::kFileSetDelete ||
@@ -202,7 +205,50 @@ void Merger::OnMap(const HeldRecord& held) {
   const bool map = held.record.operation == Operation::kMapFile;
   StoredEvent row = RowOf(held, map ? EventKind::kFileMap : EventKind::kFileUnmap);
   row.info = 0;  // The opcode, which the kind tells.
-  StoreNamed(held, row, names_.File(0, held.record.key, false));
+  EventNames::Found found = names_.File(0, held.record.key, false);
+  if (!found.name) {
+    found = NameShownAfter(held);
+  }
+  StoreNamed(held, row, found);
+}
+
+EventNames::Found Merger::NameShownAfter(const HeldRecord& held) {
+  // A marker does not tell when in its channel the records before it were lost.
+  if (held.late || held_.HoldsGap()) {
+    return {};
+  }
+  std::optional<std::wstring> given;  // By the key's name records after the map.
+  std::uint32_t at = held.next;
+  for (int looked = 0; at != kNoSlot && looked < kMostLookedAt; ++looked) {
+    const HeldRecord& after = held_.At(at);
+    at = after.next;
+    if (after.record.operation == Operation::kKernelFileNameDelete) {
+      return {};
+    }
+    if (after.record.operation == Operation::kKernelFileName) {
+      std::wstring name = Utf16Text(after.Bytes(Part::kName));
+      if (given && !native::EqualsIgnoringCase(*given, name)) {
+        return {};
+      }
+      given = std::move(name);
+      continue;
+    }
+    if (after.record.operation != Operation::kKernelFileOperation) {
+      continue;
+    }
+    // Names are as of the map: no record after it has been taken.
+    EventNames::Found found = names_.File(after.record.object, held.record.key, false);
+    // A name of the start can be of an object closed and used again before the sessions started.
+    if (!found.name || found.time == kBeforeCapture || found.time < gap_) {
+      continue;
+    }
+    const std::uint32_t change = held_.FirstChange(after.record.object);
+    if (change != kNoSlot && held_.At(change).Order() < after.Order()) {
+      continue;
+    }
+    return !given || native::EqualsIgnoringCase(*given, *found.name) ? found : EventNames::Found{};
+  }
+  return {};
 }
 
 void Merger::OnFilter(const HeldRecord& held) {

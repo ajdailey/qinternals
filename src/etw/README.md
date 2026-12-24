@@ -157,9 +157,9 @@ version took 190 to 260 ms on a quiet 26300 and 0.3 to 3.0 s under load, on the 
 | Registry key control blocks | 2 | 22 to 25 |
 | Process | 4 | 1, 2, 3 |
 
-Each has the fields and types of TDH's answer on 26300, except FileIo 0, FileIo 77 and Registry 24:
-their events did not arrive there, so they have the layout of the other events of their documented
-class and are not compared. `ClassicLayoutsAdminTest` compares each layout whose event arrives. To
+Each has the fields and types of TDH's answer on 26300, FileIo 77 on 26100. FileIo 0 and Registry 24
+arrived on neither: they have the layout of the other events of their documented class and are not
+compared. `ClassicLayoutsAdminTest` compares each layout whose event arrives. To
 add a version, take the layout that test prints for it. A version without a built-in layout is asked
 of TDH, once per key; `CaptureSessions` logs a WARN before that call.
 

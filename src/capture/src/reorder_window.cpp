@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "qi/etw/classic_events.h"
+
 namespace qi::capture::detail {
 namespace {
 
@@ -20,6 +22,20 @@ namespace {
 constexpr std::size_t kKeptHeap = 4096;
 constexpr std::size_t kSparse = 4;
 constexpr std::uint64_t kNoChain = 0;
+
+// Kernel addresses are aligned, so these chains and an IRP's never share an id.
+[[nodiscard]] constexpr std::uint64_t KeyChain(std::uint64_t key) noexcept {
+  return key != 0 ? key + 1 : kNoChain;
+}
+[[nodiscard]] constexpr std::uint64_t ObjectChain(std::uint64_t object) noexcept {
+  return object != 0 ? object + 2 : kNoChain;
+}
+
+[[nodiscard]] bool IsChange(const RawRecord& record) noexcept {
+  return record.operation == Operation::kKernelFileCreate ||
+         (record.operation == Operation::kKernelFileOperation &&
+          record.info == etw::file_io::kClose);
+}
 
 // Moves the match id in front of the record's stack to its field. Returns the bytes taken out.
 [[nodiscard]] std::size_t TakeStackMatch(HeldRecord& held) {
@@ -51,6 +67,15 @@ std::uint64_t ReorderWindow::ChainOf(const RawRecord& record) noexcept {
     case Operation::kProcessStop:
     case Operation::kKernelProcessStart:
       return std::uint64_t{record.pid} + 1;
+    case Operation::kMapFile:
+    case Operation::kUnmapFile:
+      return KeyChain(record.key);
+    case Operation::kKernelFileName:
+    case Operation::kKernelFileNameDelete:
+      return KeyChain(record.object);
+    case Operation::kKernelFileCreate:
+    case Operation::kKernelFileOperation:
+      return IsChange(record) ? ObjectChain(record.object) : KeyChain(record.key);
     default:
       return record.source == Source::kFile ? record.irp : kNoChain;
   }
@@ -80,6 +105,7 @@ std::uint32_t ReorderWindow::Add(Channel channel, const RawRecord& record,
   const auto from = static_cast<std::size_t>(channel);
   gaps_.at(from) += record.dropped_before != 0 ? 1U : 0U;
   held.gap = gaps_.at(from);
+  held_gaps_ += record.dropped_before != 0 ? 1U : 0U;
   const Entry entry{.order = held.Order(), .slot = slot};
   held.late = taken_ && entry.order < *taken_;
   Run& run = runs_.at(from);
@@ -148,6 +174,7 @@ void ReorderWindow::Release(std::uint32_t slot) {
     stacks_.Erase(match);
   }
   bytes_ -= slots_.At(slot).TextBytes();
+  held_gaps_ -= slots_.At(slot).record.dropped_before != 0 ? 1U : 0U;
   slots_.Release(slot);
   --size_;
 }
@@ -185,6 +212,10 @@ void ReorderWindow::JoinStacks(std::uint32_t slot) {
   kernel.stack_match = 0;
 }
 
+std::uint32_t ReorderWindow::FirstChange(std::uint64_t object) const {
+  return changes_.Find(ObjectChain(object)).value_or(kNoSlot);
+}
+
 void ReorderWindow::Link(std::uint32_t slot) {
   HeldRecord& held = slots_.At(slot);
   const std::uint64_t chain = ChainOf(held.record);
@@ -202,6 +233,8 @@ void ReorderWindow::Link(std::uint32_t slot) {
   held.next = after;
   if (before != kNoSlot) {
     slots_.At(before).next = slot;
+  } else if (IsChange(held.record)) {
+    changes_.Set(chain, slot);
   }
   if (after != kNoSlot) {
     slots_.At(after).previous = slot;
@@ -218,6 +251,12 @@ void ReorderWindow::Unlink(std::uint32_t slot) {
   }
   if (held.previous != kNoSlot) {
     slots_.At(held.previous).next = held.next;
+  } else if (IsChange(held.record)) {
+    if (held.next != kNoSlot) {
+      changes_.Set(chain, held.next);
+    } else {
+      changes_.Erase(chain);
+    }
   }
   if (held.next != kNoSlot) {
     slots_.At(held.next).previous = held.previous;
