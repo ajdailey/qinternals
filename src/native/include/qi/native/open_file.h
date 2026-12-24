@@ -41,6 +41,7 @@ class OpenFile {
   // Whether the file's volume identifies a file by the place of its directory entry, which another
   // file can take: FAT and exFAT (GetVolumeInformationByHandleW's file system name).
   [[nodiscard]] Result<bool> EntryPlaceIds() const;
+  [[nodiscard]] Result<std::uint64_t> Size() const;
   // The bytes of `range`, fewer at the end of the file, none past it.
   [[nodiscard]] Result<std::vector<std::byte>> Read(ByteRange range) const;
 

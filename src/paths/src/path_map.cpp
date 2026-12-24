@@ -73,9 +73,8 @@ struct Prefix {
 
 namespace detail {
 struct PathTable {
-  std::vector<Prefix> prefixes;             // Longest NT prefix first.
-  std::vector<native::DriveDevice> drives;  // Letter to target, for ToNt.
-  std::wstring user_sid;
+  std::vector<Prefix> prefixes;  // Longest NT prefix first.
+  DeviceTable devices;
 };
 }  // namespace detail
 
@@ -104,13 +103,12 @@ using detail::PathTable;
   table->prefixes.push_back(Prefix{.nt = std::wstring(kRegistryUser), .display = L"HKU"});
   if (!devices.windows_directory.empty()) {
     table->prefixes.push_back(
-        Prefix{.nt = std::wstring(kSystemRoot), .display = std::move(devices.windows_directory)});
+        Prefix{.nt = std::wstring(kSystemRoot), .display = devices.windows_directory});
   }
   // Longest first; equal lengths keep their order, so the first drive letter of a device wins.
   std::ranges::stable_sort(table->prefixes, std::ranges::greater{},
                            [](const Prefix& prefix) { return prefix.nt.size(); });
-  table->drives = std::move(devices.drives);
-  table->user_sid = std::move(devices.user_sid);
+  table->devices = std::move(devices);
   return table;
 }
 
@@ -176,8 +174,9 @@ using detail::PathTable;
   if (StartsWithDrive(path)) {
     const wchar_t letter = Upper(path.at(0));
     const auto drive = std::ranges::find_if(
-        table.drives, [letter](const native::DriveDevice& d) { return Upper(d.letter) == letter; });
-    if (drive == table.drives.end()) {
+        table.devices.drives,
+        [letter](const native::DriveDevice& d) { return Upper(d.letter) == letter; });
+    if (drive == table.devices.drives.end()) {
       return std::unexpected(Error::Win32(kErrorPathNotFound, std::format(L"ToNt({})", path)));
     }
     const std::wstring_view rest = path.substr(2);
@@ -200,9 +199,9 @@ using detail::PathTable;
     std::wstring_view name;
     std::wstring nt;
   };
-  const std::wstring user = table.user_sid.empty()
+  const std::wstring user = table.devices.user_sid.empty()
                                 ? std::wstring()
-                                : std::format(L"{}\\{}", kRegistryUser, table.user_sid);
+                                : std::format(L"{}\\{}", kRegistryUser, table.devices.user_sid);
   const std::array roots = {
       Root{.name = L"HKLM", .nt = std::wstring(kRegistryMachine)},
       Root{.name = L"HKEY_LOCAL_MACHINE", .nt = std::wstring(kRegistryMachine)},
@@ -248,6 +247,8 @@ std::shared_ptr<const PathTable> PathMap::Current() const {
   const std::scoped_lock lock(table_mutex_);
   return table_;
 }
+
+DeviceTable PathMap::Devices() const { return Current()->devices; }
 
 bool PathMap::RebuiltSince(const std::shared_ptr<const PathTable>& missed) const {
   const std::scoped_lock rebuilding(rebuild_mutex_);

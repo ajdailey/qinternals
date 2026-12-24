@@ -29,7 +29,15 @@ qi_add_core_library(
   src/name_table.cpp
   src/open_objects.cpp
   src/payload_fields.cpp
+  src/path_name_use.cpp
   src/process_tracker.cpp
+  src/qic_index.cpp
+  src/qic_reader.cpp
+  src/qic_records.cpp
+  src/qic_sections.cpp
+  src/qic_segment_reader.cpp
+  src/qic_segment_writer.cpp
+  src/qic_writer.cpp
   src/record_channel.cpp
   src/record_text.cpp
   src/reorder_window.cpp
@@ -47,7 +55,8 @@ target_link_libraries(
 # Default lane: the queue and channel, loss accounting, every decoder over synthetic events, the
 # sink, the start and stop sequence over a fake backend, and the etw_payload seed corpus (the
 # committed Kernel-Network seeds and the classic seeds this test generates into the preset's build
-# directory) through its harness.
+# directory) through its harness, and so the qic_load corpus; the capture file read back and made
+# wrong.
 qi_add_test(
   capture
   test/capture_sessions_test.cpp
@@ -76,17 +85,26 @@ qi_add_test(
   test/merge_stack_modules_test.cpp
   test/merge_stacks_test.cpp
   test/name_table_test.cpp
+  test/qic_fuzz_test.cpp
+  test/qic_changes.cpp
+  test/qic_parts.cpp
+  test/qic_reader_test.cpp
+  test/qic_writer_test.cpp
   test/record_channel_test.cpp
   test/spsc_queue_test.cpp
   test/stack_index_test.cpp
   test/text_cache_test.cpp
-  ../../fuzz/etw_payload/etw_payload_fuzz.cpp)
+  ../../fuzz/etw_payload/etw_payload_fuzz.cpp
+  ../../fuzz/qic_load/qic_load_fuzz.cpp)
 target_compile_definitions(
   qi_capture_test
   PRIVATE QI_FUZZ_REPLAY "QI_ETW_PAYLOAD_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/etw_payload/corpus\""
-          "QI_ETW_PAYLOAD_GENERATED=L\"${CMAKE_BINARY_DIR}/fuzz-seeds/etw_payload\"")
+          "QI_ETW_PAYLOAD_GENERATED=L\"${CMAKE_BINARY_DIR}/fuzz-seeds/etw_payload\""
+          "QI_QIC_LOAD_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/qic_load/corpus\""
+          "QI_QIC_LOAD_GENERATED=L\"${CMAKE_BINARY_DIR}/fuzz-seeds/qic_load\"")
 target_include_directories(qi_capture_test PRIVATE src test
-                                                   "${PROJECT_SOURCE_DIR}/fuzz/etw_payload")
+                                                   "${PROJECT_SOURCE_DIR}/fuzz/etw_payload"
+                                                   "${PROJECT_SOURCE_DIR}/fuzz/qic_load")
 target_link_libraries(qi_capture_test PRIVATE qi::test_support qi::native_testing)
 
 # Elevated: both capture sessions on this system, the open-handle snapshot and every stop path; the

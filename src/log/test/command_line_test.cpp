@@ -236,6 +236,38 @@ TEST(CommandLineTest, ParsesTheCaptureCommand) {
   const auto bare = ParseCommandLine(Arguments{L"capture"}, Program::kQi);
   ASSERT_TRUE(bare);
   EXPECT_EQ(bare->capture, CaptureArguments{});
+  const auto file =
+      ParseCommandLine(Arguments{L"capture", L"-o", L"mock.Qic", L"--seconds", L"1"}, Program::kQi);
+  ASSERT_TRUE(file);
+  EXPECT_EQ(file->capture, (CaptureArguments{.output = L"mock.Qic", .seconds = 1}));
+}
+
+TEST(CommandLineTest, ParsesTheLoadOfACapture) {
+  for (const Arguments& arguments :
+       {Arguments{L"capture", L"--load", L"a.QIC", L"-o", L"b.csv", L"-l"},
+        Arguments{L"capture", L"-o", L"b.csv", L"-l", L"--load", L"a.QIC"}}) {
+    const auto parsed = ParseCommandLine(arguments, Program::kQi);
+    ASSERT_TRUE(parsed);
+    EXPECT_TRUE(parsed->log_file);
+    EXPECT_EQ(parsed->capture, (CaptureArguments{.output = L"b.csv", .load = L"a.QIC"}));
+  }
+  const auto refused = [](const Arguments& arguments) {
+    const auto parsed = ParseCommandLine(arguments, Program::kQi);
+    return parsed ? UsageError{} : parsed.error();
+  };
+  for (const wchar_t* path : {L"mock.csv", L"mock", L".qic", L""}) {
+    EXPECT_EQ(refused({L"capture", L"--load", path}),
+              (UsageError{.problem = UsageProblem::kNotQic, .argument = path}));
+  }
+  for (const wchar_t* option : {L"--costly", L"--no-stacks"}) {
+    const UsageError want{.problem = UsageProblem::kNotWithLoad, .argument = option};
+    EXPECT_EQ(refused({L"capture", L"--load", L"a.qic", option}), want);
+    EXPECT_EQ(refused({L"capture", option, L"--load", L"a.qic"}), want);
+  }
+  EXPECT_EQ(refused({L"capture", L"--seconds", L"2", L"--load", L"a.qic"}),
+            (UsageError{.problem = UsageProblem::kNotWithLoad, .argument = L"--seconds"}));
+  EXPECT_EQ(refused({L"capture", L"-o", L"b.qic", L"--load", L"a.qic"}),
+            (UsageError{.problem = UsageProblem::kNotCsv, .argument = L"b.qic"}));
 }
 
 TEST(CommandLineTest, RefusesWhatTheCaptureCommandDoesNotTake) {
@@ -243,20 +275,21 @@ TEST(CommandLineTest, RefusesWhatTheCaptureCommandDoesNotTake) {
     const auto parsed = ParseCommandLine(arguments, program);
     return parsed ? UsageError{} : parsed.error();
   };
-  for (const wchar_t* option : {L"-o", L"--seconds"}) {
+  for (const wchar_t* option : {L"-o", L"--seconds", L"--load"}) {
     EXPECT_EQ(refused({L"capture", option}),
               (UsageError{.problem = UsageProblem::kMissingValue, .argument = option}));
   }
-  for (const wchar_t* path : {L"mock.qic", L"mock", L".csv", L"mock.csv.", L"mockcsv", L""}) {
+  for (const wchar_t* path :
+       {L"mock.txt", L"mock", L".csv", L".qic", L"mock.csv.", L"mockcsv", L""}) {
     EXPECT_EQ(refused({L"capture", L"-o", path}),
-              (UsageError{.problem = UsageProblem::kNotCsv, .argument = path}));
+              (UsageError{.problem = UsageProblem::kNotOutput, .argument = path}));
   }
   for (const wchar_t* seconds :
        {L"0", L"-1", L"+1", L"1.5", L"1s", L" 1", L"", L"4294967296", L"99999999999999999999999"}) {
     EXPECT_EQ(refused({L"capture", L"--seconds", seconds}),
               (UsageError{.problem = UsageProblem::kBadSeconds, .argument = seconds}));
   }
-  for (const wchar_t* argument : {L"mock.csv", L"-v", L"--load", L"--version", L"capture"}) {
+  for (const wchar_t* argument : {L"mock.csv", L"-v", L"--Load", L"--version", L"capture"}) {
     EXPECT_EQ(refused({L"capture", argument}),
               (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = argument}));
   }
@@ -273,7 +306,11 @@ TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
       {L"all.bin", std::nullopt},
       {L"capture.bin", std::nullopt},
       {L"capture_bad_seconds.bin", UsageProblem::kBadSeconds},
+      {L"capture_load.bin", std::nullopt},
+      {L"capture_load_costly.bin", UsageProblem::kNotWithLoad},
       {L"capture_not_csv.bin", UsageProblem::kNotCsv},
+      {L"capture_not_output.bin", UsageProblem::kNotOutput},
+      {L"capture_not_qic.bin", UsageProblem::kNotQic},
       {L"debug.bin", std::nullopt},
       {L"file.bin", std::nullopt},
       {L"handles.bin", std::nullopt},

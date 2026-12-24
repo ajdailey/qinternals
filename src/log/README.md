@@ -90,9 +90,16 @@ arguments after the command are its options (`HandlesArguments`, `ModulesArgumen
 `--restart-event <name>`, which an [elevated restart](../services/README.md#elevated-restart) passes
 to the new instance and the usage line leaves out. A repeated option takes its last value. Anything
 else, or an option without its value, is refused: the program prints the refusal and its usage line
-to stderr and exits 2. A command's option without its value is `kMissingValue`, a `capture -o` name
-that does not end in `.csv` `kNotCsv`, and a `--seconds` value that is no whole number from 1 to
-4,294,967,295 `kBadSeconds`.
+to stderr and exits 2. These refusals have a problem of their own:
+
+| `UsageProblem` | Command line |
+|---|---|
+| `kMissingValue` | A command's option without its value |
+| `kBadSeconds` | `capture --seconds` without a whole number from 1 to 4,294,967,295 |
+| `kNotOutput` | `capture -o` with a name that ends in neither `.csv` nor `.qic`, in any case |
+| `kNotQic` | `capture --load` with a name that does not end in `.qic` |
+| `kNotCsv` | `capture --load` with an `-o` name that does not end in `.csv` |
+| `kNotWithLoad` | `capture --load` with `--seconds`, `--costly` or `--no-stacks`, in any order |
 
 ## Diagnostics bundle
 

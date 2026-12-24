@@ -30,7 +30,8 @@ No release exists yet. The current build provides:
   connection's bytes and rates. The counts run while this tab or the Processes tab's **Network**
   column shows, and start again from zero after both were hidden.
 - `qi capture`: records the file, registry, process and network activity of every process and writes
-  it to a CSV file. It needs administrator rights.
+  it to a CSV file or a capture file. It needs administrator rights. A capture file can be converted
+  to CSV later, on any PC and without administrator rights.
 - File versions and signature checks in both programs ([Signature checks](#signature-checks)).
 
 The window has no activity capture yet, and file unlocking is not available yet.
@@ -144,12 +145,14 @@ qi [-d error|warn|info|debug|trace] [-l] --version
 qi [-d ...] [-l] handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [[--] <pattern>]
 qi [-d ...] [-l] modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [[--] <pattern>]
 qi [-d ...] [-l] network [-p <pid or name>] [-n] [-v]
-qi [-d ...] [-l] capture [-o <file.csv>] [--seconds <n>] [--costly] [--no-stacks]
+qi [-d ...] [-l] capture [-o <file.csv|file.qic>] [--seconds <n>] [--costly] [--no-stacks]
+qi [-d ...] [-l] capture --load <file.qic> [-o <file.csv>]
 ```
 
 Run `qi.exe` from Command Prompt or PowerShell, as administrator to read other users' processes and
-to use `qi capture`. `qi` without a command, with an unknown option or with an option missing its
-value or with a wrong one prints the problem and the usage line to stderr and exits with code 2.
+to record with `qi capture`. `qi` without a command, with an unknown option or with an option
+missing its value or with a wrong one prints the problem and the usage line to stderr and exits with
+code 2.
 
 | Option | Effect |
 |---|---|
@@ -270,12 +273,13 @@ then prints as numbers. Four lookups run at once.
 ### qi capture
 
 `qi capture` records the file, registry, process and network activity of every process until you
-stop it. It needs administrator rights and prints its messages to stderr.
+stop it. Recording needs administrator rights. `qi capture` prints its messages to stderr.
 
 To record activity to a file:
 
 1. Open Command Prompt or PowerShell with **Run as administrator**.
-2. Run `qi capture -o <file.csv>`, for example `qi capture -o C:\Captures\mock.csv`.
+2. Run `qi capture -o <file>`, for example `qi capture -o C:\Captures\mock.csv`. The end of the name
+   sets the format: `.csv` for a CSV file, `.qic` for a [capture file](#capture-files).
 3. Wait for `Recording. Press Ctrl+C to stop.` Activity before this line is not recorded.
 4. Perform the actions to record.
 5. Press Ctrl+C once. `qi` stops recording, prints the number of events and writes the file. Press
@@ -290,14 +294,15 @@ for example `mock (2).csv`. The exit code is 0.
 If another program, for example a virus scanner, has the new file open when `qi` completes it, `qi`
 waits up to 5 seconds. If the file is still open then, it keeps a temporary name such as
 `mock.csv.1234.tmp`, which `qi` prints. The file is complete and the exit code is 0. When the other
-program has closed the file, rename it to a name that ends in `.csv`.
+program has closed the file, rename it to the name you gave.
 
 | Option | Effect |
 |---|---|
-| `-o <file.csv>` | Writes the events to this file, replacing an existing one. The name must end in `.csv`. Recording does not start when the existing file is read-only or open in another program. Without `-o`, `qi` prints only the counts |
+| `-o <file>` | Writes the events to this file, replacing an existing one. The name must end in `.csv` or `.qic`; with `--load`, in `.csv`. Recording does not start when the existing file is read-only or open in another program. Without `-o`, `qi` prints only the counts |
 | `--seconds <n>` | Stops after `n` seconds of recording, a whole number from 1; Ctrl+C stops sooner |
 | `--costly` | Also records volume queries and device control requests, which adds many events. Where Windows does not allow it, stderr reports the reason and the rest is recorded |
 | `--no-stacks` | Records no call stacks. The file is smaller and has no **Stack** column |
+| `--load <file.qic>` | Reads a capture file instead of recording. Use it alone or with `-o`, not with the other options |
 
 The CSV file has one row for each event, with these columns:
 
@@ -323,15 +328,34 @@ The CSV file has one row for each event, with these columns:
 - Signing out or shutting down Windows ends `qi` without writing the file. After a sign-out, Windows
   can continue to record in the background. To stop it, run `qi --version` as administrator.
 - If Windows ends `qi` while it writes the file, or another program has the new file open when you
-  cancel, a file named `<file.csv>.<number>.tmp` can stay in the same folder. Delete it, unless `qi`
+  cancel, a file named `<file>.<number>.tmp` can stay in the same folder. Delete it, unless `qi`
   reported that it is complete.
 - If you cancel just as `qi` completes the file, `qi` can report that the file was not written although
   it was. Check the folder for the file and for a new one such as `mock (2).csv`.
 
+#### Capture files
+
+A capture file keeps everything `qi` recorded, compressed. To convert one to CSV:
+
+1. Run `qi capture --load <file.qic> -o <file.csv>`, for example
+   `qi capture --load C:\Captures\mock.qic -o C:\Captures\mock.csv`. Administrator rights are not
+   needed.
+2. Wait until `qi` prints the number of rows written.
+
+Without `-o`, `qi` prints only the counts of the recording.
+
+- The CSV file is the same as one written directly after the recording. It has the drive letters and
+  the UTC offset of the PC that recorded, also when you convert it on another PC.
+- A capture file contains the paths, command lines and network addresses of the recorded activity, as
+  the CSV file does, and can contain the security identifier (SID) of the user who recorded. A
+  command line can contain a password. Check who can open the file before you share it.
+- A file that is damaged, incomplete or saved by a newer version of QInternals is not read. `qi`
+  prints the reason, and the exit code is 1.
+
 | Exit code | Meaning |
 |---|---|
-| 0 | The recording ended and the file, if requested, was written. Check stderr for lost or missing events and for the file's name if it is not the one you gave |
-| 1 | The recording could not start, for example without administrator rights; the file could not be written; or the command was canceled |
+| 0 | The recording ended, or the capture file was read, and the file, if requested, was written. Check stderr for lost or missing events and for the file's name if it is not the one you gave |
+| 1 | The recording could not start, for example without administrator rights; the capture file could not be read; the file could not be written; or the command was canceled |
 | 2 | The command line was rejected |
 | 0xC000013A | The console window was closed. Windows sets this code |
 
@@ -413,7 +437,7 @@ each architecture:
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, host names of addresses, and the symbol engine over the shipped `dbghelp.dll` |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
-| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open-handle snapshot, the event decoders, the bounded queues with their loss accounting, the merge, the store and the CSV export |
+| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open-handle snapshot, the event decoders, the bounded queues with their loss accounting, the merge, the store, the CSV export and the capture file format |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |

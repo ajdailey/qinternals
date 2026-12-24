@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <expected>
 #include <format>
@@ -81,6 +82,8 @@ Result<bool> OpenFile::EntryPlaceIds() const {
   }
   return entry_place;
 }
+
+Result<std::uint64_t> OpenFile::Size() const { return SizeOf(state_->file.get(), path()); }
 
 Result<std::vector<std::byte>> OpenFile::Read(ByteRange range) const {
   LARGE_INTEGER start{};

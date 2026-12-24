@@ -48,6 +48,8 @@ zeros.
 | `open_file.h` | `OpenFile`: one open of a file that others can still write, replace and delete, or only read (`Sharing::kRead`), for its bytes, its identity, its name on the volume and its signature |
 | `process_image.h` | A process's main image base (`PEB.ImageBaseAddress`), reads of its memory, the region at an address (`VirtualQueryEx`) and its secure and ending flags (`QueryProcessFlags`), for the image comparison. `QueryProcessFlags` fails on a short reply or one whose process ID is not the handle's |
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
+| `compression.h` | `Compressor` and `Decompressor`: XPRESS with Huffman coding through the Compression API's buffer mode (a load-time `cabinet` import, documented since Windows 8, no probe). `Decompress` writes into a buffer of the size the caller expects and refuses any other. Damaged input can give other bytes without an error: compare a hash first |
+| `sha256.h` | `DigestOf`: the SHA-256 of bytes in memory |
 | `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
@@ -214,8 +216,8 @@ verified on a OneDrive folder).
   16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
   before each try. The temporary file, `<path>.<pid>.tmp`, is created new, never written through a
   link, and deleted when the object goes without a move; a process ended first leaves it. The delete
-  has the move's tries, 225 ms in all and not ended by a stop, which fits the shutdown's 3 s join
-  bound. A file that stays is one WARN with its name in the `LogSink` given to `Create`.
+  has the move's tries, about 280 ms in all (measured on 26300) and not ended by a stop, which fits
+  the shutdown's 3 s join bound. A file that stays is one WARN with its name in the `LogSink` given to `Create`.
   `WriteFileReplacing` is one write of it, without a log.
 - `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it moves the file to
   the first free name of `<name> (2)<extension>` to `(999)`, never over an existing file, and returns

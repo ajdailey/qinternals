@@ -40,6 +40,15 @@ std::vector<std::wstring> UsageLines(const std::optional<log::UsageError>& error
       case log::UsageProblem::kMissingValue:
         lines.push_back(Line(IDS_MISSING_VALUE, error->argument));
         break;
+      case log::UsageProblem::kNotOutput:
+        lines.push_back(Line(IDS_NOT_OUTPUT, error->argument));
+        break;
+      case log::UsageProblem::kNotQic:
+        lines.push_back(Line(IDS_NOT_QIC, error->argument));
+        break;
+      case log::UsageProblem::kNotWithLoad:
+        lines.push_back(Line(IDS_NOT_WITH_LOAD, error->argument));
+        break;
       case log::UsageProblem::kNotCsv:
         lines.push_back(Line(IDS_NOT_CSV, error->argument));
         break;

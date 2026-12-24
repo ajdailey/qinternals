@@ -12,10 +12,11 @@
 namespace qi::cli {
 
 // qi capture over a CaptureController: records until Interrupt, --seconds or the capture's own end,
-// then writes the -o file. Every message goes to `err`: when recording has started, the counts
-// every 10 s and at the end, and what is missing. Exit codes as qi handles: kHandlesFailed when
-// nothing was recorded or the file was not written; an incomplete recording is said in words. Runs
-// on the dispatcher thread of qi.exe, which also runs Finish once the dispatcher has stopped.
+// then writes the -o file; or reads the --load file in place of recording. Every message goes to
+// `err`: when recording has started, the counts every 10 s and at the end, and what is missing.
+// Exit codes as qi handles: kHandlesFailed when nothing was recorded or read or the file was not
+// written; an incomplete recording is said in words. Runs on the dispatcher thread of qi.exe, which
+// also runs Finish once the dispatcher has stopped.
 class CaptureCommand {
  public:
   CaptureCommand(log::CaptureArguments arguments, CaptureTexts texts, LineWriter err);
@@ -25,10 +26,12 @@ class CaptureCommand {
   CaptureCommand& operator=(CaptureCommand&&) = delete;
   ~CaptureCommand();
 
-  // Makes the controller over `service`, which outlives this object, and starts the capture.
-  // `finished` runs on this thread once, when the counts have printed or the start failed.
+  // Makes the controller over `service`, which outlives this object, and starts the capture or the
+  // load. `finished` runs on this thread once, when the counts have printed or the start or load
+  // failed.
   void Start(services::CaptureService& service, std::function<void()> finished);
-  // The first Ctrl+C: ends the recording and lets the file be written, or cancels a start.
+  // The first Ctrl+C: ends the recording and lets the file be written, or cancels a start or a
+  // load.
   void Interrupt();
   // Stops the controller (CaptureController::Stop), and says so when that leaves the -o file
   // unwritten. Idempotent.

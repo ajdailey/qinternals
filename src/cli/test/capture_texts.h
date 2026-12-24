@@ -41,7 +41,18 @@ namespace qi::cli::test {
           .read_only = L"read-only {}",
           .in_use = L"open {}",
           .access_denied = L"denied {}",
-          .disk_full = L"full {}"};
+          .disk_full = L"full {}",
+          .reading = L"reading {}",
+          .load_failed = L"{0} unread: {1}",
+          .load_canceled = L"{} not read",
+          .not_capture = L"no capture {}",
+          .newer_version = L"newer {}",
+          .damaged = L"damaged {}",
+          .too_large = L"large {}",
+          .no_memory = L"memory {}",
+          .no_file = L"no file {}",
+          .load_in_use = L"load open {}",
+          .load_denied = L"load denied {}"};
 }
 
 }  // namespace qi::cli::test

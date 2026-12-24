@@ -24,6 +24,7 @@ tests pass a fixed table. Prefixes match on whole path components, ignoring case
 
 Two letters on one device display as the earlier letter. `ToDisplay` returns a path no prefix
 covers unchanged, and every path unchanged under `PathStyle::kNt`.
+`Devices` returns the table in use: the drives, the Windows directory and the user SID.
 
 `ToNt` takes drive, UNC, `\\?\` and `\\.\` paths and `HKLM`, `HKCU`, `HKCR`, `HKU` and their long
 names. It fails with `ERROR_PATH_NOT_FOUND` for a letter with no device and `ERROR_BAD_PATHNAME` for

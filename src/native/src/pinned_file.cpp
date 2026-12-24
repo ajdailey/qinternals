@@ -1,10 +1,6 @@
 #include "pinned_file.h"
 
-// bcrypt.h needs windows.h first.
-#include <bcrypt.h>
-
-#include <algorithm>
-#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -12,12 +8,12 @@
 #include <vector>
 
 #include "final_path.h"
+#include "qi/native/sha256.h"
 #include "qi/native/text.h"
 
 namespace qi::native {
 namespace {
 
-constexpr std::size_t kSha256Bytes = 32;
 // Far above the largest symbol DLL; a larger file is not one of them.
 constexpr std::int64_t kMaxBytes = 64LL * 1024 * 1024;
 
@@ -45,19 +41,13 @@ constexpr std::int64_t kMaxBytes = 64LL * 1024 * 1024;
 }  // namespace
 
 Result<std::wstring> Sha256(std::span<const std::byte> bytes) {
-  std::array<UCHAR, kSha256Bytes> hash{};
-  std::vector<UCHAR> input(bytes.size());
-  std::ranges::transform(bytes, input.begin(),
-                         [](std::byte value) { return std::to_integer<UCHAR>(value); });
-  const NTSTATUS status =
-      BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, input.data(),
-                 static_cast<ULONG>(input.size()), hash.data(), static_cast<ULONG>(hash.size()));
-  if (status < 0) {
-    return std::unexpected(Error::NtStatus(status, L"BCryptHash(SHA-256)"));
+  const Result<Sha256Digest> digest = DigestOf(bytes);
+  if (!digest) {
+    return std::unexpected(digest.error());
   }
   std::wstring text;
-  for (const UCHAR value : hash) {
-    text.append(std::format(L"{:02x}", value));
+  for (const std::byte value : *digest) {
+    text.append(std::format(L"{:02x}", std::to_integer<unsigned>(value)));
   }
   return text;
 }

@@ -1,6 +1,7 @@
 qi_add_core_library(
   native
   src/catalog_search.cpp
+  src/compression.cpp
   src/console_control.cpp
   src/console_output.cpp
   src/devices.cpp
@@ -48,6 +49,7 @@ qi_add_core_library(
   src/scoped_impersonation.cpp
   src/scoped_privilege.cpp
   src/services.cpp
+  src/sha256.cpp
   src/signatures.cpp
   src/stack_capture.cpp
   src/string_table.cpp
@@ -68,9 +70,9 @@ target_include_directories(qi_native PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/ge
 set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
 target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 tdh
                                          winhttp wintrust)
-# The endpoint tables, owner lookups and interface counters (iphlpapi), the name lookups (ws2_32)
-# and the disk interfaces (cfgmgr32).
-target_link_libraries(qi_native PRIVATE cfgmgr32 iphlpapi ws2_32)
+# The Compression API (cabinet), the disk interfaces (cfgmgr32), the endpoint tables, owner lookups
+# and interface counters (iphlpapi) and the name lookups (ws2_32).
+target_link_libraries(qi_native PRIVATE cabinet cfgmgr32 iphlpapi ws2_32)
 
 # Test fixtures (testing/include): loads, the unlink routine and a cycle in a child's loader list
 # for the module tests; loopback sockets for the endpoint tests; this process's working set and a
@@ -86,6 +88,7 @@ target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi:
 qi_add_test(
   native
   test/catalog_search_test.cpp
+  test/compression_test.cpp
   test/disk_counters_test.cpp
   test/elevation_test.cpp
   test/endpoint_decoders_test.cpp

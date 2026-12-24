@@ -12,8 +12,8 @@
 
 namespace qi::controllers {
 
-enum class CaptureCommand : std::uint8_t { kStart, kStop, kClear, kExport };
-inline constexpr std::size_t kCaptureCommandCount = 4;
+enum class CaptureCommand : std::uint8_t { kStart, kStop, kClear, kExport, kLoad };
+inline constexpr std::size_t kCaptureCommandCount = 5;
 
 using CaptureEnablement = Enablement<CaptureCommand, kCaptureCommandCount>;
 
@@ -42,7 +42,8 @@ struct CaptureState {
   // `status` is kStarting from StartCapture until the start's result, and kEnded, with its reason,
   // from a capture's own end until the next start. The rest is the service's last state.
   services::CaptureUpdate capture{};
-  CaptureFailure failure{};  // Of the last start or stop.
+  CaptureFailure failure{};  // Of the last start, stop or load; none of a canceled one.
+  bool loading = false;      // A load is in flight.
   ExportState exported{};
   std::size_t busy_count = 0;
   std::size_t background_count = 0;
@@ -64,8 +65,8 @@ class CaptureView {
   virtual void ShowCaptureState(const CaptureState& state) = 0;
 };
 
-// The activity capture's controller: start, stop, clear and export, and the state they leave. A
-// capture that ends by itself is stopped here, which stores its last events. A running capture
+// The activity capture's controller: start, stop, clear, export and load, and the state they leave.
+// A capture that ends by itself is stopped here, which stores its last events. A running capture
 // raises the background count, not the busy count. Confined to the controller thread; `service` and
 // `view` outlive it.
 class CaptureController final : public ControllerBase {
@@ -79,8 +80,8 @@ class CaptureController final : public ControllerBase {
 
   // Shows the initial state.
   void Start();
-  // Shutdown step 1: every command disabled, a start and an export canceled, and no result applied
-  // from here on. The program's shutdown stops a running capture. Idempotent.
+  // Shutdown step 1: every command disabled, a start, an export and a load canceled, and no result
+  // applied from here on. The program's shutdown stops a running capture. Idempotent.
   void Stop();
 
   // Commands; each does nothing while its enablement is off.
@@ -91,6 +92,10 @@ class CaptureController final : public ControllerBase {
   void ExportCapture(std::wstring path);
   // Ends an export in progress without a file; nothing otherwise.
   void CancelExport();
+  // Shows the capture file at `path` in place of the last capture, which stays when the load fails.
+  void LoadCapture(std::wstring path);
+  // Ends a load in progress; nothing otherwise.
+  void CancelLoad();
 
   [[nodiscard]] const CaptureState& state() const noexcept { return published_; }
 
@@ -98,11 +103,12 @@ class CaptureController final : public ControllerBase {
   struct EnablementInputs {
     bool stopped = false;
     services::CaptureStatus status = services::CaptureStatus::kStopped;  // The service's.
-    bool captured = false;                                               // A start has succeeded.
+    bool captured = false;      // A start or a load has succeeded.
     bool clearing = false;      // A Clear has not shown yet.
     bool canceling = false;     // The start in flight was canceled.
     std::size_t starting = 0;   // Starts in flight,
-    std::size_t stopping = 0;   // stops
+    std::size_t stopping = 0;   // stops,
+    std::size_t loading = 0;    // loads
     std::size_t exporting = 0;  // and exports.
   };
 
@@ -112,6 +118,7 @@ class CaptureController final : public ControllerBase {
   void OnStopped(std::uint64_t generation, Result<services::CaptureUpdate> result);
   void OnProgress(std::uint64_t generation, const services::ExportProgress& progress);
   void OnExported(std::uint64_t generation, Result<services::ExportedFile> result);
+  void OnLoaded(std::uint64_t generation, Result<services::CaptureUpdate> result);
   // Stops a capture the last state shows as ended.
   void StopIfEnded();
   void IssueStop(services::Busy busy);
@@ -129,6 +136,7 @@ class CaptureController final : public ControllerBase {
   bool ended_ = false;  // The capture ended by itself, until the next start.
   services::Ticket start_ticket_;
   services::Ticket export_ticket_;
+  services::Ticket load_ticket_;
   services::BusyGuard running_;  // While a capture runs.
   CaptureState published_;
 };

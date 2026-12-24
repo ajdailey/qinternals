@@ -22,7 +22,7 @@ struct PlacedFile {
 // A file written in parts and moved into place whole. Create makes `<path>.<pid>.tmp` in the same
 // folder (a file or link already at that name is deleted first, never written through); Commit
 // moves it over `path`. Until then `path` is unchanged, and the destructor deletes the temporary
-// file, tried as Commit's move while another program has it open (at most 250 ms). One that stays,
+// file, tried as Commit's move while another program has it open (about 280 ms). One that stays,
 // that a process ended first leaves or that CommitOrKeep keeps is deleted later only by a Create
 // for the same `path` in a process with the same PID, the same process included. Every call blocks:
 // use it on a worker.
@@ -43,7 +43,8 @@ class ReplacingFile {
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes);
   // Flushes the file and moves it over the path (MoveFileExW, MOVEFILE_REPLACE_EXISTING |
   // MOVEFILE_WRITE_THROUGH). A move that fails with ERROR_SHARING_VIOLATION or ERROR_ACCESS_DENIED
-  // (another program has the file open, whatever it shares) is retried every 25 ms for 250 ms.
+  // (another program has the file open, whatever it shares) is tried 10 times, about 280 ms
+  // in all.
   // `stop` is looked at after the flush and before each try: ERROR_CANCELLED once requested. The
   // last call: after a failure `path` is unchanged and the temporary file is deleted.
   [[nodiscard]] Result<void> Commit(const std::stop_token& stop = {});

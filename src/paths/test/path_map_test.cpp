@@ -165,6 +165,9 @@ TEST(PathMapTest, AMissRebuildsOnlyWhenTheIntervalHasPassed) {
   EXPECT_EQ(waiting.ToDisplay(L"\\Device\\HarddiskVolume9\\x"), L"\\Device\\HarddiskVolume9\\x");
   EXPECT_FALSE(waiting.ToNt(L"D:\\x"));
   EXPECT_EQ(waiting.rebuilds(), 0U);
+  EXPECT_EQ(waiting.Devices().drives.size() + 1, added.drives.size());
+  EXPECT_EQ(waiting.Devices().windows_directory, added.windows_directory);
+  EXPECT_EQ(waiting.Devices().user_sid, added.user_sid);
   EXPECT_EQ(devices->reads, 1U);
 
   // A zero interval: the miss rebuilds and the retry finds the new drive.
@@ -173,6 +176,7 @@ TEST(PathMapTest, AMissRebuildsOnlyWhenTheIntervalHasPassed) {
   devices->table = added;
   EXPECT_EQ(rebuilding.ToDisplay(L"\\Device\\HarddiskVolume9\\x"), L"D:\\x");
   EXPECT_EQ(rebuilding.rebuilds(), 1U);
+  EXPECT_EQ(rebuilding.Devices().drives.size(), added.drives.size());
   EXPECT_EQ(ValueOf(rebuilding.ToNt(L"D:\\x")), L"\\Device\\HarddiskVolume9\\x");
   // A path no rebuild can map (not under \Device\) does not rebuild.
   EXPECT_EQ(rebuilding.ToDisplay(L"\\REGISTRY\\A\\x"), L"\\REGISTRY\\A\\x");

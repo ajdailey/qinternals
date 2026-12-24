@@ -76,9 +76,14 @@ prints to stderr only: a line once recording has started, a progress line every 
 the counts, what was discarded, the events lost with each reason that lost any, and the file. Its
 words are in the string table (`LoadCaptureTexts`).
 
+With `--load` it loads the capture file in place of recording: a line that it reads the file, then
+the same lines from the counts on and the CSV file. `apps/qi/capture_run.cpp` then runs no probe,
+enables no privilege and leaves ETW sessions alone.
+
 | Event | Effect |
 |---|---|
-| Ctrl+C or Ctrl+Break before recording has started | The start is canceled; exit code 1 |
+| Ctrl+C or Ctrl+Break before recording has started, or during a load | The start or the load is canceled; exit code 1 |
+| The load fails | A line with the reason; exit code 1. For another format, a newer version, damage, size, memory, a missing or open file and denied access it says what to do (`CaptureLoadFailure`); the section and the offset are in the log |
 | The first one while recording | The recording stops and the file is written |
 | One during the write, the first | A line states that another one cancels the write |
 | A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A. One that comes after the finished file has its name, but before the result is shown, still prints that nothing was written: the `-o` file has been replaced, or a file such as `mock (2).csv` or `mock.csv.<pid>.tmp` stays, which no line names |
@@ -103,7 +108,7 @@ comma, quote or line break.
 | `HandlesOutputTest` | Text and CSV rows, an escaped formula name, reasons in the name column, the refusal and failure lines |
 | `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, a mapped file of another name, the failure lines, the line of each state of System's mapped files |
 | `ModulesCommandTest` | The arguments reaching the query, the signature options among them, rows then process failures then System's missing files, the exit codes |
-| `CaptureOutputTest`, `CaptureCommandTest` | Each line's numbers and singular form, the loss reasons, each file problem; over a fake service: `--seconds`, Ctrl+C before, during and after recording, a shutdown during the write, the capture's own end, a failed start, stop and write, the costly option's reason, the exit codes |
+| `CaptureOutputTest`, `CaptureCommandTest` | Each line's numbers and singular form, the loss reasons, each file and load problem; over a fake service: `--seconds`, Ctrl+C before, during and after recording, a shutdown during the write, the capture's own end, a failed start, stop and write, the costly option's reason, a load with and without a file, failed and canceled, the exit codes |
 | `CaptureProcessTest` (`admin`) | `qi.exe` as a process, elevated: `--seconds` writes this process's file, registry and UDP actions; one Ctrl+C writes the file, a second one and a closed console leave none; no session is left, and the next run stops those of a killed one |
 | `NetworkOutputTest` | Text and CSV rows with names and port names and numeric under `-n`, the local address as numbers though it has a name, IPv6 in brackets, a UDP row, an escaped field, the creation time, the process column for PID 0 and an exited owner, the failure lines |
 | `NetworkCommandTest` | Over a fake service: the `-p` filter, no watch, rows printed once every name has its answer, `-n` with no lookup, an abandoned lookup printing the address, a failed snapshot, a failed arrangement, a table that could not be read, a stop before the snapshot; in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
@@ -122,5 +127,6 @@ Four ctest scripts run `qi.exe` itself:
 - `cmake/QiCheckNetwork.cmake` (`qi_network`): `qi network -n -v -p <PID>` run by a PowerShell child
   lists that child's loopback listener after the header line, and `-p` without its value is
   refused.
-- `cmake/QiCheckCapture.cmake` (`qi_capture`): the refused values of `-o` and `--seconds`, and
-  `-o` without its value.
+- `cmake/QiCheckCapture.cmake` (`qi_capture`): the refused values of `-o`, `--seconds` and
+  `--load`, `-o` without its value, and `--load` of a file that does not exist, without administrator
+  rights.

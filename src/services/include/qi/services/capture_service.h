@@ -29,9 +29,15 @@ inline constexpr std::uint32_t kErrorElevationRequired = 740;      // Not an adm
 inline constexpr std::uint32_t kErrorDirectoryNotSupported = 336;  // The file is a folder,
 inline constexpr std::uint32_t kErrorFileReadOnly = 6009;          // read-only,
 inline constexpr std::uint32_t kErrorSharingViolation = 32;        // or open in another program.
+// The errors of a load that a caller tells apart, besides those of an open.
+inline constexpr std::uint32_t kErrorBadFormat = 11;  // Not a capture file.
+inline constexpr std::uint32_t kErrorOutOfMemory = 14;
+inline constexpr std::uint32_t kErrorFileTooLarge = 223;
+inline constexpr std::uint32_t kErrorUnknownRevision = 1305;  // Of another version's format.
+inline constexpr std::uint32_t kErrorFileCorrupt = 1392;
 
 enum class CaptureStatus : std::uint8_t {
-  kStopped,
+  kStopped,   // Also a loaded capture.
   kStarting,  // The open handles are read: no event is recorded yet.
   kRunning,
   kStopping,  // The last events are stored.
@@ -95,7 +101,8 @@ struct ExportedFile {
 
 // The activity capture, one per process, for the controllers. Called on the controller thread;
 // every result arrives there through the Dispatcher. The caller keeps the order: one
-// operation at a time of Start and Stop, a Start when stopped, and an Export while no Start runs.
+// operation at a time of Start, Stop and Load, a Start and a Load when stopped, and an Export while
+// neither runs.
 class CaptureService {
  public:
   CaptureService() = default;
@@ -125,13 +132,21 @@ class CaptureService {
   // returns the state. A running capture does so at its next turn: `clearing` until an update shows
   // it. Does not block.
   [[nodiscard]] virtual CaptureUpdate Clear() = 0;
-  // Busy: writes the rows stored by now to a CSV file at `path` (capture::CsvExporter), on the I/O
-  // pool; the capture runs on. `progress` at most every 100 ms, before `done`. A file at `path`
+  // Busy: writes the rows stored by now to a file at `path`, on the I/O pool: a capture file
+  // (capture::QicWriter) when its name ends in .qic, CSV (capture::CsvExporter) otherwise. The
+  // capture runs on. `progress` at most every 100 ms, before `done`. A file at `path`
   // that cannot be replaced stays, and the rows go to a free name beside it. Fails with
   // ERROR_CANCELLED after Cancel or the file's error; `path` then has what it had.
   [[nodiscard]] virtual Ticket Export(std::wstring path, std::uint64_t generation, BusyGuard busy,
                                       Updates<ExportProgress> progress,
                                       Completion<ExportedFile> done) = 0;
+  // Busy: loads the capture file at `path` (capture::QicReader) in place of the last capture, on
+  // the I/O pool; starts no session. Current, Clear and Export are then those of the loaded
+  // capture until the next Start that succeeds. The status is kStopped, `complete` and `reason` are
+  // those of its recording. Fails with ERROR_CANCELLED after Cancel or with the reader's error; the
+  // last capture then stays. As a Start, only when stopped.
+  [[nodiscard]] virtual Ticket Load(std::wstring path, std::uint64_t generation, BusyGuard busy,
+                                    Completion<CaptureUpdate> done) = 0;
 };
 
 // What the capture service uses; each pointer outlives the service.
@@ -139,7 +154,7 @@ struct CaptureContext {
   workers::Workers* workers = nullptr;
   workers::Dispatcher* dispatcher = nullptr;
   LogSink* log = nullptr;
-  const native::ProbeReport* report = nullptr;
+  const native::ProbeReport* report = nullptr;  // A default one will do where nothing starts.
 };
 
 // The CaptureService over this system. Reads the drive letters, which blocks: call it from a

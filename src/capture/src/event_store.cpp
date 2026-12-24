@@ -73,20 +73,21 @@ std::optional<ModuleRow> EventRow::Module(std::uint32_t module) const {
 }
 
 StoreView::StoreView(std::shared_ptr<const Catalog> catalog) : catalog_(std::move(catalog)) {
-  if (catalog_ && !catalog_->empty()) {
-    end_ = catalog_->back().first + catalog_->back().chunk->published();
+  if (catalog_ && !catalog_->chunks.empty()) {
+    end_ = catalog_->chunks.back().first + catalog_->chunks.back().chunk->published();
   }
 }
 
 std::uint64_t StoreView::first() const noexcept {
-  return catalog_ && !catalog_->empty() ? catalog_->front().first : end_;
+  return catalog_ && !catalog_->chunks.empty() ? catalog_->chunks.front().first : end_;
 }
 
 std::optional<EventRow> StoreView::At(std::uint64_t number) const {
   if (number < first() || number >= end_) {
     return std::nullopt;
   }
-  const Entry& entry = *std::prev(std::ranges::upper_bound(*catalog_, number, {}, &Entry::first));
+  const StoredChunk& entry =
+      *std::prev(std::ranges::upper_bound(catalog_->chunks, number, {}, &StoredChunk::first));
   return EventRow(entry.chunk->At(static_cast<std::uint32_t>(number - entry.first)), *entry.chunk,
                   *entry.segment);
 }
@@ -178,9 +179,11 @@ void EventStore::ReleaseOldest() {
 
 void EventStore::Publish() {
   auto catalog = std::make_shared<StoreView::Catalog>();
-  catalog->reserve(chunks_.size());
+  catalog->discarded = discarded_.load(std::memory_order_relaxed);
+  catalog->chunks.reserve(chunks_.size());
   for (const Chunk& chunk : chunks_) {
-    catalog->push_back({.first = chunk.first, .chunk = chunk.chunk, .segment = chunk.segment});
+    catalog->chunks.push_back(
+        {.first = chunk.first, .chunk = chunk.chunk, .segment = chunk.segment});
   }
   catalog_.store(std::shared_ptr<const StoreView::Catalog>(std::move(catalog)),
                  std::memory_order_release);

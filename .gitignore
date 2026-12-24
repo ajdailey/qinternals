@@ -47,6 +47,7 @@ desktop.ini
 !/docs/ci.md
 !/src/capture/README.md
 !/src/capture/docs/merge.md
+!/src/capture/docs/qic-format.md
 !/src/cli/README.md
 !/src/controllers/README.md
 !/src/enrich/README.md

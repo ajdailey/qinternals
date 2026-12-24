@@ -1,6 +1,6 @@
 // CaptureController on a ManualDispatcher with a fake service: the states and enabled commands of a
-// recording, a stop while starting, a capture that ends by itself, failures, clear and export, and
-// Stop. Every path leaves the busy and background counts at 0.
+// recording, a stop while starting, a capture that ends by itself, failures, clear, export and
+// load, and Stop. Every path leaves the busy and background counts at 0.
 
 #include "qi/controllers/capture_controller.h"
 
@@ -49,9 +49,9 @@ class CaptureControllerTest : public ::testing::Test {
     EXPECT_TRUE(check_.TakeViolations().empty());
   }
 
-  // The commands enabled now, in CaptureCommand order: S, T(stop), C, E or a dash each.
+  // The commands enabled now, in CaptureCommand order: S, T(stop), C, E, L or a dash each.
   [[nodiscard]] std::string Commands() const {
-    const std::string letters = "STCE";
+    const std::string letters = "STCEL";
     std::string enabled;
     for (std::size_t i = 0; i < kCaptureCommandCount; ++i) {
       enabled.push_back(state().enablement.enabled(static_cast<CaptureCommand>(i)) ? letters.at(i)
@@ -79,12 +79,12 @@ class CaptureControllerTest : public ::testing::Test {
 
 TEST_F(CaptureControllerTest, ARecordingPassesThroughEachStateWithItsCommands) {
   EXPECT_EQ(view_.states().size(), 1U);
-  EXPECT_EQ(Commands(), "S---");
+  EXPECT_EQ(Commands(), "S---L");
   const services::CaptureStart choices{.stacks = false, .costly = true, .file = L"mock.csv"};
   controller_->StartCapture(choices);
   EXPECT_EQ(service_.starts(), std::vector<services::CaptureStart>{choices});
   EXPECT_EQ(state().capture.status, CaptureStatus::kStarting);
-  EXPECT_EQ(Commands(), "-T--");
+  EXPECT_EQ(Commands(), "-T---");
   EXPECT_EQ(controller_->busy_count(), 1U);
   // The service runs before its result is here: still starting.
   service_.Update(Running(0));
@@ -92,7 +92,7 @@ TEST_F(CaptureControllerTest, ARecordingPassesThroughEachStateWithItsCommands) {
 
   service_.Started(Running());
   EXPECT_EQ(state().capture.status, CaptureStatus::kRunning);
-  EXPECT_EQ(Commands(), "-TCE");
+  EXPECT_EQ(Commands(), "-TCE-");
   EXPECT_EQ(controller_->busy_count(), 0U);
   EXPECT_EQ(controller_->background_count(), 1U);
   service_.Update(Running(kMoreEvents));
@@ -100,11 +100,11 @@ TEST_F(CaptureControllerTest, ARecordingPassesThroughEachStateWithItsCommands) {
 
   controller_->StopCapture();
   EXPECT_EQ(state().capture.status, CaptureStatus::kStopping);
-  EXPECT_EQ(Commands(), "----");
+  EXPECT_EQ(Commands(), "-----");
   EXPECT_TRUE(service_.stop_call().raises_busy());
   service_.Stopped(Stopped(kMoreEvents));
   EXPECT_EQ(state().capture.status, CaptureStatus::kStopped);
-  EXPECT_EQ(Commands(), "S-CE");
+  EXPECT_EQ(Commands(), "S-CEL");
 }
 
 TEST_F(CaptureControllerTest, AStopWhileStartingCancelsTheStart) {
@@ -112,14 +112,14 @@ TEST_F(CaptureControllerTest, AStopWhileStartingCancelsTheStart) {
   controller_->StopCapture();
   EXPECT_EQ(service_.start_call().cancels(), 1);
   EXPECT_EQ(state().capture.status, CaptureStatus::kStopping);
-  EXPECT_EQ(Commands(), "----");
+  EXPECT_EQ(Commands(), "-----");
   controller_->StopCapture();  // Disabled: nothing more.
   EXPECT_EQ(service_.start_call().cancels(), 1);
   service_.Started(std::unexpected(Canceled()));
   EXPECT_EQ(service_.stop_call().calls(), 0);
   EXPECT_EQ(state().capture.status, CaptureStatus::kStopped);
   EXPECT_EQ(state().failure, CaptureFailure{});
-  EXPECT_EQ(Commands(), "S---");
+  EXPECT_EQ(Commands(), "S---L");
 }
 
 TEST_F(CaptureControllerTest, AStartThatWonAgainstItsCancelIsStopped) {
@@ -142,13 +142,13 @@ TEST_F(CaptureControllerTest, ACaptureThatEndsByItselfIsStoppedAndKeepsItsReason
   EXPECT_EQ(service_.stop_call().calls(), 1);
   EXPECT_FALSE(service_.stop_call().raises_busy());
   EXPECT_EQ(state().capture.status, CaptureStatus::kEnded);
-  EXPECT_EQ(Commands(), "----");
+  EXPECT_EQ(Commands(), "-----");
   service_.Stopped(CaptureUpdate{
       .status = CaptureStatus::kStopped, .events = kMoreEvents, .reason = L"a session ended"});
   EXPECT_EQ(state().capture.status, CaptureStatus::kEnded);
   EXPECT_EQ(state().capture.reason, L"a session ended");
   EXPECT_EQ(state().capture.events, kMoreEvents);
-  EXPECT_EQ(Commands(), "S-CE");
+  EXPECT_EQ(Commands(), "S-CEL");
   EXPECT_EQ(controller_->background_count(), 0U);
   controller_->StartCapture({});
   EXPECT_EQ(state().capture.status, CaptureStatus::kStarting);
@@ -167,7 +167,7 @@ TEST_F(CaptureControllerTest, AFailedStartSaysWhyAndKeepsWhatWasRecorded) {
   EXPECT_EQ(state().failure.code, services::kErrorElevationRequired);
   EXPECT_NE(state().failure.text.find(L"mock start"), std::wstring::npos);
   EXPECT_EQ(state().capture.events, kEvents);
-  EXPECT_EQ(Commands(), "S-CE");
+  EXPECT_EQ(Commands(), "S-CEL");
   controller_->StartCapture({});
   EXPECT_EQ(state().failure, CaptureFailure{});
   service_.Started(std::unexpected(Canceled()));  // Not by the user: it says so.
@@ -180,7 +180,7 @@ TEST_F(CaptureControllerTest, AFailedStopLeavesARunningCaptureCountedAndStopEnab
   controller_->StopCapture();
   service_.Stopped(std::unexpected(Error::Win32(kErrorAccessDenied, L"mock stop")));
   EXPECT_EQ(state().failure.code, kErrorAccessDenied);
-  EXPECT_EQ(Commands(), "-TCE");
+  EXPECT_EQ(Commands(), "-TCE-");
   EXPECT_EQ(controller_->background_count(), 1U);
   service_.Update(Running(kMoreEvents));
   EXPECT_EQ(state().capture.events, kMoreEvents);
@@ -218,13 +218,13 @@ TEST_F(CaptureControllerTest, ExportWaitsForAClearToShow) {
   service_.current() = Running();
   service_.current().clearing = true;
   controller_->ClearCapture();
-  EXPECT_EQ(Commands(), "-TC-");
+  EXPECT_EQ(Commands(), "-TC--");
   controller_->ExportCapture(L"mock.csv");
   EXPECT_TRUE(service_.exports().empty());
   service_.Update(service_.current());
-  EXPECT_EQ(Commands(), "-TC-");
+  EXPECT_EQ(Commands(), "-TC--");
   service_.Update(Running(0));
-  EXPECT_EQ(Commands(), "-TCE");
+  EXPECT_EQ(Commands(), "-TCE-");
   StopRecording();
 }
 
@@ -232,21 +232,21 @@ TEST_F(CaptureControllerTest, AnExportRunsBesideTheCaptureOneAtATime) {
   Record();
   controller_->ExportCapture(L"mock.csv");
   EXPECT_EQ(state().exported.status, ExportStatus::kWriting);
-  EXPECT_EQ(Commands(), "-TC-");
+  EXPECT_EQ(Commands(), "-TC--");
   EXPECT_EQ(controller_->busy_count(), 1U);
   controller_->ExportCapture(L"other.csv");
   EXPECT_EQ(service_.exports(), std::vector<std::wstring>{L"mock.csv"});
   service_.Progress({.written = 1, .total = kEvents});
   EXPECT_EQ(state().exported.progress, (services::ExportProgress{.written = 1, .total = kEvents}));
   StopRecording();
-  EXPECT_EQ(Commands(), "S-C-");
+  EXPECT_EQ(Commands(), "S-C-L");
   EXPECT_EQ(state().exported.path, L"mock.csv");
   service_.Exported(services::ExportedFile{.rows = kEvents, .path = L"mock (2).csv"});
   EXPECT_EQ(state().exported.status, ExportStatus::kWritten);
   EXPECT_EQ(state().exported.progress.written, kEvents);
   EXPECT_EQ(state().exported.path, L"mock (2).csv") << "where the file is";
   EXPECT_FALSE(state().exported.held);
-  EXPECT_EQ(Commands(), "S-CE");
+  EXPECT_EQ(Commands(), "S-CEL");
   controller_->ExportCapture(L"mock.csv");
   service_.Exported(
       services::ExportedFile{.rows = kEvents, .path = L"mock.csv.7.tmp", .held = true});
@@ -286,7 +286,7 @@ TEST_F(CaptureControllerTest, StopCancelsWhatRunsAndAppliesNothingAfter) {
   controller_->ExportCapture(L"mock.csv");
   controller_->Stop();
   EXPECT_EQ(service_.export_call().cancels(), 1);
-  EXPECT_EQ(Commands(), "----");
+  EXPECT_EQ(Commands(), "-----");
   EXPECT_EQ(controller_->background_count(), 0U);
   const std::size_t shown = view_.states().size();
   service_.Update(Running(kMoreEvents));
@@ -304,7 +304,57 @@ TEST_F(CaptureControllerTest, StopWhileStartingCancelsTheStart) {
   const std::size_t shown = view_.states().size();
   service_.Started(Running());
   EXPECT_EQ(view_.states().size(), shown);
-  EXPECT_EQ(Commands(), "----");
+  EXPECT_EQ(Commands(), "-----");
+}
+
+TEST_F(CaptureControllerTest, ALoadShowsTheFilesCaptureWithItsCommands) {
+  EXPECT_EQ(Commands(), "S---L");
+  controller_->LoadCapture(L"mock.qic");
+  EXPECT_EQ(service_.loads(), std::vector<std::wstring>{L"mock.qic"});
+  EXPECT_TRUE(state().loading);
+  EXPECT_TRUE(service_.load_call().raises_busy());
+  EXPECT_EQ(Commands(), "-----");
+  controller_->LoadCapture(L"other.qic");
+  controller_->StartCapture({});
+  EXPECT_EQ(service_.loads().size(), 1U);
+  EXPECT_TRUE(service_.starts().empty());
+  service_.Loaded(Stopped(kMoreEvents));
+  EXPECT_FALSE(state().loading);
+  EXPECT_EQ(state().capture.events, kMoreEvents);
+  EXPECT_EQ(Commands(), "S-CEL");
+  EXPECT_EQ(controller_->background_count(), 0U);
+}
+
+TEST_F(CaptureControllerTest, AFailedOrCanceledLoadKeepsTheLastCapture) {
+  Record();
+  EXPECT_EQ(Commands(), "-TCE-");
+  service_.Update({.status = CaptureStatus::kEnded, .events = kEvents, .reason = L"mock end"});
+  service_.Stopped(Stopped());
+  controller_->LoadCapture(L"mock.qic");
+  service_.Loaded(std::unexpected(Error::Win32(services::kErrorFileCorrupt, L"mock load")));
+  EXPECT_EQ(state().failure.code, services::kErrorFileCorrupt);
+  EXPECT_EQ(state().capture.events, kEvents);
+  EXPECT_EQ(state().capture.status, CaptureStatus::kEnded);
+  EXPECT_EQ(Commands(), "S-CEL");
+  controller_->LoadCapture(L"mock.qic");
+  EXPECT_EQ(state().failure, CaptureFailure{});
+  controller_->CancelLoad();
+  EXPECT_EQ(service_.load_call().cancels(), 1);
+  service_.Loaded(std::unexpected(Canceled()));
+  EXPECT_EQ(state().failure, CaptureFailure{});
+  EXPECT_EQ(state().capture.events, kEvents);
+  controller_->LoadCapture(L"mock.qic");
+  service_.Loaded(Stopped(kMoreEvents));
+  EXPECT_EQ(state().capture.status, CaptureStatus::kStopped) << "the ended one is gone";
+}
+
+TEST_F(CaptureControllerTest, StopCancelsALoad) {
+  controller_->LoadCapture(L"mock.qic");
+  controller_->Stop();
+  EXPECT_EQ(service_.load_call().cancels(), 1);
+  const std::size_t shown = view_.states().size();
+  service_.Loaded(Stopped());
+  EXPECT_EQ(view_.states().size(), shown);
 }
 
 }  // namespace
