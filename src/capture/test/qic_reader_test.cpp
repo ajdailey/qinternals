@@ -152,7 +152,7 @@ void ExpectRefused(const Bytes& file, const std::vector<test::Change>& changes) 
     const Outcome outcome = Load(parts.File(faults));
     EXPECT_EQ(outcome.code, kErrorFileCorrupt) << change.name;
     EXPECT_NE(outcome.text.find(change.text), std::wstring::npos)
-        << change.name << ": " << std::string(outcome.text.begin(), outcome.text.end());
+        << change.name << ": " << outcome.text;
     EXPECT_NE(outcome.text.find(L"at offset "), std::wstring::npos) << change.name;
   }
 }
