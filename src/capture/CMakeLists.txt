@@ -71,6 +71,7 @@ qi_add_test(
   test/event_text_test.cpp
   test/fuzz_corpus_test.cpp
   test/kernel_decoder_test.cpp
+  test/kernel_layouts_test.cpp
   test/losses_test.cpp
   test/manifest_decoders_test.cpp
   test/merge_command_line_test.cpp

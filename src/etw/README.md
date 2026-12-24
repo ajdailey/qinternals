@@ -1,11 +1,10 @@
 # etw
 
 Real-time and system-logger ETW sessions this process starts, one consumer thread per session,
-the TDH schema cache, the event payload reader, the fixed layouts of the classic kernel events TDH
-has no schema for, the `Microsoft-Windows-Kernel-Network` and `Microsoft-Windows-Kernel-Disk`
-decoders, the map-file rundown, and the cleanup of sessions an ended instance left running. A core
-library over [`native`](../native/README.md#etw-calls), which makes every ETW call,
-and [`workers`](../workers/README.md), which owns the consumer threads. The counters sessions of the
+the event schema cache, the built-in layouts of the classic kernel events, the event payload reader,
+the `Microsoft-Windows-Kernel-Network` and `Microsoft-Windows-Kernel-Disk` decoders, the map-file
+rundown, and the cleanup of sessions an ended instance left running. A core library over
+[`native`](../native/README.md#etw-calls), which makes every ETW call, and [`workers`](../workers/README.md), which owns the consumer threads. The counters sessions of the
 Network tab and the Processes tab's Network and Disk columns
 ([services](../services/docs/counters.md)), the capture sessions
 ([capture](../capture/README.md)) and System's views in the module snapshot
@@ -23,6 +22,7 @@ Network tab and the Processes tab's Network and Disk columns
 | `clean_stale.h` | `CleanStale`, `SessionControl`, `StaleSessions` |
 | `classic_events.h` | The FileIo, Registry, Process, Image and RT_LostEvent event classes, their opcodes and classic flags; `ReadMapFile`, `ReadFileName`, `ReadImage` |
 | `map_file_rundown.h` | `MappedView`, `RundownViews`, `RundownCounts`, `MapFileRundown`, `MakeMapFileRundownRun`, `RundownCollector`, `MapFileRundownSession`, `kMaxRundownReuse` |
+| `classic_layouts.h` | `ClassicLayout`, `ClassicLayoutKeys` |
 | `schema_cache.h` | `SchemaCache`, `LayoutLookup` |
 | `payload_reader.h` | `PayloadReader`, `FieldExtent` |
 | `kernel_network.h` | `KernelNetworkSession`, `KernelNetworkDecoder`, `NetworkEvent` |
@@ -118,8 +118,9 @@ calls it in its start-up task, `qi.exe` in each command's except `capture --load
 
 ## Schemas and payloads
 
-`SchemaCache` keeps one `TdhGetEventInformation` answer per provider, event id, version and opcode
-(classic kernel events share id 0), a failure included. Look up during the event's callback only.
+`SchemaCache` keeps one layout per provider, event id, version and opcode (classic kernel events
+share id 0): `ClassicLayout`'s, else the answer of `TdhGetEventInformation`, a failure included. Look
+up during the event's callback only.
 
 `PayloadReader` locates each top-level field by walking the layout in order, every read
 bounds-checked:
@@ -141,7 +142,25 @@ string without a terminator, or a length or count from a later or non-integer fi
 ## Classic kernel events
 
 Classic events share event id 0 and differ by opcode, so `SchemaCache` keys their layouts by
-opcode too. TDH has no schema for the FileIo map events (opcodes 37-40, observed on 26300).
+opcode too.
+
+`TdhGetEventInformation` reads a classic event's schema from WMI. The first query of each class and
+version took 190 to 260 ms on a quiet 26300 and 1.5 to 3.0 s under load, on the consumer thread, so
+`ClassicLayout` has the layouts of the events the capture's kernel decoder reads:
+
+| Class | Version | Opcodes |
+|---|---|---|
+| FileIo names | 2 | 0, 32, 35, 36 |
+| FileIo create and operations | 3 | 64 to 75, 77 |
+| FileIo filter callback | 3 | 96 |
+| Registry key control blocks | 2 | 22 to 25 |
+| Process | 4 | 1, 2, 3 |
+
+Each is TDH's answer field by field, types included; `ClassicLayoutsAdminTest` compares those whose
+events arrive. To add a version, take the layout that test prints for it. A version without a built-in layout is asked
+of TDH, once per key; `CaptureSessions` logs a WARN before that call.
+
+TDH has no schema for the FileIo map events (opcodes 37-40, observed on 26300).
 `classic_events.h` reads the map, name and Image events by their fixed layouts:
 
 | Reader | Layout | Refused |
@@ -277,7 +296,9 @@ not verified on other builds or on ARM64.
 | `SessionNameTest` | A name reads back; every name `CleanStale` must leave alone is refused |
 | `StackFilterTest` | A provider whose stack filter is refused is enabled without it and the refusal returned; a failure without the filter stands |
 | `PayloadReaderTest` | Each sizing rule above and each failure, which every later field shares |
-| `SchemaCacheTest` | One lookup per key; a failure kept |
+| `SchemaCacheTest` | One lookup per key; a failure kept; no lookup for a built-in key, one for another version of it |
+| `ClassicLayoutsTest` | Every built-in key has a layout, no other version, opcode, event id or provider does; field offsets for both pointer sizes |
+| `ClassicLayoutsAdminTest` (`admin`, `qi_etw_admin_test`) | Each built-in layout whose event a live kernel session delivers equals TDH's, at least one compared; the kinds that did not arrive, and the TDH layout of an arrived version without a built-in one, are printed |
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |
 | `KernelDiskTest` | A read and a write by id with the header's PID, for both pointer sizes; a payload too short and another version refused; other ids and providers left out |
 | `CleanStaleTest` | Over a fake list: only an ended owner's sessions stop, a reused PID included, system-logger names alike; failures reported |

@@ -47,7 +47,7 @@ inline constexpr std::uint32_t kDeviceControl = 0x0E;
 inline constexpr std::uint32_t kInternalDeviceControl = 0x0F;
 }  // namespace irp_major
 
-// Decodes the events of one source into drafts: the event's fields by name through its TDH layout
+// Decodes the events of one source into drafts: the event's fields by name through its layout
 // (etw::PayloadReader, every read bounds-checked), never by a fixed offset, except where a source
 // documents one. Called on the consumer thread during the event's callback; the draft's parts view
 // the event.

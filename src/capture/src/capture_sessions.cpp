@@ -6,11 +6,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "capture_shared.h"
@@ -25,10 +27,13 @@
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/etw/classic_events.h"
 #include "qi/etw/consumer.h"
+#include "qi/etw/schema_cache.h"
 #include "qi/etw/session.h"
 #include "qi/etw/session_backend.h"
 #include "qi/etw/session_lock.h"
+#include "qi/native/etw_calls.h"
 
 namespace qi::capture {
 namespace {
@@ -45,6 +50,22 @@ constexpr std::uint32_t kErrorInvalidState = 5023;  // ERROR_INVALID_STATE
   return backend.Elevated() ? Result<void>()
                             : std::unexpected(Error::Win32(
                                   kErrorElevation, L"capture: administrator rights needed"));
+}
+
+// `lookup` with a WARN before each call: the schema cache makes one per kernel event kind without a
+// built-in layout, and it can hold the consumer for seconds.
+[[nodiscard]] etw::LayoutLookup Warned(etw::LayoutLookup lookup, LogSink& log) {
+  return [lookup = std::move(lookup), &log](const native::EtwEvent& event) {
+    const std::wstring_view event_class = event.provider == etw::kFileIoClass     ? L"FileIo"
+                                          : event.provider == etw::kRegistryClass ? L"Registry"
+                                          : event.provider == etw::kProcessClass  ? L"Process"
+                                                                                  : L"other";
+    log.Write(LogLevel::kWarn, L"capture",
+              std::format(L"no built-in layout for kernel event {} opcode {} version {}: asking "
+                          L"Windows, which can delay the capture",
+                          event_class, event.opcode, event.version));
+    return lookup(event);
+  };
 }
 
 // The open-handle snapshot of a start, or why there is none. Without session_lock.
@@ -131,9 +152,10 @@ Result<void> CaptureSessions::Shared::StartSessionsLocked(
   if (!manifest_source) {
     return std::unexpected(manifest_source.error());
   }
-  Result<std::shared_ptr<etw::TraceSource>> kernel_source = kernel->Open(
-      std::make_shared<CaptureSink>(KernelDecoders(), backend->Layouts(), kernel_records,
-                                    on_consumer(&Shared::MarkAttached, Channel::kKernel)));
+  Result<std::shared_ptr<etw::TraceSource>> kernel_source =
+      kernel->Open(std::make_shared<CaptureSink>(
+          KernelDecoders(), Warned(backend->Layouts(), *log), kernel_records,
+          on_consumer(&Shared::MarkAttached, Channel::kKernel)));
   if (!kernel_source) {
     return std::unexpected(kernel_source.error());
   }

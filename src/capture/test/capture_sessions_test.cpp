@@ -26,6 +26,8 @@
 #include "qi/capture/open_objects.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/etw/classic_events.h"
+#include "qi/native/etw_calls.h"
 #include "qi/test_support/qi_threads.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
@@ -258,6 +260,25 @@ TEST_F(CaptureSessionsTest, ARefusedStackFilterWarnsOnceAndTheCaptureRuns) {
   }
   EXPECT_EQ(log_.Count(L"WARN"), 1U);
   EXPECT_EQ(log_.Count(L"stack filter"), 1U);
+}
+
+// A kernel event kind without a built-in layout warns once, however many of its events come.
+TEST_F(CaptureSessionsTest, AKernelLayoutAskedOfWindowsWarnsOnce) {
+  constexpr std::uint8_t kUnknownVersion = 0xEE;
+  std::unique_ptr<FakeBackend> backend = Backend();
+  backend->kernel_source->DeliverAtStop([](native::EtwEventSink& sink) {
+    native::EtwEvent event;
+    event.provider = etw::kProcessClass;
+    event.version = kUnknownVersion;
+    event.opcode = etw::process_op::kStart;
+    sink.OnEvent(event);
+    sink.OnEvent(event);
+  });
+  CaptureSessions sessions(workers_, log_, std::move(backend));
+  ASSERT_TRUE(sessions.Start(SmallOptions(), std::stop_token()).has_value());
+  EXPECT_TRUE(sessions.Stop());
+  EXPECT_EQ(log_.Count(L"no built-in layout for kernel event Process opcode 1 version 238"), 1U);
+  EXPECT_EQ(log_.Count(L"no built-in layout"), 1U);
 }
 
 TEST_F(CaptureSessionsTest, ASecondStartWhileRunningIsRefused) {
