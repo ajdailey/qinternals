@@ -102,7 +102,7 @@ TEST(ProcessArrangementTest, NetworkAndMemoryPercentSortBothWays) {
 
 // Rows whose cell is blank are one group in key order, before the active rows ascending and after
 // them descending: a rate of 0, a PID used again whose rate is the earlier process's, no counts,
-// Idle and Interrupts. Before the rates are known, the rows without counts are last both ways.
+// Idle and Interrupts. Before the rates are known, all rows are in key order.
 TEST(ProcessArrangementTest, BlankRatesSortAsOneGroup) {
   constexpr std::uint32_t kFirstZero = 200;
   constexpr std::uint32_t kReused = 300;
@@ -145,9 +145,9 @@ TEST(ProcessArrangementTest, BlankRatesSortAsOneGroup) {
     EXPECT_EQ(Pids(request), descending);
     request.traffic = TrafficOf(zeros, false);
     request.disk = DiskOf(zeros, false);
-    const std::vector<std::uint32_t> unrated{kFirstZero, kLastZero,     kIdle.pid,
-                                             kLarge.pid, kReused,       kUncounted.pid,
-                                             kSmall.pid, kInterruptsPid};
+    const std::vector<std::uint32_t> unrated{kIdle.pid, kLarge.pid,     kFirstZero,
+                                             kReused,   kUncounted.pid, kSmall.pid,
+                                             kLastZero, kInterruptsPid};
     EXPECT_EQ(Pids(request), unrated) << "no rates yet";
     request.order.direction = SortDirection::kAscending;
     EXPECT_EQ(Pids(request), unrated) << "no rates yet";

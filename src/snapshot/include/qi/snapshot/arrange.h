@@ -15,11 +15,11 @@ namespace qi::snapshot {
 // the files without a trusted signature come before the others in ascending order, by verdict, and
 // the others by signer. By kMemoryPercent, the private working set; by kNetwork, the send plus
 // receive rate in `traffic`, and by kDisk, the read plus write rate in `disk`, a row it does not
-// count, pseudo rows included, as 0 once the rates are known and without a value before. With
-// `previous`, a process that left it since keeps its row and its place, exiting, and a child it
-// leaves behind stays under it; pseudo rows are never new or exiting. Exiting rows are left out
-// while their category is off. Equal values are ordered by ProcessKey. No recursion, so the depth
-// of the tree is not bounded by the stack.
+// count, pseudo rows included, as 0; without the table no row has a value. With `previous`, a
+// process that left it since keeps its row and its place, exiting, and a child it leaves behind
+// stays under it; pseudo rows are never new or exiting. Exiting rows are left out while their
+// category is off. Equal values are ordered by ProcessKey. No recursion, so the depth of the tree
+// is not bounded by the stack.
 [[nodiscard]] ArrangedRows Arrange(const ArrangeRequest& request);
 
 }  // namespace qi::snapshot

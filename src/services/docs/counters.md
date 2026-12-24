@@ -112,8 +112,9 @@ the process whose thread issued the transfer. The PIDs are capped as the network
 
 - The read-ahead of a buffered read is issued by System's threads and counts for System, not for the
   process that read the file.
-- A buffered write counts for the process when its own threads write the pages: measured on 26300 for
-  a large copy, nearly all of it. It counts for System when Windows writes the pages later (assumed).
+- A buffered write counts for the process when its own threads write the pages, and for System when
+  Windows writes them later. Both measured on 26300 with nearly all the bytes: data written from
+  memory to a USB drive counted for the process, a file copy to the system drive for System.
 - A process's own page faults on mapped files, its image included, count for the process (assumed).
 - A read served from the cache reaches no disk and counts nowhere.
 - A transfer event of a layout the decoder does not read is a decode error: the session ends as

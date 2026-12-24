@@ -33,12 +33,10 @@ template <typename T>
   return row.io ? SortValue((*row.io).*count) : SortValue();
 }
 
-// Once the table's rates are known a rate of 0 and no counts both show blank: they sort as 0, below
-// every counted rate.
+// A rate of 0 and no counts both show blank: with a table both sort as 0, below every counted rate.
 template <typename Counts>
 [[nodiscard]] SortValue RateValue(const ProcessRow& row, const ProcessActivity<Counts>* counted) {
-  const std::optional<std::uint64_t> rate = CountedRateOf(row, counted);
-  return counted != nullptr && counted->rates_known ? SortValue(rate.value_or(0)) : ValueOf(rate);
+  return counted != nullptr ? SortValue(CountedRateOf(row, counted).value_or(0)) : SortValue();
 }
 
 // A row of the pseudo rows has no process behind these.
