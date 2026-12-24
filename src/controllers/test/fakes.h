@@ -173,6 +173,8 @@ class FakeProcessService final : public services::ProcessService {
         requests_.at(requests_.size() - arrangements_.size() - 1);
     rows->processes = request.processes;
     rows->previous = request.previous;
+    rows->traffic = request.traffic;
+    rows->disk = request.disk;
     Result<std::shared_ptr<const snapshot::ArrangedRows>> result = std::move(rows);
     if (error) {
       result = std::unexpected(*error);

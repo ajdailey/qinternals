@@ -221,7 +221,7 @@ Typing in the list selects the next row whose name starts with the text (`LVN_OD
 |---|---|
 | CPU | Percent of all processors with one decimal, `<0.1` below 0.05; blank at 0 and until two snapshots give a rate |
 | Memory % | Private working set of the physical memory available to Windows, one decimal as CPU |
-| Network | Send plus receive rate in Mbps, one decimal as CPU, from the counters session while the column shows; "(administrator)" unelevated, "(unavailable)" when the session failed, blank before its first update and for Idle and Interrupts |
+| Network | Send plus receive rate in Mbps, one decimal as CPU, from the counters session while the column shows; "(administrator)" unelevated, "(unavailable)" when the session failed, blank until the rows carry the session's first rate, and for Idle and Interrupts |
 | Disk | Read plus write rate in MB/s of 2^20 bytes, one decimal as CPU, from the disk counters session while the column shows; the other texts as Network |
 | Memory sizes, byte counts, I/O | Whole K rounded up below 1 M, then M and G with one decimal; I/O is bytes per second, blank at 0 and until known |
 | User | `DOMAIN\user`; the SID while the name is looked up or has none |

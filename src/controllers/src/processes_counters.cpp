@@ -30,9 +30,6 @@ void ProcessesController::FollowCounters() {
   };
   follow(traffic_, snapshot::ProcessColumn::kNetwork);
   follow(disk_, snapshot::ProcessColumn::kDisk);
-  // Hidden, neither has rates unless paused: the next show's first table with rates arranges.
-  traffic_rated_ = traffic_rated_ && HasRates(TrafficShown());
-  disk_rated_ = disk_rated_ && HasRates(disk_.table());
 }
 
 std::shared_ptr<const snapshot::ProcessTraffic> ProcessesController::TrafficShown() const {
@@ -41,14 +38,23 @@ std::shared_ptr<const snapshot::ProcessTraffic> ProcessesController::TrafficShow
 }
 
 void ProcessesController::OnCounters() {
-  const bool traffic = HasRates(TrafficShown());
-  const bool disk = HasRates(disk_.table());
-  if ((traffic && !traffic_rated_) || (disk && !disk_rated_)) {
+  if (!toggling_) {
+    ArrangeNewRates();
+    Publish();
+  }
+}
+
+ProcessesController::RatedSessions ProcessesController::RatesShown() const {
+  return {.traffic = HasRates(TrafficShown()) ? traffic_.session() : 0,
+          .disk = HasRates(disk_.table()) ? disk_.session() : 0};
+}
+
+void ProcessesController::ArrangeNewRates() {
+  const RatedSessions rates = RatesShown();
+  if ((rates.traffic != 0 && rates.traffic != arranged_rates_.traffic) ||
+      (rates.disk != 0 && rates.disk != arranged_rates_.disk)) {
     RequestArrangement(services::Busy::kContinuous);
   }
-  traffic_rated_ = traffic;
-  disk_rated_ = disk;
-  Publish();
 }
 
 }  // namespace qi::controllers

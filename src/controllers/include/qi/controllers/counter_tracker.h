@@ -61,6 +61,9 @@ class CounterTracker final : public ControllerBase {
   [[nodiscard]] bool shown() const noexcept { return shown_list_; }
   // Null unless counting, or paused with a table shown.
   [[nodiscard]] const std::shared_ptr<const Table>& table() const noexcept { return shown_.table; }
+  // Which count table() is of, numbered from 1; 0 without a table. A show and an end of the
+  // counting begin another.
+  [[nodiscard]] std::uint64_t session() const noexcept { return shown_.table ? shown_.session : 0; }
 
  private:
   using Update = services::CounterUpdateOf<Table>;
@@ -76,13 +79,15 @@ class CounterTracker final : public ControllerBase {
   Notices& notices_;
   std::function<void()> changed_;
   bool shown_list_ = false;
+  std::uint64_t session_ = 0;  // The current count's number.
   bool paused_ = false;
   CounterState state_;
-  // A table, its session's start and the events lost by then.
+  // A table, its session's start, the events lost by then and session().
   struct Counted {
     std::shared_ptr<const Table> table;
     std::chrono::system_clock::time_point since{};
     std::uint64_t events_lost = 0;
+    std::uint64_t session = 0;
   };
   Counted newest_;
   Counted shown_;

@@ -187,9 +187,12 @@ void ProcessesController::TogglePause() {
     return;
   }
   updates_ = updates_ == UpdateMode::kLive ? UpdateMode::kPaused : UpdateMode::kLive;
+  toggling_ = true;
   traffic_.SetPaused(updates_ == UpdateMode::kPaused);
   disk_.SetPaused(updates_ == UpdateMode::kPaused);
+  toggling_ = false;
   Offer(newest_, false);
+  ArrangeNewRates();
   Publish();
 }
 
@@ -338,6 +341,7 @@ void ProcessesController::RequestArrangement(services::Busy busy) {
 
 void ProcessesController::StartArrangement(services::BusyGuard busy) {
   stale_ = false;
+  arranged_rates_ = RatesShown();
   const std::uint64_t started = NextGeneration(KindOf(Operation::kArrange));
   const bool same_pair =
       pair_.processes == shown_;  // A choice on the rows shown keeps their marks.
@@ -383,6 +387,7 @@ void ProcessesController::OnArranged(std::uint64_t generation,
     // Before the queued arrangement starts: it marks its rows against these.
     shown_ = (*result)->processes;
     marked_against_ = (*result)->previous;
+    rows_rates_ = arranged_rates_;
   }
   if (std::exchange(queued_, false)) {
     services::BusyGuard busy = std::move(queued_busy_);
@@ -435,6 +440,8 @@ void ProcessesController::Publish() {
   }
   state.traffic = traffic_.state();
   state.disk_counters = disk_.state();
+  state.traffic_in_rows = rows_rates_.traffic != 0 && rows_rates_.traffic == traffic_.session();
+  state.disk_in_rows = rows_rates_.disk != 0 && rows_rates_.disk == disk_.session();
   state.files = files_.facts();
   state.files_left = files_.left();
   state.files_stopped = files_.stopped();

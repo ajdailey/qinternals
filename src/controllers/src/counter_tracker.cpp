@@ -44,6 +44,7 @@ void CounterTracker<Table>::Show(std::chrono::milliseconds interval) {
     return;
   }
   shown_list_ = true;
+  ++session_;
   state_ = InitialState();
   Count(interval);
 }
@@ -125,10 +126,16 @@ void CounterTracker<Table>::OnUpdate(std::uint64_t generation, const Update& upd
                     .failure = update.error ? update.error->ToString() : std::wstring()};
   const bool failed_now = next.status == services::CounterStatus::kUnavailable &&
                           state_.status != services::CounterStatus::kUnavailable;
-  newest_ = {.table = update.table, .since = update.since, .events_lost = update.events_lost};
+  newest_ = {.table = update.table,
+             .since = update.since,
+             .events_lost = update.events_lost,
+             .session = session_};
   // Paused, the table shown stays once its rates are known: a session's first tables have none. A
   // session that is not counting shows no table, paused or not.
   const bool counting = next.status == services::CounterStatus::kCounting;
+  if (!counting) {
+    ++session_;
+  }
   const bool takes = !counting || !paused_ || !shown_.table || !shown_.table->rates_known;
   const bool table_changed = takes && shown_.table != newest_.table;
   if (takes) {

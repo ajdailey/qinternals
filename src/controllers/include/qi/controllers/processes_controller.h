@@ -90,6 +90,10 @@ struct ProcessesState : services::ProcessesViewChoice {
   SystemRate network;          // Sent plus received by the hardware network adapters.
   CounterState traffic;        // The network counters session, for the Network column.
   CounterState disk_counters;  // The disk counters session, for the Disk column.
+  // Whether the rows shown carry rates of the session `traffic` or `disk_counters` tells of
+  // (paused, of the table kept). False, the column's cells are blank while the status is kCounting.
+  bool traffic_in_rows = false;
+  bool disk_in_rows = false;
   // What was checked of the rows' files, for the file columns and the packed highlight: never null.
   std::shared_ptr<const snapshot::FileFactsMap> files =
       std::make_shared<const snapshot::FileFactsMap>();
@@ -273,9 +277,17 @@ class ProcessesController final : public ControllerBase {
   void FollowCounters();
   // The traffic shown; null as CounterTracker::table is.
   [[nodiscard]] std::shared_ptr<const snapshot::ProcessTraffic> TrafficShown() const;
-  // A tracker's change: arranges when the counts shown first have rates, since the rows carry the
-  // counts of their arrangement, then publishes.
+  // A tracker's change: ArrangeNewRates, then publishes.
   void OnCounters();
+  // The session of each tracker's table with known rates; 0 without one.
+  struct RatedSessions {
+    std::uint64_t traffic = 0;
+    std::uint64_t disk = 0;
+  };
+  [[nodiscard]] RatedSessions RatesShown() const;
+  // Arranges when a tracker shows rates of a session the last arrangement had none of, since the
+  // rows carry the counts of their arrangement.
+  void ArrangeNewRates();
   // The columns the snapshots read for `choice`.
   [[nodiscard]] static snapshot::ColumnSet Requested(const services::ProcessesViewChoice& choice);
   // Arranges pair_ with the current choices: now, after the arrangement in flight, or when the tab
@@ -324,8 +336,9 @@ class ProcessesController final : public ControllerBase {
   bool queued_ = false;              // Another starts when it ends.
   services::BusyGuard queued_busy_;  // Held for a queued user change.
   ProcessesState published_;
-  bool traffic_rated_ = false;  // TrafficShown() had known rates at the last OnCounters,
-  bool disk_rated_ = false;     // and the disk counts had.
+  RatedSessions arranged_rates_;  // RatesShown() when the last arrangement started,
+  RatedSessions rows_rates_;      // and when that of the rows shown did.
+  bool toggling_ = false;         // TogglePause arranges once for both trackers.
   // Last: their callback reaches the members above and both trackers, so the constructor starts
   // neither.
   NetworkCounterTracker traffic_;

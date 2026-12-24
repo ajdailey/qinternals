@@ -7,15 +7,11 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
-#include <memory>
-#include <utility>
 #include <vector>
 
-#include "processes_fixture.h"
+#include "processes_counters_fixture.h"
 #include "qi/common/error.h"
 #include "qi/controllers/notice.h"
 #include "qi/controllers/processes_controller.h"
@@ -34,41 +30,6 @@ using services::CounterStatus;
 using services::CounterSubscriber;
 using snapshot::ProcessColumn;
 
-constexpr CounterSubscriber kProcesses = CounterSubscriber::kProcessList;
-
-[[nodiscard]] services::CounterUpdate Counting(std::uint64_t rate) {
-  auto traffic = std::make_shared<snapshot::ProcessTraffic>();
-  traffic->by_pid[kMockProcess.pid] = {.send_rate = rate};
-  auto table = std::make_shared<services::NetworkCounterTable>();
-  table->traffic = std::move(traffic);
-  return {.status = CounterStatus::kCounting,
-          .since = std::chrono::system_clock::now(),
-          .table = std::move(table)};
-}
-
-[[nodiscard]] services::DiskCounterUpdate CountingDisk(std::uint64_t rate) {
-  auto disk = std::make_shared<snapshot::ProcessDisk>();
-  disk->by_pid[kMockProcess.pid] = {.read_rate = rate};
-  return {.status = CounterStatus::kCounting,
-          .since = std::chrono::system_clock::now(),
-          .table = std::move(disk)};
-}
-
-// The updates before a session's first rate interval has ended.
-[[nodiscard]] services::CounterUpdate Unrated() {
-  auto traffic = std::make_shared<snapshot::ProcessTraffic>();
-  traffic->rates_known = false;
-  auto table = std::make_shared<services::NetworkCounterTable>();
-  table->rates_known = false;
-  table->traffic = std::move(traffic);
-  return {.status = CounterStatus::kCounting, .since = {}, .table = std::move(table)};
-}
-[[nodiscard]] services::DiskCounterUpdate UnratedDisk() {
-  auto disk = std::make_shared<snapshot::ProcessDisk>();
-  disk->rates_known = false;
-  return {.status = CounterStatus::kCounting, .since = {}, .table = std::move(disk)};
-}
-
 [[nodiscard]] std::vector<bool> EnabledOf(const ProcessesState& state) {
   std::vector<bool> enabled;
   enabled.reserve(kProcessCommandCount);
@@ -77,53 +38,6 @@ constexpr CounterSubscriber kProcesses = CounterSubscriber::kProcessList;
   }
   return enabled;
 }
-
-class ProcessesCountersTest : public ProcessesControllerTest {
- protected:
-  void Deliver(const services::CounterUpdate& update) {
-    counters().DeliverCounters(update, kProcesses);
-    dispatcher().Drain();
-  }
-  void DeliverDisk(const services::DiskCounterUpdate& update) {
-    disk_counters().DeliverCounters(update, kProcesses);
-    dispatcher().Drain();
-  }
-  [[nodiscard]] std::shared_ptr<const snapshot::ProcessDisk> ArrangedDisk() {
-    return service().requests().empty() ? nullptr : service().requests().back().disk;
-  }
-  void CompleteArrangement() {
-    ASSERT_TRUE(service().CompleteArrange());
-    dispatcher().Drain();
-  }
-  // Paused with no rates shown, both sessions: a table without rates arranges nothing, the first
-  // with rates arranges, and a later one is held.
-  void ExpectTheFirstRatesHeld() {
-    const std::size_t requested = service().requests().size();
-    Deliver(Unrated());
-    DeliverDisk(UnratedDisk());
-    EXPECT_EQ(service().requests().size(), requested) << "no rates";
-    const services::CounterUpdate traffic = Counting(1);
-    Deliver(traffic);
-    ASSERT_EQ(service().requests().size(), requested + 1);
-    EXPECT_EQ(Arranged(), traffic.table->traffic);
-    CompleteArrangement();
-    const services::DiskCounterUpdate disk = CountingDisk(1);
-    DeliverDisk(disk);
-    ASSERT_EQ(service().requests().size(), requested + 2);
-    EXPECT_EQ(ArrangedDisk(), disk.table);
-    CompleteArrangement();
-    Deliver(Counting(2));
-    DeliverDisk(CountingDisk(2));
-    EXPECT_EQ(service().requests().size(), requested + 2) << "held";
-    controller().SetFilter(L"mock");
-    EXPECT_EQ(Arranged(), traffic.table->traffic);
-    EXPECT_EQ(ArrangedDisk(), disk.table);
-  }
-  // The traffic the last arrangement asked for read.
-  [[nodiscard]] std::shared_ptr<const snapshot::ProcessTraffic> Arranged() {
-    return service().requests().empty() ? nullptr : service().requests().back().traffic;
-  }
-};
 
 TEST_F(ProcessesCountersTest, CountsWhileTheTabTheWindowAndTheColumnShow) {
   EXPECT_FALSE(counters().counting(kProcesses)) << "not before Start";
@@ -317,10 +231,11 @@ TEST_F(ProcessesCountersTest, APauseKeepsTheCountsShownOverAHide) {
     // The cells show the counts under this status, before any update.
     EXPECT_EQ(controller().state().traffic.status, CounterStatus::kCounting);
     EXPECT_EQ(controller().state().disk_counters.status, CounterStatus::kCounting);
-    Deliver(Counting(0));
-    DeliverDisk(CountingDisk(0));
-    Deliver(Counting(2));
-    DeliverDisk(CountingDisk(2));
+    ExpectCells(1, 1);
+    DeliverBothUnrated();
+    ExpectCells(1, 1);
+    DeliverBoth(2);
+    ExpectCells(1, 1);
     EXPECT_EQ(service().requests().size(), requested) << "nothing arranged while paused";
     EXPECT_EQ(controller().state().traffic.status, CounterStatus::kCounting);
     EXPECT_EQ(controller().state().disk_counters.status, CounterStatus::kCounting);

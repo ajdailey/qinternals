@@ -200,13 +200,14 @@ void ProcessesPage::OnDisplayInfo(LVITEMW& item) const {
   }
   const std::optional<ProcessColumn> column = columns_.At(item.iSubItem);
   if ((item.mask & LVIF_TEXT) != 0 && item.pszText != nullptr && item.cchTextMax > 0 && column) {
-    const std::wstring text = CellText(*process, *column, words_,
-                                       {.file = FactsOf(*process),
-                                        .physical_bytes = rows_->physical_bytes,
-                                        .traffic_status = state_.traffic.status,
-                                        .traffic = rows_->traffic.get(),
-                                        .disk_status = state_.disk_counters.status,
-                                        .disk = rows_->disk.get()});
+    const std::wstring text =
+        CellText(*process, *column, words_,
+                 {.file = FactsOf(*process),
+                  .physical_bytes = rows_->physical_bytes,
+                  .traffic_status = state_.traffic.status,
+                  .traffic = state_.traffic_in_rows ? rows_->traffic.get() : nullptr,
+                  .disk_status = state_.disk_counters.status,
+                  .disk = state_.disk_in_rows ? rows_->disk.get() : nullptr});
     static_cast<void>(wcsncpy_s(item.pszText, static_cast<std::size_t>(item.cchTextMax),
                                 text.c_str(), _TRUNCATE));
   }
@@ -255,7 +256,10 @@ LRESULT ProcessesPage::OnCustomDraw(NMLVCUSTOMDRAW& draw) const {
   CellColors colors = RowColors(*row, palette, state_.highlights);
   const bool cell = draw.nmcd.dwDrawStage == (CDDS_SUBITEM | CDDS_ITEMPREPAINT);
   if (cell) {
-    if (const std::optional<ProcessColumn> column = columns_.At(draw.iSubItem)) {
+    const std::optional<ProcessColumn> column = columns_.At(draw.iSubItem);
+    const bool blank = (column == ProcessColumn::kNetwork && !state_.traffic_in_rows) ||
+                       (column == ProcessColumn::kDisk && !state_.disk_in_rows);
+    if (column && !blank) {
       colors = ShadedColors(*row, *column, palette, colors);
     }
   } else if (draw.nmcd.dwDrawStage != CDDS_ITEMPREPAINT) {

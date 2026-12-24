@@ -102,6 +102,8 @@ running process's create time, which Windows leaves as it was (assumed), is late
   Only Refresh Now while paused lists such a process with a table that old.
 - On the Network tab, a connection opened after a pause shows 0, not blank, once a filter or sort
   change lists it against the table the pause kept.
+- The Network tab sorted by a rate and paused before its session's first rates shows them once known
+  but keeps its row order until a sort, a filter change or the resume.
 
 ## Disk counts
 

@@ -46,6 +46,7 @@ qi_add_test(
   test/processes_arrangement_test.cpp
   test/processes_choices_test.cpp
   test/processes_controller_test.cpp
+  test/processes_counter_cells_test.cpp
   test/processes_counters_test.cpp
   test/processes_files_test.cpp
   test/shell_controllers_test.cpp
