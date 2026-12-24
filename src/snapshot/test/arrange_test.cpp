@@ -433,8 +433,9 @@ TEST(ProcessArrangementTest, DotNetResultsMarkTheirRows) {
   return traffic;
 }
 
-// Every column a user can show: the smaller value first, then last, and the Interrupts row, which
-// has none, last both times (its name and time aside).
+// Every column a user can show: the smaller value first, then last. The Interrupts row, its name
+// aside, has none and is last both times; by Network and Disk it sorts as a rate of 0, before the
+// counted rows ascending and last descending.
 TEST(ProcessArrangementTest, EveryColumnSortsByItsValue) {
   const std::vector<ProcessRow> rows{FullRow(kServices, 2), FullRow(kOrphan, 1),
                                      Row(kInterrupts, L"")};
@@ -462,7 +463,9 @@ TEST(ProcessArrangementTest, EveryColumnSortsByItsValue) {
     EXPECT_EQ(first(SortDirection::kAscending).first, kOrphan.pid) << "column " << i;
     EXPECT_EQ(first(SortDirection::kDescending).first, kServices.pid) << "column " << i;
     if (column != ProcessColumn::kName) {
-      EXPECT_EQ(first(SortDirection::kAscending).second, kInterruptsPid) << "column " << i;
+      const bool rate = column == ProcessColumn::kNetwork || column == ProcessColumn::kDisk;
+      EXPECT_EQ(first(SortDirection::kAscending).second, rate ? kServices.pid : kInterruptsPid)
+          << "column " << i;
       EXPECT_EQ(first(SortDirection::kDescending).second, kInterruptsPid) << "column " << i;
     }
   }
