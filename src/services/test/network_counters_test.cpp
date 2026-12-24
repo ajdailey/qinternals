@@ -350,6 +350,7 @@ TEST(NetworkCountersTest, EachPidSumsItsTcpAndUdpTrafficWithRates) {
   const auto first = counters.Publish(ClockAt(At(detail::kLateEventWait + kHalfSecond)));
   const snapshot::ProcessTraffic& traffic = *first->traffic;
   EXPECT_EQ(traffic.by_pid.size(), 2U) << "no PID 0";
+  EXPECT_EQ(traffic.published, ClockAt(At(detail::kLateEventWait + kHalfSecond)).system_time);
   const snapshot::TrafficCounts client = traffic.by_pid.at(kClientPid);
   EXPECT_EQ(client.bytes_sent, 3 * kChunk);
   EXPECT_EQ(client.bytes_received, 2 * kChunk);

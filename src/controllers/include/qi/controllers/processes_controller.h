@@ -271,7 +271,7 @@ class ProcessesController final : public ControllerBase {
   // The list counts with each session while the tab shows, the window is not minimized and the
   // session's column shows (processes_counters.cpp). The caller publishes.
   void FollowCounters();
-  // The traffic shown; null unless counting.
+  // The traffic shown; null as CounterTracker::table is.
   [[nodiscard]] std::shared_ptr<const snapshot::ProcessTraffic> TrafficShown() const;
   // A tracker's change: arranges when the counts shown go from null to a table, since the rows
   // carry the counts of their arrangement, then publishes.

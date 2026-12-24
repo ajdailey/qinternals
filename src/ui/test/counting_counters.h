@@ -1,8 +1,9 @@
 // The GUI tests' counters services: the real one of each kind over a scripted CounterSource,
 // counting each subscriber's Count calls and the session's starts. The source starts no ETW
 // session, so the GUI lane needs no elevation; a test sets whether it reads as elevated
-// (unelevated, the lists show
-// "(administrator)") and the lost-event count each update carries.
+// (unelevated, the lists show "(administrator)") and the lost-event count each update carries. Each
+// session delivers one event, of the process with PID kCountedPid, which only a test that reads it
+// lists.
 
 #pragma once
 
@@ -12,12 +13,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 #include "counter_source.h"
 #include "counting.h"
+#include "event_rates.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/etw/kernel_disk.h"
+#include "qi/etw/kernel_network.h"
 #include "qi/native/performance_clock.h"
 #include "qi/services/counters.h"
 #include "qi/services/counters_service.h"
@@ -27,17 +32,47 @@
 
 namespace qi::ui::test {
 
+inline constexpr std::uint32_t kCountedPid = 990'000;
+inline constexpr std::uint32_t kDiskBytes = 5 * 1'048'576;  // Read in the event's second: 5 MB/s.
+inline constexpr std::uint32_t kNetworkBytes = 1'250'000;   // Sent likewise: 10 Mbps.
+
+// 192.0.2.1, since loopback traffic does not count for the process.
+inline constexpr decltype(etw::NetworkEvent::remote_address) kMockRemote{192, 0, 2, 1};
+
+// The event a session of each kind delivers.
+[[nodiscard]] constexpr etw::DiskEvent ScriptedEvent(std::type_identity<etw::DiskEvent> /*kind*/) {
+  return {.direction = etw::DiskDirection::kRead, .pid = kCountedPid, .size = kDiskBytes};
+}
+[[nodiscard]] constexpr etw::NetworkEvent ScriptedEvent(
+    std::type_identity<etw::NetworkEvent> /*kind*/) {
+  etw::NetworkEvent event;
+  event.direction = etw::NetworkDirection::kSend;
+  event.pid = kCountedPid;
+  event.size = kNetworkBytes;
+  event.remote_address = kMockRemote;
+  return event;
+}
+
+// The scripted clock: it stands still but for each session's first update, so a rate, once shown,
+// stays.
+inline constexpr std::int64_t kScriptFrequency = 10'000'000;
+inline constexpr std::int64_t kScriptStart = 500 * kScriptFrequency;
+inline constexpr std::uint64_t kScriptSystemTime = 134'000'000'000'000'000;  // FILETIME, in 2025.
+
 // What the scripted source reads and records; shared with its runs, which workers start.
 struct CounterScript {
   std::atomic<bool> elevated{true};
   std::atomic<std::uint64_t> lost{0};
   std::atomic<int> starts{0};
   std::atomic<int> runs{0};  // Runs alive: a session that runs.
+  std::atomic<std::int64_t> clock{kScriptStart};
 };
 
+template <typename Event>
 class ScriptedRun final : public services::detail::CounterRun {
  public:
-  explicit ScriptedRun(std::shared_ptr<CounterScript> script) : script_(std::move(script)) {
+  ScriptedRun(std::shared_ptr<CounterScript> script, services::detail::CounterSink<Event> sink)
+      : script_(std::move(script)), sink_(std::move(sink)) {
     script_->runs.fetch_add(1);
   }
   ScriptedRun(const ScriptedRun&) = delete;
@@ -46,10 +81,24 @@ class ScriptedRun final : public services::detail::CounterRun {
   ScriptedRun& operator=(ScriptedRun&&) = delete;
   ~ScriptedRun() override { script_->runs.fetch_sub(1); }
 
-  [[nodiscard]] Result<std::uint64_t> Lost() override { return script_->lost.load(); }
+  // Every update calls it before it publishes. The first delivers the event, half a second after
+  // the session's start, and moves the clock on until the start's first second is a rate.
+  [[nodiscard]] Result<std::uint64_t> Lost() override {
+    if (!delivered_) {
+      delivered_ = true;
+      sink_(ScriptedEvent(std::type_identity<Event>()),
+            script_->clock.load() + (kScriptFrequency / 2));
+      constexpr std::chrono::milliseconds kSecond{1000};
+      script_->clock.fetch_add((services::detail::kLateEventWait + kSecond).count() *
+                               (kScriptFrequency / kSecond.count()));
+    }
+    return script_->lost.load();
+  }
 
  private:
   std::shared_ptr<CounterScript> script_;
+  services::detail::CounterSink<Event> sink_;
+  bool delivered_ = false;
 };
 
 template <typename Event>
@@ -59,13 +108,16 @@ class ScriptedSource final : public services::detail::CounterSource<Event> {
 
   [[nodiscard]] bool Elevated() override { return script_->elevated.load(); }
   [[nodiscard]] native::PerformanceClock Clock() override {
-    return native::QueryPerformanceClock();
+    const std::int64_t counter = script_->clock.load();
+    return {.frequency = kScriptFrequency,  // FILETIME's.
+            .counter = counter,
+            .system_time = kScriptSystemTime + static_cast<std::uint64_t>(counter - kScriptStart)};
   }
   [[nodiscard]] Result<std::unique_ptr<services::detail::CounterRun>> Start(
-      services::detail::CounterSink<Event> /*sink*/,
+      services::detail::CounterSink<Event> sink,
       services::detail::CounterEnded /*ended*/) override {
     script_->starts.fetch_add(1);
-    return std::make_unique<ScriptedRun>(script_);
+    return std::make_unique<ScriptedRun<Event>>(script_, std::move(sink));
   }
   [[nodiscard]] Result<void> StopByName() override { return {}; }
 

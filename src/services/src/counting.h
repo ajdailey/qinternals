@@ -17,31 +17,35 @@
 #include "qi/services/network_counters.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/process_activity.h"
+#include "qi/workers/dispatcher.h"
 #include "qi/workers/workers.h"
 
 namespace qi {
 class LogSink;
 }  // namespace qi
 
-namespace qi::workers {
-class Dispatcher;
-}  // namespace qi::workers
-
 namespace qi::services::detail {
 
 // A kind of counters session: its events, what sums them (Add, StartRates and Publish), what that
-// publishes, and the name its log lines and its shutdown step carry.
+// publishes, the name its log lines, its shutdown step and its Workers tasks carry, and the names
+// of its Dispatcher tasks: the updates by CounterSubscriber, and the last Stop.
 struct NetworkSessionKind {
   using Event = etw::NetworkEvent;
   using Counters = NetworkCounters;
   using Table = NetworkCounterTable;
   static constexpr std::wstring_view kName = L"network counters";
+  static constexpr std::array<workers::TaskName, kCounterSubscriberCount> kUpdateTasks{
+      L"network counters network list", L"network counters process list"};
+  static constexpr workers::TaskName kLastStopTask = L"network counters last stop";
 };
 struct DiskSessionKind {
   using Event = etw::DiskEvent;
   using Counters = DiskCounters;
   using Table = snapshot::ProcessDisk;
   static constexpr std::wstring_view kName = L"disk counters";
+  static constexpr std::array<workers::TaskName, kCounterSubscriberCount> kUpdateTasks{
+      L"disk counters network list", L"disk counters process list"};
+  static constexpr workers::TaskName kLastStopTask = L"disk counters last stop";
 };
 
 // CountersService of one kind of session over a CounterSource. Count and Stop run on the controller

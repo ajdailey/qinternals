@@ -7,6 +7,7 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <vector>
 
 #include "qi/native/performance_clock.h"
 
@@ -100,6 +101,9 @@ FlowRate EventRate::Over(const RateInterval& interval) {
     }
   }
   open_.erase(open_.begin(), closed);
+  if (open_.empty()) {
+    std::vector<Slice>().swap(open_);  // An ended key stays, without its slices' storage.
+  }
   rate_ = {.per_second = {.out = interval.PerSecond(sum.out), .in = interval.PerSecond(sum.in)},
            .from = from};
   return rate_;

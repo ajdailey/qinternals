@@ -83,9 +83,9 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `module check progress` | `ModuleService::Search` with a check: the files checked so far |
 | `handle auto-refresh tick`, `module auto-refresh tick` | `HandleService::RunEvery`, `ModuleService::RunEvery` |
 | `network watch` | `NetworkService::Watch` |
-| `network list counters`, `process list counters` | `CountersService::Count`: the update of each subscriber |
+| `<session> counters network list`, `<session> counters process list` (`network` or `disk`) | `CountersService::Count`: the update of each subscriber |
 | `capture update`, `capture export progress` | `CaptureService::Start`: the state; `CaptureService::Export`: the rows written |
-| `counters last stop` | `CountersService::Stop`: the last subscriber's, which stops the session when it runs |
+| `<session> counters last stop` | `CountersService::Stop`: the last subscriber's, which stops the session when it runs |
 
 ## ProcessService
 
@@ -507,10 +507,10 @@ states none: a component's own timer or thread holds no busy guard.
 | `dns-{}` | Continuous | `enrich::AddressNames`' `qi-dns-<n>` threads: one lookup at a time |
 | `qi capture startup` | Continuous | `qi capture`: `startup::Start` and `MakeCaptureService`; for a recording also the stale session cleanup, `SeDebugPrivilege` and the probes |
 | `qi network startup` | Continuous | `qi network`: `startup::Start`, the probes and `MakeNetworkService` |
-| `counters start` | Continuous | `CountersService::Count`: a session's start |
-| `counters join` | Continuous | `CountersService::Count`: a subscriber joining a running session |
-| `counters` | Continuous | `CountersService::Count`: the interval |
-| `counters stop` | Continuous | `CountersService::Stop`: the last one's posted stop |
+| `{} start` | Continuous | `CountersService::Count`: a session's start, `network counters start` or `disk counters start`, as the next three |
+| `{} join` | Continuous | `CountersService::Count`: a subscriber joining a running session |
+| `{} update` | Continuous | `CountersService::Count`: the interval |
+| `{} stop` | Continuous | `CountersService::Stop`: the last one's posted stop |
 | `etw-{}` | Continuous | `etw::Consumer`'s `qi-etw-<kind>` thread: `qi-etw-network` and `qi-etw-disk`; `qi-etw-rundown`, inside a module snapshot's task; `qi-etw-manifest` and `qi-etw-kernel`, started by `capture::CaptureSessions` |
 | `capture-merge`, `capture-flush` | Continuous | `capture::Capture::Start`: the capture's two threads |
 | `capture release` | Continuous | `capture::Capture`: frees the store that a start or a clear replaced |
@@ -547,9 +547,9 @@ states none: a component's own timer or thread holds no busy guard.
 | `NetworkServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's loopback listener with its owner, busy, with the busy count back to 0; the watch until stopped, and a snapshot read across a stop reaching no later watch (a gated `EndpointSource`); `Arrange`; a loopback address answered without a lookup |
 | `EventRatesTest` | Planted time stamps and arrivals: a steady stream in batches 1.1 to 2.1 s late at one rate in every update, each byte in one interval, slice edges included, an event later than the wait in no rate, an update that closes no slice, slices out of order, the first interval from the session's start |
 | `NetworkCountersTest` | Over Kernel-Network payloads built and decoded as the consumer decodes them, 100,000 events: sums per key, packets without the zero-size events, one connection's counts under its ESTABLISHED and TIME_WAIT rows, a UDP socket on any address, an IPv4-mapped row, the rates by event time, unknown before the first interval, the key limit; the sums and rates per PID, TCP and UDP, no rate for a process that began after the rate's first byte, the PID limit; 127.0.0.1, 127.255.255.254, `::1` and `::ffff:127.0.0.1` counted by key and not per PID, 10.0.0.1 and an IPv6 address of another host per PID |
-| `DiskCountersTest`, `DiskCountingTest` | Over planted events: the sums and rates per PID, read and write; one start over 50 hides and shows of the Processes tab; unelevated, no start; the WARN names the disk counters; a PID used again starts at 0 |
+| `DiskCountersTest`, `DiskCountingTest` | Over planted events: the sums and rates per PID, read and write; one start over 50 hides and shows of the Processes tab; unelevated, no start; an unknown event layout unavailable with one WARN; the WARN and the tasks name the disk counters; a PID used again starts at 0; a clock set back keeps a running process's rate |
 | `NetworkOrderTest`, `NetworkTextTest`, `NetworkViewSettingTest` | The arrangement's sort either way with equal rows in key order and a counter column from the request's counts; the shared endpoint text and each counter status's cell; the `network.` keys read back, the defaults written as no key, an unknown column and a bad sort left out |
 | `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; the last `Stop` after its task and step 4 stop it; a second `Count` keeps it; a start of an earlier show delivers nothing to the next; a start that hangs leaves the stop to go by name within the bound; two subscribers on one session, a hide of one keeping it; a hand-over before the drain keeping it and its counts; a `Stop` after the Dispatcher closed leaving the stop to step 4 |
 | `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way per connection, and none in this process's traffic; one session, started once, across a hand-over; no session of this process after the last `Stop`'s task, the shutdown, a failed consumer, and no `qi-etw-network` thread; a shutdown during the start, in a child process with a 500 ms join bound: the survivor WARN, one stop by name with its WARN, and no session after (a session the child left is stopped by name and fails the test) |
-| `DiskCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's Kernel-Disk session: an unbuffered 16 MiB read of a temporary file counts exactly its bytes for this process, with no WARN; no session of this process and no `qi-etw-disk` thread after the last `Stop`'s task, the shutdown and a failed consumer |
+| `DiskCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's Kernel-Disk session: an unbuffered 16 MiB read of a temporary file counts its bytes for this process, with at most 1 MiB of the process's own reads beside them and no WARN; the network session beside it, each ending on its own; a shutdown during the start, in a child process, stopping the session by its name; no session of this process and no `qi-etw-disk` thread after the last `Stop`'s task, the shutdown and a failed consumer |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default; the default layout writes no key and reads back with Memory %, Network and Disk, each saved by name; a layout saved without Disk stays without it |

@@ -562,7 +562,7 @@ adapter, whose ambient timer a test starts when it needs one), the real network 
 (`CountingNetwork`, which counts the calls a hidden tab must not make and, after
 `RecordArrangements`, keeps each arrangement's rows), the real counters services over scripted
 sources that start no session (`CountingCounters`, `CountingDiskCounters`: elevated as
-`set_elevated` says, the starts and each list's `Count` calls counted), and an `Enricher` over fake
+`set_elevated` says, one event per session, the starts and each list's `Count` calls counted), and an `Enricher` over fake
 files (`FakeFiles`), so no test asks a certificate server. It runs `ProbeUi` on an I/O worker and
 opens the window from a dispatched task, both as `RunProgram` does, and pumps until the controls
 have their accessible names and the window holds icons of its DPI's side.
@@ -616,7 +616,7 @@ is assumed, not measured.
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |
 | `ProcessesHeaderTest` | Each header's total (the mock disk at 50% on Disk), none on I/O or a hidden column, the totals frozen while paused, the default widths fitting "CPU 100%" and the other widest totals at 100% to 200% scale (each failure prints the needed and available pixels), and a theme switch in both directions with GDI and USER counts flat |
 | `HeaderTextTest` (default lane, `qi_ui_test`) | Each total's text over planted figures, the title alone while unknown or failed, "CPU 100%", "Network 0 Mbps" and the change to whole Mbps at 100 |
-| `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory %, Network and Disk in the default layout and the Columns dialog; "(administrator)" from an unelevated source; the disk session ending with its column; one network and one disk session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory %; the shade of Disk in both themes |
+| `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory %, Network and Disk in the default layout and the Columns dialog; a rate from each session in its cell; "(administrator)" from an unelevated source; the disk session ending with its column; one network and one disk session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory %; the shade of Disk in both themes |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
 | `ListThemeTest` | No unfilled column edge under Light after Dark, checked on the columns that end inside the list (at least the first eight, through Disk, or all); the column lines under Dark |
 | `ListColumnsTest`, `RedrawPauseTest` | A layout change sends only the messages it needs and paints once |

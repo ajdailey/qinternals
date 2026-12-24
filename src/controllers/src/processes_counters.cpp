@@ -22,7 +22,7 @@ void ProcessesController::FollowCounters() {
   };
   follow(traffic_, snapshot::ProcessColumn::kNetwork);
   follow(disk_, snapshot::ProcessColumn::kDisk);
-  // Hidden, neither has counts: the first table of the next show arranges.
+  // Hidden, neither has counts unless paused: the first table of the next show arranges.
   traffic_shown_ = traffic_shown_ && TrafficShown() != nullptr;
   disk_shown_ = disk_shown_ && disk_.table() != nullptr;
 }

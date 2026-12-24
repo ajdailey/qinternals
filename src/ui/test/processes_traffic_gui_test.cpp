@@ -1,8 +1,9 @@
 // The Processes tab's Memory %, Network and Disk columns: in the default layout and offered checked
-// by the Columns dialog; "(administrator)" from an unelevated counters source; one network
-// session, which the two tabs share, and one disk session over 50 switches between the Processes
-// and Network tabs, with the GDI and USER counts flat (the fixture's stall check fails a UI task
-// over 100 ms); the cells of every counter status and of Memory %; and Disk's shade in both themes.
+// by the Columns dialog; a rate from each session in its cell; "(administrator)" from an unelevated
+// counters source; one network session, which the two tabs share, and one disk session over 50
+// switches between the Processes and Network tabs, with the GDI and USER counts flat (the fixture's
+// stall check fails a UI task over 100 ms); the cells of every counter status and of Memory %; and
+// Disk's shade in both themes.
 
 // clang-format off
 #include <windows.h>  // First: commctrl.h needs its types.
@@ -12,11 +13,14 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "gdi_settle.h"
 #include "mock_processes.h"
@@ -46,6 +50,7 @@ using services::CounterSubscriber;
 
 constexpr std::size_t kCellLength = 256;
 constexpr int kSwitches = 50;
+constexpr std::chrono::seconds kRateBound{30};
 constexpr std::uint32_t kPid = 1000;
 
 class ProcessesTrafficTest : public ProcessesTabTest {
@@ -71,6 +76,37 @@ TEST_F(ProcessesTrafficTest, TheDefaultLayoutShowsTheCountersColumnsAndCounts) {
   EXPECT_EQ(counters().starts(), 1);
   EXPECT_TRUE(DiskIs(CounterStatus::kCounting));
   EXPECT_EQ(disk_counters().starts(), 1);
+}
+
+// The two cells in the window hold what each session counted for the row's process: one read of
+// 5 MB and one send of 1.25 MB in a second. Another process has none.
+TEST_F(ProcessesTrafficTest, EachCellShowsItsSessionsRate) {
+  std::vector<MockProcess> processes = OnePerCategory();
+  MockProcess counted;
+  counted.key = {.pid = kCountedPid, .create_time = 1};
+  counted.name = L"mockcounted.exe";
+  processes.push_back(std::move(counted));
+  StartWith(std::move(processes));
+  const auto shows = [this](ProcessColumn column, const std::wstring& text) {
+    const auto deadline = std::chrono::steady_clock::now() + kRateBound;
+    std::wstring cell;
+    // An arrangement reads the counts of the last update: a snapshot after it shows them.
+    while (cell != text && std::chrono::steady_clock::now() < deadline && !HasFatalFailure()) {
+      TakeSnapshot();
+      cell = Cell(RowOf(L"mockcounted.exe"), column);
+    }
+    return cell;
+  };
+  EXPECT_EQ(shows(ProcessColumn::kDisk, L"5.0 MB/s"), L"5.0 MB/s");
+  EXPECT_EQ(shows(ProcessColumn::kNetwork, L"10.0 Mbps"), L"10.0 Mbps");
+  EXPECT_EQ(Cell(RowOf(L"mockplain.exe"), ProcessColumn::kDisk), L"");
+  EXPECT_EQ(Cell(RowOf(L"mockplain.exe"), ProcessColumn::kNetwork), L"");
+  // Paused, both stay over a tab switch, read before the new sessions' first updates.
+  SendCommand(static_cast<int>(CommandId::kPauseUpdates));
+  SendCommand(static_cast<int>(CommandId::kTab5));
+  SendCommand(static_cast<int>(CommandId::kTab1));
+  EXPECT_EQ(Cell(RowOf(L"mockcounted.exe"), ProcessColumn::kDisk), L"5.0 MB/s");
+  EXPECT_EQ(Cell(RowOf(L"mockcounted.exe"), ProcessColumn::kNetwork), L"10.0 Mbps");
 }
 
 // Hidden, the column ends its session; shown again, it starts one.

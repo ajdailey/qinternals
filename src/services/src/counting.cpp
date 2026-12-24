@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -201,7 +202,7 @@ struct Counting<Kind>::Session {
     stop_posted = 0;
     state->wanted.store(0);
     static_cast<void>(workers->Submit(
-        workers::Pool::kIo, L"counters stop",
+        workers::Pool::kIo, std::format(L"{} stop", Kind::kName),
         [worker_side = state](const std::stop_token& /*stop*/) { worker_side->StopUnwanted(); }));
   }
 
@@ -235,8 +236,8 @@ Counting<Kind>::Counting(workers::Workers& workers, workers::Dispatcher& dispatc
     : dispatcher_(&dispatcher),
       state_(std::make_shared<State>(log, std::move(source))),
       session_(std::make_shared<Session>(workers, state_)),
-      watches_{Watch(dispatcher, L"network list counters"),
-               Watch(dispatcher, L"process list counters")} {
+      watches_{Watch(dispatcher, Kind::kUpdateTasks.front()),
+               Watch(dispatcher, Kind::kUpdateTasks.back())} {
   state_->session_lock.StopAtShutdown(workers, std::wstring(Kind::kName), state_);
 }
 
@@ -281,14 +282,14 @@ void Counting<Kind>::Count(CounterSubscriber subscriber, std::chrono::millisecon
     const std::uint64_t token = ++session_->attempts;
     state_->wanted.store(token);
     static_cast<void>(workers.Submit(
-        workers::Pool::kIo, L"counters start",
+        workers::Pool::kIo, std::format(L"{} start", Kind::kName),
         [state = state_, watches = watches_, token, epochs](const std::stop_token& /*stop*/) {
           if (std::optional<Update> update = state->Start(token)) {
             OfferToEach(watches, epochs, *update);
           }
         }));
   } else if (joins) {
-    static_cast<void>(workers.Submit(workers::Pool::kIo, L"counters join",
+    static_cast<void>(workers.Submit(workers::Pool::kIo, std::format(L"{} join", Kind::kName),
                                      [state = state_, watch = watches_.at(index),
                                       epoch = epochs.at(index)](const std::stop_token& /*stop*/) {
                                        if (std::optional<Update> update = state->Current()) {
@@ -297,7 +298,7 @@ void Counting<Kind>::Count(CounterSubscriber subscriber, std::chrono::millisecon
                                      }));
   }
   timer_ =
-      workers.Every(interval, workers::Pool::kIo, L"counters",
+      workers.Every(interval, workers::Pool::kIo, std::format(L"{} update", Kind::kName),
                     [state = state_, watches = watches_, epochs](const std::stop_token& /*stop*/) {
                       if (std::optional<Update> update = state->Tick()) {
                         OfferToEach(watches, epochs, *update);
@@ -321,7 +322,7 @@ void Counting<Kind>::Stop(CounterSubscriber subscriber) {
   const std::uint64_t stop = ++session_->stops;
   session_->stop_posted = stop;
   try {
-    dispatcher_->Post(L"counters last stop", [session = std::weak_ptr<Session>(session_), stop] {
+    dispatcher_->Post(Kind::kLastStopTask, [session = std::weak_ptr<Session>(session_), stop] {
       const std::shared_ptr<Session> current = session.lock();
       if (current && current->stop_posted == stop) {
         current->End();

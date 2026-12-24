@@ -18,13 +18,13 @@ No release exists yet. The current build provides:
 
 - The Processes tab: the process tree with a filter, highlights, columns and live counters, and a
   lower pane with the selected process's handles or modules. The **Memory %** column shows
-  each process's share of memory. When QInternals runs as administrator, two more columns show
-  activity, about three seconds behind:
+  each process's share of memory. Two more columns show activity, about three seconds behind. They
+  need QInternals to run as administrator, and show **(administrator)** otherwise:
   - **Network**: the process's network traffic in Mbps, without loopback traffic, which stays inside
     the computer.
   - **Disk**: what the process reads from and writes to the disks, in MB/s. Windows often reads a
-    file ahead of a program, and writes its changes to the disk later. That activity shows on
-    **System**, not on the program.
+    file ahead of a program. That reading shows on **System**, not on the program. What a program
+    writes can show on the program or on **System**.
 
   The column headers show totals for the whole computer: **CPU**, memory in use on **Memory %**, disk
   activity on **Disk**, and the network adapters' traffic on **Network**.

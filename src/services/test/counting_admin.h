@@ -138,20 +138,22 @@ class CountingAdminTest : public ::testing::Test {
   [[nodiscard]] bool Is(CounterStatus status) const {
     return latest_.has_value() && latest_->status == status;
   }
-  // How many sessions carry this process's session name.
-  [[nodiscard]] std::size_t SessionsListed() const {
+  [[nodiscard]] static std::size_t SessionsNamed(const std::wstring& name) {
     const Result<std::vector<std::wstring>> names = native::ListSessionNames();
-    return names ? static_cast<std::size_t>(std::ranges::count(*names, session_name_)) : 0;
+    return names ? static_cast<std::size_t>(std::ranges::count(*names, name)) : 0;
   }
+  // How many sessions carry this process's session name.
+  [[nodiscard]] std::size_t SessionsListed() const { return SessionsNamed(session_name_); }
   [[nodiscard]] bool SessionListed() const { return SessionsListed() != 0; }
-  // Polls until this process's session is gone, or the bound passes.
-  [[nodiscard]] bool SessionGone() const {
+  // Polls until no session is named `name`, or the bound passes.
+  [[nodiscard]] static bool SessionGone(const std::wstring& name) {
     const auto deadline = std::chrono::steady_clock::now() + kAdminBound;
-    while (SessionListed() && std::chrono::steady_clock::now() < deadline) {
+    while (SessionsNamed(name) != 0 && std::chrono::steady_clock::now() < deadline) {
       std::this_thread::sleep_for(kAdminPoll);
     }
-    return !SessionListed();
+    return SessionsNamed(name) == 0;
   }
+  [[nodiscard]] bool SessionGone() const { return SessionGone(session_name_); }
   // Polls until no consumer thread of the session runs, or the bound passes. The pool and timer
   // threads run until Workers shuts down.
   [[nodiscard]] bool ConsumerThreadGone() const {

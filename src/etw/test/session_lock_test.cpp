@@ -1,5 +1,6 @@
 // SessionLock: StopAll stops under the lock when it is free; past kStopLockBound it stops by name
-// and logs one WARN; the shutdown step runs StopAll only while its holder exists.
+// and logs one WARN; the shutdown steps share one bound, and each stops only while its holder
+// exists.
 
 #include "qi/etw/session_lock.h"
 
@@ -7,10 +8,12 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <latch>
 #include <memory>
 #include <mutex>
 #include <stop_token>
 #include <string>
+#include <vector>
 
 #include "qi/common/expected.h"
 #include "qi/test_support/recording_log_sink.h"
@@ -83,6 +86,45 @@ TEST(SessionLockTest, ACallHeldPastTheBoundStopsByNameWithOneWarn) {
   EXPECT_EQ(stopped.locked, 0);
   EXPECT_EQ(stopped.by_name, 1);
   EXPECT_EQ(log.Count(L"mock sessions: a session call has not returned; stop by name: done"), 1U);
+}
+
+// Two locks whose calls never return: the shutdown waits kStopLockBound for both together, so the
+// second stop by name follows the first at once.
+TEST(SessionLockTest, TheShutdownStepsShareOneBound) {
+  test_support::RecordingLogSink log;
+  std::vector<std::chrono::steady_clock::time_point> stops;
+  const auto stops_at = [&stops]() -> SessionLock::Stops {
+    return {.locked = [] { ADD_FAILURE() << "the lock is held"; },
+            .by_name = [&stops]() -> Result<void> {
+              stops.push_back(std::chrono::steady_clock::now());
+              return {};
+            }};
+  };
+  const auto first = std::make_shared<SessionLock>(log, L"test", L"first", stops_at());
+  const auto second = std::make_shared<SessionLock>(log, L"test", L"second", stops_at());
+  // The calls' own pool, so the join before step 4 does not wait for them.
+  workers::Workers callers({}, log);
+  std::latch held(2);
+  std::latch release(1);
+  for (const std::shared_ptr<SessionLock>& owner : {first, second}) {
+    static_cast<void>(callers.Submit(workers::Pool::kIo, L"session call",
+                                     [&held, &release, owner](const std::stop_token& /*stop*/) {
+                                       const std::unique_lock lock = owner->Lock();
+                                       held.count_down();
+                                       release.wait();
+                                     }));
+  }
+  held.wait();
+  workers::Workers workers({}, log);
+  first->StopAtShutdown(workers, L"first", first);
+  second->StopAtShutdown(workers, L"second", second);
+  const auto began = std::chrono::steady_clock::now();
+  workers.Shutdown(workers::Trigger::kRunEnd);
+  release.count_down();
+  callers.Shutdown(workers::Trigger::kRunEnd);
+  ASSERT_EQ(stops.size(), 2U);
+  EXPECT_GE(stops.front() - began, kStopLockBound);
+  EXPECT_LT(stops.back() - stops.front(), kStopLockBound);
 }
 
 TEST(SessionLockTest, TheShutdownStepStopsOnlyWhileItsHolderExists) {

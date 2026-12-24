@@ -39,18 +39,26 @@ struct DiskCounts {
 // a PID used again hold both processes' bytes. Immutable once published.
 template <typename Counts>
 struct ProcessActivity {
+  // How far past `published` a create time is still compared: a process can start after the table.
+  static constexpr std::uint64_t kLatestStart = 60 * std::uint64_t{10'000'000};
+
   std::map<std::uint32_t, Counts> by_pid{};
+  std::uint64_t published = 0;  // FILETIME, on the clock of `rated_from`.
 
   // The rate of `process`, both directions; nullopt when the session counted nothing for its PID. A
   // PID used again starts at 0: a rate with bytes from before the process was created is another
-  // process's, in part or all. A create time of 0 is unknown and compares with nothing.
+  // process's, in part or all. A create time of 0, or later than kLatestStart after `published`, is
+  // unknown and compares with nothing: when the system clock is set back, a running process keeps
+  // its create time (assumed).
   [[nodiscard]] std::optional<std::uint64_t> RateOf(const ProcessKey& process) const {
     const auto found = by_pid.find(process.pid);
     if (found == by_pid.end()) {
       return std::nullopt;
     }
     const Counts& counts = found->second;
-    return counts.rated_from < process.create_time && counts.rated_from != 0 ? 0 : counts.rate();
+    const bool known = process.create_time != 0 && process.create_time <= published + kLatestStart;
+    const bool earlier = counts.rated_from != 0 && counts.rated_from < process.create_time;
+    return known && earlier ? 0 : counts.rate();
   }
 };
 

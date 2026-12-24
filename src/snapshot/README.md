@@ -351,7 +351,9 @@ working set over `ArrangeRequest::physical_bytes`, physical memory available to 
 the send plus receive rate and Disk the read plus write rate of the counters sessions'
 `ProcessTraffic` and `ProcessDisk` (`ProcessActivity`, by PID), which the request carries.
 `ArrangedRows` carries all three on to the cells. `ProcessActivity::RateOf` is 0 for a process that
-began after the rate's first byte, which belongs to an earlier process with the PID.
+began after the rate's first byte, which belongs to an earlier process with the PID; a create time
+more than 60 s after the counts' own time (`published`), as after the clock is set back, is not
+compared.
 
 The palette has a switch per category and a color per category and theme, whose defaults are one
 table (`kDefaults`, `highlight.cpp`). Each default color gives its theme's text a contrast of at

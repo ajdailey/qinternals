@@ -44,7 +44,7 @@ void CounterTracker<Table>::Show(std::chrono::milliseconds interval) {
     return;
   }
   shown_list_ = true;
-  state_ = CounterState{.status = services::CounterStatus::kStarting};
+  state_ = Awaiting();
   Count(interval);
 }
 
@@ -57,8 +57,10 @@ void CounterTracker<Table>::Hide() {
   service_.Stop(subscriber_);
   static_cast<void>(NextGeneration(kCount));
   state_ = CounterState{};
-  newest_.reset();
-  shown_.reset();
+  newest_ = {};
+  if (!paused_) {
+    shown_ = {};
+  }
 }
 
 template <typename Table>
@@ -74,8 +76,14 @@ void CounterTracker<Table>::SetPaused(bool paused) {
     return;
   }
   paused_ = paused;
-  if (!paused_ && shown_ != newest_) {
+  if (!paused_ && shown_.table != newest_.table) {
     shown_ = newest_;
+    if (state_.status == services::CounterStatus::kCounting) {
+      state_ = shown_.table ? CounterState{.status = state_.status,
+                                           .since = shown_.since,
+                                           .events_lost = state_.events_lost}
+                            : Awaiting();
+    }
     changed_();
   }
 }
@@ -89,6 +97,14 @@ void CounterTracker<Table>::Stop() {
   if (shown_list_) {
     service_.Stop(subscriber_);
   }
+}
+
+template <typename Table>
+CounterState CounterTracker<Table>::Awaiting() const {
+  if (shown_.table) {
+    return {.status = services::CounterStatus::kCounting, .since = shown_.since};
+  }
+  return {.status = services::CounterStatus::kStarting};
 }
 
 template <typename Table>
@@ -110,16 +126,19 @@ void CounterTracker<Table>::OnUpdate(std::uint64_t generation, const Update& upd
                     .failure = update.error ? update.error->ToString() : std::wstring()};
   const bool failed_now = next.status == services::CounterStatus::kUnavailable &&
                           state_.status != services::CounterStatus::kUnavailable;
+  newest_ = {.table = update.table, .since = update.since};
+  // Paused, the table shown stays, but where none is shown the first one is. A session that is
+  // not counting shows no table, paused or not.
+  const bool counting = next.status == services::CounterStatus::kCounting;
+  const bool takes = !counting || !paused_ || !shown_.table;
+  const bool table_changed = takes && shown_.table != newest_.table;
+  if (takes) {
+    shown_ = newest_;
+  } else {
+    next.since = shown_.since;
+  }
   const bool state_changed = next != state_;
   state_ = std::move(next);
-  newest_ = update.table;
-  // Paused, the table shown stays, but the first one of a show is shown. A session that is
-  // not counting shows no table, paused or not.
-  const bool counting = state_.status == services::CounterStatus::kCounting;
-  const bool table_changed = (!counting || !paused_ || !shown_) && shown_ != newest_;
-  if (table_changed) {
-    shown_ = newest_;
-  }
   if (failed_now) {
     notices_.Notify(unavailable_, state_.failure, true);
   }

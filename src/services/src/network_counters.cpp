@@ -160,6 +160,7 @@ std::shared_ptr<const NetworkCounterTable> NetworkCounters::Publish(
   table->rates_known = interval_.known();
   table->counts = endpoints_.Publish(interval_, now);
   traffic->by_pid = processes_.Publish(interval_, now);
+  traffic->published = now.system_time;
   table->traffic = std::move(traffic);
   return table;
 }

@@ -37,6 +37,7 @@ std::shared_ptr<const snapshot::ProcessDisk> DiskCounters::Publish(
   const std::scoped_lock lock(mutex_);
   interval_.Advance(now.counter);
   disk->by_pid = processes_.Publish(interval_, now);
+  disk->published = now.system_time;
   return disk;
 }
 

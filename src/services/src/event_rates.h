@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -82,6 +83,8 @@ class EventRate {
   // The rate over `interval`, which takes its bytes out of the open slices. Again for the same
   // interval: the same rate.
   [[nodiscard]] FlowRate Over(const RateInterval& interval);
+  // The slices there is storage for: 0 once Over has taken every slice.
+  [[nodiscard]] std::size_t slice_capacity() const noexcept { return open_.capacity(); }
 
  private:
   struct Slice {

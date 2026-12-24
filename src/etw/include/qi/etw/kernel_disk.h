@@ -1,17 +1,11 @@
 #pragma once
 
-#include <atomic>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 
+#include "qi/common/expected.h"
 #include "qi/etw/session.h"
 #include "qi/native/etw_calls.h"
-
-namespace qi {
-class LogSink;
-}  // namespace qi
 
 namespace qi::etw {
 
@@ -39,24 +33,9 @@ struct DiskEvent {
 
 // Decodes Kernel-Disk's two transfer events, read (10) and write (11), by event id and version: TDH
 // gives neither a name on 26300. The payload is read at the offsets of version 0: DiskNumber (4
-// bytes), IrpFlags (4), TransferSize (4). An event of another version, or too short for these
-// fields, counts nothing, and the first one logs a WARN. Thread-safe: one decoder serves every
-// session a program starts.
-class KernelDiskDecoder {
- public:
-  // `log` outlives the decoder.
-  explicit KernelDiskDecoder(LogSink& log) : log_(&log) {}
-
-  // nullopt for any other provider or event id, and for an event that counts nothing. Call it
-  // during the event's callback.
-  [[nodiscard]] std::optional<DiskEvent> Decode(const native::EtwEvent& event);
-
-  // Decode without the log; the provider is not checked.
-  [[nodiscard]] static std::optional<DiskEvent> Read(const native::EtwEvent& event);
-
- private:
-  LogSink* log_;
-  std::atomic<bool> warned_{false};
-};
+// bytes), IrpFlags (4), TransferSize (4). A transfer event of another version, or too short for
+// these fields, is an error, never a guess; nullopt for any other provider or event id. Call it
+// during the event's callback.
+[[nodiscard]] Result<std::optional<DiskEvent>> DecodeKernelDisk(const native::EtwEvent& event);
 
 }  // namespace qi::etw

@@ -28,9 +28,11 @@ struct CounterState {
 // One list's share of a counters session (a CountersService, as its CounterSubscriber): the list
 // counts while it shows. A hide stops its counting and drops the updates in flight; the session
 // stops once no list counts, and a later start counts from zero. Paused, the session runs on and
-// `table` stays the one shown at the pause (or the first of a show, when none was shown); a resume
-// shows the newest. A session that becomes unavailable sends one notice for that show. Continuous:
-// no busy guard. Confined to the controller thread; the service and `notices` outlive it.
+// `table`, with the `since` it counts from, stays the one shown at the pause, over a hide and a new
+// session too (or is the first of a show, when none was shown); a resume shows the newest. The
+// state of a show that kept a table is kCounting before its first update. A session that becomes
+// unavailable sends one notice for that show. Continuous: no busy guard. Confined to the controller
+// thread; the service and `notices` outlive it.
 template <typename Table>
 class CounterTracker final : public ControllerBase {
  public:
@@ -57,12 +59,14 @@ class CounterTracker final : public ControllerBase {
 
   [[nodiscard]] const CounterState& state() const noexcept { return state_; }
   [[nodiscard]] bool shown() const noexcept { return shown_list_; }
-  // Null unless counting.
-  [[nodiscard]] const std::shared_ptr<const Table>& table() const noexcept { return shown_; }
+  // Null unless counting, or paused with a table shown.
+  [[nodiscard]] const std::shared_ptr<const Table>& table() const noexcept { return shown_.table; }
 
  private:
   using Update = services::CounterUpdateOf<Table>;
 
+  // The state of a show before its first update: counting where a pause kept a table.
+  [[nodiscard]] CounterState Awaiting() const;
   void Count(std::chrono::milliseconds interval);
   void OnUpdate(std::uint64_t generation, const Update& update);
 
@@ -74,8 +78,13 @@ class CounterTracker final : public ControllerBase {
   bool shown_list_ = false;
   bool paused_ = false;
   CounterState state_;
-  std::shared_ptr<const Table> newest_;
-  std::shared_ptr<const Table> shown_;
+  // A table and its session's start.
+  struct Counted {
+    std::shared_ptr<const Table> table;
+    std::chrono::system_clock::time_point since{};
+  };
+  Counted newest_;
+  Counted shown_;
 };
 
 extern template class CounterTracker<services::NetworkCounterTable>;

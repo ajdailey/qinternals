@@ -1,18 +1,21 @@
 // DiskCounting on Workers with a ManualDispatcher and a fake CounterSource, as the Processes tab's
 // Disk column counts: 50 hide-show turns keep one session and its counts; the last Stop ends it;
-// unelevated, none is attempted; a failed start names the disk counters in its WARN; a PID used
-// again starts at 0. What both kinds share is NetworkCountingTest's.
+// unelevated, none is attempted; a failed start and a failed task name the disk counters; a PID
+// used again starts at 0. What both kinds share is NetworkCountingTest's.
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "counting.h"
 #include "counting_fakes.h"
 #include "qi/common/error.h"
+#include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/etw/kernel_disk.h"
+#include "qi/native/etw_calls.h"
 #include "qi/services/counters.h"
 #include "qi/services/counters_service.h"
 #include "qi/snapshot/process_activity.h"
@@ -74,6 +77,35 @@ TEST_F(DiskCountingTest, AFailedStartNamesTheDiskCounters) {
   Count(*counting, kProcesses);
   ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kUnavailable); }));
   EXPECT_EQ(log_.Count(L"disk counters unavailable"), 1U);
+}
+
+// A transfer event of a layout the decoder does not read ends the session, as a failed consumer
+// does: the column and the notice say so instead of showing no activity.
+TEST_F(DiskCountingTest, AnUnknownLayoutIsUnavailable) {
+  constexpr std::uint16_t kReadId = 10;
+  native::EtwEvent event;
+  event.provider = etw::kKernelDiskProvider;
+  event.id = kReadId;
+  event.version = 1;
+  const Result<std::optional<etw::DiskEvent>> decoded = etw::DecodeKernelDisk(event);
+  ASSERT_FALSE(decoded.has_value());
+  const auto counting = Make();
+  Count(*counting, kProcesses);
+  ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
+  record_->ended(decoded.error());
+  ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kUnavailable); }));
+  EXPECT_EQ(updates_.back().error, decoded.error());
+  EXPECT_EQ(log_.Count(L"disk counters unavailable: on this Windows build"), 1U);
+  EXPECT_EQ(log_.Count(L"WARN"), 1U);
+  EXPECT_TRUE(RunsEnd());
+}
+
+// A log line about a task tells which session it is of.
+TEST_F(DiskCountingTest, ItsTasksNameTheDiskCounters) {
+  record_->elevated_throws = true;
+  const auto counting = Make();
+  Count(*counting, kProcesses);
+  EXPECT_TRUE(DrainUntil([this] { return log_.Count(L"task disk counters start failed") == 1; }));
 }
 
 // One second after the transfer a process with its PID is created: the rate that holds the

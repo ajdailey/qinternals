@@ -148,6 +148,11 @@ class Workers {
   // Registers `step` for `phase`; ignored once shutdown began. A step that throws is logged at
   // ERROR and the shutdown continues.
   void AddShutdownStep(Phase phase, std::wstring name, std::move_only_function<void()> step);
+  // When the steps of the phase that runs, or ran last, began: a step adds a bound to it that every
+  // step of the phase shares. For the thread that runs the shutdown.
+  [[nodiscard]] std::chrono::steady_clock::time_point phase_began() const noexcept {
+    return phase_began_;
+  }
   // The one stop path (class comment). Throws std::logic_error on a Workers thread.
   void Shutdown(Trigger trigger);
 
@@ -186,6 +191,8 @@ class Workers {
   std::vector<Step> steps_;
   ShutdownState shutdown_ = ShutdownState::kNotStarted;
   std::thread::id shutdown_thread_;
+
+  std::chrono::steady_clock::time_point phase_began_;  // The shutdown's thread's own.
 };
 
 }  // namespace qi::workers

@@ -67,6 +67,21 @@ TEST(DiskCountersTest, EachProcessHasItsBytesAndRates) {
   EXPECT_EQ(disk->RateOf({.pid = kWriter, .create_time = 1}), 2 * kAll) << "read plus write";
 }
 
+// The system clock set back 5 h while a process transfers: its create time, from before the step,
+// is later than the table's, and its rate shows in the next table. A PID used again after the step
+// starts at 0.
+TEST(DiskCountersTest, AClockSetBackKeepsARunningProcessesRate) {
+  constexpr std::uint64_t kBack = 5 * std::uint64_t{36'000'000'000};
+  DiskCounters counters(kStart);
+  counters.Add(Transfer(kReader, DiskDirection::kRead), kStart.counter);
+  native::PerformanceClock stepped = After(kLateEventWait + kSecond);
+  stepped.system_time -= kBack;
+  const auto disk = counters.Publish(stepped);
+  EXPECT_EQ(disk->published, stepped.system_time);
+  EXPECT_EQ(disk->RateOf({.pid = kReader, .create_time = kNow - 1}), kChunk);
+  EXPECT_EQ(disk->RateOf({.pid = kReader, .create_time = stepped.system_time}), 0U);
+}
+
 // The totals are there at once; the rate waits for its interval's events, and one before the
 // session's start is in no rate.
 TEST(DiskCountersTest, RatesWaitForLateEvents) {

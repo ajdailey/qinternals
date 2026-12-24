@@ -19,7 +19,7 @@ one ETW session of the process, started and stopped by name through `etw::MakeSy
 | `Stop(subscriber)` | The caller's thread; the last one posts the stop, which runs on I/O | - | Nothing more to `subscriber` |
 
 The session runs while one subscriber counts: a subscriber joining a running session gets
-its state at once (`counters join`) and keeps its counts. The last `Stop` posts the stop
+its state at once (the task `<session> counters join`) and keeps its counts. The last `Stop` posts the stop
 through the Dispatcher, and a `Count` before that task runs keeps the session: a tab switch hides
 one list before it shows the other in one dispatch, and an immediate stop would restart the session
 and zero its counts at every switch. After shutdown step 1 the Dispatcher drops the task and step 4
@@ -41,7 +41,8 @@ The start, each update and the stop run on the I/O pool under the attempt's lock
 on it. A task's update is dropped for a subscriber once a `Stop` of it comes after the `Count` that
 submitted the task, so a show never receives an earlier show's state. Shutdown step 4
 (`Phase::kStopSessions`) stops a session still running; when a worker has not returned from a
-session call within 1 s, it logs WARN and stops the session by its name.
+session call within 1 s, one bound for both sessions
+([Session lock](../../etw/README.md#session-lock)), it logs WARN and stops the session by its name.
 The lost count is `EventsLost` plus `RealTimeBuffersLost`, read at each update.
 
 ## Network counts
@@ -91,16 +92,25 @@ session.
 
 A process's rate (`snapshot::ProcessActivity::RateOf`) is 0 when its earliest byte (`rated_from`) is
 older than the process: that byte belongs to an earlier process with the PID. A rate that mixes both
-is replaced within the wait. Known limit: after the system clock is set back, a process created in
-the repeated span can show 0 for as long as the clock was set back.
+is replaced within the wait. The comparison uses the system clock. After that clock is set back, a
+running process's create time, which Windows leaves as it was (assumed), is later than the table
+(`published`): more than 60 s later, it is taken as unknown and the rate shows. Known limits:
+
+- A create time up to 60 s after the table's still compares: when the clock was set back, that
+  process shows 0 until the clock has passed its create time.
+- A PID used again more than 60 s after the table was published shows the earlier process's rate.
+  Only Refresh Now while paused lists such a process with a table that old.
 
 ## Disk counts
 
 `DiskCounters` sums the bytes read from and written to physical disks per PID, the event header's:
 the process whose thread issued the transfer. The PIDs are capped as the network's are.
 
-- The read-ahead of a buffered read and the lazy write of a buffered write are issued by System's
-  threads and count for System, not for the process that read or wrote the file. A process's own page
-  faults on mapped files, its image included, count for the process.
+- The read-ahead of a buffered read is issued by System's threads and counts for System, not for the
+  process that read the file.
+- A buffered write counts for the process when its own threads write the pages: measured on 26300 for
+  a large copy, nearly all of it. It counts for System when Windows writes the pages later (assumed).
+- A process's own page faults on mapped files, its image included, count for the process (assumed).
 - A read served from the cache reaches no disk and counts nowhere.
-- An event of a layout the decoder does not read counts nothing, with one WARN per program run.
+- A transfer event of a layout the decoder does not read is a decode error: the session ends as
+  `kUnavailable`, and the notice and the WARN name the event and this Windows build.

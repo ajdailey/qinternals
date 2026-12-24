@@ -1,6 +1,6 @@
-// KernelDiskDecoder over built payloads: a read's and a write's bytes for the event header's PID,
+// DecodeKernelDisk over built payloads: a read's and a write's bytes for the event header's PID,
 // with 8-byte and 4-byte pointers after them; another version and a payload that ends before
-// TransferSize's end count nothing, with one WARN; other events count nothing without one.
+// TransferSize's end are errors; other events count nothing.
 
 #include "qi/etw/kernel_disk.h"
 
@@ -10,12 +10,13 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
+#include "qi/common/expected.h"
 #include "qi/etw/kernel_network.h"
 #include "qi/etw/session.h"
 #include "qi/native/etw_calls.h"
-#include "qi/test_support/recording_log_sink.h"
 
 namespace qi::etw {
 namespace {
@@ -51,46 +52,46 @@ constexpr std::size_t kTransferSizeEnd = 12;
   return event;
 }
 
-class KernelDiskTest : public ::testing::Test {
- public:
-  test_support::RecordingLogSink log_;
-  KernelDiskDecoder decoder_{log_};
-};
-
-TEST_F(KernelDiskTest, AReadAndAWriteCountTheirTransferSizeForTheHeadersPid) {
+TEST(KernelDiskTest, AReadAndAWriteCountTheirTransferSizeForTheHeadersPid) {
   for (const std::size_t bytes : {kPayloadBytes, kPayloadBytes32, kTransferSizeEnd}) {
     const std::vector<std::byte> payload = Payload(bytes);
-    EXPECT_EQ(decoder_.Decode(Event(kReadId, payload)),
+    EXPECT_EQ(DecodeKernelDisk(Event(kReadId, payload)).value_or(std::nullopt),
               (DiskEvent{.direction = DiskDirection::kRead, .pid = kPid, .size = kSize}));
-    EXPECT_EQ(decoder_.Decode(Event(kWriteId, payload)),
+    EXPECT_EQ(DecodeKernelDisk(Event(kWriteId, payload)).value_or(std::nullopt),
               (DiskEvent{.direction = DiskDirection::kWrite, .pid = kPid, .size = kSize}));
   }
-  EXPECT_TRUE(log_.Lines().empty());
 }
 
-TEST_F(KernelDiskTest, AnotherVersionOrAShortPayloadCountsNothingAndWarnsOnce) {
+TEST(KernelDiskTest, AnotherVersionOrAShortPayloadIsAnError) {
+  constexpr std::uint32_t kErrorInvalidData = 13;
   const std::vector<std::byte> payload = Payload(kPayloadBytes);
   native::EtwEvent newer = Event(kReadId, payload);
   newer.version = 1;
+  const Result<std::optional<DiskEvent>> unknown = DecodeKernelDisk(newer);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().code(), kErrorInvalidData);
+  EXPECT_TRUE(unknown.error().ToString().contains(
+      L"on this Windows build, Kernel-Disk event 10, version 1, 48 bytes"))
+      << unknown.error().ToString();
   const std::vector<std::byte> cut = Payload(kTransferSizeEnd - 1);
-  EXPECT_EQ(decoder_.Decode(newer), std::nullopt);
-  EXPECT_EQ(log_.Count(L"WARN"), 1U);
-  EXPECT_EQ(log_.Count(L"event 10, version 1, 48 bytes"), 1U);
-  EXPECT_EQ(decoder_.Decode(Event(kWriteId, cut)), std::nullopt);
-  EXPECT_EQ(decoder_.Decode(Event(kReadId, {})), std::nullopt);
-  EXPECT_EQ(log_.Count(L"WARN"), 1U);
+  EXPECT_FALSE(DecodeKernelDisk(Event(kWriteId, cut)).has_value());
+  EXPECT_FALSE(DecodeKernelDisk(Event(kReadId, {})).has_value());
 }
 
-TEST_F(KernelDiskTest, OtherEventsCountNothing) {
+TEST(KernelDiskTest, OtherEventsCountNothing) {
   const std::vector<std::byte> payload = Payload(kPayloadBytes);
   native::EtwEvent network = Event(kReadId, payload);
   network.provider = kKernelNetworkProvider;
-  EXPECT_EQ(decoder_.Decode(network), std::nullopt);
-  EXPECT_EQ(decoder_.Decode(Event(kFlushId, payload)), std::nullopt);
-  EXPECT_TRUE(log_.Lines().empty());
+  native::EtwEvent flush = Event(kFlushId, {});
+  flush.version = 1;
+  for (const native::EtwEvent& event : {network, flush}) {
+    const Result<std::optional<DiskEvent>> decoded = DecodeKernelDisk(event);
+    ASSERT_TRUE(decoded.has_value()) << event.id;
+    EXPECT_EQ(*decoded, std::nullopt) << event.id;
+  }
 }
 
-TEST_F(KernelDiskTest, TheSessionIsOneProviderOfItsOwnKind) {
+TEST(KernelDiskTest, TheSessionIsOneProviderOfItsOwnKind) {
   const SessionSpec spec = KernelDiskSession();
   EXPECT_EQ(spec.kind, L"disk");
   EXPECT_EQ(spec.mode, native::EtwLoggerMode::kRealTime);

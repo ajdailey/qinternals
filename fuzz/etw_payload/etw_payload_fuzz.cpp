@@ -233,8 +233,8 @@ int EtwPayloadOneInput(const std::uint8_t* data, std::size_t size) {
         KernelNetworkDecoder::Decode(input->id, input->layout, input->payload, input->pointer_size);
   }
   if (input->source == PayloadSource::kDisk) {
-    [[maybe_unused]] const std::optional<DiskEvent> transfer =
-        KernelDiskDecoder::Read(EventOf(*input));
+    [[maybe_unused]] const Result<std::optional<DiskEvent>> transfer =
+        DecodeKernelDisk(EventOf(*input));
   }
   [[maybe_unused]] const Result<MapFileFields> map =
       ReadMapFile(input->payload, input->pointer_size);

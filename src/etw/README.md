@@ -26,7 +26,7 @@ Network tab and the Processes tab's Network and Disk columns
 | `schema_cache.h` | `SchemaCache`, `LayoutLookup` |
 | `payload_reader.h` | `PayloadReader`, `FieldExtent` |
 | `kernel_network.h` | `KernelNetworkSession`, `KernelNetworkDecoder`, `NetworkEvent` |
-| `kernel_disk.h` | `KernelDiskSession`, `KernelDiskDecoder`, `DiskEvent` |
+| `kernel_disk.h` | `KernelDiskSession`, `DecodeKernelDisk`, `DiskEvent` |
 
 ## Sessions
 
@@ -80,8 +80,9 @@ never waits on `ProcessTrace`. The session's owner stops the session at step 4 t
 
 `SessionLock` is held across an owner's session calls (start, update, stop), so one call runs at a
 time and two starts never share a session name. It is never held across a wait for a consumer or
-the capture's open-handle snapshot. `StopAll`, from shutdown step 4 (`StopAtShutdown`) and the
-owner's destructor, waits `kStopLockBound` (1 s) for it and runs the owner's stop under it. Past the bound a worker is still inside a session call: `StopAll` stops the
+the capture's open-handle snapshot. Shutdown step 4 (`StopAtShutdown`) and the owner's destructor
+(`StopAll`) wait `kStopLockBound` (1 s) for it and run the owner's stop under it; step 4 waits 1 s for
+all its locks together. Past the bound a worker is still inside a session call: the stop ends the
 owner's sessions by name instead and logs one WARN (`<owner>: a session call has not returned;
 stop by name: <outcome>`). The step holds its owner weakly and does nothing once the owner is gone.
 Lock order: this lock first; code under it takes only locks held for no call. `TryLock` takes it only
@@ -259,13 +260,13 @@ with no data logs no event. Both observed.
 
 `KernelDiskSession` enables `Microsoft-Windows-Kernel-Disk`
 `{C7BDE69A-E1E0-4177-B6EF-283AD1525271}` at the verbose level with every keyword.
-`KernelDiskDecoder` reads its two transfer events, 10 (read) and 11 (write), and ignores every other
+`DecodeKernelDisk` reads its two transfer events, 10 (read) and 11 (write), and ignores every other
 id (14, a flush, moves no bytes). The process is the event header's PID: the payload names none.
 
 TDH names neither the events nor their task on 26300, so the decoder goes by event id and reads
 version 0 at fixed offsets: `DiskNumber` (4 bytes), `IrpFlags` (4), `TransferSize` (4, at offset 8).
-The version and the payload's length are checked before the read. An event of another version, or
-too short, counts nothing, and the first one in a program run logs a WARN. Microsoft documents the
+The version and the payload's length are checked before the read. A transfer event of another
+version, or too short, is an error, which ends the counters session. Microsoft documents the
 fields for the classic `DiskIo_TypeGroup1` event only; the three offsets are observed on 26300 and
 not verified on other builds or on ARM64.
 
@@ -278,11 +279,11 @@ not verified on other builds or on ARM64.
 | `PayloadReaderTest` | Each sizing rule above and each failure, which every later field shares |
 | `SchemaCacheTest` | One lookup per key; a failure kept |
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |
-| `KernelDiskTest` | A read and a write by id with the header's PID, for both pointer sizes; every payload too short and another version counting nothing, with one WARN; other ids and providers left out without one |
+| `KernelDiskTest` | A read and a write by id with the header's PID, for both pointer sizes; a payload too short and another version refused; other ids and providers left out |
 | `CleanStaleTest` | Over a fake list: only an ended owner's sessions stop, a reused PID included, system-logger names alike; failures reported |
 | `ConsumerTest` | On `Workers` over a fake source: `Close` ends the thread without `ConsumerEnded`; a source that returns runs it once; `calling` runs before `Process`; `Failure` holds an error other than the session's stop; `Drained` only for an end before any close; `WaitEnded` returns once the task has, and at step 4 for a task skipped after step 2 (`Config::before_dedicated_task` holds the thread); the shutdown closes the source and leaves no `qi-` thread; a start after the shutdown began is refused |
 | `ClassicEventsTest` | Each map event form for both pointer sizes, any other size refused; a name read to its terminator or, without one, to the payload's end, and a payload without a name refused; an Image event for both pointer sizes, every cut before the name refused |
-| `SessionLockTest` | A free lock stops under it; a call held past the bound stops by name with one WARN; the step stops only while its owner exists |
+| `SessionLockTest` | A free lock stops under it; a call held past the bound stops by name with one WARN; two steps share one bound; the step stops only while its owner exists |
 | `RundownCollectorTest`, `RundownCountsTest`, `MapFileRundownTest` | Views named only with an end event of their process, base and key, by an image event or their file key's name event, nameless views kept, every count; without a name event, a System view named by another process's image event, an image without its own view or of another size naming nothing; a key with two image names left unnamed and counted; an image's name kept over a name event that differs, which is counted, the first 8 of them listed, and printed without user names; a deleted name dropped, a renamed file's new one kept; key 0 never named; a `FileRundown` name before its view not kept, a `Name` or `FileCreate` one kept; other Image opcodes left out; each loss alone incomplete, as no map event or no image start event is; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a complete result reused within the caller's period and discarded past it or the cap, an incomplete one not reused |
 | `RundownRunTest` | Over a fake backend: the run names the views delivered and stops its session; a view named by its image event with no `FileRundown` event is a complete run; losses from the stop, and views without an image start event, returned with the views and one WARN, as a run without a map event is; a failed stop made by name; a trace closed during the drain cancels the run; a consumer that fails before the first event ends the run at once with its error, and one that fails after it fails the run with no views kept; an exception after the start stops the session |
 | `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a stop after a stop by name reads as not running; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (`System32\ntdll.dll` on every build; on 26300 also `vertdll.dll` under `System32` and `ntdll.dll` under `SysWOW64`), leaves no session, and prints the Windows build, every count, the keys with two names and System's views with their file keys, without user names (`test_support::RundownReport`); two callers share one rundown |

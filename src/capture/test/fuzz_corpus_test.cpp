@@ -143,7 +143,8 @@ TEST(FuzzCorpusTest, ReplaysTheEtwPayloadCorpus) {
     ++seeds;
     if (const auto transfer = transfers.find(name); transfer != transfers.end()) {
       EXPECT_EQ(read.source, fuzz::PayloadSource::kDisk) << entry.path();
-      EXPECT_EQ(KernelDiskDecoder::Read(fuzz::EventOf(read)), transfer->second) << entry.path();
+      EXPECT_EQ(DecodeKernelDisk(fuzz::EventOf(read)).value_or(std::nullopt), transfer->second)
+          << entry.path();
       continue;
     }
     const auto want = expected.find(name);

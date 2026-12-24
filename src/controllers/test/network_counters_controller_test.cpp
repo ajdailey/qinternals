@@ -164,6 +164,32 @@ TEST_F(NetworkCountersControllerTest, PausedFreezesTheTableWhileTheSessionRuns) 
   EXPECT_EQ(view_.counters().back(), during);
 }
 
+// The list hidden and shown again while paused: the counts and their start stay those of the pause,
+// not the new session's, until the resume.
+TEST_F(NetworkCountersControllerTest, PausedAHideKeepsTheTable) {
+  constexpr std::chrono::system_clock::time_point kLater = kSince + std::chrono::hours{1};
+  const auto controller = Make();
+  const Counters before = Table();
+  Deliver(Counting(before));
+  controller->SetUpdates(UpdateMode::kPaused);
+  controller->SetVisible(false);
+  EXPECT_FALSE(counters_.counting());
+  EXPECT_EQ(view_.counters().back(), before);
+  controller->SetVisible(true);
+  EXPECT_EQ(view_.counters().back(), before);
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kCounting) << "before any update";
+  EXPECT_EQ(controller->state().counters.since, kSince);
+  CounterUpdate during = Counting(Table());
+  during.since = kLater;
+  Deliver(during);
+  EXPECT_EQ(view_.counters().back(), before);
+  EXPECT_EQ(controller->state().counters.status, CounterStatus::kCounting);
+  EXPECT_EQ(controller->state().counters.since, kSince);
+  controller->SetUpdates(UpdateMode::kLive);
+  EXPECT_EQ(view_.counters().back(), during.table);
+  EXPECT_EQ(controller->state().counters.since, kLater);
+}
+
 TEST_F(NetworkCountersControllerTest, PausedASessionThatFailsShowsNoTable) {
   const auto controller = Make();
   Deliver(Counting(Table()));

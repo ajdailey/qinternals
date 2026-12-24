@@ -8,9 +8,8 @@
 namespace qi::services {
 
 std::unique_ptr<DiskCountersService> MakeDiskCountersService(const CountersContext& context) {
-  return std::make_unique<detail::DiskCounting>(
-      *context.workers, *context.dispatcher, *context.log,
-      detail::MakeDiskCounterSource(*context.workers, *context.log));
+  return std::make_unique<detail::DiskCounting>(*context.workers, *context.dispatcher, *context.log,
+                                                detail::MakeDiskCounterSource(*context.workers));
 }
 
 }  // namespace qi::services

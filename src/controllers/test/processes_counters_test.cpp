@@ -1,8 +1,8 @@
 // ProcessesController's share of the counters sessions (CounterSubscriber::kProcessList): it counts
 // with each while the tab shows, the window is not minimized and the session's column shows; an
-// arrangement reads the counts shown, which a pause freezes, and the first table after a show
-// starts one; a session's status reaches the state without a notice when unelevated; the enablement
-// table does not change; Stop stops the counting.
+// arrangement reads the counts shown, which a pause freezes, over a hide too, and the first table
+// after a show starts one; a session's status reaches the state without a notice when unelevated;
+// the enablement table does not change; Stop stops the counting.
 
 #include <gtest/gtest.h>
 
@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -243,6 +244,76 @@ TEST_F(ProcessesCountersTest, TheFirstDiskTableAfterARestoreStartsAnArrangement)
   DeliverDisk(second);
   EXPECT_EQ(service().requests().size(), requested + 1);
   EXPECT_EQ(ArrangedDisk(), second.table);
+}
+
+// Paused, a minimize and a tab switch end the sessions, whose next ones' tables wait for the
+// resume: the counts shown at the pause stay, no arrangement starts, and a sort by Disk or Network
+// keeps its order.
+TEST_F(ProcessesCountersTest, APauseKeepsTheCountsShownOverAHide) {
+  controller().Start();
+  const services::CounterUpdate traffic = Counting(1);
+  const services::DiskCounterUpdate disk = CountingDisk(1);
+  Deliver(traffic);
+  DeliverDisk(disk);
+  ShowPair(Pair(1, {kMockProcess}));
+  controller().TogglePause();
+  const std::size_t requested = service().requests().size();
+  const auto minimize = [this] {
+    controller().SetMinimized(true);
+    controller().SetMinimized(false);
+  };
+  const auto switch_tabs = [this] {
+    controller().SetVisible(false);
+    controller().SetVisible(true);
+  };
+  const std::array<std::function<void()>, 2> hides{minimize, switch_tabs};
+  for (const std::function<void()>& hide_and_show : hides) {
+    hide_and_show();
+    EXPECT_TRUE(counters().counting(kProcesses));
+    EXPECT_TRUE(disk_counters().counting(kProcesses));
+    // The cells show the counts under this status, before any update.
+    EXPECT_EQ(controller().state().traffic.status, CounterStatus::kCounting);
+    EXPECT_EQ(controller().state().disk_counters.status, CounterStatus::kCounting);
+    Deliver(Counting(0));
+    DeliverDisk(CountingDisk(0));
+    Deliver(Counting(2));
+    DeliverDisk(CountingDisk(2));
+    EXPECT_EQ(service().requests().size(), requested) << "nothing arranged while paused";
+    EXPECT_EQ(controller().state().traffic.status, CounterStatus::kCounting);
+    EXPECT_EQ(controller().state().disk_counters.status, CounterStatus::kCounting);
+  }
+  for (const ProcessColumn column : {ProcessColumn::kDisk, ProcessColumn::kNetwork}) {
+    controller().SortBy(column);
+    EXPECT_EQ(Arranged(), traffic.table->traffic);
+    EXPECT_EQ(ArrangedDisk(), disk.table);
+    ASSERT_TRUE(service().CompleteArrange());
+    dispatcher().Drain();
+  }
+  controller().TogglePause();
+  const services::CounterUpdate resumed = Counting(3);
+  const services::DiskCounterUpdate resumed_disk = CountingDisk(3);
+  Deliver(resumed);
+  DeliverDisk(resumed_disk);
+  ShowPair(Pair(2, {kMockProcess}));
+  EXPECT_EQ(Arranged(), resumed.table->traffic);
+  EXPECT_EQ(ArrangedDisk(), resumed_disk.table);
+}
+
+// A resume before the new session's first table shows none, and that table arranges.
+TEST_F(ProcessesCountersTest, AResumeAfterAPausedHideArrangesTheFirstTable) {
+  controller().Start();
+  DeliverDisk(CountingDisk(1));
+  ShowPair(Pair(1, {kMockProcess}));
+  controller().TogglePause();
+  controller().SetMinimized(true);
+  controller().SetMinimized(false);
+  controller().TogglePause();
+  EXPECT_EQ(controller().state().disk_counters.status, CounterStatus::kStarting);
+  const std::size_t requested = service().requests().size();
+  const services::DiskCounterUpdate next = CountingDisk(2);
+  DeliverDisk(next);
+  EXPECT_EQ(service().requests().size(), requested + 1);
+  EXPECT_EQ(ArrangedDisk(), next.table);
 }
 
 TEST_F(ProcessesCountersTest, AFailedDiskSessionHasItsOwnNotice) {

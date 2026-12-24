@@ -18,15 +18,17 @@ class Workers;
 
 namespace qi::etw {
 
-// How long StopAll waits for a session call to return before it stops the sessions by name.
+// How long a stop waits for a session call to return before it stops the sessions by name: each
+// StopAll of its own, and shutdown step 4 for all its locks together.
 inline constexpr std::chrono::seconds kStopLockBound{1};
 
 // The lock a component holds across its ETW session calls (start, update, stop), so one call runs
 // at a time and two starts never share a session name, and the bounded stop of shutdown step 4
-// and the component's destructor. StopAll waits kStopLockBound for the lock and runs Stops::locked
-// under it. Past the bound a worker is still inside a session call (a slow StartTraceW): StopAll
-// runs Stops::by_name instead and logs one WARN. Each services::Counting, capture's
-// CaptureSessions and the map-file rundown own one.
+// and the component's destructor. A stop waits kStopLockBound for the lock and runs Stops::locked
+// under it; the steps of one shutdown share one bound, from the start of step 4. Past the bound a
+// worker is still inside a session call (a slow StartTraceW): the stop runs Stops::by_name instead
+// and logs one WARN. Each services::Counting, capture's CaptureSessions and the map-file rundown
+// own one.
 //
 // Lock order: this lock first. Code under it may take a lock that is held for no call (a
 // component's view or failure lock); no code takes this lock while it holds another.
@@ -45,14 +47,17 @@ class SessionLock {
   // The lock when no call holds it, else no lock: for a periodic call that can skip a turn, so it
   // never queues in front of a stop.
   [[nodiscard]] std::unique_lock<std::timed_mutex> TryLock();
-  // Shutdown step 4 and the owning component's destructor.
+  // The owning component's destructor.
   void StopAll() noexcept;
-  // Registers shutdown step 4 (`step`): StopAll while `holder` exists. `holder` must own this
+  // Registers shutdown step 4 (`step`): the stop while `holder` exists. `holder` must own this
   // object, so the step neither keeps the component alive nor outlives it.
   void StopAtShutdown(workers::Workers& workers, const std::wstring& step,
                       std::weak_ptr<const void> holder);
 
  private:
+  // StopAll, waiting for the lock until `deadline`.
+  void StopBy(std::chrono::steady_clock::time_point deadline) noexcept;
+
   LogSink* log_;
   std::wstring component_;
   std::wstring what_;

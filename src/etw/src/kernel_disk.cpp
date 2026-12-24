@@ -7,7 +7,8 @@
 #include <optional>
 #include <span>
 
-#include "qi/common/log_sink.h"
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
 #include "qi/etw/session.h"
 #include "qi/native/etw_calls.h"
 
@@ -21,6 +22,7 @@ constexpr std::uint8_t kKnownVersion = 0;
 constexpr std::uint64_t kEveryKeyword = ~std::uint64_t{0};
 constexpr std::size_t kTransferSizeAt = 2 * sizeof(std::uint32_t);  // DiskNumber, IrpFlags.
 constexpr unsigned kByteBits = 8;
+constexpr std::uint32_t kErrorInvalidData = 13;  // ERROR_INVALID_DATA.
 
 [[nodiscard]] bool IsTransfer(std::uint16_t id) noexcept { return id == kReadId || id == kWriteId; }
 
@@ -52,29 +54,21 @@ SessionSpec KernelDiskSession() {
           .stacks = false};
 }
 
-std::optional<DiskEvent> KernelDiskDecoder::Read(const native::EtwEvent& event) {
-  if (!IsTransfer(event.id) || event.version != kKnownVersion ||
-      event.payload.size() < kTransferSizeAt + sizeof(std::uint32_t)) {
+Result<std::optional<DiskEvent>> DecodeKernelDisk(const native::EtwEvent& event) {
+  if (event.provider != kKernelDiskProvider || !IsTransfer(event.id)) {
     return std::nullopt;
+  }
+  if (event.version != kKnownVersion ||
+      event.payload.size() < kTransferSizeAt + sizeof(std::uint32_t)) {
+    return std::unexpected(Error::Win32(
+        kErrorInvalidData, std::format(L"on this Windows build, Kernel-Disk event {}, version {}, "
+                                       L"{} bytes, has a layout QInternals does not read",
+                                       event.id, event.version, event.payload.size())));
   }
   return DiskEvent{
       .direction = event.id == kReadId ? DiskDirection::kRead : DiskDirection::kWrite,
       .pid = event.pid,
       .size = LittleEndian(event.payload.subspan(kTransferSizeAt, sizeof(std::uint32_t)))};
-}
-
-std::optional<DiskEvent> KernelDiskDecoder::Decode(const native::EtwEvent& event) {
-  if (event.provider != kKernelDiskProvider || !IsTransfer(event.id)) {
-    return std::nullopt;
-  }
-  const std::optional<DiskEvent> transfer = Read(event);
-  if (!transfer && !warned_.exchange(true)) {
-    log_->Write(LogLevel::kWarn, L"etw",
-                std::format(L"Kernel-Disk event {}, version {}, {} bytes, is not a layout this "
-                            L"program reads: such transfers are not counted",
-                            event.id, event.version, event.payload.size()));
-  }
-  return transfer;
 }
 
 }  // namespace qi::etw

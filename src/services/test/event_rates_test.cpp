@@ -194,6 +194,20 @@ TEST(EventRatesTest, TheFirstIntervalStartsAtTheSessionsStart) {
       << "one event in two slices";
 }
 
+// A key whose events ended keeps no storage once the last one is in a rate.
+TEST(EventRatesTest, AnEndedKeyReleasesItsSlices) {
+  constexpr int kSlices = 40;
+  RateInterval interval(kClock);
+  EventRate rate;
+  for (int i = 0; i < kSlices; ++i) {
+    rate.Add(interval, At(i * kRateSlice), {.out = kSent, .in = 0});
+  }
+  EXPECT_GE(rate.slice_capacity(), static_cast<std::size_t>(kSlices));
+  interval.Advance(At(kLateEventWait + (kSlices * kRateSlice)));
+  EXPECT_NE(rate.Over(interval).per_second.out, 0U);
+  EXPECT_EQ(rate.slice_capacity(), 0U);
+}
+
 // The time of the interval's earliest byte, whatever order its events arrive in; an event without
 // bytes has none.
 TEST(EventRatesTest, TheRateSaysWhenItsEarliestByteWas) {

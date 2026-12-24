@@ -145,15 +145,9 @@ std::unique_ptr<CounterSource<etw::NetworkEvent>> MakeNetworkCounterSource(
       });
 }
 
-std::unique_ptr<CounterSource<etw::DiskEvent>> MakeDiskCounterSource(workers::Workers& workers,
-                                                                     LogSink& log) {
-  // One decoder for every session, so an unknown layout logs one WARN, not one per show.
+std::unique_ptr<CounterSource<etw::DiskEvent>> MakeDiskCounterSource(workers::Workers& workers) {
   return std::make_unique<SystemCounterSource<etw::DiskEvent>>(
-      workers, etw::KernelDiskSession(), [decoder = std::make_shared<etw::KernelDiskDecoder>(log)] {
-        return [decoder](const native::EtwEvent& event) -> Result<std::optional<etw::DiskEvent>> {
-          return decoder->Decode(event);
-        };
-      });
+      workers, etw::KernelDiskSession(), [] { return etw::DecodeKernelDisk; });
 }
 
 }  // namespace qi::services::detail

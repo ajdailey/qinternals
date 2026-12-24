@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -45,6 +46,7 @@ struct Record {
   std::mutex mutex;
   std::condition_variable changed;
   bool elevated = true;
+  bool elevated_throws = false;      // As a call out of memory does.
   std::optional<Error> start_error;  // For every start.
   std::optional<Error> first_error;  // For the first start only.
   bool hold_starts = false;  // Each start waits, at most kCountingBound, for `released` to pass it.
@@ -87,6 +89,9 @@ class FakeSource final : public CounterSource<Event> {
 
   bool Elevated() override {
     const std::scoped_lock lock(record_->mutex);
+    if (record_->elevated_throws) {
+      throw std::runtime_error("elevation unknown");
+    }
     return record_->elevated;
   }
   native::PerformanceClock Clock() override {
@@ -125,8 +130,7 @@ class FakeSource final : public CounterSource<Event> {
   std::shared_ptr<Record<Event>> record_;
 };
 
-// Counting of one kind over a FakeSource, Every member is
-// public, as the fakes' are.
+// Counting of one kind over a FakeSource. Every member is public, as the fakes' are.
 template <typename Kind>
 class CountingFixture : public ::testing::Test {
  public:

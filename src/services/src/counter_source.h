@@ -8,10 +8,6 @@
 #include "qi/common/expected.h"
 #include "qi/native/performance_clock.h"
 
-namespace qi {
-class LogSink;
-}  // namespace qi
-
 namespace qi::workers {
 class Workers;
 }  // namespace qi::workers
@@ -72,8 +68,8 @@ class CounterSource {
 // The Kernel-Network session.
 [[nodiscard]] std::unique_ptr<CounterSource<etw::NetworkEvent>> MakeNetworkCounterSource(
     workers::Workers& workers);
-// The Kernel-Disk session. `log` takes the decoder's WARN and outlives the source.
+// The Kernel-Disk session.
 [[nodiscard]] std::unique_ptr<CounterSource<etw::DiskEvent>> MakeDiskCounterSource(
-    workers::Workers& workers, LogSink& log);
+    workers::Workers& workers);
 
 }  // namespace qi::services::detail
