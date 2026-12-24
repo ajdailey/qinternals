@@ -4,7 +4,7 @@
 // Dark, nothing read or looked up while the tab is hidden or the window minimized, a theme switch
 // with rows shown, GDI and USER counts over tab switches, the stall check across population,
 // updates, filter typing and the context menu, each row's description, the status part's width,
-// Column Sets disabled on the tab, and the columns and sort.
+// Column Sets disabled on the tab, the columns and sort, and the rate cells before a rate is known.
 
 // clang-format off
 #include <windows.h>  // First: commctrl.h needs its types.
@@ -38,6 +38,8 @@
 #include "qi/snapshot/network_columns.h"
 #include "qi/ui/column_dialogs.h"
 #include "qi/ui/main_window.h"
+#include "qi/ui/network_cells.h"
+#include "qi/ui/strings.h"
 #include "qi/ui/theme.h"
 
 namespace qi::ui::test {
@@ -409,6 +411,29 @@ TEST_F(NetworkTabTest, TheColumnsDialogAndAHeaderClickChangeTheList) {
   EXPECT_TRUE(
       std::ranges::is_sorted(rows, std::ranges::greater(),
                              [](const services::ShownEndpoint& row) { return row.row.pid; }));
+}
+
+// No window: a rate cell is blank until the session's first rate interval has ended, beside totals
+// that show at once.
+TEST(NetworkCellTextTest, ARateIsBlankUntilItIsKnown) {
+  constexpr std::uint64_t kKib = 1024;
+  const NetworkCellWords words = NetworkCellWords::Load();
+  services::ShownEndpoint shown;
+  shown.row.state = snapshot::TcpState::kEstablished;
+  services::NetworkCounterTable table;
+  table.counts[services::CounterKeyOf(shown.row).value_or(services::CounterKey{})] = {
+      .bytes_sent = kKib, .send_rate = kKib};
+  const auto cell = [&](NetworkColumn column) {
+    return NetworkCellText(
+        shown, column, {.status = services::CounterStatus::kCounting, .counters = &table}, words);
+  };
+  table.rates_known = false;
+  EXPECT_EQ(cell(NetworkColumn::kSent), L"1 K");
+  EXPECT_EQ(cell(NetworkColumn::kSendRate), L"");
+  EXPECT_EQ(cell(NetworkColumn::kReceiveRate), L"");
+  table.rates_known = true;
+  EXPECT_EQ(cell(NetworkColumn::kSendRate), Filled(words.rate, L"1 K"));
+  EXPECT_EQ(cell(NetworkColumn::kReceiveRate), Filled(words.rate, L"0 K"));
 }
 
 }  // namespace

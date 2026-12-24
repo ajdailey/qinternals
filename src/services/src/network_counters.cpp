@@ -2,16 +2,17 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <utility>
-#include <vector>
 
+#include "event_rates.h"
+#include "keyed_counters.h"
 #include "qi/etw/kernel_network.h"
+#include "qi/native/performance_clock.h"
 #include "qi/services/network_counters.h"
 #include "qi/snapshot/endpoint_snapshot.h"
 #include "qi/snapshot/process_traffic.h"
@@ -48,15 +49,6 @@ constexpr std::uint8_t kMappedMarker = 0xFF;
   return address;
 }
 
-[[nodiscard]] std::uint64_t Rate(std::uint64_t now, std::uint64_t before,
-                                 std::chrono::nanoseconds elapsed) {
-  if (elapsed.count() <= 0 || now < before) {
-    return 0;
-  }
-  const std::chrono::duration<double> seconds = elapsed;
-  return static_cast<std::uint64_t>(static_cast<double>(now - before) / seconds.count());
-}
-
 [[nodiscard]] snapshot::IpAddress AddressOf(
     bool ipv6, const std::array<std::uint8_t, etw::kNetworkAddressBytes>& bytes) {
   snapshot::IpAddress address;
@@ -65,46 +57,13 @@ constexpr std::uint8_t kMappedMarker = 0xFF;
   return Normalized(address);
 }
 
-// Drops the entries of `entries` counted least recently, past kMaxCounterKeys.
-template <typename Map>
-void DropLeastRecent(Map& entries) {
-  if (entries.size() <= detail::kMaxCounterKeys) {
-    return;
-  }
-  std::vector<std::uint64_t> sequences;
-  sequences.reserve(entries.size());
-  for (const auto& [key, entry] : entries) {
-    sequences.push_back(entry.last_added);
-  }
-  const auto cut =
-      sequences.begin() + static_cast<std::ptrdiff_t>(entries.size() - detail::kMaxCounterKeys);
-  std::nth_element(sequences.begin(), cut, sequences.end());
-  const std::uint64_t oldest_kept = *cut;
-  std::erase_if(entries,
-                [oldest_kept](const auto& item) { return item.second.last_added < oldest_kept; });
-}
-
-// Adds `event`'s bytes, and its packet where `Counts` has packets, to `entry`.
-template <typename Entry>
-void AddTo(Entry& entry, const etw::NetworkEvent& event, std::uint64_t sequence) {
-  entry.last_added = sequence;
-  const bool send = event.direction == etw::NetworkDirection::kSend;
-  (send ? entry.counts.bytes_sent : entry.counts.bytes_received) += event.size;
-  if constexpr (requires { entry.counts.packets_sent; }) {
-    const std::uint64_t packet = event.size != 0 ? 1 : 0;
-    (send ? entry.counts.packets_sent : entry.counts.packets_received) += packet;
-  }
-}
-
-// `entry`'s counts with the rates since the previous Publish, which becomes this one.
-template <typename Entry>
-[[nodiscard]] auto Published(Entry& entry, std::chrono::nanoseconds elapsed) {
-  auto counts = entry.counts;
-  counts.send_rate = Rate(counts.bytes_sent, entry.sent_before, elapsed);
-  counts.receive_rate = Rate(counts.bytes_received, entry.received_before, elapsed);
-  entry.sent_before = counts.bytes_sent;
-  entry.received_before = counts.bytes_received;
-  return counts;
+// The byte totals and rates of EndpointCounts and TrafficCounts.
+template <typename Counts>
+[[nodiscard]] detail::FlowFields<Counts> SentAndReceived() {
+  return {.out = &Counts::bytes_sent,
+          .in = &Counts::bytes_received,
+          .out_rate = &Counts::send_rate,
+          .in_rate = &Counts::receive_rate};
 }
 
 }  // namespace
@@ -164,32 +123,38 @@ bool CountsAsProcessTraffic(const etw::NetworkEvent& event) {
   return !snapshot::IsLoopback(AddressOf(event.ipv6, event.remote_address));
 }
 
-void NetworkCounters::Add(const etw::NetworkEvent& event) {
+NetworkCounters::NetworkCounters(const native::PerformanceClock& clock)
+    : interval_(clock),
+      endpoints_(SentAndReceived<EndpointCounts>()),
+      processes_(SentAndReceived<snapshot::TrafficCounts>()) {}
+
+void NetworkCounters::StartRates(std::int64_t now) {
+  const std::scoped_lock lock(mutex_);
+  interval_.Start(now);
+}
+
+void NetworkCounters::Add(const etw::NetworkEvent& event, std::int64_t timestamp) {
   const CounterKey key = CounterKeyOfEvent(event);
   const bool traffic = CountsAsProcessTraffic(event);
+  const bool send = event.direction == etw::NetworkDirection::kSend;
+  const ByteFlow bytes{.out = send ? event.size : 0U, .in = send ? 0U : event.size};
   const std::scoped_lock lock(mutex_);
-  const std::uint64_t sequence = ++added_;
-  AddTo(entries_[key], event, sequence);
+  const std::int64_t slice = interval_.SliceOf(timestamp);
+  EndpointCounts& counts = endpoints_.Add(key, slice, bytes);
+  (send ? counts.packets_sent : counts.packets_received) += event.size != 0 ? 1U : 0U;
   if (traffic) {
-    AddTo(processes_[event.pid], event, sequence);
+    processes_.Add(event.pid, slice, bytes);
   }
 }
 
-std::shared_ptr<const NetworkCounterTable> NetworkCounters::Publish(
-    std::chrono::steady_clock::time_point now) {
+std::shared_ptr<const NetworkCounterTable> NetworkCounters::Publish(std::int64_t now) {
   auto table = std::make_shared<NetworkCounterTable>();
   auto traffic = std::make_shared<snapshot::ProcessTraffic>();
   const std::scoped_lock lock(mutex_);
-  DropLeastRecent(entries_);
-  DropLeastRecent(processes_);
-  const std::chrono::nanoseconds elapsed = now - published_;
-  published_ = now;
-  for (auto& [key, entry] : entries_) {
-    table->counts.emplace_hint(table->counts.end(), key, Published(entry, elapsed));
-  }
-  for (auto& [pid, entry] : processes_) {
-    traffic->by_pid.emplace_hint(traffic->by_pid.end(), pid, Published(entry, elapsed));
-  }
+  interval_.Advance(now);
+  table->rates_known = interval_.known();
+  table->counts = endpoints_.Publish(interval_);
+  traffic->by_pid = processes_.Publish(interval_);
   table->traffic = std::move(traffic);
   return table;
 }

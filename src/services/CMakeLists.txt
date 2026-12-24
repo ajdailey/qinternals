@@ -8,6 +8,7 @@ qi_add_core_library(
   src/capture_service.cpp
   src/dotnet_service.cpp
   src/endpoint_table_report.cpp
+  src/event_rates.cpp
   src/file_answers.cpp
   src/file_facts_service.cpp
   src/handle_filter.cpp
@@ -66,6 +67,7 @@ qi_add_test(
   test/delivery_test.cpp
   test/dotnet_service_test.cpp
   test/endpoint_table_report_test.cpp
+  test/event_rates_test.cpp
   test/file_facts_service_test.cpp
   test/handle_service_test.cpp
   test/mapped_name_test.cpp

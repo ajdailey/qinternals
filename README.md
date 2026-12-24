@@ -19,16 +19,17 @@ No release exists yet. The current build provides:
 - The Processes tab: the process tree with a filter, highlights, columns and live counters, and a
   lower pane with the selected process's handles or modules. The **Memory %** and **Network**
   columns show by default: each process's share of memory, and, when QInternals runs as
-  administrator, its network traffic in Mbps, without loopback traffic, which stays inside the
-  computer. The column headers show totals for the whole computer: **CPU**, memory in use on
-  **Memory %**, disk activity on **I/O**, and the network adapters' traffic on **Network**.
+  administrator, its network traffic in Mbps, about three seconds behind and without loopback
+  traffic, which stays inside the computer. The column headers show totals for the whole computer:
+  **CPU**, memory in use on **Memory %**, disk activity on **I/O**, and the network adapters'
+  traffic on **Network**.
 - The Handles tab, and `qi handles`: a search of the open handles of every process by name and type.
 - The Modules tab, and `qi modules`: a search of the loaded modules and mapped files of every
   process by path.
 - The Network tab, and `qi network`: every TCP and UDP endpoint. The tab updates while it is open,
   marks new, changed and closed rows and, when QInternals runs as administrator, shows each
-  connection's bytes and rates. The counts run while this tab or the Processes tab's **Network**
-  column shows, and start again from zero after both were hidden.
+  connection's bytes and rates. Rates are about three seconds behind. The counts run while this tab
+  or the Processes tab's **Network** column shows, and start again from zero after both were hidden.
 - `qi capture`: records the file, registry, process and network activity of every process and writes
   it to a CSV file or a capture file. It needs administrator rights. A capture file can be converted
   to CSV later, on any PC and without administrator rights.

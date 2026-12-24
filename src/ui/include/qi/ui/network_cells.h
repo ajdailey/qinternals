@@ -103,7 +103,8 @@ struct NetworkCellSource {
 // The text of `row` in `column`: the shared endpoint text (services::NetworkEndpointText and its
 // neighbors), the local end's address as numbers, a UDP row's remote end as NetworkCellWords::any,
 // a counter cell as services::CounterCellOf decides it (a byte count and a rate through SizeText, a
-// packet count in decimal, 0 where the session counted nothing), and the creation time in UTC.
+// packet count in decimal, 0 where the session counted nothing, a rate blank until rates are
+// known), and the creation time in UTC.
 [[nodiscard]] std::wstring NetworkCellText(const services::ShownEndpoint& row,
                                            snapshot::NetworkColumn column,
                                            const NetworkCellSource& source,

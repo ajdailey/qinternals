@@ -346,7 +346,7 @@ The lost count is `EventsLost` plus `RealTimeBuffersLost`, read at each update.
 - A TCP listener has no key.
 - Packets count events with a nonzero size; the zero-size receive events inside a TCP transfer add
   neither bytes nor packets.
-- Rates are the bytes since the previous update over its elapsed time.
+- Rates go by event time ([below](#rates-by-event-time)).
 - At most 65,536 keys stay; past that, each update drops the keys counted least recently.
 
 `NetworkCounterTable::traffic` sums the same events by PID (`snapshot::ProcessTraffic`): bytes and
@@ -356,6 +356,27 @@ out loopback, a remote address `snapshot::IsLoopback` matches (127.0.0.0/8, `::1
 computer's own non-loopback address counts (assumed to match Task Manager, not measured). A PID
 reused within one interval mixes both processes' bytes for that interval. The PIDs are capped and
 dropped as the keys are.
+
+### Rates by event time
+
+A session with a 1 s flush timer delivers its events in batches: measured at a low event rate, half
+of them 1.4 s after their time stamps, 99% within 2.01 s and the last at 2.11 s. A rate over arrivals
+would swing between 0 and a multiple of the true rate, so `RateInterval` and `EventRate`
+(`event_rates.h`) count each byte at its event's time stamp:
+
+- Event time is counted in slices of 100 ms (`kRateSlice`). A slice closes 2.5 s
+  (`kLateEventWait`) after it ends.
+- Each update's rate covers the slices closed since the previous update: whole slices, with no gap
+  or overlap, so each byte is in one rate. **A shown rate is 2.5 to 2.6 s old**, at every update
+  interval. An update that closes no slice keeps the rate.
+- An event that arrives after its slice closed adds to the totals only. The totals hold every event
+  received and do not wait.
+- `NetworkCounterTable::rates_known` is false until the first interval, which starts once the
+  session's providers are enabled, has ended.
+
+`KeyedCounters` keeps the totals and the open slices per key. The clock is `CounterSource::Clock`,
+the performance counter the time stamps use. Nothing waits for late events, and no thread flushes the
+session.
 
 ## DotNetService
 
@@ -600,7 +621,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `EndpointTableReportTest` | The watch logging a table's failure at WARN and its recovery at INFO, once each; a one-shot snapshot's failure at DEBUG only, leaving the watch's state alone |
 | `NetworkArrangeTest` | Over built snapshots: no marks without a previous snapshot; new, changed and closed rows; one of two sockets under one key closing, with distinct and with equal creation times; the filter on closed rows too; an active close, carried by the snapshotter, kept under a PID and a process filter; the protocol and Listening switches; a failed table showing no closed rows |
 | `NetworkServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's loopback listener with its owner, busy, with the busy count back to 0; the watch until stopped, and a snapshot read across a stop reaching no later watch (a gated `EndpointSource`); `Arrange`; a loopback address answered without a lookup |
-| `NetworkCountersTest` | Over Kernel-Network payloads built and decoded as the consumer decodes them, 100,000 events: sums per key, packets without the zero-size events, one connection's counts under its ESTABLISHED and TIME_WAIT rows, a UDP socket on any address, an IPv4-mapped row, the rates, the key limit; the sums and rates per PID, TCP and UDP, the PID limit; 127.0.0.1, 127.255.255.254, `::1` and `::ffff:127.0.0.1` counted by key and not per PID, 10.0.0.1 and an IPv6 address of another host per PID |
+| `EventRatesTest` | Planted time stamps and arrivals: a steady stream in batches 1.1 to 2.1 s late at one rate in every update, each byte in one interval, slice edges included, an event later than the wait in no rate, an update that closes no slice, slices out of order, the first interval from the session's start |
+| `NetworkCountersTest` | Over Kernel-Network payloads built and decoded as the consumer decodes them, 100,000 events: sums per key, packets without the zero-size events, one connection's counts under its ESTABLISHED and TIME_WAIT rows, a UDP socket on any address, an IPv4-mapped row, the rates by event time, unknown before the first interval, the key limit; the sums and rates per PID, TCP and UDP, the PID limit; 127.0.0.1, 127.255.255.254, `::1` and `::ffff:127.0.0.1` counted by key and not per PID, 10.0.0.1 and an IPv6 address of another host per PID |
 | `NetworkOrderTest`, `NetworkTextTest`, `NetworkViewSettingTest` | The arrangement's sort either way with equal rows in key order and a counter column from the request's counts; the shared endpoint text and each counter status's cell; the `network.` keys read back, the defaults written as no key, an unknown column and a bad sort left out |
 | `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; the last `Stop` after its task and step 4 stop it; a second `Count` keeps it; a start of an earlier show delivers nothing to the next; a start that hangs leaves the stop to go by name within the bound; two subscribers on one session, a hide of one keeping it; a hand-over before the drain keeping it and its counts; a `Stop` after the Dispatcher closed leaving the stop to step 4 |
 | `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way per connection, and none in this process's traffic; one session, started once, across a hand-over; no session of this process after the last `Stop`'s task, the shutdown, a failed consumer, and no `qi-etw-network` thread; a shutdown during the start, in a child process with a 500 ms join bound: the survivor WARN, one stop by name with its WARN, and no session after (a session the child left is stopped by name and fails the test) |

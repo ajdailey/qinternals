@@ -1,11 +1,11 @@
 // NetworkCounting on Workers with a ManualDispatcher and a fake CounterSource: unelevated, no
 // start is attempted; a failed start is unavailable with one WARN and tried again after a stop; a
-// running session's events reach the table; a consumer that ends stops the session at the next
-// update; the last Stop and shutdown step 4 stop it; a second Count keeps it; a start of an earlier
-// show delivers nothing to the next; a start that hangs leaves the stop to go by name. Two
-// subscribers share one session: a hide of one keeps it, a hand-over before the posted stop runs
-// keeps it, each receives each update with its own generation, and a Stop after shutdown step 1
-// leaves the stop to step 4.
+// running session's events reach the table, and their rate once their interval ends; a consumer
+// that ends stops the session at the next update; the last Stop and shutdown step 4 stop it; a
+// second Count keeps it; a start of an earlier show delivers nothing to the next; a start that
+// hangs leaves the stop to go by name. Two subscribers share one session: a hide of one keeps it, a
+// hand-over before the posted stop runs keeps it, each receives each update with its own
+// generation, and a Stop after shutdown step 1 leaves the stop to step 4.
 
 #include "network_counting.h"
 
@@ -27,6 +27,7 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/etw/kernel_network.h"
+#include "qi/native/performance_clock.h"
 #include "qi/services/network_counters.h"
 #include "qi/snapshot/endpoint_snapshot.h"
 #include "qi/test_support/manual_dispatcher.h"
@@ -54,6 +55,8 @@ constexpr std::uint32_t kPid = 4100;
 constexpr std::uint16_t kPort = 50001;
 constexpr std::uint32_t kSize = 1000;
 constexpr std::uint64_t kLost = 3;
+constexpr std::int64_t kFrequency = 10'000'000;
+constexpr std::int64_t kClockStart = 500 * kFrequency;
 
 // What the fake source and its runs record; shared with the test.
 struct Record {
@@ -69,6 +72,8 @@ struct Record {
   int stops_by_name = 0;
   CounterSink sink;
   CounterEnded ended;
+  std::atomic<std::int64_t> clock{kClockStart};  // The source's: it stands still unless set.
+  std::int64_t start_ticks = 0;                  // How far a start moves it.
 };
 
 class FakeRun final : public CounterRun {
@@ -99,10 +104,14 @@ class FakeSource final : public CounterSource {
     const std::scoped_lock lock(record_->mutex);
     return record_->elevated;
   }
+  native::PerformanceClock Clock() override {
+    return {.frequency = kFrequency, .counter = record_->clock.load(), .system_time = 0};
+  }
   Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
     {
       std::unique_lock lock(record_->mutex);
       const int start = ++record_->starts;
+      record_->clock.fetch_add(record_->start_ticks);
       record_->changed.notify_all();
       if (record_->hold_starts) {
         static_cast<void>(record_->changed.wait_for(
@@ -256,8 +265,8 @@ TEST_F(NetworkCountingTest, EventsReachTheTable) {
   Count(*counting);
   ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
   EXPECT_NE(updates_.back().since, std::chrono::system_clock::time_point{});
-  record_->sink(UdpReceive());
-  record_->sink(UdpReceive());
+  record_->sink(UdpReceive(), kClockStart);
+  record_->sink(UdpReceive(), kClockStart);
   ASSERT_TRUE(DrainUntil([this] {
     return LastIs(CounterStatus::kCounting) && updates_.back().table &&
            updates_.back().table->Find(UdpRow()).has_value();
@@ -265,6 +274,21 @@ TEST_F(NetworkCountingTest, EventsReachTheTable) {
   EXPECT_EQ(updates_.back().table->Find(UdpRow()).value_or(EndpointCounts{}).bytes_received,
             2 * kSize);
   EXPECT_EQ(updates_.back().events_lost, kLost);
+}
+
+// The event's time stamp and the source's clock give the rate: once the clock is past the wait for
+// late events, the interval the event is in shows. The first begins once the session has started.
+TEST_F(NetworkCountingTest, AnEventsRateShowsOnceItsIntervalEnds) {
+  record_->start_ticks = kFrequency / 2;
+  const auto counting = Make();
+  Count(*counting);
+  ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
+  EXPECT_FALSE(updates_.back().table->rates_known);
+  record_->sink(UdpReceive(), kClockStart + kFrequency);
+  record_->clock.store(kClockStart + (4 * kFrequency));
+  ASSERT_TRUE(
+      DrainUntil([this] { return updates_.back().table && updates_.back().table->rates_known; }));
+  EXPECT_EQ(updates_.back().table->traffic->RateOf(kPid), kSize) << "in 1 s: from 0.5 s to 1.5 s";
 }
 
 TEST_F(NetworkCountingTest, AConsumerThatEndsStopsTheSession) {
@@ -304,7 +328,7 @@ TEST_F(NetworkCountingTest, ASecondCountKeepsTheSession) {
   const auto counting = Make();
   Count(*counting);
   ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
-  record_->sink(UdpReceive());
+  record_->sink(UdpReceive(), kClockStart);
   Count(*counting);
   ASSERT_TRUE(DrainUntil([this] {
     return updates_.back().table && updates_.back().table->Find(UdpRow()).has_value();
@@ -367,7 +391,7 @@ TEST_F(NetworkCountingTest, TwoSubscribersShareOneSessionAndAHideOfOneKeepsIt) {
            other_.back().status == CounterStatus::kCounting;
   }));
   EXPECT_EQ(Starts(), 1);
-  record_->sink(UdpReceive());
+  record_->sink(UdpReceive(), kClockStart);
   ASSERT_TRUE(DrainUntil([this] {
     return !other_.empty() && other_.back().table && other_.back().table->Find(UdpRow()) &&
            updates_.back().table && updates_.back().table->Find(UdpRow());
@@ -388,7 +412,7 @@ TEST_F(NetworkCountingTest, AHandOverBeforeTheDrainKeepsTheSession) {
   const auto counting = Make();
   CountOther(*counting);
   ASSERT_TRUE(DrainUntil([this] { return !other_.empty(); }));
-  record_->sink(UdpReceive());
+  record_->sink(UdpReceive(), kClockStart);
   ASSERT_TRUE(DrainUntil(
       [this] { return other_.back().table && other_.back().table->Find(UdpRow()).has_value(); }));
   counting->Stop(kProcesses);

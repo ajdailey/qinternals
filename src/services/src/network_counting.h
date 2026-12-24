@@ -10,6 +10,7 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/etw/kernel_network.h"
+#include "qi/native/performance_clock.h"
 #include "qi/services/network_counters.h"
 #include "qi/services/network_counters_service.h"
 #include "qi/services/operation.h"
@@ -25,8 +26,9 @@ class Dispatcher;
 
 namespace qi::services::detail {
 
-// Each decoded event, on the consumer thread. Must not throw.
-using CounterSink = std::function<void(const etw::NetworkEvent& event)>;
+// Each decoded event with its time stamp (native::EtwEvent::timestamp), on the consumer thread.
+// Must not throw.
+using CounterSink = std::function<void(const etw::NetworkEvent& event, std::int64_t timestamp)>;
 // Once, on the consumer thread, when the session fails: a decode error or the consumer's end.
 // Must not throw.
 using CounterEnded = std::function<void(const Error& error)>;
@@ -57,6 +59,8 @@ class CounterSource {
 
   // Whether this process may start a session: elevated.
   [[nodiscard]] virtual bool Elevated() = 0;
+  // The clock of the events' time stamps, now.
+  [[nodiscard]] virtual native::PerformanceClock Clock() = 0;
   // Starts the session and its consumer. Blocks briefly: called on a worker.
   [[nodiscard]] virtual Result<std::unique_ptr<CounterRun>> Start(CounterSink sink,
                                                                   CounterEnded ended) = 0;

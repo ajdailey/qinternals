@@ -15,6 +15,7 @@
 #include "qi/etw/session.h"
 #include "qi/etw/session_backend.h"
 #include "qi/native/etw_calls.h"
+#include "qi/native/performance_clock.h"
 #include "qi/workers/workers.h"
 
 namespace qi::services::detail {
@@ -42,7 +43,7 @@ class DecodingSink final : public native::EtwEventSink {
         failed_ = true;
         ended_(decoded.error());
       } else if (*decoded) {
-        sink_(**decoded);
+        sink_(**decoded, event.timestamp);
       }
     } catch (const std::exception&) {
       failed_ = true;
@@ -84,6 +85,7 @@ class SystemCounterSource final : public CounterSource {
       : workers_(&workers), backend_(etw::MakeSystemSessionBackend()) {}
 
   bool Elevated() override { return backend_->Elevated(); }
+  native::PerformanceClock Clock() override { return native::QueryPerformanceClock(); }
 
   Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
     const etw::SessionSpec spec = etw::KernelNetworkSession();

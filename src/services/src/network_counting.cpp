@@ -100,7 +100,7 @@ struct NetworkCounting::State {
     if (!source->Elevated()) {
       started.status = CounterStatus::kAdministrator;
     } else {
-      started.counters = std::make_shared<NetworkCounters>(std::chrono::steady_clock::now());
+      started.counters = std::make_shared<NetworkCounters>(source->Clock());
       started.failure = std::make_shared<FailureSlot>();
       Result<std::unique_ptr<CounterRun>> run = StartRun(started);
       if (wanted.load() != token) {
@@ -110,7 +110,9 @@ struct NetworkCounting::State {
         started.run = *std::move(run);
         started.status = CounterStatus::kCounting;
         started.since = std::chrono::system_clock::now();
-        started.table = started.counters->Publish(std::chrono::steady_clock::now());
+        const std::int64_t now = source->Clock().counter;
+        started.counters->StartRates(now);
+        started.table = started.counters->Publish(now);
       } else {
         Fail(started, run.error());
       }
@@ -133,7 +135,7 @@ struct NetworkCounting::State {
         if (const Result<std::uint64_t> lost = attempt->run->Lost()) {
           attempt->lost = *lost;
         }
-        attempt->table = attempt->counters->Publish(std::chrono::steady_clock::now());
+        attempt->table = attempt->counters->Publish(source->Clock().counter);
       }
     }
     return attempt->Update();
@@ -159,7 +161,9 @@ struct NetworkCounting::State {
   [[nodiscard]] Result<std::unique_ptr<CounterRun>> StartRun(const Attempt& started) const {
     try {
       return source->Start(
-          [counters = started.counters](const etw::NetworkEvent& event) { counters->Add(event); },
+          [counters = started.counters](const etw::NetworkEvent& event, std::int64_t timestamp) {
+            counters->Add(event, timestamp);
+          },
           [failure = started.failure](const Error& error) { failure->Set(error); });
     } catch (const std::exception&) {
       return std::unexpected(

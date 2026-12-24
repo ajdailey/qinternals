@@ -24,7 +24,7 @@ second click on the same column reverses it.
 | Local | `address:port`, the address as numbers, IPv6 in brackets |
 | Remote | `address:port`, the address as its name where Resolve Addresses found one; `*:*` for UDP |
 | Ports | The service name from the local services file under Resolve Addresses, else decimal |
-| Sent, Received, rates | Whole K rounded up below 1 M, then M and G; a rate per second |
+| Sent, Received, rates | Whole K rounded up below 1 M, then M and G; a rate per second, 2.5 s old ([services README](../../services/README.md#rates-by-event-time)), blank until the first one is known |
 | Packets | Send or receive events with a nonzero size, in decimal |
 | Counter cells | "(administrator)" unelevated, "(unavailable)" when the session did not start; blank for a TCP listener and before the session starts; 0 where it counted nothing |
 | Created | The socket's creation time in local time (`2026-12-18 11:20:30`), as the Processes tab's Start Time; blank when unknown |

@@ -30,6 +30,7 @@
 #include "qi/etw/session.h"
 #include "qi/etw/session_name.h"
 #include "qi/native/etw_calls.h"
+#include "qi/native/performance_clock.h"
 #include "qi/native/system_info.h"
 #include "qi/native/testing/loopback_sockets.h"
 #include "qi/services/network_counters.h"
@@ -74,6 +75,7 @@ class CountingSource final : public CounterSource {
       : system_(MakeSystemCounterSource(workers)), hold_(hold) {}
 
   bool Elevated() override { return system_->Elevated(); }
+  native::PerformanceClock Clock() override { return system_->Clock(); }
   Result<void> StopByName() override {
     Result<void> stopped = system_->StopByName();
     std::fputws(std::format(L"stop by name {}\n", stops_by_name_.fetch_add(1) + 1).c_str(), stderr);
@@ -104,6 +106,7 @@ class FailingConsumerSource final : public CounterSource {
       : system_(MakeSystemCounterSource(workers)) {}
 
   bool Elevated() override { return system_->Elevated(); }
+  native::PerformanceClock Clock() override { return system_->Clock(); }
   Result<void> StopByName() override { return system_->StopByName(); }
   Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
     Result<std::unique_ptr<CounterRun>> run = system_->Start(std::move(sink), ended);

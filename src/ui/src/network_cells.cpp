@@ -83,6 +83,9 @@ template <typename Enum, std::size_t N>
   switch (column) {
     case NetworkColumn::kSendRate:
     case NetworkColumn::kReceiveRate:
+      if (source.counters != nullptr && !source.counters->rates_known) {
+        return {};
+      }
       return Filled(words.rate, SizeText(figure, words.sizes));
     case NetworkColumn::kPacketsSent:
     case NetworkColumn::kPacketsReceived:

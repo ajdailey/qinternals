@@ -10,7 +10,7 @@ namespace qi::snapshot {
 struct TrafficCounts {
   std::uint64_t bytes_sent = 0;
   std::uint64_t bytes_received = 0;
-  std::uint64_t send_rate = 0;  // Bytes per second over the last update interval.
+  std::uint64_t send_rate = 0;  // Bytes per second over the counters session's last rate interval.
   std::uint64_t receive_rate = 0;
 
   friend bool operator==(const TrafficCounts&, const TrafficCounts&) = default;

@@ -16,6 +16,7 @@
 #include "network_counting.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/native/performance_clock.h"
 #include "qi/services/network_counters.h"
 #include "qi/services/network_counters_service.h"
 #include "qi/services/operation.h"
@@ -54,6 +55,9 @@ class ScriptedSource final : public services::detail::CounterSource {
   explicit ScriptedSource(std::shared_ptr<CounterScript> script) : script_(std::move(script)) {}
 
   [[nodiscard]] bool Elevated() override { return script_->elevated.load(); }
+  [[nodiscard]] native::PerformanceClock Clock() override {
+    return native::QueryPerformanceClock();
+  }
   [[nodiscard]] Result<std::unique_ptr<services::detail::CounterRun>> Start(
       services::detail::CounterSink /*sink*/, services::detail::CounterEnded /*ended*/) override {
     script_->starts.fetch_add(1);
