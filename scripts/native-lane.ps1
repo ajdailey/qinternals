@@ -12,8 +12,9 @@ LTSC 2024), in these steps:
             qi-w11, no network adapter. qi-s2022 and qi-w11 install unattended from the ISO (an
             answer-file DVD); qi-w10 is applied offline (multi-edition media stop unattended
             Setup without a product key). Ends when PowerShell Direct answers as -Credential
-  test      qi_native_native_access_test.exe and qi_native_admin_test.exe copied in over
-            PowerShell Direct and run as -Credential (elevated) with --gtest_repeat=3, then
+  test      qi_native_native_access_test.exe, qi_native_admin_test.exe and qi_etw_admin_test.exe
+            (ClassicLayoutsAdminTest only) copied in over PowerShell Direct and run as
+            -Credential (elevated) with --gtest_repeat=3, then
             ProbesBuildTest.* as -StandardCredential over PowerShell Direct; a refused standard
             session fails the run. Each run is killed after -TestMinutes. Each guest call after
             the sessions open, the copy included, has a time limit; on expiry the VM is turned
@@ -84,7 +85,8 @@ $specs = @{
     'qi-s2022' = @{ Offline = $false; Index = 2; Tpm = $false }
     'qi-w11'   = @{ Offline = $false; Index = 1; Tpm = $true }
 }
-$exes = @('qi_native_native_access_test.exe', 'qi_native_admin_test.exe')
+$exes = @('qi_native_native_access_test.exe', 'qi_native_admin_test.exe', 'qi_etw_admin_test.exe')
+$filters = @{ 'qi_etw_admin_test.exe' = '--gtest_filter=ClassicLayoutsAdminTest.*' }
 $installMinutes = 90
 $repeat = 3
 
@@ -492,7 +494,7 @@ try {
         foreach ($e in $exes) {
             $name = $e -replace '\.exe$', ''
             $guestError = $null
-            try { $run = Invoke-Guest $session $runTest @("C:\QI\$e", "--gtest_repeat=$repeat", "C:\QI\$name.out.txt", $seconds) $bound }
+            try { $run = Invoke-Guest $session $runTest @("C:\QI\$e", "--gtest_repeat=$repeat $($filters[$e])", "C:\QI\$name.out.txt", $seconds) $bound }
             catch {
                 $guestError = $_.Exception.Message.Trim()
                 $run = [pscustomobject]@{ Exit = $null; TimedOut = $false; Identity = 'none'; Text = @("# guest call failed: $guestError") }

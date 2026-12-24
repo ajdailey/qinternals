@@ -678,7 +678,8 @@ installed. Each handle-count assertion follows a first run of the same calls, wh
 later runs reuse (process creation does). The default test presets leave out the `admin` label;
 `scripts\gate.ps1` runs it in its `admin` step.
 
-`scripts\native-lane.ps1` runs `qi_native_native_access_test` and `qi_native_admin_test` on the
-builds other than the development host's: it builds one Hyper-V VM (19045, 20348 or 26100) from
-installation media, runs both executables elevated and the probe test as a standard user,
-copies the output out, and deletes the VM and its disk.
+`scripts\native-lane.ps1` runs `qi_native_native_access_test`, `qi_native_admin_test` and
+[etw](../etw/README.md#testing)'s `ClassicLayoutsAdminTest` on the builds other than the development
+host's: it builds one Hyper-V VM (19045, 20348 or 26100) from installation media, runs the
+executables elevated and the probe test as a standard user, copies the output out, and deletes the
+VM and its disk.

@@ -4,11 +4,12 @@ Real-time and system-logger ETW sessions this process starts, one consumer threa
 the event schema cache, the built-in layouts of the classic kernel events, the event payload reader,
 the `Microsoft-Windows-Kernel-Network` and `Microsoft-Windows-Kernel-Disk` decoders, the map-file
 rundown, and the cleanup of sessions an ended instance left running. A core library over
-[`native`](../native/README.md#etw-calls), which makes every ETW call, and [`workers`](../workers/README.md), which owns the consumer threads. The counters sessions of the
+[`native`](../native/README.md#etw-calls), which makes every ETW call, and
+[`workers`](../workers/README.md), which owns the consumer threads. The counters sessions of the
 Network tab and the Processes tab's Network and Disk columns
-([services](../services/docs/counters.md)), the capture sessions
-([capture](../capture/README.md)) and System's views in the module snapshot
-([snapshot](../snapshot/README.md#module-snapshot)) use it.
+([services](../services/docs/counters.md)), the capture sessions ([capture](../capture/README.md))
+and System's views in the module snapshot ([snapshot](../snapshot/README.md#module-snapshot)) use
+it.
 
 ## Public interface
 
@@ -145,7 +146,7 @@ Classic events share event id 0 and differ by opcode, so `SchemaCache` keys thei
 opcode too.
 
 `TdhGetEventInformation` reads a classic event's schema from WMI. The first query of each class and
-version took 190 to 260 ms on a quiet 26300 and 1.5 to 3.0 s under load, on the consumer thread, so
+version took 190 to 260 ms on a quiet 26300 and 0.3 to 3.0 s under load, on the consumer thread, so
 `ClassicLayout` has the layouts of the events the capture's kernel decoder reads:
 
 | Class | Version | Opcodes |
@@ -156,8 +157,10 @@ version took 190 to 260 ms on a quiet 26300 and 1.5 to 3.0 s under load, on the 
 | Registry key control blocks | 2 | 22 to 25 |
 | Process | 4 | 1, 2, 3 |
 
-Each is TDH's answer field by field, types included; `ClassicLayoutsAdminTest` compares those whose
-events arrive. To add a version, take the layout that test prints for it. A version without a built-in layout is asked
+Each has the fields and types of TDH's answer on 26300, except FileIo 0, FileIo 77 and Registry 24:
+their events did not arrive there, so they have the layout of the other events of their documented
+class and are not compared. `ClassicLayoutsAdminTest` compares each layout whose event arrives. To
+add a version, take the layout that test prints for it. A version without a built-in layout is asked
 of TDH, once per key; `CaptureSessions` logs a WARN before that call.
 
 TDH has no schema for the FileIo map events (opcodes 37-40, observed on 26300).
@@ -298,7 +301,7 @@ not verified on other builds or on ARM64.
 | `PayloadReaderTest` | Each sizing rule above and each failure, which every later field shares |
 | `SchemaCacheTest` | One lookup per key; a failure kept; no lookup for a built-in key, one for another version of it |
 | `ClassicLayoutsTest` | Every built-in key has a layout, no other version, opcode, event id or provider does; field offsets for both pointer sizes |
-| `ClassicLayoutsAdminTest` (`admin`, `qi_etw_admin_test`) | Each built-in layout whose event a live kernel session delivers equals TDH's, at least one compared; the kinds that did not arrive, and the TDH layout of an arrived version without a built-in one, are printed |
+| `ClassicLayoutsAdminTest` (`admin`, `qi_etw_admin_test`) | Each built-in layout whose event a live kernel session delivers equals TDH's. The test's own file create, key create and child process must arrive in a built-in version, so each class has one compared; a failure for another version carries its TDH layout. Other kinds that did not arrive, or have no built-in layout, are printed. `scripts\native-lane.ps1` runs it too |
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |
 | `KernelDiskTest` | A read and a write by id with the header's PID, for both pointer sizes; a payload too short and another version refused; other ids and providers left out |
 | `CleanStaleTest` | Over a fake list: only an ended owner's sessions stop, a reused PID included, system-logger names alike; failures reported |

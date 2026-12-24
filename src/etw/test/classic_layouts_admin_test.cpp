@@ -1,5 +1,6 @@
 // Admin lane: needs an elevated token. Each built-in classic layout whose event a live kernel
-// session delivers equals TDH's, field by field. Printed, not failed: the built-in kinds that did
+// session delivers equals TDH's, field by field. The kinds of kCaused, which the test's own actions
+// log, must arrive in a built-in version. Printed, not failed: the other built-in kinds that did
 // not arrive, and the layout of an arrived kind that has none.
 
 #include <gtest/gtest.h>
@@ -7,6 +8,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -56,10 +58,27 @@ constexpr std::uint32_t kFlags = classic_flag::kProcess | classic_flag::kRegistr
 // FileIo's operation end, which the decoder asks for and no layout is built in for.
 constexpr std::uint8_t kOperationEnd = 76;
 
+// An event kind in any version.
+struct Kind {
+  native::Guid provider{};
+  std::uint8_t opcode = 0;
+};
+// What Act logs, at least one kind of each class.
+constexpr std::array<Kind, 4> kCaused{{
+    {.provider = kFileIoClass, .opcode = file_io::kCreate},
+    {.provider = kRegistryClass, .opcode = registry_op::kKcbCreate},
+    {.provider = kProcessClass, .opcode = process_op::kStart},
+    {.provider = kProcessClass, .opcode = process_op::kEnd},
+}};
+
 struct Compared {
   std::optional<native::EtwLayout> built_in;
   Result<native::EtwLayout> queried;
 };
+
+[[nodiscard]] bool IsOf(const ClassicLayoutKey& key, const Kind& kind) {
+  return key.provider == kind.provider && key.opcode == kind.opcode;
+}
 
 // Asks TDH once for each arrived kind the capture's kernel decoder reads through a layout.
 class ComparingSink final : public native::EtwEventSink {
@@ -77,10 +96,12 @@ class ComparingSink final : public native::EtwEventSink {
     const std::scoped_lock lock(mutex_);
     return compared_;
   }
-  [[nodiscard]] bool Has(const native::Guid& provider, std::uint8_t opcode) const {
+  // Whether every kind of kCaused arrived, in any version.
+  [[nodiscard]] bool HasCaused() const {
     const std::scoped_lock lock(mutex_);
-    return std::ranges::any_of(compared_, [&](const auto& entry) {
-      return entry.first.provider == provider && entry.first.opcode == opcode;
+    return std::ranges::all_of(kCaused, [this](const Kind& kind) {
+      return std::ranges::any_of(compared_,
+                                 [&kind](const auto& entry) { return IsOf(entry.first, kind); });
     });
   }
 
@@ -115,11 +136,12 @@ class ComparingSink final : public native::EtwEventSink {
   std::map<ClassicLayoutKey, Compared> compared_;
 };
 
+[[nodiscard]] std::string_view ClassName(const native::Guid& provider) {
+  return provider == kFileIoClass ? "FileIo" : provider == kRegistryClass ? "Registry" : "Process";
+}
+
 [[nodiscard]] std::string Name(const ClassicLayoutKey& key) {
-  const std::string_view event_class = key.provider == kFileIoClass     ? "FileIo"
-                                       : key.provider == kRegistryClass ? "Registry"
-                                                                        : "Process";
-  return std::format("{} version {} opcode {}", event_class, key.version, key.opcode);
+  return std::format("{} version {} opcode {}", ClassName(key.provider), key.version, key.opcode);
 }
 
 // One field a line: name, in type, out type, length, count, and the properties that give them.
@@ -135,16 +157,42 @@ class ComparingSink final : public native::EtwEventSink {
   return text;
 }
 
+[[nodiscard]] std::string QueriedText(const Compared& layouts) {
+  return layouts.queried ? Text(*layouts.queried) : std::string("    TDH has none\n");
+}
+
+// `kind` arrived in a version with a built-in layout; else what arrived instead.
+[[nodiscard]] ::testing::AssertionResult ArrivedBuiltIn(
+    const std::map<ClassicLayoutKey, Compared>& arrived, const Kind& kind) {
+  std::string others;
+  for (const auto& [key, layouts] : arrived) {
+    if (!IsOf(key, kind)) {
+      continue;
+    }
+    if (layouts.built_in) {
+      return ::testing::AssertionSuccess();
+    }
+    others += std::format("{} arrived, a version without a built-in layout. TDH's:\n{}", Name(key),
+                          QueriedText(layouts));
+  }
+  if (others.empty()) {
+    others = std::format("{} opcode {} did not arrive in any version\n", ClassName(kind.provider),
+                         kind.opcode);
+  }
+  return ::testing::AssertionFailure() << others;
+}
+
 void Print(const std::string& line) { static_cast<void>(std::fputs(line.c_str(), stderr)); }
 
-// A file created, written, read, listed, renamed and deleted; a registry key created and deleted;
-// a process started and ended.
+// A file created, written, read, listed, renamed and deleted; a registry key created, opened and
+// deleted; a process started and ended.
 void Act(const std::filesystem::path& directory) {
   const std::filesystem::path file = directory / L"mock.txt";
   const std::filesystem::path renamed = directory / L"mock2.txt";
   std::ofstream(file) << "BLOCKTERM";
   std::string text;
   std::ifstream(file) >> text;
+  EXPECT_EQ(text, "BLOCKTERM");
   std::error_code ignored;
   for (const auto& entry : std::filesystem::directory_iterator(directory, ignored)) {
     static_cast<void>(entry.file_size(ignored));
@@ -157,6 +205,8 @@ void Act(const std::filesystem::path& directory) {
   EXPECT_EQ(RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0, KEY_READ | KEY_WRITE,
                             nullptr, key.put(), nullptr),
             ERROR_SUCCESS);
+  key.reset();
+  EXPECT_EQ(RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ, key.put()), ERROR_SUCCESS);
   key.reset();
   EXPECT_EQ(RegDeleteKeyW(HKEY_CURRENT_USER, path.c_str()), ERROR_SUCCESS);
   test_support::SuspendedChild child;
@@ -183,12 +233,10 @@ TEST(ClassicLayoutsAdminTest, ABuiltInLayoutEqualsTdhs) {
     Print("no filter events on this build\n");
   }
   const auto deadline = std::chrono::steady_clock::now() + kBound;
-  while (!(sink->Has(kFileIoClass, file_io::kCreate) &&
-           sink->Has(kRegistryClass, registry_op::kKcbCreate) &&
-           sink->Has(kProcessClass, process_op::kEnd)) &&
-         std::chrono::steady_clock::now() < deadline) {
-    Act(directory.path());
+  Act(directory.path());
+  while (!sink->HasCaused() && std::chrono::steady_clock::now() < deadline) {
     std::this_thread::sleep_for(kPoll);
+    Act(directory.path());
   }
   EXPECT_TRUE(session->Stop().has_value());
   EXPECT_TRUE(consumer->WaitEnded(kBound));  // It has compared every delivered kind.
@@ -198,13 +246,14 @@ TEST(ClassicLayoutsAdminTest, ABuiltInLayoutEqualsTdhs) {
   std::size_t compared = 0;
   for (const auto& [key, layouts] : arrived) {
     if (!layouts.built_in) {
-      Print(std::format("no built-in layout: {}\n{}", Name(key),
-                        layouts.queried ? Text(*layouts.queried) : "    TDH has none\n"));
+      Print(std::format("no built-in layout: {}\n{}", Name(key), QueriedText(layouts)));
       continue;
     }
     ++compared;
-    ASSERT_TRUE(layouts.queried.has_value())
-        << Name(key) << ": " << layouts.queried.error().ToString();
+    if (!layouts.queried) {
+      ADD_FAILURE() << Name(key) << ": " << layouts.queried.error().ToString();
+      continue;
+    }
     EXPECT_EQ(*layouts.built_in, *layouts.queried) << Name(key) << "\n  built-in\n"
                                                    << Text(*layouts.built_in) << "  TDH\n"
                                                    << Text(*layouts.queried);
@@ -215,7 +264,10 @@ TEST(ClassicLayoutsAdminTest, ABuiltInLayoutEqualsTdhs) {
     }
   }
   Print(std::format("built-in layouts compared: {}\n", compared));
-  EXPECT_GT(compared, 0U);
+  // One built-in layout of each class was compared: the loop above compares every one that arrived.
+  for (const Kind& kind : kCaused) {
+    EXPECT_TRUE(ArrivedBuiltIn(arrived, kind));
+  }
   workers.Shutdown(workers::Trigger::kRunEnd);
 }
 

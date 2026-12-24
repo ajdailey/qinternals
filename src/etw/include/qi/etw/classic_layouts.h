@@ -9,9 +9,11 @@
 
 namespace qi::etw {
 
-// The built-in layout of a classic FileIo, Registry or Process event, equal to TDH's; nullopt for
-// an event without one. TdhGetEventInformation answers a classic event's first query from WMI,
-// which can block for seconds on a loaded host.
+// The built-in layout of a classic FileIo, Registry or Process event; nullopt for an event without
+// one. Its fields are those of TDH's answer on 26300, except FileIo 0, FileIo 77 and Registry 24:
+// those have the layout of the other events of their documented class, not compared with TDH.
+// TdhGetEventInformation answers a classic event's first query from WMI, which can block for
+// seconds on a loaded host.
 [[nodiscard]] std::optional<native::EtwLayout> ClassicLayout(const native::EtwEvent& event);
 
 // One event kind ClassicLayout has.
