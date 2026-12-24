@@ -10,7 +10,7 @@
 
 #include "qi/common/expected.h"
 #include "qi/controllers/controller_base.h"
-#include "qi/controllers/network_counter_tracker.h"
+#include "qi/controllers/counter_tracker.h"
 #include "qi/controllers/notice.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/services/busy.h"

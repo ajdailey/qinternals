@@ -1,4 +1,4 @@
-// NetworkController's counters (NetworkCounterTracker) on a ManualDispatcher with the fake service
+// NetworkController's counters (CounterTracker) on a ManualDispatcher with the fake service
 // and view: the session runs only while the list is visible and each show starts a new one; an
 // update of an earlier show is dropped; unavailable sends one notice per show and is tried again
 // at the next; unelevated shows the reason; paused freezes the table while the session runs and

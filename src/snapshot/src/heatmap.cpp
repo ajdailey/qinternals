@@ -18,8 +18,7 @@ namespace {
 
 }  // namespace
 
-HeatFractions Heat(const ProcessRow& row, const HeatScale& scale,
-                   std::optional<std::uint64_t> network_rate) {
+HeatFractions Heat(const ProcessRow& row, const HeatScale& scale, const CountedRates& rates) {
   constexpr double kPercent = 100.0;
   return {
       .cpu = row.kind == RowKind::kIdle ? 0.0F : Fraction(row.cpu_percent.value_or(0), kPercent),
@@ -27,7 +26,8 @@ HeatFractions Heat(const ProcessRow& row, const HeatScale& scale,
       .working_set = Fraction(row.working_set, scale.physical_bytes),
       .io = Fraction(row.io_bytes_per_second, scale.io_bytes_per_second),
       .memory_percent = Fraction(row.private_working_set, scale.physical_bytes),
-      .network = Fraction(network_rate, scale.network_bytes_per_second)};
+      .network = Fraction(rates.network, scale.network_bytes_per_second),
+      .disk = Fraction(rates.disk, scale.disk_bytes_per_second)};
 }
 
 }  // namespace qi::snapshot

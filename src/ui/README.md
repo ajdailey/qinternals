@@ -222,6 +222,7 @@ Typing in the list selects the next row whose name starts with the text (`LVN_OD
 | CPU | Percent of all processors with one decimal, `<0.1` below 0.05; blank at 0 and until two snapshots give a rate |
 | Memory % | Private working set of the physical memory available to Windows, one decimal as CPU |
 | Network | Send plus receive rate in Mbps, one decimal as CPU, from the counters session while the column shows; "(administrator)" unelevated, "(unavailable)" when the session failed, blank before its first update and for Idle and Interrupts |
+| Disk | Read plus write rate in MB/s of 2^20 bytes, one decimal as CPU, from the disk counters session while the column shows; the other texts as Network |
 | Memory sizes, byte counts, I/O | Whole K rounded up below 1 M, then M and G with one decimal; I/O is bytes per second, blank at 0 and until known |
 | User | `DOMAIN\user`; the SID while the name is looked up or has none |
 | Job, Suspended | "yes", or blank; Suspended is "unavailable" for a process whose state is unknown |
@@ -270,9 +271,9 @@ page the same way, and the search tabs' drop-down lists pause while they are fil
 column is always subitem 0, the only one that draws an indent and icons; the header's display order
 follows the layout.
 
-The CPU, Memory %, I/O and Network headers carry the totals of the pair the list shows
+The CPU, Memory %, Disk and Network headers carry the totals of the pair the list shows
 (`HeaderTotalText`, `ShowHeaderTotals`), so they freeze while paused: "CPU 12%", "Memory 41%"
-(physical memory in use), "I/O - Disk 7%" (the disks' mean active time) and "Network 3.2 Mbps" (the
+(physical memory in use), "Disk 7%" (the disks' mean active time) and "Network 3.2 Mbps" (the
 hardware adapters, 10^6 bit/s). A total that is unknown or failed shows the title alone, and a
 hidden column none. An item is set only when its text differs, so an unchanged header does not
 repaint. The Columns dialog and the settings keep the plain titles. The default widths
@@ -543,7 +544,7 @@ Strings are in `ui_strings.rc`, a fragment `qinternals.rc` includes with the Abo
 `NetworkController`: the filter row (the edit, Clear, the TCP, UDP and Listening boxes, the row
 count) over an `LVS_OWNERDATA` list. It shows while the tab is selected and the window is not
 minimized (`ShowBoundViews`); hidden, nothing reads the tables and the list does not count. The
-counters session runs while it or the Processes tab's Network column counts.
+network counters session runs while it or the Processes tab's Network column counts.
 Pause Updates and Update Interval are the Processes tab's, forwarded to the network list, so one
 "Paused" holds both. A new, changed or closed row is filled with the palette's mark (`added`,
 `changed`, `closed`) until the next rows show; its description names the mark, so color is never
@@ -559,12 +560,12 @@ interactive desktop; the default presets leave it out. `qi_ui_test` (default lan
 launcher, the real process service over mock processes (`MockSystem`, with one disk and one hardware
 adapter, whose ambient timer a test starts when it needs one), the real network service
 (`CountingNetwork`, which counts the calls a hidden tab must not make and, after
-`RecordArrangements`, keeps each arrangement's rows), the real counters service over a scripted
-source that starts no session (`CountingCounters`: elevated as `set_elevated` says, the starts and
-each list's `Count` calls counted), and an `Enricher` over fake files (`FakeFiles`), so no test asks
-a certificate server. It runs `ProbeUi` on an I/O worker and opens the window from a dispatched
-task, both as `RunProgram` does, and pumps until the controls have their accessible names and the
-window holds icons of its DPI's side.
+`RecordArrangements`, keeps each arrangement's rows), the real counters services over scripted
+sources that start no session (`CountingCounters`, `CountingDiskCounters`: elevated as
+`set_elevated` says, the starts and each list's `Count` calls counted), and an `Enricher` over fake
+files (`FakeFiles`), so no test asks a certificate server. It runs `ProbeUi` on an I/O worker and
+opens the window from a dispatched task, both as `RunProgram` does, and pumps until the controls
+have their accessible names and the window holds icons of its DPI's side.
 
 Every `GuiTest` test runs under `ModalStackingCheck`: a `WH_CALLWNDPROCRET` hook on the UI thread
 records, inside the show, a top-level window shown while a modal is visible and not owned by an
@@ -613,11 +614,11 @@ is assumed, not measured.
 | `SignaturesTest` | Over fake files: the file columns shown, hidden and in both themes; the options, Verified Signer shown from the default layout, and the notice of the servers with its tooltip; an unknown revocation status; Verify Signature on a process and on a module; a sort by Description over more rows than a page; a search of the whole system with Verify, one file unsigned, and with Not verified only, with no UI task over 100 ms; Cancel of one whose checks do not answer; GDI and USER counts over 50 tab switches with verdicts shown; the lower pane's column and its kept widths; the notice in the room of a hidden task button; the task button, its menu and Stop |
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; an update sends `LVM_SETITEMCOUNT` only for a new row count; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |
-| `ProcessesHeaderTest` | Each header's total (the mock disk at 50%), none on a hidden column, the totals frozen while paused, the default widths fitting "CPU 100%" and the other widest totals at 100% to 200% scale (each failure prints the needed and available pixels), and a theme switch in both directions with GDI and USER counts flat |
+| `ProcessesHeaderTest` | Each header's total (the mock disk at 50% on Disk), none on I/O or a hidden column, the totals frozen while paused, the default widths fitting "CPU 100%" and the other widest totals at 100% to 200% scale (each failure prints the needed and available pixels), and a theme switch in both directions with GDI and USER counts flat |
 | `HeaderTextTest` (default lane, `qi_ui_test`) | Each total's text over planted figures, the title alone while unknown or failed, "CPU 100%", "Network 0 Mbps" and the change to whole Mbps at 100 |
-| `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory % and Network in the default layout and the Columns dialog; "(administrator)" from an unelevated source; one session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory % |
+| `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory %, Network and Disk in the default layout and the Columns dialog; "(administrator)" from an unelevated source; the disk session ending with its column; one network and one disk session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory %; the shade of Disk in both themes |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
-| `ListThemeTest` | No unfilled column edge under Light after Dark, checked on the columns that end inside the list (at least the first eight, through Network, or all); the column lines under Dark |
+| `ListThemeTest` | No unfilled column edge under Light after Dark, checked on the columns that end inside the list (at least the first eight, through Disk, or all); the column lines under Dark |
 | `ListColumnsTest`, `RedrawPauseTest` | A layout change sends only the messages it needs and paints once |
 | `ImageIconCacheTest`, `LoadImageIconTest` | The load limit, the bound, a DPI change or destruction during a load; shares and mapped drives refused |
 | `RowColorsTest`, `CellTextTest` | Dimmed text's contrast on every fill; a failed query's reason, with `ERROR_INVALID_PARAMETER` read as an exited process only where the open gave it; Start Time in the current zone, a time before 1970 included, blank for 0 |

@@ -204,7 +204,9 @@ void ProcessesPage::OnDisplayInfo(LVITEMW& item) const {
                                        {.file = FactsOf(*process),
                                         .physical_bytes = rows_->physical_bytes,
                                         .traffic_status = state_.traffic.status,
-                                        .traffic = rows_->traffic.get()});
+                                        .traffic = rows_->traffic.get(),
+                                        .disk_status = state_.disk_counters.status,
+                                        .disk = rows_->disk.get()});
     static_cast<void>(wcsncpy_s(item.pszText, static_cast<std::size_t>(item.cchTextMax),
                                 text.c_str(), _TRUNCATE));
   }

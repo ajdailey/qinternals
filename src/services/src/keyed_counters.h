@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "event_rates.h"
+#include "qi/native/performance_clock.h"
 
 namespace qi::services::detail {
 
@@ -20,6 +21,8 @@ struct FlowFields {
   std::uint64_t Counts::* in;
   std::uint64_t Counts::* out_rate;
   std::uint64_t Counts::* in_rate;
+  // The FILETIME of the rates' earliest byte; null for a `Counts` without it.
+  std::uint64_t Counts::* rated_from = nullptr;
 };
 
 // The bytes of one session's events per `Key`: totals over every event, rates by event time
@@ -30,25 +33,31 @@ class KeyedCounters {
  public:
   explicit KeyedCounters(const FlowFields<Counts>& fields) : fields_(fields) {}
 
-  // Adds one event at `slice` of event time. The returned counts are `key`'s, for what `Counts`
-  // holds beside bytes; they stay valid until the next Publish.
-  Counts& Add(const Key& key, std::int64_t slice, const ByteFlow& bytes) {
+  // Adds one event with its time stamp. The returned counts are `key`'s, for what `Counts` holds
+  // beside bytes; they stay valid until the next Publish.
+  Counts& Add(const Key& key, const RateInterval& interval, std::int64_t timestamp,
+              const ByteFlow& bytes) {
     Entry& entry = entries_[key];
     entry.last_added = ++added_;
     entry.counts.*fields_.out += bytes.out;
     entry.counts.*fields_.in += bytes.in;
-    entry.rate.Add(slice, bytes);
+    entry.rate.Add(interval, timestamp, bytes);
     return entry.counts;
   }
 
-  // Each key's counts, the rates those of `interval`. Call it after every RateInterval::Advance.
-  [[nodiscard]] std::map<Key, Counts> Publish(const RateInterval& interval) {
+  // Each key's counts, the rates those of `interval`; `now` places them in system time. Call it
+  // after every RateInterval::Advance.
+  [[nodiscard]] std::map<Key, Counts> Publish(const RateInterval& interval,
+                                              const native::PerformanceClock& now) {
     DropLeastRecent();
     std::map<Key, Counts> published;
     for (auto& [key, entry] : entries_) {
-      const ByteFlow rate = entry.rate.Over(interval);
-      entry.counts.*fields_.out_rate = rate.out;
-      entry.counts.*fields_.in_rate = rate.in;
+      const FlowRate rate = entry.rate.Over(interval);
+      entry.counts.*fields_.out_rate = rate.per_second.out;
+      entry.counts.*fields_.in_rate = rate.per_second.in;
+      if (fields_.rated_from != nullptr) {
+        entry.counts.*fields_.rated_from = rate.from ? SystemTimeAt(now, *rate.from) : 0;
+      }
       published.emplace_hint(published.end(), key, entry.counts);
     }
     return published;

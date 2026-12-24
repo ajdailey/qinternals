@@ -11,8 +11,8 @@
 #include "qi/snapshot/file_facts_map.h"
 #include "qi/snapshot/heatmap.h"
 #include "qi/snapshot/highlight.h"
+#include "qi/snapshot/process_activity.h"
 #include "qi/snapshot/process_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
 
 namespace qi::snapshot {
 
@@ -59,9 +59,10 @@ struct ArrangeRequest {
   // Physical memory available to Windows: the memory cells' scale and Memory %'s 100 percent; 0
   // leaves them unshaded and Memory % blank.
   std::uint64_t physical_bytes = 0;
-  // The counters session's traffic, for the Network column's sort and shade; null: no row has a
-  // value.
+  // What the counters sessions counted, for the Network and Disk columns' sort and shade; null: no
+  // row has a value.
   std::shared_ptr<const ProcessTraffic> traffic{};
+  std::shared_ptr<const ProcessDisk> disk{};
 };
 
 // One shown row.
@@ -86,6 +87,7 @@ struct ArrangedRows {
   std::shared_ptr<const DotNetResults> dot_net{};   // The request's.
   std::uint64_t physical_bytes = 0;                 // The request's.
   std::shared_ptr<const ProcessTraffic> traffic{};  // The request's.
+  std::shared_ptr<const ProcessDisk> disk{};        // The request's.
 
   // The process `row`, one of `rows`, shows.
   [[nodiscard]] const ProcessRow& Process(const ArrangedRow& row) const {

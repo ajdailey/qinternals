@@ -152,7 +152,9 @@ SortValue SortValueOf(const ProcessRow& row, ProcessColumn column, const SortInp
     case ProcessColumn::kMemoryPercent:
       return ValueOf(row.private_working_set);
     case ProcessColumn::kNetwork:
-      return ValueOf(NetworkRateOf(row, inputs.traffic));
+      return ValueOf(CountedRateOf(row, inputs.traffic));
+    case ProcessColumn::kDisk:
+      return ValueOf(CountedRateOf(row, inputs.disk));
   }
   return {};
 }

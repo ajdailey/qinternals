@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "qi/native/performance_clock.h"
@@ -22,6 +23,18 @@ struct ByteFlow {
 
   friend bool operator==(const ByteFlow&, const ByteFlow&) = default;
 };
+
+// A rate, and when its earliest byte was.
+struct FlowRate {
+  ByteFlow per_second;
+  std::optional<std::int64_t> from;  // A time stamp; nullopt without a byte.
+
+  friend bool operator==(const FlowRate&, const FlowRate&) = default;
+};
+
+// The FILETIME at `timestamp`, a counter value of `clock`'s; 0 for one before 1601.
+[[nodiscard]] std::uint64_t SystemTimeAt(const native::PerformanceClock& clock,
+                                         std::int64_t timestamp) noexcept;
 
 // The stretch of event time the shown rates cover, in slices of kRateSlice. Each Advance moves it
 // on to the slices closed since the last one, so consecutive intervals neither overlap nor leave a
@@ -63,21 +76,23 @@ class RateInterval {
 // One key's bytes that no rate holds yet, by slice, and its rate over the last interval.
 class EventRate {
  public:
-  // An event of a closed slice is in no rate: it came later than kLateEventWait.
-  void Add(std::int64_t slice, const ByteFlow& bytes);
+  // `timestamp`: the event's (native::EtwEvent::timestamp). An event of a closed slice is in
+  // no rate: it came later than kLateEventWait.
+  void Add(const RateInterval& interval, std::int64_t timestamp, const ByteFlow& bytes);
   // The rate over `interval`, which takes its bytes out of the open slices. Again for the same
   // interval: the same rate.
-  [[nodiscard]] ByteFlow Over(const RateInterval& interval);
+  [[nodiscard]] FlowRate Over(const RateInterval& interval);
 
  private:
   struct Slice {
     std::int64_t index = 0;
     ByteFlow bytes;
+    std::optional<std::int64_t> from;  // The time stamp of its earliest byte.
   };
 
   std::vector<Slice> open_;  // In slice order; slices with no event are absent.
   std::int64_t taken_ = 0;   // RateInterval::end of the last Over.
-  ByteFlow rate_;
+  FlowRate rate_;
 };
 
 }  // namespace qi::services::detail

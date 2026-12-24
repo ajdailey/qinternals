@@ -17,12 +17,17 @@ network endpoints. It has a desktop program, `qinternals.exe`, and a command-lin
 No release exists yet. The current build provides:
 
 - The Processes tab: the process tree with a filter, highlights, columns and live counters, and a
-  lower pane with the selected process's handles or modules. The **Memory %** and **Network**
-  columns show by default: each process's share of memory, and, when QInternals runs as
-  administrator, its network traffic in Mbps, about three seconds behind and without loopback
-  traffic, which stays inside the computer. The column headers show totals for the whole computer:
-  **CPU**, memory in use on **Memory %**, disk activity on **I/O**, and the network adapters'
-  traffic on **Network**.
+  lower pane with the selected process's handles or modules. The **Memory %** column shows
+  each process's share of memory. When QInternals runs as administrator, two more columns show
+  activity, about three seconds behind:
+  - **Network**: the process's network traffic in Mbps, without loopback traffic, which stays inside
+    the computer.
+  - **Disk**: what the process reads from and writes to the disks, in MB/s. Windows often reads a
+    file ahead of a program, and writes its changes to the disk later. That activity shows on
+    **System**, not on the program.
+
+  The column headers show totals for the whole computer: **CPU**, memory in use on **Memory %**, disk
+  activity on **Disk**, and the network adapters' traffic on **Network**.
 - The Handles tab, and `qi handles`: a search of the open handles of every process by name and type.
 - The Modules tab, and `qi modules`: a search of the loaded modules and mapped files of every
   process by path.
@@ -438,7 +443,7 @@ each architecture:
 | [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers, and the signs of a packed image |
 | [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
 | [`src/paths/`](src/paths/README.md) | NT path translation, file identity and the paths on a share |
-| [`src/etw/`](src/etw/README.md) | Real-time and system-logger ETW sessions, their consumer threads, the event payload reader, the Kernel-Network decoder, the map-file rundown and the cleanup of stale sessions |
+| [`src/etw/`](src/etw/README.md) | Real-time and system-logger ETW sessions, their consumer threads, the event payload reader, the Kernel-Network and Kernel-Disk decoders, the map-file rundown and the cleanup of stale sessions |
 | [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle, module and endpoint snapshots, with the process handle cache |
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, host names of addresses, and the symbol engine over the shipped `dbghelp.dll` |

@@ -209,7 +209,7 @@ TEST_F(UiaNamesTest, TheHeaderItemsCarryTheirTotals) {
   }));
   Quiesce();
   const std::vector<std::wstring> names = ReadNames(workers(), ListView_GetHeader(page().list()));
-  EXPECT_TRUE(std::ranges::contains(names, std::wstring(L"I/O - Disk 50%")))
+  EXPECT_TRUE(std::ranges::contains(names, std::wstring(L"Disk 50%")))
       << ::testing::PrintToString(names);
   EXPECT_TRUE(std::ranges::contains(names, std::wstring(L"PID")));
 }

@@ -9,7 +9,7 @@
 #include "qi/etw/kernel_network.h"
 #include "qi/native/performance_clock.h"
 #include "qi/services/network_counters.h"
-#include "qi/snapshot/process_traffic.h"
+#include "qi/snapshot/process_activity.h"
 
 namespace qi::services::detail {
 
@@ -34,8 +34,9 @@ class NetworkCounters {
   // `timestamp`: the event's (native::EtwEvent::timestamp).
   void Add(const etw::NetworkEvent& event, std::int64_t timestamp);
   // The counts of every event so far, by key and by PID, with the rates of the RateInterval that
-  // ends kLateEventWait before `now`, a counter value.
-  [[nodiscard]] std::shared_ptr<const NetworkCounterTable> Publish(std::int64_t now);
+  // ends kLateEventWait before `now`.
+  [[nodiscard]] std::shared_ptr<const NetworkCounterTable> Publish(
+      const native::PerformanceClock& now);
 
  private:
   std::mutex mutex_;  // Guards the members below; held for no call.

@@ -20,6 +20,7 @@
 #include "qi/controllers/symbols_controller.h"
 #include "qi/native/probes.h"
 #include "qi/native/windows_build.h"
+#include "qi/services/disk_counters_service.h"
 #include "qi/services/dotnet_service.h"
 #include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
@@ -80,10 +81,11 @@ struct AppServices {
   std::unique_ptr<services::ModuleService> modules;
   std::unique_ptr<services::DotNetService> dot_net;
   std::unique_ptr<services::FileFactsService> files;
-  // MakeNetworkService's and MakeNetworkCountersService's; they go after Workers' join and before
-  // the Workers object, which the App's place in RunProgram gives them.
+  // MakeNetworkService's, MakeNetworkCountersService's and MakeDiskCountersService's; they go after
+  // Workers' join and before the Workers object, which the App's place in RunProgram gives them.
   std::unique_ptr<services::NetworkService> network;
-  std::unique_ptr<services::NetworkCountersService> counters;  // The Processes and Network tabs'.
+  std::unique_ptr<services::NetworkCountersService> counters;    // The Processes and Network tabs'.
+  std::unique_ptr<services::DiskCountersService> disk_counters;  // The Processes tab's.
 };
 
 // The GUI of qinternals.exe: the theme, the modal register, the busy cursor, the main window and

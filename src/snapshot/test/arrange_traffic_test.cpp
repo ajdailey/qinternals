@@ -1,4 +1,4 @@
-// The Network and Memory % columns: their sort, an uncounted process last, and their shade.
+// The Network, Disk and Memory % columns: their sort, an uncounted process last, and their shade.
 // The Idle row counts as uncounted.
 
 #include <gtest/gtest.h>
@@ -14,8 +14,8 @@
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/heatmap.h"
+#include "qi/snapshot/process_activity.h"
 #include "qi/snapshot/process_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
 
 namespace qi::snapshot {
 namespace {
@@ -127,6 +127,27 @@ TEST(ProcessArrangementTest, TheIdleRowIsUncounted) {
     const std::uint32_t pid = arranged.Process(row).key.pid;
     EXPECT_EQ(row.heat.network, pid == kIdle.pid ? 0.0F : pid == kLarge.pid ? 1.0F : 0.25F) << pid;
   }
+}
+
+// Disk sorts, shades and leaves the Idle row out as Network does, by read plus write rate.
+TEST(ProcessArrangementTest, DiskSortsAndShadesByReadPlusWriteRate) {
+  constexpr std::uint64_t kMost = 40;
+  ArrangeRequest request = Request(ProcessColumn::kDisk, {{kIdle, 0}, {kSmall, 0}, {kLarge, 0}});
+  request.traffic = TrafficOf({{kSmall.pid, kMost}});  // Another column's.
+  auto disk = std::make_shared<ProcessDisk>();
+  disk->by_pid[kIdle.pid] = {.read_rate = 2 * kMost};
+  disk->by_pid[kSmall.pid] = {.read_rate = kMost / 4};
+  disk->by_pid[kLarge.pid] = {.read_rate = kMost / 2, .write_rate = kMost / 2};
+  request.disk = disk;
+  request.order.direction = SortDirection::kDescending;
+  EXPECT_EQ(Pids(request), (std::vector{kLarge.pid, kSmall.pid, kIdle.pid}));
+  request.heatmap = true;
+  const ArrangedRows arranged = Arrange(request);
+  EXPECT_EQ(arranged.disk, request.disk);
+  ASSERT_EQ(arranged.rows.size(), 3U);
+  EXPECT_EQ(arranged.rows.at(0).heat.disk, 1.0F);
+  EXPECT_EQ(arranged.rows.at(1).heat.disk, 0.25F);
+  EXPECT_EQ(arranged.rows.at(2).heat.disk, 0.0F);
 }
 
 }  // namespace

@@ -1,6 +1,6 @@
 # The snapshot values (process_snapshot.h, system_snapshot.h, arranged_rows.h, column_choice.h,
 # column_layout.h, network_columns.h, dotnet.h, endpoint_snapshot.h, file_facts_map.h, highlight.h,
-# heatmap.h, process_traffic.h) and the GuiResources seam are a model library of their own, over enrich's: rows sort by and show what was
+# heatmap.h, process_activity.h) and the GuiResources seam are a model library of their own, over enrich's: rows sort by and show what was
 # checked of their files.
 qi_add_model_library(snapshot_model)
 target_link_libraries(qi_snapshot_model INTERFACE qi::common qi::native qi::enrich_model)
@@ -47,6 +47,7 @@ qi_add_test(
   test/module_join_test.cpp
   test/module_snapshot_test.cpp
   test/network_columns_test.cpp
+  test/process_activity_test.cpp
   test/process_snapshot_test.cpp
   test/system_snapshot_test.cpp
   test/system_totals_live_test.cpp

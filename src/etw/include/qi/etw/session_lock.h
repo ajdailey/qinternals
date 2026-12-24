@@ -25,8 +25,8 @@ inline constexpr std::chrono::seconds kStopLockBound{1};
 // at a time and two starts never share a session name, and the bounded stop of shutdown step 4
 // and the component's destructor. StopAll waits kStopLockBound for the lock and runs Stops::locked
 // under it. Past the bound a worker is still inside a session call (a slow StartTraceW): StopAll
-// runs Stops::by_name instead and logs one WARN. services::NetworkCounting, capture's
-// CaptureSessions and the map-file rundown each own one.
+// runs Stops::by_name instead and logs one WARN. Each services::Counting, capture's
+// CaptureSessions and the map-file rundown own one.
 //
 // Lock order: this lock first. Code under it may take a lock that is held for no call (a
 // component's view or failure lock); no code takes this lock while it holds another.

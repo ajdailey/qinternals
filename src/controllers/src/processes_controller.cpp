@@ -102,8 +102,9 @@ static_assert(RulesFollowTheCommands(), "one rule per ProcessCommand, in order")
 ProcessesController::ProcessesController(
     services::ProcessService& service, services::DotNetService& dot_net,
     services::FileFactsService& files, services::NetworkCountersService& counters,
-    services::SettingsService& settings, SignaturesController& signatures, Notices& notices,
-    ProcessesView& view, snapshot::PseudoRowNames names, std::wstring own_sid)
+    services::DiskCountersService& disk_counters, services::SettingsService& settings,
+    SignaturesController& signatures, Notices& notices, ProcessesView& view,
+    snapshot::PseudoRowNames names, std::wstring own_sid)
     : ControllerBase(kOperationCount),
       service_(service),
       settings_(settings),
@@ -115,8 +116,10 @@ ProcessesController::ProcessesController(
       dot_net_(dot_net, [this] { RequestArrangement(services::Busy::kContinuous); }),
       signatures_(signatures),
       files_(files, [this](bool packed_changed) { OnFiles(packed_changed); }),
-      traffic_(counters, services::CounterSubscriber::kProcessList, notices,
-               [this] { OnTraffic(); }) {
+      traffic_(counters, services::CounterSubscriber::kProcessList,
+               NoticeKind::kCountersUnavailable, notices, [this] { OnCounters(); }),
+      disk_(disk_counters, services::CounterSubscriber::kProcessList,
+            NoticeKind::kDiskCountersUnavailable, notices, [this] { OnCounters(); }) {
   FollowDotNet();
   FollowFiles();
 }
@@ -141,7 +144,7 @@ void ProcessesController::Start() {
                  WhileAlive([this](std::uint64_t generation, const history::Latest& latest) {
                    OnAmbient(generation, latest);
                  }));
-  FollowTraffic();
+  FollowCounters();
   Publish();
 }
 
@@ -159,6 +162,7 @@ void ProcessesController::Stop() {
   dot_net_.Stop();
   files_.Stop();
   traffic_.Stop();
+  disk_.Stop();
   if (started_) {
     service_.StopWatching();
   }
@@ -184,6 +188,7 @@ void ProcessesController::TogglePause() {
   }
   updates_ = updates_ == UpdateMode::kLive ? UpdateMode::kPaused : UpdateMode::kLive;
   traffic_.SetPaused(updates_ == UpdateMode::kPaused);
+  disk_.SetPaused(updates_ == UpdateMode::kPaused);
   Offer(newest_, false);
   Publish();
 }
@@ -260,7 +265,7 @@ void ProcessesController::SetVisible(bool visible) {
   visible_ = visible;
   FollowDotNet();
   FollowFiles();
-  FollowTraffic();
+  FollowCounters();
   if (visible_ && stale_) {
     // What joined or left while the tab was hidden did so more than one update ago.
     shown_.reset();
@@ -351,7 +356,8 @@ void ProcessesController::StartArrangement(services::BusyGuard busy) {
        .heatmap = choice_.heatmap,
        .physical_bytes =
            pair_.system && pair_.system->memory ? pair_.system->memory->physical_total : 0,
-       .traffic = TrafficShown()},
+       .traffic = TrafficShown(),
+       .disk = disk_.table()},
       started, std::move(busy),
       WhileAlive([this](std::uint64_t generation,
                         Result<std::shared_ptr<const snapshot::ArrangedRows>> result) {
@@ -428,6 +434,7 @@ void ProcessesController::Publish() {
     state.network = detail::NetworkOf(*pair_.system);
   }
   state.traffic = traffic_.state();
+  state.disk_counters = disk_.state();
   state.files = files_.facts();
   state.files_left = files_.left();
   state.files_stopped = files_.stopped();

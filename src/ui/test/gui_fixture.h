@@ -234,6 +234,8 @@ class GuiTest : public ::testing::Test {
   // The App's NetworkCountersService: the real one over a scripted source, counted; elevated as
   // set_elevated says.
   [[nodiscard]] CountingCounters& counters() { return *counters_; }
+  // Likewise its DiskCountersService.
+  [[nodiscard]] CountingDiskCounters& disk_counters() { return *disk_counters_; }
   [[nodiscard]] Win32Dispatcher& dispatcher() { return *dispatcher_; }
   [[nodiscard]] workers::Workers& workers() { return *workers_; }
   // The side of the icons the start-up load produced.
@@ -264,6 +266,7 @@ class GuiTest : public ::testing::Test {
   std::unique_ptr<services::NetworkService> network_service_;
   CountingNetwork* network_ = nullptr;    // The App's, from Start.
   CountingCounters* counters_ = nullptr;  // Likewise.
+  CountingDiskCounters* disk_counters_ = nullptr;
   std::unique_ptr<App> app_;
   std::unique_ptr<ModalStackingCheck> stacking_;
   std::vector<workers::Trigger> end_sessions_;

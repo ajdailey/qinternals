@@ -15,7 +15,7 @@
 #include "qi/native/performance_clock.h"
 #include "qi/services/network_counters.h"
 #include "qi/snapshot/endpoint_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
+#include "qi/snapshot/process_activity.h"
 
 namespace qi::services {
 namespace {
@@ -64,6 +64,11 @@ template <typename Counts>
           .in = &Counts::bytes_received,
           .out_rate = &Counts::send_rate,
           .in_rate = &Counts::receive_rate};
+}
+[[nodiscard]] detail::FlowFields<snapshot::TrafficCounts> TrafficFields() {
+  detail::FlowFields<snapshot::TrafficCounts> fields = SentAndReceived<snapshot::TrafficCounts>();
+  fields.rated_from = &snapshot::TrafficCounts::rated_from;
+  return fields;
 }
 
 }  // namespace
@@ -126,7 +131,7 @@ bool CountsAsProcessTraffic(const etw::NetworkEvent& event) {
 NetworkCounters::NetworkCounters(const native::PerformanceClock& clock)
     : interval_(clock),
       endpoints_(SentAndReceived<EndpointCounts>()),
-      processes_(SentAndReceived<snapshot::TrafficCounts>()) {}
+      processes_(TrafficFields()) {}
 
 void NetworkCounters::StartRates(std::int64_t now) {
   const std::scoped_lock lock(mutex_);
@@ -139,22 +144,22 @@ void NetworkCounters::Add(const etw::NetworkEvent& event, std::int64_t timestamp
   const bool send = event.direction == etw::NetworkDirection::kSend;
   const ByteFlow bytes{.out = send ? event.size : 0U, .in = send ? 0U : event.size};
   const std::scoped_lock lock(mutex_);
-  const std::int64_t slice = interval_.SliceOf(timestamp);
-  EndpointCounts& counts = endpoints_.Add(key, slice, bytes);
+  EndpointCounts& counts = endpoints_.Add(key, interval_, timestamp, bytes);
   (send ? counts.packets_sent : counts.packets_received) += event.size != 0 ? 1U : 0U;
   if (traffic) {
-    processes_.Add(event.pid, slice, bytes);
+    processes_.Add(event.pid, interval_, timestamp, bytes);
   }
 }
 
-std::shared_ptr<const NetworkCounterTable> NetworkCounters::Publish(std::int64_t now) {
+std::shared_ptr<const NetworkCounterTable> NetworkCounters::Publish(
+    const native::PerformanceClock& now) {
   auto table = std::make_shared<NetworkCounterTable>();
   auto traffic = std::make_shared<snapshot::ProcessTraffic>();
   const std::scoped_lock lock(mutex_);
-  interval_.Advance(now);
+  interval_.Advance(now.counter);
   table->rates_known = interval_.known();
-  table->counts = endpoints_.Publish(interval_);
-  traffic->by_pid = processes_.Publish(interval_);
+  table->counts = endpoints_.Publish(interval_, now);
+  traffic->by_pid = processes_.Publish(interval_, now);
   table->traffic = std::move(traffic);
   return table;
 }

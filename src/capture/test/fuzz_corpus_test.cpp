@@ -1,4 +1,5 @@
-// The etw_payload seed corpus: each committed seed, one per Kernel-Network data event, replays
+// The etw_payload seed corpus: each committed seed, one per Kernel-Network data event and one per
+// Kernel-Disk transfer, replays
 // through the fuzz harness and decodes to its expected event; the classic kernel seeds are
 // generated here, replayed to their expected operation (the Image seed to its fields), and written
 // to fuzz-seeds under the preset's build directory for the gate's fuzz run.
@@ -23,6 +24,7 @@
 #include "qi/capture/raw_record.h"
 #include "qi/common/expected.h"
 #include "qi/etw/classic_events.h"
+#include "qi/etw/kernel_disk.h"
 #include "qi/etw/kernel_network.h"
 #include "qi/native/etw_calls.h"
 
@@ -125,18 +127,27 @@ TEST(FuzzCorpusTest, ReplaysTheEtwPayloadCorpus) {
         .local_port = 59119,
         .remote_port = 59118}},
   };
+  const std::map<std::wstring, DiskEvent> transfers = {
+      {L"disk_read_10.bin", {.direction = DiskDirection::kRead, .pid = 0, .size = 65536}},
+      {L"disk_write_11.bin", {.direction = DiskDirection::kWrite, .pid = 0, .size = 4096}}};
   std::size_t seeds = 0;
   for (const auto& entry : std::filesystem::directory_iterator(QI_ETW_PAYLOAD_CORPUS)) {
     const std::vector<std::uint8_t> seed = ReadSeed(entry.path());
     const std::wstring name = entry.path().filename().wstring();
     ASSERT_FALSE(seed.empty()) << entry.path();
     EXPECT_EQ(fuzz::EtwPayloadOneInput(seed.data(), seed.size()), 0) << entry.path();
-    const auto want = expected.find(name);
-    ASSERT_NE(want, expected.end()) << entry.path();
     const std::optional<fuzz::PayloadInput> input =
         fuzz::ReadPayloadInput(std::as_bytes(std::span(seed)));
     ASSERT_TRUE(input.has_value()) << entry.path();
     const fuzz::PayloadInput& read = *input;
+    ++seeds;
+    if (const auto transfer = transfers.find(name); transfer != transfers.end()) {
+      EXPECT_EQ(read.source, fuzz::PayloadSource::kDisk) << entry.path();
+      EXPECT_EQ(KernelDiskDecoder::Read(fuzz::EventOf(read)), transfer->second) << entry.path();
+      continue;
+    }
+    const auto want = expected.find(name);
+    ASSERT_NE(want, expected.end()) << entry.path();
     const Result<std::optional<NetworkEvent>> decoded =
         KernelNetworkDecoder::Decode(read.id, read.layout, read.payload, read.pointer_size);
     ASSERT_TRUE(decoded.has_value()) << entry.path() << ": " << decoded.error().ToString();
@@ -149,9 +160,8 @@ TEST(FuzzCorpusTest, ReplaysTheEtwPayloadCorpus) {
     EXPECT_EQ(event.size, want->second.size) << entry.path();
     EXPECT_EQ(event.local_port, want->second.local_port) << entry.path();
     EXPECT_EQ(event.remote_port, want->second.remote_port) << entry.path();
-    ++seeds;
   }
-  EXPECT_EQ(seeds, expected.size());
+  EXPECT_EQ(seeds, expected.size() + transfers.size());
 }
 
 constexpr unsigned kByteBits = 8;

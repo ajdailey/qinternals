@@ -22,8 +22,8 @@ using snapshot::ProcessColumn;
                      .cpu = L"CPU {}%",
                      .memory_title = L"Memory %",
                      .memory = L"Memory {}%",
-                     .disk_title = L"I/O",
-                     .disk = L"I/O - Disk {}%",
+                     .disk_title = L"Disk",
+                     .disk = L"Disk {}%",
                      .network_title = L"Network",
                      .network = L"Network {} Mbps"};
 }
@@ -44,7 +44,8 @@ TEST(HeaderTextTest, EachColumnShowsItsTotal) {
   state.network.bytes_per_second = kRate;
   EXPECT_EQ(TextOf(ProcessColumn::kCpu, state), L"CPU 12%");
   EXPECT_EQ(TextOf(ProcessColumn::kMemoryPercent, state), L"Memory 41%");
-  EXPECT_EQ(TextOf(ProcessColumn::kIo, state), L"I/O - Disk 7%");
+  EXPECT_EQ(TextOf(ProcessColumn::kDisk, state), L"Disk 7%");
+  EXPECT_FALSE(HeaderTotalText(ProcessColumn::kIo, state, MockWords()));
   EXPECT_EQ(TextOf(ProcessColumn::kNetwork, state), L"Network 3.2 Mbps");
   EXPECT_FALSE(HeaderTotalText(ProcessColumn::kPrivateBytes, state, MockWords()));
 }
@@ -54,7 +55,7 @@ TEST(HeaderTextTest, AnUnknownOrFailedTotalShowsTheTitle) {
   state.disk.error = L"mock disks";
   EXPECT_EQ(TextOf(ProcessColumn::kCpu, state), L"CPU");
   EXPECT_EQ(TextOf(ProcessColumn::kMemoryPercent, state), L"Memory %");
-  EXPECT_EQ(TextOf(ProcessColumn::kIo, state), L"I/O");
+  EXPECT_EQ(TextOf(ProcessColumn::kDisk, state), L"Disk");
   EXPECT_EQ(TextOf(ProcessColumn::kNetwork, state), L"Network");
 }
 

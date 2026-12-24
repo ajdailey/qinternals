@@ -375,8 +375,9 @@ their entries.
 
 `fuzz/etw_payload` describes a source, a layout and a payload in its input
 (`etw_payload_input.h`) and runs `etw::PayloadReader`, `etw::ReadMapFile`, `etw::ReadFileName`,
-`etw::ReadImage`, the Kernel-Network counters decoder and the source's capture decoder over them.
-The committed corpus holds the eight Kernel-Network data events; `FuzzCorpusTest` generates one seed
+`etw::ReadImage`, the Kernel-Network and Kernel-Disk counters decoders and the source's capture
+decoder over them. The committed corpus holds the eight Kernel-Network data events and the two
+Kernel-Disk transfers; `FuzzCorpusTest` generates one seed
 per classic event shape the kernel decoder reads into
 `fuzz-seeds/etw_payload` under the preset's build directory, so parallel x64 and ARM64 runs write apart; the gate's fuzz step adds each preset's
 seeds to the corpus.

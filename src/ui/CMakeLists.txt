@@ -124,7 +124,7 @@ target_link_libraries(qi_ui_gui_test PRIVATE qi::test_support qi::test_support_u
                                              user32)
 qi_use_symbol_dlls(qi_ui_gui_test)
 # ProgramTest runs the program's RunProgram; enricher_fakes.h comes from the enrich tests,
-# network_counting.h (the counters' source seam) from services.
+# counting.h (the counters' source seam) from services.
 target_include_directories(qi_ui_gui_test PRIVATE "${PROJECT_SOURCE_DIR}/apps/qinternals"
                                                   "${PROJECT_SOURCE_DIR}/src/enrich/test"
                                                   "${PROJECT_SOURCE_DIR}/src/services/src")

@@ -16,6 +16,8 @@
 
 namespace qi::etw {
 
+inline constexpr std::uint8_t kTraceLevelVerbose = 5;  // TRACE_LEVEL_VERBOSE.
+
 // The default buffers of a session, provisional until the capture's event rates are measured.
 inline constexpr std::uint32_t kDefaultBufferKib = 1024;
 inline constexpr std::uint32_t kDefaultMinimumBuffers = 64;

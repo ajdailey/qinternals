@@ -167,14 +167,16 @@ is saved before it is taken; the filter is not saved.
 - An exiting row keeps its facts while it shows, and asks for none.
 - While the .NET highlight is on, `ShowOnScreen` passes the processes on screen to the
   [DotNetTracker](#dotnettracker). A changed result arranges the pair shown again, continuous.
-- The Network column's traffic comes from a `NetworkCounterTracker` as
-  `CounterSubscriber::kProcessList` (`processes_traffic.cpp`): the list counts while the tab shows,
-  the window is not minimized and the Network column shows. An arrangement sorts and shades by the
-  traffic shown when it starts (`ArrangeRequest::traffic`), and its rows carry it. The first table
-  after a show or a restore arranges the pair shown again, continuous; a later table arranges
-  nothing by itself. The tracker's state is `ProcessesState::traffic`; its pause follows
-  Pause Updates, and an unavailable session sends its one notice per show. No command's enablement
-  reads it.
+- The Network and Disk columns' counts come from one `CounterTracker` each
+  (`counter_tracker.h`; `NetworkCounterTracker` and `DiskCounterTracker`) as
+  `CounterSubscriber::kProcessList` (`processes_counters.cpp`): the list counts with a session while
+  the tab shows, the window is not minimized and that session's column shows. An arrangement sorts
+  and shades by the counts shown when it starts (`ArrangeRequest::traffic`, `disk`), and its rows
+  carry them. The first table of each after a show or a restore arranges the pair shown again,
+  continuous; a later table arranges nothing by itself. The trackers' states are
+  `ProcessesState::traffic` and `disk_counters`; their pause follows Pause Updates, and an
+  unavailable session sends its own notice, one per show (`kCountersUnavailable`,
+  `kDiskCountersUnavailable`). No command's enablement reads them.
 
 `Stop` (shutdown step 1) disables every command and makes later results and input no-ops. It
 publishes last: the view and `state()` keep the busy count it published while a canceled operation's
@@ -517,7 +519,7 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 | `NetworkControllerTest` | The `NetworkController` contract above: live snapshots marked against the one shown, the pause and the resume, hidden and shown again, a filter change after shown again, live and paused, a list started hidden, an arrangement in flight or queued at a hide, one in flight across a hide and a show landing after the first snapshot shown again, a resume while hidden, no lookup while hidden, a failed arrangement, a stale arrangement, a filter keeping the marks, Refresh Now and its cancel, one in flight across a hide and a show, the lookups of the rows on screen and of every row, `Stop` |
 | `NetworkChoicesTest` | The start choice, the forwarded pause, the columns and the sort saved before they take effect, a sort arranged busy with the counts shown and reversed by a second click, Resolve Addresses saved first, one notice per new set of unread tables, Column Sets never enabled |
 | `NetworkCountersControllerTest` | The counters: counting while visible, a new count per show with the last one's update dropped, one notice per show and a retry, the unelevated state, the pause freezing the table and showing none once the session fails, the lost count, an interval change, a hidden list never counting, a counters update arranging nothing between snapshots or during an arrangement, `Stop`. The fakes are in `test/network_fakes.h` and `test/counters_fakes.h` |
-| `ProcessesTrafficTest` | The Processes tab's counting: by tab, minimize and the Network column; an interval change; the traffic an arrangement reads, frozen by a pause; the first table after a show or a restore arranging; the unelevated status without a notice, enablement unchanged; `Stop` |
+| `ProcessesCountersTest` | The Processes tab's counting with each session: by tab, minimize and the session's own column; an interval change; the counts an arrangement reads, frozen by a pause; the first table after a show or a restore arranging; the unelevated status without a notice, enablement unchanged; the disk session's own notice; `Stop` |
 | `ProcessHandlesControllerTest` | The `ProcessHandlesController` and `SelectionQuery` contracts above: a query per selection while visible, the handle-count condition and the rest as long as the query, a hidden pane querying the newest selection when shown, a process change canceling with the stale batch and result dropped by generation alone, a PID reuse left out, `Stop` |
 | `ShellControllersTest` | `ShellController` but its restart, `LogController` and `AboutController`: stale reads, notices, enablement and `Stop` |
 | `ShellControllerTest` | The elevated restart: nothing starts before the settings are written, and the window closes only once the new instance shows |

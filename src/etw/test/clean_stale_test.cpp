@@ -58,6 +58,7 @@ TEST(CleanStaleTest, OnlySessionsOfAnOwnerThatIsGoneAreStopped) {
           L"QInternals-network-100-7000",  // The running owner: kept.
           L"QInternals-network-100-6999",  // Its PID, another create time: the PID was reused.
           L"QInternals-capture-200-7000",  // No such process.
+          L"QInternals-disk-200-7000",
           L"QInternals-Boot",
           L"QInternals-Test-200-0",
           L"NT Kernel Logger",
@@ -65,8 +66,8 @@ TEST(CleanStaleTest, OnlySessionsOfAnOwnerThatIsGoneAreStopped) {
       }};
   FakeControl control(script);
   const StaleSessions cleaned = CleanStale(control);
-  const std::vector<std::wstring> expected{L"QInternals-network-100-6999",
-                                           L"QInternals-capture-200-7000"};
+  const std::vector<std::wstring> expected{
+      L"QInternals-network-100-6999", L"QInternals-capture-200-7000", L"QInternals-disk-200-7000"};
   EXPECT_EQ(script.stops, expected);
   EXPECT_EQ(cleaned.stopped, expected);
   EXPECT_TRUE(cleaned.failures.empty());

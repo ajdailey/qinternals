@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <ranges>
 
 #include "qi/native/performance_clock.h"
@@ -18,7 +19,23 @@ namespace {
   return std::max<std::int64_t>(frequency * span.count() / kPerSecond, 1);
 }
 
+// Moves `earliest` back to `other` when that is earlier; either can be absent.
+void TakeEarlier(std::optional<std::int64_t>& earliest, const std::optional<std::int64_t>& other) {
+  if (other && (!earliest || *other < *earliest)) {
+    earliest = other;
+  }
+}
+
 }  // namespace
+
+std::uint64_t SystemTimeAt(const native::PerformanceClock& clock, std::int64_t timestamp) noexcept {
+  constexpr double kFileTimePerSecond = 10'000'000.0;
+  const double ago = static_cast<double>(clock.counter - timestamp) * kFileTimePerSecond /
+                     static_cast<double>(clock.frequency);
+  const std::int64_t time =
+      static_cast<std::int64_t>(clock.system_time) - static_cast<std::int64_t>(std::llround(ago));
+  return time > 0 ? static_cast<std::uint64_t>(time) : 0;
+}
 
 RateInterval::RateInterval(const native::PerformanceClock& clock)
     : frequency_(clock.frequency),
@@ -49,20 +66,24 @@ std::uint64_t RateInterval::PerSecond(std::uint64_t bytes) const noexcept {
   return static_cast<std::uint64_t>(std::llround(static_cast<double>(bytes) / seconds));
 }
 
-void EventRate::Add(std::int64_t slice, const ByteFlow& bytes) {
+void EventRate::Add(const RateInterval& interval, std::int64_t timestamp, const ByteFlow& bytes) {
+  const std::int64_t slice = interval.SliceOf(timestamp);
   // Events arrive nearly in time order, so the slice is at or near the back.
   const auto after = std::ranges::find_if(
       open_ | std::views::reverse, [slice](const Slice& open) { return open.index <= slice; });
   auto at = after.base();
   if (at == open_.begin() || std::prev(at)->index != slice) {
-    at = std::next(open_.insert(at, Slice{.index = slice, .bytes = {}}));
+    at = std::next(open_.insert(at, Slice{.index = slice, .bytes = {}, .from = std::nullopt}));
   }
-  ByteFlow& sum = std::prev(at)->bytes;
-  sum.out += bytes.out;
-  sum.in += bytes.in;
+  Slice& sum = *std::prev(at);
+  sum.bytes.out += bytes.out;
+  sum.bytes.in += bytes.in;
+  if (bytes != ByteFlow{}) {
+    TakeEarlier(sum.from, timestamp);
+  }
 }
 
-ByteFlow EventRate::Over(const RateInterval& interval) {
+FlowRate EventRate::Over(const RateInterval& interval) {
   if (taken_ == interval.end()) {
     return rate_;
   }
@@ -70,14 +91,17 @@ ByteFlow EventRate::Over(const RateInterval& interval) {
   const auto closed = std::ranges::find_if(
       open_, [&interval](const Slice& open) { return open.index >= interval.end(); });
   ByteFlow sum;
+  std::optional<std::int64_t> from;
   for (const Slice& slice : std::ranges::subrange(open_.begin(), closed)) {
     if (slice.index >= interval.first()) {  // Neither too late nor before the session's start.
       sum.out += slice.bytes.out;
       sum.in += slice.bytes.in;
+      TakeEarlier(from, slice.from);
     }
   }
   open_.erase(open_.begin(), closed);
-  rate_ = {.out = interval.PerSecond(sum.out), .in = interval.PerSecond(sum.in)};
+  rate_ = {.per_second = {.out = interval.PerSecond(sum.out), .in = interval.PerSecond(sum.in)},
+           .from = from};
   return rate_;
 }
 

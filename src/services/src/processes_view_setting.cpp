@@ -71,6 +71,7 @@ constexpr std::array<Named<ProcessColumn>, snapshot::kProcessColumnCount> kColum
     {L"suspended", ProcessColumn::kSuspended},
     {L"memory_percent", ProcessColumn::kMemoryPercent},
     {L"network", ProcessColumn::kNetwork},
+    {L"disk", ProcessColumn::kDisk},
 }};
 constexpr std::array<Named<HighlightCategory>, snapshot::kHighlightCategories.size()>
     kCategoryNames{{

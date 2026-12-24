@@ -22,12 +22,14 @@ enum class PayloadSource : std::uint8_t {
   kKernelRegistry,  // Registry; the id's low byte is the opcode.
   kKernelProcess,   // Process; the id's low byte is the opcode.
   kKernelImage,     // Image; the id's low byte is the opcode.
+  kDisk,  // Microsoft-Windows-Kernel-Disk: set by the flags' bit 5, whatever bits 1-3 are.
 };
-inline constexpr std::size_t kPayloadSourceCount = 8;
+inline constexpr std::size_t kPayloadSourceCount = 8;  // Those that bits 1-3 name.
 
 // One etw_payload input, as etw_payload_fuzz.cpp reads it.
 struct PayloadInput {
   std::uint16_t id = 0;
+  std::uint8_t version = 0;  // Read for kDisk alone; 0 otherwise.
   std::size_t pointer_size = sizeof(std::uint64_t);
   PayloadSource source = PayloadSource::kNetwork;
   bool no_schema = false;  // The schema lookup fails: the classic fixed layouts decode.
@@ -36,12 +38,12 @@ struct PayloadInput {
 };
 
 // Reads an input: the event id (2 bytes, little-endian), a flags byte (bit 0: 4-byte pointers;
-// bits 1-3: the PayloadSource, taken modulo kPayloadSourceCount; bit 4: no schema), the field
-// count (1 byte, at most kMaxFields), then per field the in-type, the length and the count (2 bytes
-// each; in-type 0xFFFF is a struct) and the indexes its length and count come from (1 byte each,
-// 0xFF for none); the rest is the payload. Fields take the names the source's decoder reads, in
-// the order FieldNames lists them; later ones are f<index>. nullopt for an input too short for its
-// header.
+// bits 1-3: the PayloadSource, taken modulo kPayloadSourceCount; bit 4: no schema; bit 5: kDisk,
+// and then bits 6-7: the event version), the field count (1 byte, at most kMaxFields), then per
+// field the in-type, the length and the count (2 bytes each; in-type 0xFFFF is a struct) and the
+// indexes its length and count come from (1 byte each, 0xFF for none); the rest is the payload.
+// Fields take the names the source's decoder reads, in the order FieldNames lists them; later ones
+// are f<index>. nullopt for an input too short for its header.
 [[nodiscard]] std::optional<PayloadInput> ReadPayloadInput(std::span<const std::byte> input);
 
 // The field names of `source`'s inputs, by position.

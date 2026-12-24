@@ -11,14 +11,15 @@
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/controllers/controller_base.h"
+#include "qi/controllers/counter_tracker.h"
 #include "qi/controllers/dotnet_tracker.h"
 #include "qi/controllers/file_facts_tracker.h"
-#include "qi/controllers/network_counter_tracker.h"
 #include "qi/controllers/notice.h"
 #include "qi/controllers/signatures_controller.h"
 #include "qi/history/published.h"
 #include "qi/services/busy.h"
 #include "qi/services/checked_file.h"
+#include "qi/services/disk_counters_service.h"
 #include "qi/services/dotnet_service.h"
 #include "qi/services/file_facts_service.h"
 #include "qi/services/network_counters_service.h"
@@ -29,8 +30,8 @@
 #include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/file_facts_map.h"
 #include "qi/snapshot/highlight.h"
+#include "qi/snapshot/process_activity.h"
 #include "qi/snapshot/process_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
 
 namespace qi::controllers {
 
@@ -82,12 +83,13 @@ struct ProcessesState : services::ProcessesViewChoice {
   std::optional<std::uint32_t> selected_handles;
   std::optional<std::uint64_t> selected_virtual_size;  // Likewise.
   UpdateMode updates = UpdateMode::kLive;
-  SystemFigure cpu;      // Busy time of every processor.
-  SystemFigure commit;   // Committed memory of the commit limit.
-  SystemFigure memory;   // Physical memory in use of the physical memory Windows has.
-  SystemFigure disk;     // The physical disks' mean active time.
-  SystemRate network;    // Sent plus received by the hardware network adapters.
-  CounterState traffic;  // The counters session, for the Network column.
+  SystemFigure cpu;            // Busy time of every processor.
+  SystemFigure commit;         // Committed memory of the commit limit.
+  SystemFigure memory;         // Physical memory in use of the physical memory Windows has.
+  SystemFigure disk;           // The physical disks' mean active time.
+  SystemRate network;          // Sent plus received by the hardware network adapters.
+  CounterState traffic;        // The network counters session, for the Network column.
+  CounterState disk_counters;  // The disk counters session, for the Disk column.
   // What was checked of the rows' files, for the file columns and the packed highlight: never null.
   std::shared_ptr<const snapshot::FileFactsMap> files =
       std::make_shared<const snapshot::FileFactsMap>();
@@ -147,10 +149,10 @@ struct ColumnSetRename {
 // the answers there when the user sorts, and placed again once every answer asked for is in: not at
 // each answer, and a row without one is last meanwhile.
 //
-// The Network column's traffic comes from the counters session (NetworkCounterTracker, as
+// The Network and Disk columns' counts come from the counters sessions (a CounterTracker each, as
 // CounterSubscriber::kProcessList), which the list counts with while the tab shows, the window is
-// not minimized and the column shows. An arrangement sorts and shades by the counts shown when it
-// starts, and its rows carry them (ArrangedRows::traffic).
+// not minimized and the session's column shows. An arrangement sorts and shades by the counts shown
+// when it starts, and its rows carry them (ArrangedRows::traffic and ArrangedRows::disk).
 //
 // One arrangement runs at a time. A later request waits for it and takes the newest state when it
 // starts; a user change also cancels the one in flight, whose result is dropped.
@@ -166,6 +168,7 @@ class ProcessesController final : public ControllerBase {
   // start as `settings` holds them, and each change is saved; the filter is not.
   ProcessesController(services::ProcessService& service, services::DotNetService& dot_net,
                       services::FileFactsService& files, services::NetworkCountersService& counters,
+                      services::DiskCountersService& disk_counters,
                       services::SettingsService& settings, SignaturesController& signatures,
                       Notices& notices, ProcessesView& view, snapshot::PseudoRowNames names,
                       std::wstring own_sid);
@@ -265,14 +268,14 @@ class ProcessesController final : public ControllerBase {
   [[nodiscard]] const std::shared_ptr<const snapshot::FileFactsMap>& SortFiles();
   // Says that a sort the user chose reads every process's file, while some are left.
   void NotifySortReads();
-  // The list counts while the tab shows, the window is not minimized and the Network column shows
-  // (processes_traffic.cpp).
-  void FollowTraffic();
+  // The list counts with each session while the tab shows, the window is not minimized and the
+  // session's column shows (processes_counters.cpp). The caller publishes.
+  void FollowCounters();
   // The traffic shown; null unless counting.
   [[nodiscard]] std::shared_ptr<const snapshot::ProcessTraffic> TrafficShown() const;
-  // The tracker's change: arranges when the traffic shown goes from null to a table, since the
-  // rows carry the traffic of their arrangement, then publishes.
-  void OnTraffic();
+  // A tracker's change: arranges when the counts shown go from null to a table, since the rows
+  // carry the counts of their arrangement, then publishes.
+  void OnCounters();
   // The columns the snapshots read for `choice`.
   [[nodiscard]] static snapshot::ColumnSet Requested(const services::ProcessesViewChoice& choice);
   // Arranges pair_ with the current choices: now, after the arrangement in flight, or when the tab
@@ -321,8 +324,12 @@ class ProcessesController final : public ControllerBase {
   bool queued_ = false;              // Another starts when it ends.
   services::BusyGuard queued_busy_;  // Held for a queued user change.
   ProcessesState published_;
-  bool traffic_shown_ = false;     // TrafficShown() was not null at the last OnTraffic.
-  NetworkCounterTracker traffic_;  // Last: its callback reaches the members above.
+  bool traffic_shown_ = false;  // TrafficShown() was not null at the last OnCounters,
+  bool disk_shown_ = false;     // and the disk counts were not.
+  // Last: their callback reaches the members above and both trackers, so the constructor starts
+  // neither.
+  NetworkCounterTracker traffic_;
+  DiskCounterTracker disk_;
 };
 
 }  // namespace qi::controllers

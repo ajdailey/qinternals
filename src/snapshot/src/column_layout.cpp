@@ -28,7 +28,7 @@ constexpr std::array<Definition, kProcessColumnCount> kDefinitions{{
     {.column = ProcessColumn::kCpu, .width = 80, .reads = std::nullopt},
     {.column = ProcessColumn::kPrivateBytes, .width = 80, .reads = std::nullopt},
     {.column = ProcessColumn::kWorkingSet, .width = 80, .reads = std::nullopt},
-    {.column = ProcessColumn::kIo, .width = 115, .reads = std::nullopt},
+    {.column = ProcessColumn::kIo, .width = 75, .reads = std::nullopt},
     {.column = ProcessColumn::kUser, .width = 190, .reads = Column::kUser},
     {.column = ProcessColumn::kGdiObjects, .width = 85, .reads = Column::kGuiObjects},
     {.column = ProcessColumn::kUserObjects, .width = 90, .reads = Column::kGuiObjects},
@@ -62,6 +62,7 @@ constexpr std::array<Definition, kProcessColumnCount> kDefinitions{{
     {.column = ProcessColumn::kSuspended, .width = 80, .reads = std::nullopt},
     {.column = ProcessColumn::kMemoryPercent, .width = 105, .reads = std::nullopt},
     {.column = ProcessColumn::kNetwork, .width = 150, .reads = std::nullopt},
+    {.column = ProcessColumn::kDisk, .width = 115, .reads = std::nullopt},
 }};
 
 // The columns a new layout shows, left to right.
@@ -73,6 +74,7 @@ constexpr std::array<ProcessColumn, kDefaultColumnCount> kDefaultColumns{{
     ProcessColumn::kPrivateBytes,
     ProcessColumn::kWorkingSet,
     ProcessColumn::kIo,
+    ProcessColumn::kDisk,
     ProcessColumn::kNetwork,
     ProcessColumn::kUser,
     ProcessColumn::kGdiObjects,

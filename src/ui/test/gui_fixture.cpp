@@ -407,7 +407,9 @@ void GuiTest::Start(settings::ThemeSetting theme) {
           .files = services::MakeFileFactsService(*enricher_, *workers_, *dispatcher_),
           .network = Kept(network_, std::make_unique<CountingNetwork>(std::move(network_service_))),
           .counters = Kept(counters_, std::make_unique<CountingCounters>(*workers_, *dispatcher_,
-                                                                         *log_, elevated_))},
+                                                                         *log_, elevated_)),
+          .disk_counters = Kept(disk_counters_, std::make_unique<CountingDiskCounters>(
+                                                    *workers_, *dispatcher_, *log_, elevated_))},
       colors_, std::move(probe),
       AppFacts{.own_sid = std::wstring(kMockOwnSid), .elevated = elevated_},
       [this](workers::Trigger trigger) {

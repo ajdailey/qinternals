@@ -23,7 +23,6 @@ inline constexpr native::Guid kKernelNetworkProvider{
     .data4 = {0x8D, 0xFD, 0x43, 0xD9, 0x79, 0x15, 0x3A, 0x88}};
 // KERNEL_NETWORK_KEYWORD_IPV4 (0x10) and KERNEL_NETWORK_KEYWORD_IPV6 (0x20).
 inline constexpr std::uint64_t kKernelNetworkKeywords = 0x30;
-inline constexpr std::uint8_t kTraceLevelVerbose = 5;
 
 // The Network tab's session: kind "network", Kernel-Network at the verbose level, both keywords,
 // with the system's buffer and flush settings.

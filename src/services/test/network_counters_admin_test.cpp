@@ -9,13 +9,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <format>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,20 +21,23 @@
 #include <utility>
 #include <vector>
 
-#include "network_counting.h"
+#include "counter_source.h"
+#include "counting.h"
+#include "counting_admin.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
+#include "qi/etw/kernel_network.h"
 #include "qi/etw/session.h"
 #include "qi/etw/session_name.h"
 #include "qi/native/etw_calls.h"
-#include "qi/native/performance_clock.h"
 #include "qi/native/system_info.h"
 #include "qi/native/testing/loopback_sockets.h"
+#include "qi/services/counters.h"
+#include "qi/services/counters_service.h"
 #include "qi/services/network_counters.h"
-#include "qi/services/network_counters_service.h"
 #include "qi/snapshot/endpoint_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
+#include "qi/snapshot/process_activity.h"
 #include "qi/test_support/child_process.h"
 #include "qi/test_support/manual_dispatcher.h"
 #include "qi/test_support/qi_threads.h"
@@ -50,143 +51,30 @@ namespace {
 using native::testing::LoopbackSocket;
 using std::chrono::milliseconds;
 
-constexpr milliseconds kBound{30000};
-constexpr milliseconds kPoll{50};
-constexpr milliseconds kInterval{250};
-constexpr std::uint64_t kGeneration = 3;
 constexpr std::size_t kChunk = 16384;
 constexpr std::size_t kChunks = 64;  // 1 MiB each way.
 constexpr std::size_t kDatagram = 1000;
 constexpr std::size_t kDatagrams = 100;
-constexpr std::uint32_t kErrorOperationAborted = 995;
 constexpr std::uint8_t kLoopbackNet = 127;
-// The shutdown-during-the-start child: its join bound, and how long its CountingSource holds the
-// start, past that bound plus step 4's 1 s lock bound.
+// The shutdown-during-the-start child's join bound: kStartHold is past it plus step 4's 1 s lock
+// bound.
 constexpr milliseconds kChildJoinBound{500};
-constexpr milliseconds kHold{5000};
 constexpr milliseconds kChildBound{60000};
 
-// The system source, counting its starts; with `hold`, a start keeps the attempt's lock for kHold
-// after the session runs, as a slow StartTraceW does. Each stop by name writes "stop by name <n>"
-// to stderr, for the parent of a child that the shutdown ends.
-class CountingSource final : public CounterSource {
+class NetworkCountersAdminTest : public CountingAdminTest<NetworkSessionKind> {
  public:
-  CountingSource(workers::Workers& workers, bool hold)
-      : system_(MakeSystemCounterSource(workers)), hold_(hold) {}
+  NetworkCountersAdminTest() : CountingAdminTest(L"network") {}
 
-  bool Elevated() override { return system_->Elevated(); }
-  native::PerformanceClock Clock() override { return system_->Clock(); }
-  Result<void> StopByName() override {
-    Result<void> stopped = system_->StopByName();
-    std::fputws(std::format(L"stop by name {}\n", stops_by_name_.fetch_add(1) + 1).c_str(), stderr);
-    std::fflush(stderr);
-    return stopped;
-  }
-  Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
-    Result<std::unique_ptr<CounterRun>> run = system_->Start(std::move(sink), std::move(ended));
-    starts_.fetch_add(1);
-    if (hold_) {
-      std::this_thread::sleep_for(kHold);
-    }
-    return run;
-  }
-  [[nodiscard]] int starts() const noexcept { return starts_.load(); }
-
- private:
-  std::unique_ptr<CounterSource> system_;
-  bool hold_;
-  std::atomic<int> starts_{0};
-  std::atomic<int> stops_by_name_{0};
-};
-
-// The system source, whose consumer is reported failed as soon as the session runs.
-class FailingConsumerSource final : public CounterSource {
- public:
-  explicit FailingConsumerSource(workers::Workers& workers)
-      : system_(MakeSystemCounterSource(workers)) {}
-
-  bool Elevated() override { return system_->Elevated(); }
-  native::PerformanceClock Clock() override { return system_->Clock(); }
-  Result<void> StopByName() override { return system_->StopByName(); }
-  Result<std::unique_ptr<CounterRun>> Start(CounterSink sink, CounterEnded ended) override {
-    Result<std::unique_ptr<CounterRun>> run = system_->Start(std::move(sink), ended);
-    if (run) {
-      ended(Error::Win32(kErrorOperationAborted, L"consumer failed in the test"));
-    }
-    return run;
-  }
-
- private:
-  std::unique_ptr<CounterSource> system_;
-};
-
-// Every member is public: the transfer helpers reach them.
-class NetworkCountersAdminTest : public ::testing::Test {
- public:
-  void SetUp() override {
-    const Result<ProcessKey> self = etw::ThisProcessKey();
-    ASSERT_TRUE(self.has_value());
-    session_name_ = etw::SessionName(L"network", *self);
-  }
-  void TearDown() override { workers_.Shutdown(workers::Trigger::kRunEnd); }
-
-  void Count(NetworkCounting& counting,
-             CounterSubscriber subscriber = CounterSubscriber::kNetworkList) {
-    counting.Count(
-        subscriber, kInterval, kGeneration,
-        [this](std::uint64_t /*generation*/, const CounterUpdate& update) { latest_ = update; });
-  }
-  bool DrainUntil(const std::function<bool()>& done) {
-    const auto deadline = std::chrono::steady_clock::now() + kBound;
-    while (!done() && std::chrono::steady_clock::now() < deadline) {
-      if (dispatcher_.WaitForPost(kPoll)) {
-        static_cast<void>(dispatcher_.Drain());
-      }
-    }
-    return done();
-  }
-  [[nodiscard]] bool Is(CounterStatus status) const {
-    return latest_.has_value() && latest_->status == status;
+  using CountingAdminTest::Count;
+  void Count(NetworkCounting& counting) { Count(counting, CounterSubscriber::kNetworkList); }
+  void StartCounting(NetworkCounting& counting) {
+    CountingAdminTest::StartCounting(counting, CounterSubscriber::kNetworkList);
   }
   [[nodiscard]] std::optional<EndpointCounts> CountsOf(const snapshot::EndpointRow& row) const {
     if (!latest_ || !latest_->table) {
       return std::nullopt;
     }
     return latest_->table->Find(row);
-  }
-  // How many sessions carry this process's network session name.
-  [[nodiscard]] std::size_t SessionsListed() const {
-    const Result<std::vector<std::wstring>> names = native::ListSessionNames();
-    return names ? static_cast<std::size_t>(std::ranges::count(*names, session_name_)) : 0;
-  }
-  [[nodiscard]] bool SessionListed() const { return SessionsListed() != 0; }
-  // Polls until this process's network session is gone, or the bound passes.
-  [[nodiscard]] bool SessionGone() const {
-    const auto deadline = std::chrono::steady_clock::now() + kBound;
-    while (SessionListed() && std::chrono::steady_clock::now() < deadline) {
-      std::this_thread::sleep_for(kPoll);
-    }
-    return !SessionListed();
-  }
-  // Polls until no qi-etw-network thread runs, or the bound passes. The pool and timer threads
-  // run until Workers shuts down.
-  [[nodiscard]] static bool ConsumerThreadGone() {
-    const auto running = [] {
-      return std::ranges::contains(test_support::QiThreadNames(), std::wstring(L"qi-etw-network"));
-    };
-    const auto deadline = std::chrono::steady_clock::now() + kBound;
-    while (running() && std::chrono::steady_clock::now() < deadline) {
-      std::this_thread::sleep_for(kPoll);
-    }
-    return !running();
-  }
-  // Counts with the system source until the session runs.
-  void StartCounting(NetworkCounting& counting) {
-    Count(counting);
-    ASSERT_TRUE(DrainUntil([this] { return latest_.has_value(); }));
-    ASSERT_TRUE(Is(CounterStatus::kCounting))
-        << (latest_ && latest_->error ? latest_->error->ToString() : std::wstring());
-    EXPECT_TRUE(SessionListed());
   }
   // Waits for the counts of `row` to reach `bytes` each way; they must not pass it.
   void ExpectBytes(const snapshot::EndpointRow& row, std::uint64_t bytes) {
@@ -211,12 +99,6 @@ class NetworkCountersAdminTest : public ::testing::Test {
     EXPECT_EQ(counts.bytes_sent, 0U);
     EXPECT_EQ(counts.bytes_received, 0U);
   }
-
-  test_support::RecordingLogSink log_;
-  workers::Workers workers_{{}, log_};
-  test_support::ManualDispatcher dispatcher_;
-  std::optional<CounterUpdate> latest_;
-  std::wstring session_name_;
 };
 
 [[nodiscard]] snapshot::IpAddress Loopback(bool ipv6) {
@@ -291,7 +173,7 @@ void UdpTransfer(NetworkCountersAdminTest& test, bool ipv6) {
 // Loopback traffic counts by key and not in the process's traffic, as Task Manager's Network column
 // leaves it out.
 TEST_F(NetworkCountersAdminTest, Ipv4LoopbackBytesCountByKeyAndNotInTheProcess) {
-  NetworkCounting counting(workers_, dispatcher_, log_, MakeSystemCounterSource(workers_));
+  NetworkCounting counting(workers_, dispatcher_, log_, MakeNetworkCounterSource(workers_));
   StartCounting(counting);
   TcpTransfer(*this, false);
   UdpTransfer(*this, false);
@@ -300,7 +182,7 @@ TEST_F(NetworkCountersAdminTest, Ipv4LoopbackBytesCountByKeyAndNotInTheProcess) 
 }
 
 TEST_F(NetworkCountersAdminTest, Ipv6LoopbackBytesCountByKeyAndNotInTheProcess) {
-  NetworkCounting counting(workers_, dispatcher_, log_, MakeSystemCounterSource(workers_));
+  NetworkCounting counting(workers_, dispatcher_, log_, MakeNetworkCounterSource(workers_));
   StartCounting(counting);
   TcpTransfer(*this, true);
   UdpTransfer(*this, true);
@@ -310,8 +192,9 @@ TEST_F(NetworkCountersAdminTest, Ipv6LoopbackBytesCountByKeyAndNotInTheProcess) 
 
 // The Processes tab hides and the Network tab shows in one dispatch: one session, started once.
 TEST_F(NetworkCountersAdminTest, AHandOverKeepsOneSession) {
-  auto source = std::make_unique<CountingSource>(workers_, false);
-  const CountingSource& counted = *source;
+  auto source = std::make_unique<CountingSource<etw::NetworkEvent>>(
+      MakeNetworkCounterSource(workers_), false);
+  const CountingSource<etw::NetworkEvent>& counted = *source;
   NetworkCounting counting(workers_, dispatcher_, log_, std::move(source));
   Count(counting, CounterSubscriber::kProcessList);
   ASSERT_TRUE(DrainUntil([this] { return Is(CounterStatus::kCounting); }));
@@ -324,7 +207,7 @@ TEST_F(NetworkCountersAdminTest, AHandOverKeepsOneSession) {
 }
 
 TEST_F(NetworkCountersAdminTest, TheLastStopLeavesNoSessionOnceItsTaskRuns) {
-  NetworkCounting counting(workers_, dispatcher_, log_, MakeSystemCounterSource(workers_));
+  NetworkCounting counting(workers_, dispatcher_, log_, MakeNetworkCounterSource(workers_));
   Count(counting);
   ASSERT_TRUE(DrainUntil([this] { return Is(CounterStatus::kCounting); }));
   counting.Stop(CounterSubscriber::kNetworkList);
@@ -346,17 +229,18 @@ TEST(ShutdownDuringTheStartChild, DISABLED_StopsByName) {
   const std::wstring name = etw::SessionName(L"network", *self);
   std::fputws(std::format(L"counted session {}\n", name).c_str(), stderr);
   std::fflush(stderr);
-  NetworkCounting counting(workers, dispatcher, log,
-                           std::make_unique<CountingSource>(workers, true));
-  counting.Count(CounterSubscriber::kNetworkList, kInterval, kGeneration,
+  NetworkCounting counting(
+      workers, dispatcher, log,
+      std::make_unique<CountingSource<etw::NetworkEvent>>(MakeNetworkCounterSource(workers), true));
+  counting.Count(CounterSubscriber::kNetworkList, kAdminInterval, kAdminGeneration,
                  [](std::uint64_t /*generation*/, const CounterUpdate& /*update*/) {});
   const auto listed = [&name] {
     const Result<std::vector<std::wstring>> names = native::ListSessionNames();
     return names && std::ranges::contains(*names, name);
   };
-  const auto deadline = std::chrono::steady_clock::now() + kBound;
+  const auto deadline = std::chrono::steady_clock::now() + kAdminBound;
   while (!listed() && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(kPoll);
+    std::this_thread::sleep_for(kAdminPoll);
   }
   ASSERT_TRUE(listed());
   workers.Shutdown(workers::Trigger::kWindowClose);
@@ -414,17 +298,18 @@ TEST_F(NetworkCountersAdminTest, AShutdownDuringTheStartLeavesNoSession) {
 }
 
 TEST_F(NetworkCountersAdminTest, TheShutdownLeavesNoSessionAndNoConsumerThread) {
-  NetworkCounting counting(workers_, dispatcher_, log_, MakeSystemCounterSource(workers_));
+  NetworkCounting counting(workers_, dispatcher_, log_, MakeNetworkCounterSource(workers_));
   Count(counting);
   ASSERT_TRUE(DrainUntil([this] { return Is(CounterStatus::kCounting); }));
   workers_.Shutdown(workers::Trigger::kWindowClose);
   EXPECT_FALSE(SessionListed());
-  EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+  EXPECT_TRUE(test_support::QiThreadsAfter(kAdminBound).empty());
 }
 
 TEST_F(NetworkCountersAdminTest, AFailedConsumerLeavesNoSession) {
   NetworkCounting counting(workers_, dispatcher_, log_,
-                           std::make_unique<FailingConsumerSource>(workers_));
+                           std::make_unique<FailingConsumerSource<etw::NetworkEvent>>(
+                               MakeNetworkCounterSource(workers_)));
   Count(counting);
   ASSERT_TRUE(DrainUntil([this] { return Is(CounterStatus::kUnavailable); }));
   EXPECT_EQ(latest_.value_or(CounterUpdate{}).error.value_or(Error::Win32(0, L"")).code(),

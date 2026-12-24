@@ -1,26 +1,16 @@
 #pragma once
 
-#include <chrono>
 #include <compare>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
 
-#include "qi/common/error.h"
+#include "qi/services/counters.h"
 #include "qi/snapshot/endpoint_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
+#include "qi/snapshot/process_activity.h"
 
 namespace qi::services {
-
-// The counters session's state, as one list (CounterSubscriber) sees it.
-enum class CounterStatus : std::uint8_t {
-  kOff,            // The list does not count: hidden, or qi network, which never shows it.
-  kStarting,       // Shown; no update of the session has arrived yet.
-  kAdministrator,  // Not elevated: no session is attempted.
-  kCounting,       // The session runs.
-  kUnavailable,    // The session did not start, or its consumer ended: CounterUpdate::error.
-};
 
 // One endpoint's traffic since the session started.
 struct EndpointCounts {
@@ -67,12 +57,6 @@ struct NetworkCounterTable {
 };
 
 // One delivery of NetworkCountersService::Count.
-struct CounterUpdate {
-  CounterStatus status = CounterStatus::kOff;
-  std::chrono::system_clock::time_point since{};  // The session's start, which counts run from.
-  std::shared_ptr<const NetworkCounterTable> table{};  // Null unless kCounting.
-  std::uint64_t events_lost = 0;                       // EventsLost plus RealTimeBuffersLost.
-  std::optional<Error> error{};                        // Why the status is kUnavailable.
-};
+using CounterUpdate = CounterUpdateOf<NetworkCounterTable>;
 
 }  // namespace qi::services

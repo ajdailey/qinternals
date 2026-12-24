@@ -1,4 +1,4 @@
-#include "qi/controllers/network_counter_tracker.h"
+#include "qi/controllers/counter_tracker.h"
 
 #include <chrono>
 #include <cstddef>
@@ -7,8 +7,10 @@
 #include <string>
 #include <utility>
 
+#include "qi/services/counters.h"
+#include "qi/services/counters_service.h"
 #include "qi/services/network_counters.h"
-#include "qi/services/network_counters_service.h"
+#include "qi/snapshot/process_activity.h"
 
 namespace qi::controllers {
 namespace {
@@ -17,32 +19,37 @@ constexpr std::size_t kCount = 0;  // The one operation kind: the session's upda
 
 }  // namespace
 
-NetworkCounterTracker::NetworkCounterTracker(services::NetworkCountersService& service,
-                                             services::CounterSubscriber subscriber,
-                                             Notices& notices, std::function<void()> changed)
+template <typename Table>
+CounterTracker<Table>::CounterTracker(services::CountersService<Table>& service,
+                                      services::CounterSubscriber subscriber,
+                                      NoticeKind unavailable, Notices& notices,
+                                      std::function<void()> changed)
     : ControllerBase(1),
       service_(service),
       subscriber_(subscriber),
+      unavailable_(unavailable),
       notices_(notices),
       changed_(std::move(changed)) {}
 
-NetworkCounterTracker::~NetworkCounterTracker() {
+template <typename Table>
+CounterTracker<Table>::~CounterTracker() {
   if (!stopped() && shown_list_) {
     service_.Stop(subscriber_);
   }
 }
 
-void NetworkCounterTracker::Show(std::chrono::milliseconds interval) {
+template <typename Table>
+void CounterTracker<Table>::Show(std::chrono::milliseconds interval) {
   if (stopped() || shown_list_) {
     return;
   }
   shown_list_ = true;
   state_ = CounterState{.status = services::CounterStatus::kStarting};
   Count(interval);
-  changed_();
 }
 
-void NetworkCounterTracker::Hide() {
+template <typename Table>
+void CounterTracker<Table>::Hide() {
   if (stopped() || !shown_list_) {
     return;
   }
@@ -52,16 +59,17 @@ void NetworkCounterTracker::Hide() {
   state_ = CounterState{};
   newest_.reset();
   shown_.reset();
-  changed_();
 }
 
-void NetworkCounterTracker::SetInterval(std::chrono::milliseconds interval) {
+template <typename Table>
+void CounterTracker<Table>::SetInterval(std::chrono::milliseconds interval) {
   if (!stopped() && shown_list_) {
     Count(interval);
   }
 }
 
-void NetworkCounterTracker::SetPaused(bool paused) {
+template <typename Table>
+void CounterTracker<Table>::SetPaused(bool paused) {
   if (stopped() || paused == paused_) {
     return;
   }
@@ -72,7 +80,8 @@ void NetworkCounterTracker::SetPaused(bool paused) {
   }
 }
 
-void NetworkCounterTracker::Stop() {
+template <typename Table>
+void CounterTracker<Table>::Stop() {
   if (stopped()) {
     return;
   }
@@ -82,16 +91,16 @@ void NetworkCounterTracker::Stop() {
   }
 }
 
-void NetworkCounterTracker::Count(std::chrono::milliseconds interval) {
-  service_.Count(
-      subscriber_, interval, NextGeneration(kCount),
-      WhileAlive([this](std::uint64_t generation, const services::CounterUpdate& update) {
-        OnUpdate(generation, update);
-      }));
+template <typename Table>
+void CounterTracker<Table>::Count(std::chrono::milliseconds interval) {
+  service_.Count(subscriber_, interval, NextGeneration(kCount),
+                 WhileAlive([this](std::uint64_t generation, const Update& update) {
+                   OnUpdate(generation, update);
+                 }));
 }
 
-void NetworkCounterTracker::OnUpdate(std::uint64_t generation,
-                                     const services::CounterUpdate& update) {
+template <typename Table>
+void CounterTracker<Table>::OnUpdate(std::uint64_t generation, const Update& update) {
   if (!IsCurrent(kCount, generation)) {
     return;
   }
@@ -112,11 +121,14 @@ void NetworkCounterTracker::OnUpdate(std::uint64_t generation,
     shown_ = newest_;
   }
   if (failed_now) {
-    notices_.Notify(NoticeKind::kCountersUnavailable, state_.failure, true);
+    notices_.Notify(unavailable_, state_.failure, true);
   }
   if (state_changed || table_changed) {
     changed_();
   }
 }
+
+template class CounterTracker<services::NetworkCounterTable>;
+template class CounterTracker<snapshot::ProcessDisk>;
 
 }  // namespace qi::controllers

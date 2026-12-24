@@ -2,12 +2,12 @@
 
 Real-time and system-logger ETW sessions this process starts, one consumer thread per session,
 the TDH schema cache, the event payload reader, the fixed layouts of the classic kernel events TDH
-has no schema for, the `Microsoft-Windows-Kernel-Network` decoder, the map-file rundown, and the
-cleanup of sessions an ended instance left running. A core library over
-[`native`](../native/README.md#etw-calls), which makes every ETW call, and
-[`workers`](../workers/README.md), which owns the consumer threads. The counters session of the
-Network tab and the Processes tab's Network column
-([services](../services/README.md#network-counters)), the capture sessions
+has no schema for, the `Microsoft-Windows-Kernel-Network` and `Microsoft-Windows-Kernel-Disk`
+decoders, the map-file rundown, and the cleanup of sessions an ended instance left running. A core
+library over [`native`](../native/README.md#etw-calls), which makes every ETW call,
+and [`workers`](../workers/README.md), which owns the consumer threads. The counters sessions of the
+Network tab and the Processes tab's Network and Disk columns
+([services](../services/docs/counters.md)), the capture sessions
 ([capture](../capture/README.md)) and System's views in the module snapshot
 ([snapshot](../snapshot/README.md#module-snapshot)) use it.
 
@@ -26,6 +26,7 @@ Network tab and the Processes tab's Network column
 | `schema_cache.h` | `SchemaCache`, `LayoutLookup` |
 | `payload_reader.h` | `PayloadReader`, `FieldExtent` |
 | `kernel_network.h` | `KernelNetworkSession`, `KernelNetworkDecoder`, `NetworkEvent` |
+| `kernel_disk.h` | `KernelDiskSession`, `KernelDiskDecoder`, `DiskEvent` |
 
 ## Sessions
 
@@ -49,7 +50,7 @@ reports.
 `Session::EnableFilterEvents` adds the minifilter callback events to a running system-logger session
 ([native](../native/docs/etw.md)).
 
-The Kernel-Network counters session keeps the system's buffer and flush settings.
+The Kernel-Network and Kernel-Disk counters sessions keep the system's buffer and flush settings.
 
 ## Consumer
 
@@ -88,7 +89,7 @@ when no call holds it, for a periodic call that can skip a turn (the capture's f
 
 | Owner | Sessions | Stopped by name |
 |---|---|---|
-| `services::NetworkCounting` | The Kernel-Network counters session | `CounterSource::StopByName` |
+| `services::Counting<Kind>`, one per kind | The Kernel-Network or the Kernel-Disk counters session | `CounterSource::StopByName` |
 | `capture::CaptureSessions` | `capture`, `kernel` | Both, by kind |
 | The map-file rundown (`MakeMapFileRundownRun`) | `rundown` | `rundown` |
 
@@ -254,6 +255,20 @@ Every byte sent and received over loopback shows under the PID that sent or rece
 over IPv4 and IPv6. A TCP receive inside a transfer can carry 0 bytes, and a receive that times out
 with no data logs no event. Both observed.
 
+## Kernel-Disk
+
+`KernelDiskSession` enables `Microsoft-Windows-Kernel-Disk`
+`{C7BDE69A-E1E0-4177-B6EF-283AD1525271}` at the verbose level with every keyword.
+`KernelDiskDecoder` reads its two transfer events, 10 (read) and 11 (write), and ignores every other
+id (14, a flush, moves no bytes). The process is the event header's PID: the payload names none.
+
+TDH names neither the events nor their task on 26300, so the decoder goes by event id and reads
+version 0 at fixed offsets: `DiskNumber` (4 bytes), `IrpFlags` (4), `TransferSize` (4, at offset 8).
+The version and the payload's length are checked before the read. An event of another version, or
+too short, counts nothing, and the first one in a program run logs a WARN. Microsoft documents the
+fields for the classic `DiskIo_TypeGroup1` event only; the three offsets are observed on 26300 and
+not verified on other builds or on ARM64.
+
 ## Testing
 
 | Test | Covers |
@@ -263,6 +278,7 @@ with no data logs no event. Both observed.
 | `PayloadReaderTest` | Each sizing rule above and each failure, which every later field shares |
 | `SchemaCacheTest` | One lookup per key; a failure kept |
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |
+| `KernelDiskTest` | A read and a write by id with the header's PID, for both pointer sizes; every payload too short and another version counting nothing, with one WARN; other ids and providers left out without one |
 | `CleanStaleTest` | Over a fake list: only an ended owner's sessions stop, a reused PID included, system-logger names alike; failures reported |
 | `ConsumerTest` | On `Workers` over a fake source: `Close` ends the thread without `ConsumerEnded`; a source that returns runs it once; `calling` runs before `Process`; `Failure` holds an error other than the session's stop; `Drained` only for an end before any close; `WaitEnded` returns once the task has, and at step 4 for a task skipped after step 2 (`Config::before_dedicated_task` holds the thread); the shutdown closes the source and leaves no `qi-` thread; a start after the shutdown began is refused |
 | `ClassicEventsTest` | Each map event form for both pointer sizes, any other size refused; a name read to its terminator or, without one, to the payload's end, and a payload without a name refused; an Image event for both pointer sizes, every cut before the name refused |

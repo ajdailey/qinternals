@@ -81,6 +81,8 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
       return IDS_NOTICE_SORT_CHECKS;
     case NoticeKind::kCountersUnavailable:
       return IDS_NOTICE_COUNTERS_UNAVAILABLE;
+    case NoticeKind::kDiskCountersUnavailable:
+      return IDS_NOTICE_DISK_COUNTERS_UNAVAILABLE;
     case NoticeKind::kNetworkTableFailed:
       return IDS_NOTICE_NETWORK_TABLE;
   }

@@ -62,6 +62,7 @@ desktop.ini
 !/src/query/README.md
 !/src/services/README.md
 !/src/services/docs/capture.md
+!/src/services/docs/counters.md
 !/src/settings/README.md
 !/src/snapshot/README.md
 !/src/startup/README.md

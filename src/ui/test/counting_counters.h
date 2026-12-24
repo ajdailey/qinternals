@@ -1,6 +1,7 @@
-// The GUI tests' NetworkCountersService: the real one over a scripted CounterSource, counting each
-// subscriber's Count calls and the session's starts. The source starts no ETW session, so the GUI
-// lane needs no elevation; a test sets whether it reads as elevated (unelevated, the lists show
+// The GUI tests' counters services: the real one of each kind over a scripted CounterSource,
+// counting each subscriber's Count calls and the session's starts. The source starts no ETW
+// session, so the GUI lane needs no elevation; a test sets whether it reads as elevated
+// (unelevated, the lists show
 // "(administrator)") and the lost-event count each update carries.
 
 #pragma once
@@ -13,12 +14,13 @@
 #include <memory>
 #include <utility>
 
-#include "network_counting.h"
+#include "counter_source.h"
+#include "counting.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
 #include "qi/native/performance_clock.h"
-#include "qi/services/network_counters.h"
-#include "qi/services/network_counters_service.h"
+#include "qi/services/counters.h"
+#include "qi/services/counters_service.h"
 #include "qi/services/operation.h"
 #include "qi/workers/dispatcher.h"
 #include "qi/workers/workers.h"
@@ -50,7 +52,8 @@ class ScriptedRun final : public services::detail::CounterRun {
   std::shared_ptr<CounterScript> script_;
 };
 
-class ScriptedSource final : public services::detail::CounterSource {
+template <typename Event>
+class ScriptedSource final : public services::detail::CounterSource<Event> {
  public:
   explicit ScriptedSource(std::shared_ptr<CounterScript> script) : script_(std::move(script)) {}
 
@@ -59,7 +62,8 @@ class ScriptedSource final : public services::detail::CounterSource {
     return native::QueryPerformanceClock();
   }
   [[nodiscard]] Result<std::unique_ptr<services::detail::CounterRun>> Start(
-      services::detail::CounterSink /*sink*/, services::detail::CounterEnded /*ended*/) override {
+      services::detail::CounterSink<Event> /*sink*/,
+      services::detail::CounterEnded /*ended*/) override {
     script_->starts.fetch_add(1);
     return std::make_unique<ScriptedRun>(script_);
   }
@@ -69,28 +73,29 @@ class ScriptedSource final : public services::detail::CounterSource {
   std::shared_ptr<CounterScript> script_;
 };
 
-class CountingCounters final : public services::NetworkCountersService {
+template <typename Kind>
+class ScriptedCounters final : public services::CountersService<typename Kind::Table> {
  public:
+  using Update = services::CounterUpdateOf<typename Kind::Table>;
   using Subscriber = services::CounterSubscriber;
 
   // Each reference outlives this object; `elevated` is the source's start.
-  CountingCounters(workers::Workers& workers, workers::Dispatcher& dispatcher, LogSink& log,
+  ScriptedCounters(workers::Workers& workers, workers::Dispatcher& dispatcher, LogSink& log,
                    bool elevated)
-      : real_(services::detail::MakeNetworkCountersService(
-            {.workers = &workers, .dispatcher = &dispatcher, .log = &log},
-            std::make_unique<ScriptedSource>(script_))) {
+      : real_(workers, dispatcher, log,
+              std::make_unique<ScriptedSource<typename Kind::Event>>(script_)) {
     script_->elevated.store(elevated);
   }
 
   void Count(Subscriber subscriber, std::chrono::milliseconds interval, std::uint64_t generation,
-             services::Updates<services::CounterUpdate> updates) override {
+             services::Updates<Update> updates) override {
     ++counts_.at(Index(subscriber));
     counting_.at(Index(subscriber)) = true;
-    real_->Count(subscriber, interval, generation, std::move(updates));
+    real_.Count(subscriber, interval, generation, std::move(updates));
   }
   void Stop(Subscriber subscriber) override {
     counting_.at(Index(subscriber)) = false;
-    real_->Stop(subscriber);
+    real_.Stop(subscriber);
   }
 
   // The lost-event count of every update from here on.
@@ -111,9 +116,12 @@ class CountingCounters final : public services::NetworkCountersService {
   }
 
   std::shared_ptr<CounterScript> script_ = std::make_shared<CounterScript>();
-  std::unique_ptr<services::NetworkCountersService> real_;
+  services::detail::Counting<Kind> real_;
   std::array<int, services::kCounterSubscriberCount> counts_{};
   std::array<bool, services::kCounterSubscriberCount> counting_{};
 };
+
+using CountingCounters = ScriptedCounters<services::detail::NetworkSessionKind>;
+using CountingDiskCounters = ScriptedCounters<services::detail::DiskSessionKind>;
 
 }  // namespace qi::ui::test

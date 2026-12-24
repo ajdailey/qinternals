@@ -12,8 +12,8 @@
 
 namespace qi::snapshot {
 
-// The columns the Processes tab offers, in the order its Columns dialog lists them. Twelve show by
-// default (ColumnLayout()).
+// The columns the Processes tab offers, in the order its Columns dialog lists them. Thirteen show
+// by default (ColumnLayout()).
 enum class ProcessColumn : std::uint8_t {
   kName,
   kPid,
@@ -53,10 +53,11 @@ enum class ProcessColumn : std::uint8_t {
   kServices,
   kSuspended,
   kMemoryPercent,  // Private working set of the physical memory (ArrangeRequest::physical_bytes).
-  kNetwork,        // Send plus receive rate from the counters session (ProcessTraffic).
+  kNetwork,        // Send plus receive rate from the network counters session (ProcessTraffic).
+  kDisk,           // Read plus write rate from the disk counters session (ProcessDisk).
 };
-inline constexpr std::size_t kProcessColumnCount = 39;
-inline constexpr std::size_t kDefaultColumnCount = 12;
+inline constexpr std::size_t kProcessColumnCount = 40;
+inline constexpr std::size_t kDefaultColumnCount = 13;
 
 // What a list needs to know of its rows' files.
 struct FileNeeds {

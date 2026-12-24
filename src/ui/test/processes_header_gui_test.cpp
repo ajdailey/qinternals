@@ -63,10 +63,10 @@ class ProcessesHeaderTest : public ProcessesTabTest {
     }
     return texts;
   }
-  // Takes snapshots until the I/O header reads `text`.
+  // Takes snapshots until the Disk header reads `text`.
   [[nodiscard]] bool DiskHeaderReads(const std::wstring& text) {
     return Pump([this, &text] {
-      if (HeaderText(ProcessColumn::kIo) == text) {
+      if (HeaderText(ProcessColumn::kDisk) == text) {
         return true;
       }
       TakeSnapshot();
@@ -123,7 +123,7 @@ class ProcessesHeaderTest : public ProcessesTabTest {
 
 TEST_F(ProcessesHeaderTest, EachColumnShowsItsTotal) {
   StartWith(OnePerCategory());
-  ASSERT_TRUE(DiskHeaderReads(L"I/O - Disk 50%"));
+  ASSERT_TRUE(DiskHeaderReads(L"Disk 50%"));
   EXPECT_TRUE(StartsAndEnds(HeaderText(ProcessColumn::kCpu), L"CPU ", L"%"))
       << HeaderText(ProcessColumn::kCpu);
   EXPECT_TRUE(StartsAndEnds(HeaderText(ProcessColumn::kMemoryPercent), L"Memory ", L"%"))
@@ -131,20 +131,21 @@ TEST_F(ProcessesHeaderTest, EachColumnShowsItsTotal) {
   EXPECT_TRUE(StartsAndEnds(HeaderText(ProcessColumn::kNetwork), L"Network ", L" Mbps"))
       << HeaderText(ProcessColumn::kNetwork);
   EXPECT_EQ(HeaderText(ProcessColumn::kPid), Text(IDS_COLUMN_PID)) << "no total";
+  EXPECT_EQ(HeaderText(ProcessColumn::kIo), Text(IDS_COLUMN_IO)) << "no total";
 }
 
 TEST_F(ProcessesHeaderTest, AHiddenColumnHasNoTotal) {
   StartWith(OnePerCategory());
-  ASSERT_TRUE(DiskHeaderReads(L"I/O - Disk 50%"));
+  ASSERT_TRUE(DiskHeaderReads(L"Disk 50%"));
   const snapshot::ColumnLayout& shown = app().processes().state().columns;
   std::vector<ProcessColumn> kept;
   for (const snapshot::ShownColumn& column : shown.columns()) {
-    if (column.column != ProcessColumn::kIo) {
+    if (column.column != ProcessColumn::kDisk) {
       kept.push_back(column.column);
     }
   }
   app().processes().SetColumns(shown.WithShown(kept));
-  ASSERT_TRUE(Pump([this] { return page().columns().IndexOf(ProcessColumn::kIo) < 0; }));
+  ASSERT_TRUE(Pump([this] { return page().columns().IndexOf(ProcessColumn::kDisk) < 0; }));
   TakeSnapshot();
   for (const std::wstring& text : HeaderTexts()) {
     EXPECT_EQ(text.find(L"Disk"), std::wstring::npos) << text;
@@ -153,7 +154,7 @@ TEST_F(ProcessesHeaderTest, AHiddenColumnHasNoTotal) {
 
 TEST_F(ProcessesHeaderTest, TheTotalsFreezeWhilePaused) {
   StartWith(OnePerCategory());
-  ASSERT_TRUE(DiskHeaderReads(L"I/O - Disk 50%"));
+  ASSERT_TRUE(DiskHeaderReads(L"Disk 50%"));
   SendCommand(static_cast<int>(CommandId::kPauseUpdates));
   ASSERT_TRUE(Pump(
       [this] { return app().processes().state().updates == controllers::UpdateMode::kPaused; }));
@@ -162,16 +163,16 @@ TEST_F(ProcessesHeaderTest, TheTotalsFreezeWhilePaused) {
   const std::uint64_t takes = processes().takes();
   StartTimer(kFastTimer);
   ASSERT_TRUE(Pump([this, takes] { return processes().takes() >= takes + 3; }));
-  EXPECT_EQ(HeaderText(ProcessColumn::kIo), L"I/O - Disk 50%") << "frozen";
+  EXPECT_EQ(HeaderText(ProcessColumn::kDisk), L"Disk 50%") << "frozen";
   SendCommand(static_cast<int>(CommandId::kPauseUpdates));
-  EXPECT_TRUE(Pump([this] { return HeaderText(ProcessColumn::kIo) == L"I/O - Disk 100%"; }));
+  EXPECT_TRUE(Pump([this] { return HeaderText(ProcessColumn::kDisk) == L"Disk 100%"; }));
 }
 
 TEST_F(ProcessesHeaderTest, TheDefaultWidthsFitTheWidestTotals) {
   StartWith(OnePerCategory());
   EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kCpu, Format(IDS_HEADER_CPU, 100)));
   EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kMemoryPercent, Format(IDS_HEADER_MEMORY, 100)));
-  EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kIo, Format(IDS_HEADER_DISK, 100)));
+  EXPECT_TRUE(FitsAtEveryScale(ProcessColumn::kDisk, Format(IDS_HEADER_DISK, 100)));
   // MbpsText's widest forms: one decimal below 100 Mbps, five whole digits below 100 Gbps.
   EXPECT_TRUE(
       FitsAtEveryScale(ProcessColumn::kNetwork, Format(IDS_HEADER_NETWORK, std::wstring(L"99.9"))));
@@ -181,7 +182,7 @@ TEST_F(ProcessesHeaderTest, TheDefaultWidthsFitTheWidestTotals) {
 
 TEST_F(ProcessesHeaderTest, ThemeSwitchesKeepTheTotalsAndTheCountsFlat) {
   StartWith(OnePerCategory(), settings::ThemeSetting::kDark);
-  ASSERT_TRUE(DiskHeaderReads(L"I/O - Disk 50%"));
+  ASSERT_TRUE(DiskHeaderReads(L"Disk 50%"));
   // A switch each way before the guard, as ThemeTest's: the first switch to Light leaves a solid
   // brush and an edit border's region (a GDI trace) that later switches do not add to.
   ASSERT_NO_FATAL_FAILURE(SwitchTheme(false));
@@ -192,10 +193,10 @@ TEST_F(ProcessesHeaderTest, ThemeSwitchesKeepTheTotalsAndTheCountsFlat) {
   for (int i = 0; i < kThemeSwitches; ++i) {
     ASSERT_NO_FATAL_FAILURE(SwitchTheme(false));
     TakeSnapshot();
-    EXPECT_EQ(HeaderText(ProcessColumn::kIo), L"I/O - Disk 50%") << "Light";
+    EXPECT_EQ(HeaderText(ProcessColumn::kDisk), L"Disk 50%") << "Light";
     ASSERT_NO_FATAL_FAILURE(SwitchTheme(true));
     TakeSnapshot();
-    EXPECT_EQ(HeaderText(ProcessColumn::kIo), L"I/O - Disk 50%") << "Dark";
+    EXPECT_EQ(HeaderText(ProcessColumn::kDisk), L"Disk 50%") << "Dark";
   }
   Quiesce();
   const GdiSettle after = SettleGdi();

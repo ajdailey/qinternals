@@ -3,6 +3,7 @@ qi_add_core_library(
   src/classic_events.cpp
   src/clean_stale.cpp
   src/consumer.cpp
+  src/kernel_disk.cpp
   src/kernel_network.cpp
   src/map_file_rundown.cpp
   src/payload_reader.cpp
@@ -21,6 +22,7 @@ qi_add_test(
   test/classic_events_test.cpp
   test/clean_stale_test.cpp
   test/consumer_test.cpp
+  test/kernel_disk_test.cpp
   test/kernel_network_test.cpp
   test/map_file_rundown_run_test.cpp
   test/map_file_rundown_test.cpp
