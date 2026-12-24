@@ -66,7 +66,7 @@ class CounterTracker final : public ControllerBase {
   using Update = services::CounterUpdateOf<Table>;
 
   // The state of a show before its first update: counting where a pause kept a table.
-  [[nodiscard]] CounterState Awaiting() const;
+  [[nodiscard]] CounterState InitialState() const;
   void Count(std::chrono::milliseconds interval);
   void OnUpdate(std::uint64_t generation, const Update& update);
 

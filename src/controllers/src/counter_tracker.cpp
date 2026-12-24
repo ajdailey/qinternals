@@ -44,7 +44,7 @@ void CounterTracker<Table>::Show(std::chrono::milliseconds interval) {
     return;
   }
   shown_list_ = true;
-  state_ = Awaiting();
+  state_ = InitialState();
   Count(interval);
 }
 
@@ -82,7 +82,7 @@ void CounterTracker<Table>::SetPaused(bool paused) {
       state_ = shown_.table ? CounterState{.status = state_.status,
                                            .since = shown_.since,
                                            .events_lost = state_.events_lost}
-                            : Awaiting();
+                            : InitialState();
     }
     changed_();
   }
@@ -100,7 +100,7 @@ void CounterTracker<Table>::Stop() {
 }
 
 template <typename Table>
-CounterState CounterTracker<Table>::Awaiting() const {
+CounterState CounterTracker<Table>::InitialState() const {
   if (shown_.table) {
     return {.status = services::CounterStatus::kCounting, .since = shown_.since};
   }
