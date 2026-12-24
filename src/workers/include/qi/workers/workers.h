@@ -10,6 +10,7 @@
 #include <mutex>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -67,6 +68,9 @@ struct Config {
   // Runs first on each Dedicated, DedicatedUntilRelease and DedicatedAbandonable thread, before
   // its task's stop check and outside the task wrapper: it must not throw. Set by tests only.
   std::function<void()> before_dedicated_task{};
+  // Runs first in each Submit, one Every makes included, with the task's name, on the submitting
+  // thread. Set by tests only.
+  std::function<void(std::wstring_view name)> before_submit{};
   // How the joins raise a thread's priority, on the thread that runs the shutdown. Set by tests
   // only.
   std::function<Result<void>(native::ThreadHandle)> raise_priority = &native::RaiseToNormalPriority;

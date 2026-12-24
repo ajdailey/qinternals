@@ -10,6 +10,14 @@
 #include "qi/snapshot/process_activity.h"
 
 namespace qi::controllers {
+namespace {
+
+template <typename Counts>
+[[nodiscard]] bool HasRates(const std::shared_ptr<const snapshot::ProcessActivity<Counts>>& shown) {
+  return shown && shown->rates_known;
+}
+
+}  // namespace
 
 void ProcessesController::FollowCounters() {
   const bool shows = started_ && !stopped() && visible_ && !minimized_;
@@ -22,9 +30,9 @@ void ProcessesController::FollowCounters() {
   };
   follow(traffic_, snapshot::ProcessColumn::kNetwork);
   follow(disk_, snapshot::ProcessColumn::kDisk);
-  // Hidden, neither has counts unless paused: the first table of the next show arranges.
-  traffic_shown_ = traffic_shown_ && TrafficShown() != nullptr;
-  disk_shown_ = disk_shown_ && disk_.table() != nullptr;
+  // Hidden, neither has rates unless paused: the next show's first table with rates arranges.
+  traffic_rated_ = traffic_rated_ && HasRates(TrafficShown());
+  disk_rated_ = disk_rated_ && HasRates(disk_.table());
 }
 
 std::shared_ptr<const snapshot::ProcessTraffic> ProcessesController::TrafficShown() const {
@@ -33,13 +41,13 @@ std::shared_ptr<const snapshot::ProcessTraffic> ProcessesController::TrafficShow
 }
 
 void ProcessesController::OnCounters() {
-  const bool traffic = TrafficShown() != nullptr;
-  const bool disk = disk_.table() != nullptr;
-  if ((traffic && !traffic_shown_) || (disk && !disk_shown_)) {
+  const bool traffic = HasRates(TrafficShown());
+  const bool disk = HasRates(disk_.table());
+  if ((traffic && !traffic_rated_) || (disk && !disk_rated_)) {
     RequestArrangement(services::Busy::kContinuous);
   }
-  traffic_shown_ = traffic;
-  disk_shown_ = disk;
+  traffic_rated_ = traffic;
+  disk_rated_ = disk;
   Publish();
 }
 

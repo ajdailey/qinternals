@@ -1,8 +1,8 @@
 // ProcessesController's share of the counters sessions (CounterSubscriber::kProcessList): it counts
 // with each while the tab shows, the window is not minimized and the session's column shows; an
-// arrangement reads the counts shown, which a pause freezes, over a hide too, and the first table
-// after a show starts one; a session's status reaches the state without a notice when unelevated;
-// the enablement table does not change; Stop stops the counting.
+// arrangement reads the counts shown, which a pause freezes, over a hide too, once they have rates,
+// and the first table with rates after a show starts one; a session's status reaches the state
+// without a notice when unelevated; the enablement table does not change; Stop stops the counting.
 
 #include <gtest/gtest.h>
 
@@ -54,6 +54,21 @@ constexpr CounterSubscriber kProcesses = CounterSubscriber::kProcessList;
           .table = std::move(disk)};
 }
 
+// The updates before a session's first rate interval has ended.
+[[nodiscard]] services::CounterUpdate Unrated() {
+  auto traffic = std::make_shared<snapshot::ProcessTraffic>();
+  traffic->rates_known = false;
+  auto table = std::make_shared<services::NetworkCounterTable>();
+  table->rates_known = false;
+  table->traffic = std::move(traffic);
+  return {.status = CounterStatus::kCounting, .since = {}, .table = std::move(table)};
+}
+[[nodiscard]] services::DiskCounterUpdate UnratedDisk() {
+  auto disk = std::make_shared<snapshot::ProcessDisk>();
+  disk->rates_known = false;
+  return {.status = CounterStatus::kCounting, .since = {}, .table = std::move(disk)};
+}
+
 [[nodiscard]] std::vector<bool> EnabledOf(const ProcessesState& state) {
   std::vector<bool> enabled;
   enabled.reserve(kProcessCommandCount);
@@ -75,6 +90,34 @@ class ProcessesCountersTest : public ProcessesControllerTest {
   }
   [[nodiscard]] std::shared_ptr<const snapshot::ProcessDisk> ArrangedDisk() {
     return service().requests().empty() ? nullptr : service().requests().back().disk;
+  }
+  void CompleteArrangement() {
+    ASSERT_TRUE(service().CompleteArrange());
+    dispatcher().Drain();
+  }
+  // Paused with no rates shown, both sessions: a table without rates arranges nothing, the first
+  // with rates arranges, and a later one is held.
+  void ExpectTheFirstRatesHeld() {
+    const std::size_t requested = service().requests().size();
+    Deliver(Unrated());
+    DeliverDisk(UnratedDisk());
+    EXPECT_EQ(service().requests().size(), requested) << "no rates";
+    const services::CounterUpdate traffic = Counting(1);
+    Deliver(traffic);
+    ASSERT_EQ(service().requests().size(), requested + 1);
+    EXPECT_EQ(Arranged(), traffic.table->traffic);
+    CompleteArrangement();
+    const services::DiskCounterUpdate disk = CountingDisk(1);
+    DeliverDisk(disk);
+    ASSERT_EQ(service().requests().size(), requested + 2);
+    EXPECT_EQ(ArrangedDisk(), disk.table);
+    CompleteArrangement();
+    Deliver(Counting(2));
+    DeliverDisk(CountingDisk(2));
+    EXPECT_EQ(service().requests().size(), requested + 2) << "held";
+    controller().SetFilter(L"mock");
+    EXPECT_EQ(Arranged(), traffic.table->traffic);
+    EXPECT_EQ(ArrangedDisk(), disk.table);
   }
   // The traffic the last arrangement asked for read.
   [[nodiscard]] std::shared_ptr<const snapshot::ProcessTraffic> Arranged() {
@@ -134,8 +177,8 @@ TEST_F(ProcessesCountersTest, ArrangementsReadTheTrafficShownWhichAPauseFreezes)
   EXPECT_EQ(Arranged(), third.table->traffic);
 }
 
-// A show resets the traffic shown: its first table starts an arrangement, so the Network cells do
-// not wait for the next pair; a later table does not.
+// A show resets the traffic shown: its first table with rates starts an arrangement, so the Network
+// cells do not wait for the next pair; a later table does not.
 TEST_F(ProcessesCountersTest, TheFirstTableAfterAShowStartsAnArrangement) {
   controller().Start();
   Deliver(Counting(1));
@@ -212,8 +255,8 @@ TEST_F(ProcessesCountersTest, TheDiskSessionFollowsItsOwnColumn) {
   EXPECT_FALSE(disk_counters().counting(kProcesses));
 }
 
-// As the traffic: the first table starts an arrangement, a later one does not, and a pause keeps
-// the counts shown.
+// As the traffic: the first table with rates starts an arrangement, a later one does not, and a
+// pause keeps the counts shown.
 TEST_F(ProcessesCountersTest, ArrangementsReadTheDiskCountsShown) {
   controller().Start();
   ShowPair(Pair(1, {kMockProcess}));
@@ -297,6 +340,40 @@ TEST_F(ProcessesCountersTest, APauseKeepsTheCountsShownOverAHide) {
   ShowPair(Pair(2, {kMockProcess}));
   EXPECT_EQ(Arranged(), resumed.table->traffic);
   EXPECT_EQ(ArrangedDisk(), resumed_disk.table);
+}
+
+// Pause Updates pressed on another tab: the hide left no counts, and the next show's session has no
+// rates at first.
+TEST_F(ProcessesCountersTest, PausedWhileHiddenAShowHoldsTheFirstRates) {
+  controller().Start();
+  Deliver(Counting(1));
+  DeliverDisk(CountingDisk(1));
+  ShowPair(Pair(1, {kMockProcess}));
+  controller().SetVisible(false);
+  controller().TogglePause();
+  controller().SetVisible(true);
+  ExpectTheFirstRatesHeld();
+}
+
+TEST_F(ProcessesCountersTest, ColumnsAddedWhilePausedHoldTheFirstRates) {
+  controller().Start();
+  const std::array<ProcessColumn, 1> cpu{ProcessColumn::kCpu};
+  controller().SetColumns(controller().state().columns.WithShown(cpu));
+  ShowPair(Pair(1, {kMockProcess}));
+  controller().TogglePause();
+  const std::array<ProcessColumn, 3> both{ProcessColumn::kCpu, ProcessColumn::kNetwork,
+                                          ProcessColumn::kDisk};
+  controller().SetColumns(controller().state().columns.WithShown(both));
+  ExpectTheFirstRatesHeld();
+}
+
+TEST_F(ProcessesCountersTest, APauseBeforeTheFirstRatesHoldsThem) {
+  controller().Start();
+  ShowPair(Pair(1, {kMockProcess}));
+  Deliver(Unrated());
+  DeliverDisk(UnratedDisk());
+  controller().TogglePause();
+  ExpectTheFirstRatesHeld();
 }
 
 // A resume before the new session's first table shows none, and that table arranges.

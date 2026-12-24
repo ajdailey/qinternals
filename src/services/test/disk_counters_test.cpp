@@ -92,8 +92,10 @@ TEST(DiskCountersTest, RatesWaitForLateEvents) {
   const auto early = counters.Publish(After(kLateEventWait + kSecond));
   EXPECT_EQ(early->by_pid.at(kReader).bytes_read, 2 * kChunk);
   EXPECT_EQ(early->by_pid.at(kReader).read_rate, 0U);
+  EXPECT_FALSE(early->rates_known);
   const auto rated = counters.Publish(After(kLateEventWait + (2 * kSecond)));
   EXPECT_EQ(rated->by_pid.at(kReader).read_rate, kChunk);
+  EXPECT_TRUE(rated->rates_known);
 }
 
 }  // namespace

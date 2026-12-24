@@ -82,15 +82,15 @@ class SystemRun final : public CounterRun {
   etw::Consumer consumer_;
 };
 
-// The session of `spec` through etw::MakeSystemSessionBackend.
+// The session of `spec` through `backend`.
 template <typename Event>
 class SystemCounterSource final : public CounterSource<Event> {
  public:
   // `make_decode` gives each session's Decode.
-  SystemCounterSource(workers::Workers& workers, etw::SessionSpec spec,
-                      std::function<Decode<Event>()> make_decode)
+  SystemCounterSource(workers::Workers& workers, std::unique_ptr<etw::SessionBackend> backend,
+                      etw::SessionSpec spec, std::function<Decode<Event>()> make_decode)
       : workers_(&workers),
-        backend_(etw::MakeSystemSessionBackend()),
+        backend_(std::move(backend)),
         spec_(std::move(spec)),
         make_decode_(std::move(make_decode)) {}
 
@@ -138,16 +138,17 @@ struct NetworkDecoding {
 std::unique_ptr<CounterSource<etw::NetworkEvent>> MakeNetworkCounterSource(
     workers::Workers& workers) {
   return std::make_unique<SystemCounterSource<etw::NetworkEvent>>(
-      workers, etw::KernelNetworkSession(), [] {
+      workers, etw::MakeSystemSessionBackend(), etw::KernelNetworkSession(), [] {
         return [decoding = std::make_shared<NetworkDecoding>()](const native::EtwEvent& event) {
           return decoding->decoder.Decode(event);
         };
       });
 }
 
-std::unique_ptr<CounterSource<etw::DiskEvent>> MakeDiskCounterSource(workers::Workers& workers) {
+std::unique_ptr<CounterSource<etw::DiskEvent>> MakeDiskCounterSource(
+    workers::Workers& workers, std::unique_ptr<etw::SessionBackend> backend) {
   return std::make_unique<SystemCounterSource<etw::DiskEvent>>(
-      workers, etw::KernelDiskSession(), [] { return etw::DecodeKernelDisk; });
+      workers, std::move(backend), etw::KernelDiskSession(), [] { return etw::DecodeKernelDisk; });
 }
 
 }  // namespace qi::services::detail

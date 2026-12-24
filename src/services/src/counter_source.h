@@ -6,6 +6,7 @@
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/etw/session_backend.h"
 #include "qi/native/performance_clock.h"
 
 namespace qi::workers {
@@ -68,8 +69,9 @@ class CounterSource {
 // The Kernel-Network session.
 [[nodiscard]] std::unique_ptr<CounterSource<etw::NetworkEvent>> MakeNetworkCounterSource(
     workers::Workers& workers);
-// The Kernel-Disk session.
+// The Kernel-Disk session, through `backend`.
 [[nodiscard]] std::unique_ptr<CounterSource<etw::DiskEvent>> MakeDiskCounterSource(
-    workers::Workers& workers);
+    workers::Workers& workers,
+    std::unique_ptr<etw::SessionBackend> backend = etw::MakeSystemSessionBackend());
 
 }  // namespace qi::services::detail

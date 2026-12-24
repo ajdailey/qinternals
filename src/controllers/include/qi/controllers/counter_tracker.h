@@ -28,11 +28,11 @@ struct CounterState {
 // One list's share of a counters session (a CountersService, as its CounterSubscriber): the list
 // counts while it shows. A hide stops its counting and drops the updates in flight; the session
 // stops once no list counts, and a later start counts from zero. Paused, the session runs on and
-// `table`, with the `since` it counts from, stays the one shown at the pause, over a hide and a new
-// session too (or is the first of a show, when none was shown); a resume shows the newest. The
-// state of a show that kept a table is kCounting before its first update. A session that becomes
-// unavailable sends one notice for that show. Continuous: no busy guard. Confined to the controller
-// thread; the service and `notices` outlive it.
+// `table`, with its `since` and `events_lost`, stays the one shown, over a hide and a new session
+// too; while none with known rates (Table::rates_known) is shown, updates replace it. A resume
+// shows the newest. The state of a show that kept a table is kCounting before its first update. A
+// session that becomes unavailable sends one notice for that show. Continuous: no busy guard.
+// Confined to the controller thread; the service and `notices` outlive it.
 template <typename Table>
 class CounterTracker final : public ControllerBase {
  public:
@@ -78,10 +78,11 @@ class CounterTracker final : public ControllerBase {
   bool shown_list_ = false;
   bool paused_ = false;
   CounterState state_;
-  // A table and its session's start.
+  // A table, its session's start and the events lost by then.
   struct Counted {
     std::shared_ptr<const Table> table;
     std::chrono::system_clock::time_point since{};
+    std::uint64_t events_lost = 0;
   };
   Counted newest_;
   Counted shown_;

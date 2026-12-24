@@ -284,11 +284,13 @@ TEST(NetworkCountersTest, TotalsAreImmediateAndRatesWaitForLateEvents) {
   counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false), At(2 * detail::kRateSlice));
   const auto early = counters.Publish(ClockAt(At(detail::kLateEventWait)));
   EXPECT_FALSE(early->rates_known);
+  EXPECT_FALSE(early->traffic->rates_known);
   EXPECT_EQ(early->traffic->by_pid.at(kClientPid).bytes_sent, 2 * kChunk);
   EXPECT_EQ(RateOf(*early->traffic, kClientPid), 0U);
   const auto first =
       counters.Publish(ClockAt(At(detail::kLateEventWait + (3 * detail::kRateSlice))));
   EXPECT_TRUE(first->rates_known);
+  EXPECT_TRUE(first->traffic->rates_known);
   EXPECT_EQ(first->traffic->RateOf({.pid = kClientPid, .create_time = kClock.system_time}),
             kSlicesASecond * kChunk);
   EXPECT_EQ(first->traffic->RateOf(

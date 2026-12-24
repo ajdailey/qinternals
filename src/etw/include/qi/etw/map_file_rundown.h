@@ -246,7 +246,7 @@ class MapFileRundown {
 // (MapFileDCStart for each view), its consumer opens on qi-etw-rundown, the first event arrives,
 // the session stops (which logs the file names, observed on 26300), and the views are read once the
 // consumer has drained it. Each wait is bounded at 10 s. The session calls run under a SessionLock,
-// never the waits; shutdown step 4 stops the session (1 s, then by name). Fails with
+// never the waits; shutdown step 4 stops the session (1 s at most, then by name). Fails with
 // ERROR_ACCESS_DENIED unelevated, ERROR_CANCELLED on `stop` or when the shutdown closes the trace,
 // ERROR_TIMEOUT when a wait does not end, or the consumer's error when it ends other than by the
 // session's stop; a failed run returns no views. A run whose counts are not Complete returns what

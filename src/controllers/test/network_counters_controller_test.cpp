@@ -1,9 +1,9 @@
 // NetworkController's counters (CounterTracker) on a ManualDispatcher with the fake service
 // and view: the session runs only while the list is visible and each show starts a new one; an
 // update of an earlier show is dropped; unavailable sends one notice per show and is tried again
-// at the next; unelevated shows the reason; paused freezes the table while the session runs and
-// shows none once it fails; the lost count; an interval change keeps the session; a hidden list
-// never counts; a counters update arranges nothing; Stop.
+// at the next; unelevated shows the reason; paused freezes the first table with rates and its lost
+// count while the session runs and shows none once it fails; an interval change keeps the session;
+// a hidden list never counts; a counters update arranges nothing; Stop.
 
 #include <gtest/gtest.h>
 
@@ -38,6 +38,13 @@ constexpr std::uint64_t kLost = 4;
 constexpr std::chrono::system_clock::time_point kSince{std::chrono::seconds{1'700'000'000}};
 
 [[nodiscard]] Counters Table() { return std::make_shared<const services::NetworkCounterTable>(); }
+
+// A table before the session's first rate interval has ended.
+[[nodiscard]] Counters UnratedTable() {
+  auto table = std::make_shared<services::NetworkCounterTable>();
+  table->rates_known = false;
+  return table;
+}
 
 [[nodiscard]] CounterUpdate Counting(Counters table, std::uint64_t lost = 0) {
   return {.status = CounterStatus::kCounting,
@@ -153,24 +160,44 @@ TEST_F(NetworkCountersControllerTest, UnelevatedTheReasonShowsWithoutANotice) {
 TEST_F(NetworkCountersControllerTest, PausedFreezesTheTableWhileTheSessionRuns) {
   const auto controller = Make();
   const Counters before = Table();
-  Deliver(Counting(before));
+  Deliver(Counting(before, kLost));
   controller->SetUpdates(UpdateMode::kPaused);
   const Counters during = Table();
-  Deliver(Counting(during, kLost));
+  Deliver(Counting(during, 2 * kLost));
   EXPECT_TRUE(counters_.counting());
   EXPECT_EQ(view_.counters().back(), before);
   EXPECT_EQ(controller->state().counters.events_lost, kLost);
   controller->SetUpdates(UpdateMode::kLive);
   EXPECT_EQ(view_.counters().back(), during);
+  EXPECT_EQ(controller->state().counters.events_lost, 2 * kLost);
 }
 
-// The list hidden and shown again while paused: the counts and their start stay those of the pause,
-// not the new session's, until the resume.
+// The session starts while paused: its totals and lost count follow it until the first rates,
+// which stay.
+TEST_F(NetworkCountersControllerTest, ASessionStartedWhilePausedHoldsItsFirstRates) {
+  const auto controller = Make(false);
+  controller->SetUpdates(UpdateMode::kPaused);
+  controller->SetVisible(true);
+  for (int i = 0; i < 2; ++i) {
+    const Counters unrated = UnratedTable();
+    Deliver(Counting(unrated));
+    EXPECT_EQ(view_.counters().back(), unrated);
+  }
+  const Counters rated = Table();
+  Deliver(Counting(rated, kLost));
+  EXPECT_EQ(view_.counters().back(), rated);
+  Deliver(Counting(Table(), 2 * kLost));
+  EXPECT_EQ(view_.counters().back(), rated);
+  EXPECT_EQ(controller->state().counters.events_lost, kLost);
+}
+
+// The list hidden and shown again while paused: the counts, their start and their lost events stay
+// those of the pause, not the new session's, until the resume.
 TEST_F(NetworkCountersControllerTest, PausedAHideKeepsTheTable) {
   constexpr std::chrono::system_clock::time_point kLater = kSince + std::chrono::hours{1};
   const auto controller = Make();
   const Counters before = Table();
-  Deliver(Counting(before));
+  Deliver(Counting(before, kLost));
   controller->SetUpdates(UpdateMode::kPaused);
   controller->SetVisible(false);
   EXPECT_FALSE(counters_.counting());
@@ -179,15 +206,18 @@ TEST_F(NetworkCountersControllerTest, PausedAHideKeepsTheTable) {
   EXPECT_EQ(view_.counters().back(), before);
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kCounting) << "before any update";
   EXPECT_EQ(controller->state().counters.since, kSince);
+  EXPECT_EQ(controller->state().counters.events_lost, kLost);
   CounterUpdate during = Counting(Table());
   during.since = kLater;
   Deliver(during);
   EXPECT_EQ(view_.counters().back(), before);
   EXPECT_EQ(controller->state().counters.status, CounterStatus::kCounting);
   EXPECT_EQ(controller->state().counters.since, kSince);
+  EXPECT_EQ(controller->state().counters.events_lost, kLost);
   controller->SetUpdates(UpdateMode::kLive);
   EXPECT_EQ(view_.counters().back(), during.table);
   EXPECT_EQ(controller->state().counters.since, kLater);
+  EXPECT_EQ(controller->state().counters.events_lost, 0U);
 }
 
 TEST_F(NetworkCountersControllerTest, PausedASessionThatFailsShowsNoTable) {

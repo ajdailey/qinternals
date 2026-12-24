@@ -79,10 +79,7 @@ void CounterTracker<Table>::SetPaused(bool paused) {
   if (!paused_ && shown_.table != newest_.table) {
     shown_ = newest_;
     if (state_.status == services::CounterStatus::kCounting) {
-      state_ = shown_.table ? CounterState{.status = state_.status,
-                                           .since = shown_.since,
-                                           .events_lost = state_.events_lost}
-                            : InitialState();
+      state_ = InitialState();
     }
     changed_();
   }
@@ -102,7 +99,9 @@ void CounterTracker<Table>::Stop() {
 template <typename Table>
 CounterState CounterTracker<Table>::InitialState() const {
   if (shown_.table) {
-    return {.status = services::CounterStatus::kCounting, .since = shown_.since};
+    return {.status = services::CounterStatus::kCounting,
+            .since = shown_.since,
+            .events_lost = shown_.events_lost};
   }
   return {.status = services::CounterStatus::kStarting};
 }
@@ -126,16 +125,17 @@ void CounterTracker<Table>::OnUpdate(std::uint64_t generation, const Update& upd
                     .failure = update.error ? update.error->ToString() : std::wstring()};
   const bool failed_now = next.status == services::CounterStatus::kUnavailable &&
                           state_.status != services::CounterStatus::kUnavailable;
-  newest_ = {.table = update.table, .since = update.since};
-  // Paused, the table shown stays, but where none is shown the first one is. A session that is
-  // not counting shows no table, paused or not.
+  newest_ = {.table = update.table, .since = update.since, .events_lost = update.events_lost};
+  // Paused, the table shown stays once its rates are known: a session's first tables have none. A
+  // session that is not counting shows no table, paused or not.
   const bool counting = next.status == services::CounterStatus::kCounting;
-  const bool takes = !counting || !paused_ || !shown_.table;
+  const bool takes = !counting || !paused_ || !shown_.table || !shown_.table->rates_known;
   const bool table_changed = takes && shown_.table != newest_.table;
   if (takes) {
     shown_ = newest_;
   } else {
     next.since = shown_.since;
+    next.events_lost = shown_.events_lost;
   }
   const bool state_changed = next != state_;
   state_ = std::move(next);

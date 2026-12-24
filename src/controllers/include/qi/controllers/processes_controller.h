@@ -273,8 +273,8 @@ class ProcessesController final : public ControllerBase {
   void FollowCounters();
   // The traffic shown; null as CounterTracker::table is.
   [[nodiscard]] std::shared_ptr<const snapshot::ProcessTraffic> TrafficShown() const;
-  // A tracker's change: arranges when the counts shown go from null to a table, since the rows
-  // carry the counts of their arrangement, then publishes.
+  // A tracker's change: arranges when the counts shown first have rates, since the rows carry the
+  // counts of their arrangement, then publishes.
   void OnCounters();
   // The columns the snapshots read for `choice`.
   [[nodiscard]] static snapshot::ColumnSet Requested(const services::ProcessesViewChoice& choice);
@@ -324,8 +324,8 @@ class ProcessesController final : public ControllerBase {
   bool queued_ = false;              // Another starts when it ends.
   services::BusyGuard queued_busy_;  // Held for a queued user change.
   ProcessesState published_;
-  bool traffic_shown_ = false;  // TrafficShown() was not null at the last OnCounters,
-  bool disk_shown_ = false;     // and the disk counts were not.
+  bool traffic_rated_ = false;  // TrafficShown() had known rates at the last OnCounters,
+  bool disk_rated_ = false;     // and the disk counts had.
   // Last: their callback reaches the members above and both trackers, so the constructor starts
   // neither.
   NetworkCounterTracker traffic_;

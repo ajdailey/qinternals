@@ -5,7 +5,8 @@
 // second Count keeps it; a start of an earlier show delivers nothing to the next; a start that
 // hangs leaves the stop to go by name. Two subscribers share one session: a hide of one keeps it, a
 // hand-over before the posted stop runs keeps it, each receives each update with its own
-// generation, and a Stop after shutdown step 1 leaves the stop to step 4.
+// generation, and a Stop after shutdown step 1 leaves the stop to step 4. Each task names the
+// network counters.
 
 #include <gtest/gtest.h>
 
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -125,6 +127,14 @@ TEST_F(NetworkCountingTest, EventsReachTheTable) {
   EXPECT_EQ(updates_.back().table->Find(UdpRow()).value_or(EndpointCounts{}).bytes_received,
             2 * kSize);
   EXPECT_EQ(updates_.back().events_lost, kLost);
+}
+
+TEST_F(NetworkCountingTest, ItsTasksNameTheNetworkCounters) {
+  EXPECT_EQ(NamesOfItsTasks(),
+            (std::vector<std::wstring>{L"network counters start", L"network counters network list",
+                                       L"network counters join", L"network counters process list",
+                                       L"network counters update", L"network counters last stop",
+                                       L"network counters stop"}));
 }
 
 // The event's time stamp and the source's clock give the rate: once the clock is past the wait for

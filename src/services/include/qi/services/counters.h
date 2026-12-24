@@ -12,9 +12,9 @@ namespace qi::services {
 // A counters session's state, as one list (CounterSubscriber) sees it.
 enum class CounterStatus : std::uint8_t {
   kOff,            // The list does not count: hidden, or qi network, which never shows it.
-  kStarting,       // Shown; no update of the session has arrived yet.
+  kStarting,       // Shown; no update has arrived yet and a pause kept no table.
   kAdministrator,  // Not elevated: no session is attempted.
-  kCounting,       // The session runs.
+  kCounting,       // The session runs, or a table a pause kept shows before its first update.
   kUnavailable,    // The session did not start, or its consumer ended: CounterUpdateOf::error.
 };
 

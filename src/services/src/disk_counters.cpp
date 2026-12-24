@@ -38,6 +38,7 @@ std::shared_ptr<const snapshot::ProcessDisk> DiskCounters::Publish(
   interval_.Advance(now.counter);
   disk->by_pid = processes_.Publish(interval_, now);
   disk->published = now.system_time;
+  disk->rates_known = interval_.known();
   return disk;
 }
 

@@ -44,6 +44,7 @@ struct ProcessActivity {
 
   std::map<std::uint32_t, Counts> by_pid{};
   std::uint64_t published = 0;  // FILETIME, on the clock of `rated_from`.
+  bool rates_known = true;      // False until the session's first rate interval has ended.
 
   // The rate of `process`, both directions; nullopt when the session counted nothing for its PID. A
   // PID used again starts at 0: a rate with bytes from before the process was created is another

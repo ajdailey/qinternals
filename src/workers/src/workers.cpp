@@ -85,6 +85,9 @@ void Workers::Log(LogLevel level, std::wstring_view line) const noexcept {
 
 OperationHandle Workers::Submit(Pool pool, std::wstring name, Task task, Priority priority,
                                 AtStop at_stop) {
+  if (config_.before_submit) {
+    config_.before_submit(name);
+  }
   const bool runs_at_stop = at_stop == AtStop::kRun;
   auto operation = std::make_shared<detail::Operation>(
       std::move(name), runs_at_stop ? std::stop_token() : registry_->token());

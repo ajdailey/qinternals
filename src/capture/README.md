@@ -158,7 +158,8 @@ its capture's generation: an end after the stop began, or of an earlier capture,
 
 The session calls of `Start`, `Stop` and `PollLosses` run under an `etw::SessionLock`
 ([etw](../etw/README.md#session-lock)), never the snapshot or the consumer wait. Shutdown step 4 and
-the destructor wait 1 s for it, then stop both sessions by name (`StopByName`) and log one WARN.
+the destructor wait up to 1 s for it, then stop both sessions by name (`StopByName`) and log one
+WARN. Step 4's second is shared with the process's other sessions (counters, rundown).
 With the lock, they stop both sessions and close both traces at once, with no consumer wait and no
 loss report; during a `Stop`'s step 4 they stop both sessions by name instead, and that `Stop`
 closes its traces when its wait ends. Shutdown step 2 closes both traces through the consumer
@@ -345,7 +346,7 @@ No line is logged per event.
 | Consumers attaching at a stop | 250 ms after each `ProcessTrace` call (`attach_bound`) | The session is stopped; a consumer that fails reads as not drained |
 | Capture stop | `stop_bound` (10 s) for the consumers, the merge and its thread's end; a shutdown during it ends it at once | `Stop` returns false with the reason |
 | Capture start after a stop | 1 s for the last run's threads | `Start` fails with `ERROR_INVALID_STATE` |
-| Session lock at shutdown step 4 | 1 s | Both sessions stopped by name, one WARN |
+| Session lock at shutdown step 4 | 1 s, shared with the process's other sessions | Both sessions stopped by name, one WARN |
 | Session buffers | 1 MiB, 64 to 1024 (64 MiB to 1 GiB of nonpaged pool per session), flush 1 s, provisional | The session counts lost events |
 
 A manifest record's 165 bytes are computed from 26300's figures: a mean stack of 28 frames (226

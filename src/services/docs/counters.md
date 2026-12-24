@@ -41,7 +41,7 @@ The start, each update and the stop run on the I/O pool under the attempt's lock
 on it. A task's update is dropped for a subscriber once a `Stop` of it comes after the `Count` that
 submitted the task, so a show never receives an earlier show's state. Shutdown step 4
 (`Phase::kStopSessions`) stops a session still running; when a worker has not returned from a
-session call within 1 s, one bound for both sessions
+session call within 1 s, one bound for every session the shutdown stops
 ([Session lock](../../etw/README.md#session-lock)), it logs WARN and stops the session by its name.
 The lost count is `EventsLost` plus `RealTimeBuffersLost`, read at each update.
 
@@ -83,8 +83,8 @@ would swing between 0 and a multiple of the true rate, so `RateInterval` and `Ev
   interval. An update that closes no slice keeps the rate.
 - An event that arrives after its slice closed adds to the totals only. The totals hold every event
   received and do not wait.
-- The table's `rates_known` is false until the first interval, which starts once the
-  session's providers are enabled, has ended.
+- `rates_known`, in each table, is false until the first interval, which starts once the session's
+  providers are enabled, has ended.
 
 `KeyedCounters` keeps the totals and the open slices per key. The clock is `CounterSource::Clock`,
 the performance counter the time stamps use. Nothing waits for late events, and no thread flushes the
@@ -100,6 +100,8 @@ running process's create time, which Windows leaves as it was (assumed), is late
   process shows 0 until the clock has passed its create time.
 - A PID used again more than 60 s after the table was published shows the earlier process's rate.
   Only Refresh Now while paused lists such a process with a table that old.
+- On the Network tab, a connection opened after a pause shows 0, not blank, once a filter or sort
+  change lists it against the table the pause kept.
 
 ## Disk counts
 

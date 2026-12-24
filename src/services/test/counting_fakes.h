@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -14,7 +15,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -27,6 +29,7 @@
 #include "qi/services/counters_service.h"
 #include "qi/test_support/manual_dispatcher.h"
 #include "qi/test_support/recording_log_sink.h"
+#include "qi/workers/dispatcher.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
 
@@ -46,7 +49,6 @@ struct Record {
   std::mutex mutex;
   std::condition_variable changed;
   bool elevated = true;
-  bool elevated_throws = false;      // As a call out of memory does.
   std::optional<Error> start_error;  // For every start.
   std::optional<Error> first_error;  // For the first start only.
   bool hold_starts = false;  // Each start waits, at most kCountingBound, for `released` to pass it.
@@ -89,9 +91,6 @@ class FakeSource final : public CounterSource<Event> {
 
   bool Elevated() override {
     const std::scoped_lock lock(record_->mutex);
-    if (record_->elevated_throws) {
-      throw std::runtime_error("elevation unknown");
-    }
     return record_->elevated;
   }
   native::PerformanceClock Clock() override {
@@ -128,6 +127,42 @@ class FakeSource final : public CounterSource<Event> {
 
  private:
   std::shared_ptr<Record<Event>> record_;
+};
+
+// The task names in the order they first came. Any thread.
+class TaskNames {
+ public:
+  void Add(std::wstring_view name) {
+    const std::scoped_lock lock(mutex_);
+    if (!std::ranges::contains(names_, name)) {
+      names_.emplace_back(name);
+    }
+  }
+  [[nodiscard]] std::vector<std::wstring> Taken() {
+    const std::scoped_lock lock(mutex_);
+    return names_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::vector<std::wstring> names_;
+};
+
+// Posts to `target` and records each task's name.
+class NamingDispatcher final : public workers::Dispatcher {
+ public:
+  NamingDispatcher(workers::Dispatcher& target, TaskNames& names)
+      : target_(&target), names_(&names) {}
+
+  void Post(workers::TaskName name, workers::DispatchTask task) override {
+    names_->Add(name.view());
+    target_->Post(name, std::move(task));
+  }
+  void Close() override { target_->Close(); }
+
+ private:
+  workers::Dispatcher* target_;
+  TaskNames* names_;
 };
 
 // Counting of one kind over a FakeSource. Every member is public, as the fakes' are.
@@ -172,6 +207,37 @@ class CountingFixture : public ::testing::Test {
   [[nodiscard]] int Starts() {
     const std::scoped_lock lock(record_->mutex);
     return record_->starts;
+  }
+  // The names of every task of a session, in the order they first came: the network list counts,
+  // the process list joins, the interval passes, both stop. An hour's interval keeps the updates
+  // out until the join's delivery.
+  [[nodiscard]] std::vector<std::wstring> NamesOfItsTasks() {
+    constexpr std::chrono::hours kNoUpdate{1};
+    constexpr std::size_t kBeforeTheStops = 5;
+    TaskNames names;
+    workers::Workers workers(
+        {.before_submit = [&names](std::wstring_view name) { names.Add(name); }}, log_);
+    NamingDispatcher dispatcher(dispatcher_, names);
+    Counting<Kind> counting(workers, dispatcher, log_,
+                            std::make_unique<FakeSource<Event>>(record_));
+    int delivered = 0;
+    const auto count = [&counting, &delivered](CounterSubscriber subscriber,
+                                               std::chrono::milliseconds interval) {
+      counting.Count(
+          subscriber, interval, kGeneration,
+          [&delivered](std::uint64_t /*generation*/, const Update& /*update*/) { ++delivered; });
+    };
+    count(CounterSubscriber::kNetworkList, kNoUpdate);
+    EXPECT_TRUE(DrainUntil([&delivered] { return delivered == 1; }));
+    count(CounterSubscriber::kProcessList, kNoUpdate);
+    EXPECT_TRUE(DrainUntil([&delivered] { return delivered == 2; }));
+    count(CounterSubscriber::kProcessList, kInterval);
+    EXPECT_TRUE(DrainUntil([&names] { return names.Taken().size() >= kBeforeTheStops; }));
+    counting.Stop(CounterSubscriber::kNetworkList);
+    counting.Stop(CounterSubscriber::kProcessList);
+    static_cast<void>(dispatcher_.Drain());  // The last stop's task submits the stop.
+    workers.Shutdown(workers::Trigger::kRunEnd);
+    return names.Taken();
   }
   // Waits, at most kCountingBound, until no run is left; whether none is.
   [[nodiscard]] bool RunsEnd() {
