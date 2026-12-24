@@ -385,9 +385,10 @@ is left out while its category is off. Pseudo rows are neither new nor exiting.
 A sort by a column of the files reads `ArrangeRequest::sort_files`, which the caller can keep older
 than the facts it shows, so that no answer alone moves a row. By Verified Signer, files without a
 trusted signature come before the signers, by verdict. Memory % sorts as the private working set;
-Network by send plus receive rate and Disk by read plus write rate, each without a value for a
-process without counts, the Idle and Interrupts rows, and every process while the request has no
-table. The sort values are in `sort_values.cpp`.
+Network by send plus receive rate and Disk by read plus write rate. Once a table's rates are known,
+every row whose cell is blank sorts as 0, by `ProcessKey` among themselves: a counted rate of 0, a
+process without counts, and the Idle and Interrupts rows. Before that, a row without counts has no
+value, nor has any row while the request has no table. The sort values are in `sort_values.cpp`.
 
 The filter is a case-insensitive substring of the shown name, the decimal PID, the shown user (the
 SID while the account name is pending or when its lookup failed) and the image path.
@@ -449,7 +450,7 @@ every group.
 
 | Test | Guards |
 |---|---|
-| `ProcessArrangementTest` | The order, filter and marking rules of `Arrange`, with a 10,000-deep chain and a parent cycle; Network, Disk and Memory % both ways, uncounted last, counts on PID 0 leaving the Idle row uncounted |
+| `ProcessArrangementTest` | The order, filter and marking rules of `Arrange`, with a 10,000-deep chain and a parent cycle; Memory % both ways; Network and Disk both ways, with a rate of 0, no counts and the pseudo rows as one group, uncounted last before the rates are known, counts on PID 0 leaving the Idle row uncounted |
 | `ProcessActivityTest` | A PID used again has no rate from the process before it; an unknown create time or first byte refuses none |
 | `HeatmapTest` | Each scale, Memory %, Network's and Disk's included, and unknown or too large values |
 | `ProcessHighlightTest` | Category precedence, and which columns the switched-on categories read |

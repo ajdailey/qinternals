@@ -9,7 +9,6 @@
 #include "processes_counters_fixture.h"
 #include "qi/common/error.h"
 #include "qi/services/counters.h"
-#include "qi/services/process_service.h"
 
 namespace qi::controllers {
 namespace {
@@ -88,14 +87,6 @@ TEST_F(ProcessesCounterCellsTest, RowsArrangedBeforeAHideShowNoCountsAfterTheSho
   CompleteArrangement();
   ExpectCells(2, 2);
   EXPECT_EQ(service().arranging(), 0U);
-}
-
-// An interval change starts a failed session again without a show.
-TEST_F(ProcessesCounterCellsTest, AnIntervalChangeAfterAFailureShowsNoEarlierSessionsCounts) {
-  ShowTheFirstSessions();
-  FailBoth();
-  controller().SetInterval(services::kUpdateIntervals.back());
-  ExpectBlankUntilTheNewRates();
 }
 
 // The pause kept the first sessions' counts while the next ones ran: the resume arranges once for

@@ -33,6 +33,14 @@ template <typename T>
   return row.io ? SortValue((*row.io).*count) : SortValue();
 }
 
+// Once the table's rates are known a rate of 0 and no counts both show blank: they sort as 0, below
+// every counted rate.
+template <typename Counts>
+[[nodiscard]] SortValue RateValue(const ProcessRow& row, const ProcessActivity<Counts>* counted) {
+  const std::optional<std::uint64_t> rate = CountedRateOf(row, counted);
+  return counted != nullptr && counted->rates_known ? SortValue(rate.value_or(0)) : ValueOf(rate);
+}
+
 // A row of the pseudo rows has no process behind these.
 [[nodiscard]] SortValue ProcessValue(const ProcessRow& row, std::uint64_t value) {
   return IsPseudo(row) ? SortValue() : SortValue(value);
@@ -152,9 +160,9 @@ SortValue SortValueOf(const ProcessRow& row, ProcessColumn column, const SortInp
     case ProcessColumn::kMemoryPercent:
       return ValueOf(row.private_working_set);
     case ProcessColumn::kNetwork:
-      return ValueOf(CountedRateOf(row, inputs.traffic));
+      return RateValue(row, inputs.traffic);
     case ProcessColumn::kDisk:
-      return ValueOf(CountedRateOf(row, inputs.disk));
+      return RateValue(row, inputs.disk);
   }
   return {};
 }

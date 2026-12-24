@@ -41,7 +41,8 @@ template <typename Counts>
 }
 
 // `row`'s value in `column`. kMemoryPercent sorts as the private working set, kNetwork and
-// kDisk by the rate of both directions, a process the session did not count without a value.
+// kDisk by the rate of both directions: 0 for a row the session did not count, pseudo rows
+// included, once the table's rates are known, and no value for it before.
 [[nodiscard]] SortValue SortValueOf(const ProcessRow& row, ProcessColumn column,
                                     const SortInputs& inputs);
 // Two values of one column, both known; texts without case.
