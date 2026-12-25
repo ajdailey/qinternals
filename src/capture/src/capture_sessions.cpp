@@ -20,6 +20,7 @@
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/decoders.h"
 #include "qi/capture/event.h"
+#include "qi/capture/key_block_names.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/record_channel.h"
@@ -364,6 +365,22 @@ OpenKeys CaptureSessions::ReadOpenKeys(const std::stop_token& stop) {
         L"open registry keys, rows of the others lack the start of the path: " + open.incomplete);
   }
   return open;
+}
+
+KeyBlockNames CaptureSessions::ReadKeyBlocks(const std::stop_token& stop) {
+  const std::shared_ptr<Shared> owner = shared_;
+  KeyBlockNames blocks;
+  try {
+    blocks = owner->key_rundown.Read(stop);
+  } catch (...) {
+    blocks = {.names = {}, .incomplete = CurrentExceptionText()};
+  }
+  if (!blocks.incomplete.empty() && !stop.stop_requested()) {
+    owner->log->Write(LogLevel::kWarn, L"capture",
+                      L"registry key rundown, rows of some keys lack the start of the path: " +
+                          blocks.incomplete);
+  }
+  return blocks;
 }
 
 void CaptureSessions::ReleaseRecords() noexcept {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 
 #include "qi/capture/raw_record.h"
 
@@ -11,6 +12,12 @@ MergePump::Turn MergePump::Run() {
   const std::int64_t now = (*now_)();  // Before the channels are read.
   // Without one, the marker of every gap up to `now` is queued.
   const bool gap_unmarked = channels_.manifest->TrailingGap() != 0;
+  for (const auto& [channel, which] : {std::pair(channels_.kernel, Channel::kKernel),
+                                       std::pair(channels_.manifest, Channel::kManifest)}) {
+    if (channel->TrailingGap() != 0) {
+      merger_->MissingUpTo(which, now);
+    }
+  }
   const Taken kernel = Take(*channels_.kernel, Channel::kKernel);
   const Taken manifest = Take(*channels_.manifest, Channel::kManifest);
   Turn turn{.taken = kernel.records + manifest.records,

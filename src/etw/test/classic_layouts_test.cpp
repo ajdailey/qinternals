@@ -22,7 +22,7 @@
 namespace qi::etw {
 namespace {
 
-constexpr std::size_t kKinds = 25;
+constexpr std::size_t kKinds = 40;
 constexpr std::size_t kPayloadBytes = 128;
 
 [[nodiscard]] native::EtwEvent EventOf(const ClassicLayoutKey& key) {

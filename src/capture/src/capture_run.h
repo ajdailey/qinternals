@@ -48,7 +48,8 @@ struct Capture::Shared {
   // What a turn of the merge does besides its records.
   struct Orders {
     std::optional<std::int64_t> clear_from;
-    std::optional<OpenKeys> open_keys;  // The start's read, for the merger.
+    std::optional<OpenKeys> open_keys;  // The start's read, for the merger,
+    KeyBlockNames key_blocks;           // with its rundown.
     bool finish = false;
     bool drained = false;  // The consumers had: their trailing gaps are known.
     std::chrono::steady_clock::time_point deadline;
@@ -75,7 +76,8 @@ struct Capture::Shared {
 
   [[nodiscard]] Result<void> StartThreads(const std::shared_ptr<Shared>& self,
                                           const std::shared_ptr<Run>& run);
-  // Reads the open keys, which the running merge waits for, and orders it to take them.
+  // Reads the control blocks' names and the open keys, which the running merge waits for, and
+  // orders it to take them.
   // ERROR_CANCELLED when `stop` came, but success when the merge's failure requested it: Start has
   // the merge's error.
   [[nodiscard]] Result<void> HandOverOpenKeys(const std::stop_token& stop);
@@ -89,6 +91,8 @@ struct Capture::Shared {
   void SettleKeys(Run& run, detail::Merger& merger, const detail::MergePump::Turn& turn);
   // Logs, once, how many names of the open keys the merge has, or why none.
   void LogOpenKeys(detail::Merger& merger) const;
+  // Logs what the control blocks gave, once, at the merge's end.
+  void LogKeyBlocks(const detail::Merger& merger) const;
   // Stores what is held, then the trailing gaps; false when `deadline` or `stop` came first.
   [[nodiscard]] bool FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
                                  const std::stop_token& stop) const;

@@ -48,5 +48,14 @@ TEST(OwnHandlesTest, AHandleWithoutARowOrAnAddressIsLeftOutAndAnObjectIsListedOn
   EXPECT_EQ(objects.at(0).name, L"low");
 }
 
+// A key named by a later handle is not asked for; one whose handles closed meanwhile is not open.
+TEST(OwnHandlesTest, AKeyWithoutANameCountsOnceAndOnlyWhileItIsOpen) {
+  constexpr std::uint64_t kClosed = 0xFFFF'B000'0000'3000;
+  const std::vector<SystemHandle> table{{.pid = kOtherPid, .value = 4, .object = kLow},
+                                        {.pid = kOwnPid, .value = 8, .object = kLow},
+                                        {.pid = kOwnPid, .value = 12, .object = kHigh}};
+  EXPECT_EQ(detail::StillOpen({kLow, kClosed}, table), 1U);
+}
+
 }  // namespace
 }  // namespace qi::capture

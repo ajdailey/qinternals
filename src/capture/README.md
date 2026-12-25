@@ -17,9 +17,10 @@ store are in [docs/merge.md](docs/merge.md). A core library over [`etw`](../etw/
 | `csv_exporter.h` | `CsvExporter`, `CsvFormat`: a store view as a CSV file ([CSV export](#csv-export)) |
 | `qic_writer.h`, `qic_reader.h`, `capture_file.h` | `QicWriter`, `QicReader`; `LoadedCapture`, `CaptureFacts`, `PathNames`: a store view as a capture file and back ([Capture files](#capture-files)) |
 | `merge_counters.h` | `MergeCounters`, `MergeBytes` |
-| `capture_sessions.h` | `CaptureSessions`, `CaptureState`, `CaptureBackend` (an `etw::SessionBackend` with the open files, keys and layouts), `MakeSystemCaptureBackend` |
+| `capture_sessions.h` | `CaptureSessions`, `CaptureState`, `CaptureBackend` (an `etw::SessionBackend` with the open files, keys and layouts; the key rundown starts its session through it), `MakeSystemCaptureBackend` |
 | `capture_specs.h` | `CaptureOptions`, `ManifestSessionSpec`, `KernelSessionSpec`, the keywords and classic flags |
 | `open_objects.h`, `known_process.h` | `OpenObjects`, `OpenKeys`, `KnownProcess`, `RunningCommandLine`, `OpenObjectSource`, `MakeSystemOpenObjects` |
+| `key_block_names.h` | `KeyBlockNames`: the names a key rundown gives |
 | `decoders.h` | `Decoder`, `ManifestDecoders`, `KernelDecoders`, the manifest provider GUIDs |
 | `capture_sink.h` | `CaptureSink`, the consumer callback |
 | `raw_record.h` | `RawRecord`, `Draft`, `Source`, `Operation`, `Part`, `record_flag` |
@@ -46,7 +47,8 @@ from a worker.
   the reason the capture ended before the stop.
 - `CaptureView::losses` has the losses polled while running, then those the stop returned.
 - `Start` waits up to 1 s for the last run's threads to end, then fails with `ERROR_INVALID_STATE`.
-- `Start` reads the open registry keys after both threads run, so that the merge empties the
+- `Start` takes the [key rundown](#key-rundown) and reads the open registry keys after both threads
+  run, so that the merge empties the
   channels meanwhile, and without a lock. The merge stores no row until 2 s after the read, at most
   6 s when no newer manifest record comes, and then polls the losses itself, or until a stop has
   drained ([docs/merge.md](docs/merge.md#names-of-the-open-keys)). A stop during the read ends it
@@ -97,6 +99,7 @@ No thread takes one of the two while it holds the other. The store has no lock.
 |---|---|---|
 | `QInternals-capture-<pid>-<create time>`, real time | `qi-etw-manifest` | `Microsoft-Windows-Kernel-File` (keywords 0x10-0x800, file name rundown), `-Registry` (every keyword), both with the stacks of the events that make a row; `-Process` (process, thread, image); `-Network` (every keyword); verbose level |
 | `QInternals-kernel-<pid>-<create time>`, system logger | `qi-etw-kernel` | `PROCESS`, `IMAGE_LOAD`, `REGISTRY`, `VAMAP`, `DISK_FILE_IO`, `FILE_IO_INIT`; with the costly option the minifilter callbacks |
+| `QInternals-keys-<pid>-<create time>`, system logger, at each start only | `qi-etw-keys` | `REGISTRY`: the names of the key control blocks in use, which Windows lists at the session's stop ([key rundown](#key-rundown)) |
 
 `CaptureOptions` sets stacks (on by default), the buffers and the flush timer of both sessions, and
 each channel's limits. `DISK_FILE_IO` gives the file key names (opcodes 32 and 35). Microsoft
@@ -162,7 +165,7 @@ its capture's generation: an end after the stop began, or of an earlier capture,
 `PollLosses`. `Capture` calls it when nothing reads them any more.
 
 The session calls of `Start`, `Stop` and `PollLosses` run under an `etw::SessionLock`
-([etw](../etw/README.md#session-lock)), never the open files, the open keys or the consumer wait.
+([etw](../etw/README.md#session-lock)), never the open files, the open keys, the key rundown or the consumer wait.
 Shutdown step 4 and the destructor wait up to 1 s for it, then stop both sessions by name
 (`StopByName`) and log one WARN. Step 4's second is shared with the process's other sessions
 (counters, rundown). With the lock, they stop both sessions and close both traces at once, with no
@@ -212,11 +215,27 @@ handle table again and looks up its own handles there (`detail::ObjectsOf`), the
 with an open handle stays at its address, so each name and address belong together at that time,
 whatever became of the listed handle. A key is named through the first of its handles, in any
 process, that can be duplicated. One that only a protected process or System has open, which refuse
-`PROCESS_DUP_HANDLE`, has no name; `OpenKeys::refused` counts the handles to such keys. While the
+`PROCESS_DUP_HANDLE`, has no name here; `OpenKeys::refused` counts such keys, without those
+closed during the read. Their control blocks can name them ([merge.md](docs/merge.md#names-from-control-blocks)). While the
 duplicates are open, a registry hive with one of those keys cannot be unloaded.
 
 The read's own registry operations have no row. A process that closes its last handle to a key
 during the read has no row for that close.
+
+## Key rundown
+
+`detail::KeyRundown::Read` gives the names of the key control blocks in use, for the keys no handle
+names. Windows lists them when a session with the `REGISTRY` flag stops, and the capture's own
+kernel session stops at its end. `Start` runs it before `ReadKeys`:
+
+1. `etw::RundownSession` ([etw](../etw/README.md#rundown-session)) starts the session, with 32 to
+   128 buffers of 256 KiB, waits up to 20 ms for an event and stops it.
+2. The events with opcodes 24 and 25 give block, time and name, on the consumer's thread.
+3. A failed run, a loss (events, buffers, an `RT_LostEvent` event or one that does not decode) or a
+   stop without its losses gives no name and one WARN. The capture goes on.
+
+Measured on 26300: 5,074 to 5,475 names and no loss in six runs. It makes a start 0.25 to 0.53 s
+longer, 1.3 s once under load.
 
 ## CSV export
 
@@ -281,6 +300,7 @@ its PID and thread are the header's unless the table says otherwise.
 | `kFileName`, `kFileNameDelete` | `key`, `object`; name |
 | Kernel-Registry key and value operations | `status` (when the event has one), `object` (key object), `key` (base object), `info` (disposition, type or information class), `info2` (index), `size` (data size); name: relative or key name; detail: base or value name |
 | `kRegKeyName`, `kKcbName`, `kKcbNameDelete` | `object` (key object or KCB); name |
+| `kKcbOperation` | `object` (KCB), `info` (the classic opcode of a key operation) |
 | `kProcessStart` | `pid` (the new process), `info2` (parent PID), `value` (create time); name: the image |
 | `kProcessStop` | `pid`, `info2` (exit code) |
 | `kThreadStart`, `kThreadStop` | `pid`, `value` (thread ID) |
@@ -346,11 +366,15 @@ No line is logged per event.
 | Records, manifest channel | 262,144 (32 MiB): 2.6 s at 100,000 a second, provisional | Dropped, with a gap marker |
 | Parts, manifest channel | 64 MiB: 4.0 s at 100,000 a second and 165 bytes a record, provisional | Dropped, with a gap marker |
 | Parts per record | 128 KiB | Counted oversized, not stored |
+| Key rundown at a start | 2 s for its consumer to drain | No names from it, one WARN |
 | Open files, and open keys | 262,144 objects and 10 s for each of the two; 50 ms a file name query | The rest unnamed; `incomplete` says why, or `given_up` counts the queries |
 | Consumer wait at stop | 7.5 s for both consumers (`stop_bound` less the merge's 2.5 s), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
 | Reorder window | 2 s, at a start until up to 6 s after the read of the open keys; 1,048,576 records, 256 MiB of parts and joined texts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
 | Key opens and closes that leave the window before the open keys are read | 1,048,576 (16 MiB) | No open key is named |
 | Name tables (file objects, file keys, key objects) | 524,288 names and 64 MiB of text each | The one unused longest goes, counted (`names_evicted`) |
+| Registry operations to pair | 1,048,576 of both sessions | All that is known of the control blocks of key objects goes, counted (`names_evicted`) |
+| Key objects with a control block | 524,288 | The same |
+| Key control blocks | 262,144 names, 64 MiB of text | The name is refused, counted (`names_evicted`) |
 | File renames | 16,384, 8 MiB of names; one object follows at most the last 256 of its file | The oldest goes, counted (`names_evicted`): objects opened before it keep the old name |
 | Renames without a completion | 256, one a file key | The oldest goes, counted (`names_evicted`): its file keeps the old name |
 | Threads in a filter pass | 4,096 | The one silent longest goes, counted (`filter_threads_evicted`): its operation in progress can have a second row |
@@ -378,15 +402,15 @@ bytes) for an operation, none for a completion, and one user part of a stack in 
 kernel channel's 6 bytes count the names, which few of its records have. Records and parts fill at
 the same time only where the mean is higher: 256 bytes and 32.
 
-The memory outside the store is bounded by about 1.2 GiB as counted, and the names of the open files
+The memory outside the store is bounded by about 1.5 GiB as counted, and the names of the open files
 and keys, computed from the bounds above. `MergeBytes` counts entries and texts, not the heap's own
 cost of each: a name's control block, string object and heap header, tens of MiB for each full name
 table. `CaptureView::merge_bytes` has what is in use:
 
 | `MergeBytes` | At most |
 |---|---|
-| `window` | 516 MiB: 196 MiB of slots, 256 MiB of parts, 64 MiB of indexes |
-| `names` | 322 MiB: about 104 MiB a table, 10 MiB of renames; for the first seconds also 262,144 names of open keys |
+| `window` | 524 MiB: 204 MiB of slots, 256 MiB of parts, 64 MiB of indexes |
+| `names` | 620 MiB: about 104 MiB a table, 10 MiB of renames; 102 MiB of control blocks, 108 MiB of key objects, 88 MiB of operations to pair; for the first seconds also 262,144 names of open keys |
 | `processes` | 160 MiB, modules included |
 | `filter_passes` | 1 MiB |
 | `channels` | 256 MiB: 160 MiB kernel, 96 MiB manifest, allocated at the start, freed with the merge |
@@ -431,9 +455,12 @@ one into `fuzz-seeds/qic_load`.
 | `CaptureTest` | `Capture` over the same backend: both threads per start and none after a stop, the destructor and the shutdown; a start right after a stop; the sessions' losses in the view; the flushes; the costly option on, or unavailable after one probe; a stop during the snapshot, during a full queue (the queue's rows and the trailing gap), past its bound and beside another stop; a session that ends by itself; a merge that throws; `Clear` running and stopped |
 | `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeImagesTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; the images of the start's rundown in stacks and process names; an image load or unload both sessions report, or the kernel's alone; a listed image for rows before its record, and for the new process of a reused PID |
 | `CaptureOpenKeysTest` | The open keys read after the providers are enabled; a stop during the read, a `Clear` during it, a merge and a read that fail; a key named in its row once the window passed and at a stop, and not after a loss, an ended session, a stop that did not drain or without a newer record; a close and an open that come 3 s late with the read's own events, or after the bound; both bounds of the wait under a full queue, and with the losses not readable; events dropped just before a stop; rows stored while a stop drains; the log line; the read's own operations without a row |
-| `MergeContainersTest` | A process that a relative open sent to the host's registry marks, and those it started: its keys have no name after their open, also in rows held when the mark came; other statuses, other processes and the next one of its PID; a name read from the key; an evicted process |
-| `MergeOpenKeysTest` | The names of the open keys: none stored before they are settled; the read's name over an earlier open's; a key closed or opened before the read; an open and a close after it winning, also when stored before the names came; no name before a gap ends, with a gap after the read, with records missing, from a read before the provider ran, from a failed read, or for a late record; the read's own records without a row |
-| `OwnHandlesTest` | A name goes to the object of its own handle, not of the listed one; handles without a row or an address |
+| `MergeContainersTest` | A process whose key by a host's name has a control block below `\REGISTRY\WC`, and those it started, as either session or the start's list tells: its keys have no name after their open, also in rows still held; keys below a certain name keep it, keys below one of its own have none whoever opens them; a copy asked for by its name, another process's key, the next process of its PID; a name read from the key; an evicted process, running or not |
+| `MergeKeyBlocksTest`, `KeyBlocksTest` | Names from control blocks: rows before the operation that tells; one open or two agreeing operations; an open by a whole name, two candidates, two blocks; a reused object and a reused block; an open that comes late; a whole name kept but for a container's; the last quarter of the window; a gap in each channel and records missing without a marker; the rundown with and without missing records; the bound of objects |
+| `OperationPairsTest`, `KeyEvidenceTest`, `BlockNamesTest` | The reach of a pair on both sides, two candidates either way, other threads and operations; what is enough and what conflicts; a block's names over time, the rundown against events, a restart, the bounds |
+| `KeyRundownTest` | The rundown over the fake backend: its names and its calls; each loss and a failure give none; a key named in the capture's rows; a stop and a shutdown during it |
+| `MergeOpenKeysTest` | The names of the open keys: none stored before they are settled; the read's name over an earlier open's, a whole one from the read's time on; a key closed or opened before the read; an open and a close after it winning, also when stored before the names came; no name before a gap ends, with a gap after the read, with records missing, from a read before the provider ran, from a failed read, or for a late record; the read's own records without a row |
+| `OwnHandlesTest` | A name goes to the object of its own handle, not of the listed one; handles without a row or an address; the keys without a name that are still open |
 | `MergeStacksTest` | A user part next to its operation, inside and past the window, before a late operation, across a gap, of a completion, and of two operations of one thread; one without its operation is counted and makes no row |
 | `MergeCommandLineTest` | Command lines of the lengths each build cuts at, cut, whole and of a process that is gone; one read from its own process only; a terminator and half a surrogate pair at the cut |
 | `MergeNamesTest`, `FileRenamesTest`, `UnconfirmedRenamesTest` | A rename seen through the file's other handles and not through a hard link's; a rename without its path or its completion; the name delete that a rename logs, also under another spelling; a name learned since the start over or beside the snapshot's; a reused and a deleted file key |
@@ -453,6 +480,7 @@ one into `fuzz-seeds/qic_load`.
 | `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations, the Image seed also to its fields |
 | `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open files and keys have a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. 4 starts each stopped at once drain whole. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), printing the handles each part leaves by object type, then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |
 | `CaptureRowsAdminTest` (`admin`, `qi_capture_admin_test`) | The whole capture: a file write, a value set, a create, a child process with a 3,000-character command line and a UDP send are rows with path, result, process and stack, the write's with a frame in `ntdll.dll`, loaded long before, and with kernel and user frames, the file and key opened before the start; the write's time between two performance counter reads around it; the costly option starts or reports unavailable; no session or `qi-` thread after a stop, the destructor and the shutdown |
+| `KeyNamesAdminTest` (`admin`, `qi_capture_admin_test`) | A key open before the start that the start's read leaves out has its control block's name; the rundown gives names and its session is gone once `Start` returns. It prints the start's time |
 
 `qi_capture_bench [records per second] [seconds]` (`test/bench/`), built and not run by the tests,
 merges and stores synthetic records with `MergePump`: as fast as one thread can, then at the rate

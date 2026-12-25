@@ -10,35 +10,25 @@
 namespace qi::capture::detail {
 namespace {
 
-constexpr std::uint32_t kReparseGlobal = 0x368;
 constexpr int kMostAncestors = 256;  // Past it the chain is damaged.
-
-[[nodiscard]] bool Marks(const HeldRecord& held) {
-  const RawRecord& record = held.record;
-  return (record.operation == Operation::kRegOpenKey ||
-          record.operation == Operation::kRegCreateKey) &&
-         (record.flags & record_flag::kHasStatus) != 0 && record.status == kReparseGlobal &&
-         !IsWholeKey(Utf16Text(held.Bytes(Part::kName)));
-}
 
 }  // namespace
 
-void ContainerProcesses::Arrived(const HeldRecord& held) {
-  if (Marks(held)) {
-    ++waiting_[held.record.pid];
-    any_ = true;
-  }
+void ContainerProcesses::Expect(std::uint32_t pid) {
+  ++waiting_[pid];
+  any_ = true;
 }
 
-void ContainerProcesses::Taken(const HeldRecord& held, ProcessInstance& process) {
-  if (!Marks(held)) {
-    return;
-  }
-  process.in_container = true;
-  const auto waiting = waiting_.find(held.record.pid);
+void ContainerProcesses::Passed(std::uint32_t pid) {
+  const auto waiting = waiting_.find(pid);
   if (waiting != waiting_.end() && --waiting->second == 0) {
     waiting_.erase(waiting);
   }
+}
+
+void ContainerProcesses::Mark(ProcessTracker& processes, std::uint32_t id) {
+  any_ = true;
+  processes.MarkInContainer(id);
 }
 
 bool ContainerProcesses::Has(const ProcessTracker& processes, std::uint32_t id) const {

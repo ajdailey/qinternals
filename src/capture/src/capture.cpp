@@ -171,61 +171,6 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
   return started;
 }
 
-Result<void> Capture::Shared::HandOverOpenKeys(const std::stop_token& stop) {
-  OpenKeys keys = sessions->ReadOpenKeys(stop);
-  const bool stopped = stop.stop_requested();
-  if (!stopped && keys.end == 0) {  // The read threw.
-    keys.end = environment.now();
-  }
-  const std::scoped_lock lock(mutex);
-  if (stopped && merge_error == 0) {
-    return std::unexpected(Error::Win32(kErrorCancelled, L"start of the capture"));
-  }
-  orders.open_keys = std::move(keys);
-  changed.notify_all();
-  return {};
-}
-
-void Capture::Shared::SettleKeys(Run& run, detail::Merger& merger,
-                                 const detail::MergePump::Turn& turn) {
-  if (!run.stopping && phase.load() == CapturePhase::kStopping) {
-    run.stopping = turn.now;
-  }
-  if (turn.keys_due) {
-    // The last poll can be older than the read.
-    if (const std::optional<LossCounts> losses = sessions->TryPollLosses()) {
-      merger.SettleOpenKeys(LostWithoutMarker(*losses) ? kEventsLost : std::wstring_view());
-      return;
-    }
-  }
-  // By the clock: with a backlog the time of the records taken stands far behind it.
-  if (!merger.OpenKeysOverdue(turn.now, run.stopping)) {
-    return;
-  }
-  if (turn.keys_due) {
-    merger.SettleOpenKeys(L"the losses could not be read in time");
-  } else if (!merger.OpenKeysOverdue(turn.now, std::nullopt)) {
-    merger.SettleOpenKeys(L"the stop still waited for events");
-  } else if (turn.gap_unmarked) {
-    merger.SettleOpenKeys(L"events were dropped, and none came after them in time");
-  } else if (!turn.emptied) {
-    merger.SettleOpenKeys(L"the events waiting were not all read in time");
-  } else {
-    merger.SettleOpenKeys(L"no event from 2 s after the read came in time");
-  }
-}
-
-void Capture::Shared::LogOpenKeys(detail::Merger& merger) const {
-  const std::optional<detail::SettledKeys> settled = merger.TakeSettledKeys();
-  if (settled && log->Enabled(LogLevel::kInfo)) {
-    log->Write(LogLevel::kInfo, L"capture",
-               settled->none_for.empty()
-                   ? std::format(L"open registry keys: {} of {} named, {} refused", settled->named,
-                                 settled->read, settled->refused)
-                   : std::format(L"open registry keys: none named, {}", settled->none_for));
-  }
-}
-
 Result<void> Capture::CheckElevated() const { return shared_->sessions->CheckElevated(); }
 
 bool Capture::Stop() {

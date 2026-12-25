@@ -9,6 +9,7 @@
 #include <string>
 
 #include "qi/capture/capture_specs.h"
+#include "qi/capture/key_block_names.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/record_channel.h"
@@ -121,6 +122,10 @@ class CaptureSessions {
   // of the capture: OpenKeys::incomplete says why, and one WARN is logged unless `stop` ended it.
   // Blocks: call it from a worker, while something drains the channels.
   [[nodiscard]] OpenKeys ReadOpenKeys(const std::stop_token& stop);
+  // The names of the control blocks of the keys in use now, for a running capture, from a session
+  // of its own. Takes none of this class's locks. As for ReadOpenKeys, a failure is only a reason
+  // and one WARN. Blocks: call it from a worker, one call at a time.
+  [[nodiscard]] KeyBlockNames ReadKeyBlocks(const std::stop_token& stop);
   // Lets go of both channels and the open objects, for when nothing reads them any more. The
   // channels' losses so far stay in PollLosses. A consumer still running keeps its channel to its
   // end.

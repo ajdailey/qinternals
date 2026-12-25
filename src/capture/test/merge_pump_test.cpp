@@ -19,7 +19,9 @@
 #include "qi/capture/event_store.h"
 #include "qi/capture/known_process.h"
 #include "qi/capture/open_objects.h"
+#include "qi/capture/raw_record.h"
 #include "qi/capture/record_channel.h"
+#include "registry_records.h"
 
 namespace qi::capture {
 namespace {
@@ -40,13 +42,19 @@ constexpr std::int64_t kFarPast = 100'000'000;  // Every record's window has pas
   return made;
 }
 
+struct PumpLimits {
+  ChannelLimits manifest = kManifestChannelLimits;
+  ChannelLimits kernel = kManifestChannelLimits;
+};
+
 // Two channels, a merger and its pump over a clock the test sets.
 class PumpRig {
  public:
   explicit PumpRig(const detail::MergeOptions& options = test::MillisecondOptions(),
-                   const OpenObjects& open = {},
-                   const ChannelLimits& manifest = kManifestChannelLimits)
-      : manifest_(manifest), merger_(options, open, open.processes, store_) {}
+                   const OpenObjects& open = {}, const PumpLimits& limits = {})
+      : kernel_(limits.kernel),
+        manifest_(limits.manifest),
+        merger_(options, open, open.processes, store_) {}
 
   void Queue(const Rec& rec) {
     test::Push(rec.channel == Channel::kKernel ? kernel_ : manifest_, rec);
@@ -63,7 +71,7 @@ class PumpRig {
  private:
   std::int64_t now_ = kFarPast;
   EventStore store_{StoreLimits{}};
-  RecordChannel kernel_{kManifestChannelLimits};
+  RecordChannel kernel_;
   RecordChannel manifest_;
   detail::Merger merger_;
   std::function<std::int64_t()> clock_ = [this] { return now_; };
@@ -202,7 +210,7 @@ TEST(MergePumpTest, TheOpenKeysAreDueOnceTheWindowHasPassedSinceTheirRead) {
 TEST(MergePumpTest, TheOpenKeysWaitForTheMarkerOfATrailingGap) {
   ChannelLimits two = kManifestChannelLimits;
   two.records = 2;
-  PumpRig rig(AwaitingKeys(), {}, two);
+  PumpRig rig(AwaitingKeys(), {}, {.manifest = two});
   rig.Queue(Query(kRead - 1));
   rig.Queue(Query(kRead + kWindow));  // It alone would make them due.
   rig.Queue(Query(kRead + kWindow));
@@ -220,6 +228,38 @@ TEST(MergePumpTest, TheOpenKeysWaitForTheMarkerOfATrailingGap) {
   ASSERT_FALSE(rows.empty());
   EXPECT_TRUE(std::ranges::none_of(
       rows, [](const Row& row) { return row.path.starts_with(L"\\REGISTRY"); }));
+}
+
+// The marker comes with the channel's next record. Until then a create or delete of a control
+// block, or an open or close of a key, can be among the dropped.
+TEST(MergePumpTest, ATrailingGapOfEitherChannelEndsTheControlBlocksNames) {
+  constexpr std::uint64_t kBlock = 0xFFFF'C000'0000'1000;
+  for (const Channel gap : {Channel::kKernel, Channel::kManifest}) {
+    ChannelLimits three = kManifestChannelLimits;
+    three.records = 3;
+    PumpRig rig(test::MillisecondOptions(), {}, {.manifest = three, .kernel = three});
+    rig.SetNow(kRead);
+    Rec name = Make(Operation::kKcbName, Source::kKernelRegistry, 1);
+    name.record.object = kBlock;
+    name.name = L"\\REGISTRY\\MACHINE\\MOCK";
+    rig.Queue(name);
+    for (const std::int64_t time : {kRead - 2, kRead - 1}) {
+      Rec event = Make(Operation::kKcbOperation, Source::kKernelRegistry, time);
+      event.record.object = kBlock;
+      event.record.info = detail::ClassicOpcode(Operation::kRegQueryKey);
+      rig.Queue(event);
+      rig.Queue(Query(time));
+    }
+    rig.Queue(Make(Operation::kThreadStart, Source::kProcess, kRead));
+    rig.Queue(gap == Channel::kKernel ? Map(kRead)
+                                      : Make(Operation::kThreadStart, Source::kProcess, kRead));
+    rig.SetNow(kFarPast);
+    static_cast<void>(rig.Run());
+    const std::vector<Row> rows = rig.Rows();
+    ASSERT_GE(rows.size(), 2U);
+    EXPECT_EQ(rows.at(0).path, L"");
+    EXPECT_EQ(rows.at(1).path, L"");
+  }
 }
 
 }  // namespace

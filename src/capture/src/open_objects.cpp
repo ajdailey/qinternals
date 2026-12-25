@@ -156,7 +156,7 @@ class SystemOpenObjects final : public OpenObjectSource {
     std::vector<native::DuplicatedHandle> held;
     std::vector<detail::OwnHandle> own;
     std::set<std::uint64_t> seen;
-    std::map<std::uint64_t, std::size_t> refused;  // Handles by object.
+    std::set<std::uint64_t> refused;
     const ReadBounds bounds(stop);
     for (const snapshot::HandleRow& row : taken->rows) {
       if (row.object == 0 || resolver.types().Name(row.type_index) != names::kKeyType ||
@@ -176,11 +176,8 @@ class SystemOpenObjects final : public OpenObjectSource {
                        .name = std::move(named.name.name)});
         held.push_back(*std::move(named.handle));
       } else {
-        ++refused[row.object];
+        refused.insert(row.object);
       }
-    }
-    for (const auto& [object, handles] : refused) {
-      open.refused += handles;
     }
     // A name counts for the address its own duplicate has now, not for the one listed before it.
     open.time = native::PerformanceCounterNow();
@@ -189,6 +186,7 @@ class SystemOpenObjects final : public OpenObjectSource {
       open.incomplete = now.error().ToString();
       return;
     }
+    open.refused = detail::StillOpen(refused, now->handles);
     open.keys = detail::ObjectsOf(std::move(own), now->handles, native::CurrentProcessId());
   }
 

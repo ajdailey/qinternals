@@ -64,9 +64,11 @@ struct Kind {
   std::uint8_t opcode = 0;
 };
 // What Act logs, at least one kind of each class.
-constexpr std::array<Kind, 4> kCaused{{
+constexpr std::array<Kind, 6> kCaused{{
     {.provider = kFileIoClass, .opcode = file_io::kCreate},
     {.provider = kRegistryClass, .opcode = registry_op::kKcbCreate},
+    {.provider = kRegistryClass, .opcode = registry_op::kOpen},
+    {.provider = kRegistryClass, .opcode = registry_op::kClose},
     {.provider = kProcessClass, .opcode = process_op::kStart},
     {.provider = kProcessClass, .opcode = process_op::kEnd},
 }};

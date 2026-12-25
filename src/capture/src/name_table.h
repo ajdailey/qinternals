@@ -41,8 +41,8 @@ class NameTable {
 
   explicit NameTable(const NameLimits& limits) : limits_(limits) {}
 
-  // An empty name or a zero address sets nothing. `opener`: the id of the process whose open gave
-  // the name; 0 for another source.
+  // An empty name or a zero address sets nothing. `opener`: the id of the process whose open by a
+  // whole name the name rests on; 0 for another source.
   void Set(std::uint64_t address, Name name, std::int64_t time, std::uint32_t opener = 0);
   void Erase(std::uint64_t address, std::int64_t time);
   // The entry counts as used; a null name when there is none.

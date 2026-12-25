@@ -50,7 +50,7 @@ struct OpenKeys {
   std::int64_t time = 0;         // Performance counter,
   std::int64_t end = 0;          // and when the read had closed its handles.
   std::vector<OpenObject> keys;  // By object; NT key names.
-  // Handles that could not be duplicated or named, to keys that no other handle named.
+  // Keys still open at `time` that no handle gave a name for: none could be duplicated or named.
   std::size_t refused = 0;
   // Why keys are missing (unelevated, a bound, a stop, a failed read); empty when every handle was
   // looked at.

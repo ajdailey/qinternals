@@ -8,13 +8,9 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <memory>
-#include <mutex>
-#include <new>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -22,13 +18,11 @@
 #include <utility>
 #include <vector>
 
+#include "fake_rundown_backend.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/etw/classic_events.h"
-#include "qi/etw/consumer.h"
 #include "qi/etw/map_file_rundown.h"
-#include "qi/etw/session.h"
-#include "qi/etw/session_backend.h"
 #include "qi/native/etw_calls.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/workers/shutdown.h"
@@ -38,6 +32,9 @@
 namespace qi::etw {
 namespace {
 
+using test::BackendState;
+using test::Fails;
+using test::FakeRundownBackend;
 using test::FileIo;
 using test::Image;
 using test::ImagePayload;
@@ -52,123 +49,13 @@ constexpr std::uint32_t kErrorCancelled = 1223;
 constexpr std::uint32_t kNoResult = 0xFFFFFFFF;
 constexpr std::uint32_t kOtherPid = 700;
 
-// When the fake consumer fails.
-enum class Fails : std::uint8_t { kBeforeEvents, kAfterEvents };
-
-// A source that delivers `events` to its sink, then returns once its session stops, with
-// `fails_with` when set; or fails with it before any event.
-class RundownSource final : public TraceSource {
- public:
-  RundownSource(std::shared_ptr<native::EtwEventSink> sink, std::vector<native::EtwEvent> events,
-                std::optional<Error> fails_with, Fails fails)
-      : sink_(std::move(sink)),
-        events_(std::move(events)),
-        fails_with_(std::move(fails_with)),
-        fails_(fails) {}
-
-  Result<void> Process() override {
-    if (fails_with_ && fails_ == Fails::kBeforeEvents) {
-      return std::unexpected(*fails_with_);
-    }
-    for (const native::EtwEvent& event : events_) {
-      sink_->OnEvent(event);
-    }
-    std::unique_lock lock(mutex_);
-    changed_.wait(lock, [this] { return ended_; });
-    return fails_with_ ? Result<void>(std::unexpected(*fails_with_)) : Result<void>();
-  }
-  void Close() noexcept override { End(); }
-  void End() noexcept {
-    const std::scoped_lock lock(mutex_);
-    ended_ = true;
-    changed_.notify_all();
-  }
-
- private:
-  std::shared_ptr<native::EtwEventSink> sink_;
-  std::vector<native::EtwEvent> events_;
-  std::optional<Error> fails_with_;
-  Fails fails_;
-  std::mutex mutex_;
-  std::condition_variable changed_;
-  bool ended_ = false;
-};
-
-// What the fake backend was asked, and what its session's stop does.
-struct BackendState {
-  std::atomic<int> starts{0};
-  std::atomic<int> stops{0};
-  std::atomic<int> stops_by_name{0};      // By the session itself.
-  std::optional<Error> consumer_fails{};  // The consumer's failure,
-  Fails fails = Fails::kBeforeEvents;     // and when it comes.
-  native::EtwLosses lost_at_stop{};
-  std::optional<Error> stop_fails{};
-  bool open_throws = false;    // The session's Open throws std::bad_alloc.
-  bool outlives_stop = false;  // The stop does not end the consumer: only its trace's close does.
-};
-
-class RundownSession final : public TraceSession {
- public:
-  RundownSession(std::shared_ptr<BackendState> state, std::vector<native::EtwEvent> events)
-      : state_(std::move(state)), events_(std::move(events)) {}
-
-  Result<std::shared_ptr<TraceSource>> Open(std::shared_ptr<native::EtwEventSink> sink) override {
-    if (state_->open_throws) {
-      throw std::bad_alloc();
-    }
-    source_ = std::make_shared<RundownSource>(std::move(sink), events_, state_->consumer_fails,
-                                              state_->fails);
-    return std::shared_ptr<TraceSource>(source_);
-  }
-  Result<std::optional<Error>> EnableProviders() override { return std::nullopt; }
-  Result<void> Flush() override { return {}; }
-  Result<void> EnableFilterEvents() override { return {}; }
-  Result<native::EtwLosses> Losses() override { return native::EtwLosses{}; }
-  Result<void> StopByName() override {
-    state_->stops_by_name.fetch_add(1);
-    return {};
-  }
-  Result<native::EtwLosses> Stop() override {
-    if (source_ && !state_->outlives_stop) {
-      source_->End();
-    }
-    state_->stops.fetch_add(1);
-    if (state_->stop_fails) {
-      return std::unexpected(*state_->stop_fails);
-    }
-    return state_->lost_at_stop;
-  }
-
- private:
-  std::shared_ptr<BackendState> state_;
-  std::vector<native::EtwEvent> events_;
-  std::shared_ptr<RundownSource> source_;
-};
-
-class RundownBackend final : public SessionBackend {
- public:
-  RundownBackend(std::shared_ptr<BackendState> state, std::vector<native::EtwEvent> events)
-      : state_(std::move(state)), events_(std::move(events)) {}
-
-  bool Elevated() override { return true; }
-  Result<std::unique_ptr<TraceSession>> Start(const SessionSpec& /*spec*/) override {
-    state_->starts.fetch_add(1);
-    return std::make_unique<RundownSession>(state_, events_);
-  }
-  Result<void> StopByName(const SessionSpec& /*spec*/) override { return {}; }
-
- private:
-  std::shared_ptr<BackendState> state_;
-  std::vector<native::EtwEvent> events_;
-};
-
 // A run on Workers over a fake session that delivers one view with its end and name events and an
 // image event of another process.
 class RundownRunTest : public ::testing::Test {
  public:
   [[nodiscard]] MapFileRundown::Run Run(std::vector<native::EtwEvent> events) {
     return MakeMapFileRundownRun(workers_, log_,
-                                 std::make_unique<RundownBackend>(state_, std::move(events)));
+                                 std::make_unique<FakeRundownBackend>(state_, std::move(events)));
   }
   [[nodiscard]] std::vector<native::EtwEvent> ViewAndName() const {
     return {FileIo(file_io::kMapFileRundownStart, map_), FileIo(file_io::kMapFileRundownEnd, map_),

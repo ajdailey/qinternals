@@ -158,21 +158,36 @@ using detail::WithLayout;
   return std::nullopt;
 }
 
-// Registry: key control block names (create and rundown) and their deletes. The merge names nothing
-// by them: Kernel-Registry gives the address of the key object, not of its control block.
+// Registry: key control block names (create and rundown) and their deletes, and the operations on a
+// key. Kernel-Registry gives the address of the key object and not of its control block, so the
+// merge pairs the two events of an operation (KeyBlocks).
 [[nodiscard]] Result<std::optional<Draft>> DecodeRegistry(const native::EtwEvent& event,
                                                           etw::SchemaCache& schemas) {
   const std::uint8_t opcode = event.opcode;
-  if (opcode != etw::registry_op::kKcbCreate && opcode != etw::registry_op::kKcbDelete &&
-      opcode != etw::registry_op::kKcbRundownBegin && opcode != etw::registry_op::kKcbRundownEnd) {
-    return std::nullopt;
+  Operation operation = Operation::kKcbName;
+  switch (opcode) {
+    case etw::registry_op::kKcbCreate:
+    case etw::registry_op::kKcbRundownBegin:
+    case etw::registry_op::kKcbRundownEnd:
+      break;
+    case etw::registry_op::kKcbDelete:
+      operation = Operation::kKcbNameDelete;
+      break;
+    default:
+      if (!etw::registry_op::IsKeyOperation(opcode)) {
+        return std::nullopt;
+      }
+      operation = Operation::kKcbOperation;
+      break;
   }
   return WithLayout(event, schemas, What(L"Registry", event),
-                    StartDraft(event, Source::kKernelRegistry,
-                               opcode == etw::registry_op::kKcbDelete ? Operation::kKcbNameDelete
-                                                                      : Operation::kKcbName),
-                    [](FieldCollector& read, Draft& draft) {
+                    StartDraft(event, Source::kKernelRegistry, operation),
+                    [opcode, operation](FieldCollector& read, Draft& draft) {
                       draft.record.object = read.Unsigned(L"KeyHandle");
+                      if (operation == Operation::kKcbOperation) {
+                        draft.record.info = opcode;
+                        return;
+                      }
                       if (const std::optional<std::uint64_t> status = read.IfPresent(L"Status")) {
                         SetStatus(draft, *status);
                       }

@@ -11,24 +11,12 @@
 #include <vector>
 
 #include "qi/capture/record_channel.h"
+#include "registry_records.h"
 
 namespace qi::capture::detail {
 namespace {
 
 constexpr std::wstring_view kGap = L"events were dropped after the read";
-
-// Whether another key object can be at the record's address from this record on.
-[[nodiscard]] bool ChangesKey(const RawRecord& record) noexcept {
-  switch (record.operation) {
-    case Operation::kRegCreateKey:
-    case Operation::kRegOpenKey:
-    case Operation::kRegCloseKey:
-    case Operation::kRegKeyName:
-      return record.object != 0;
-    default:
-      return false;
-  }
-}
 
 // The entry of `object` in `keys`, which are by object; null without one.
 [[nodiscard]] OpenObject* Find(std::vector<OpenObject>& keys, std::uint64_t object) {
@@ -47,6 +35,23 @@ void OpenKeyNames::Arrived(Channel channel, const RawRecord& record) noexcept {
   }
 }
 
+void OpenKeyNames::Before(std::int64_t time, EventNames& names) {
+  if (time > read_time_ && !at_read_.empty()) {
+    for (OpenObject& key : std::exchange(at_read_, {})) {
+      names.SetKey(key.object, std::move(key.name), read_time_);
+    }
+  }
+}
+
+void OpenKeyNames::Give(OpenObject key, EventNames& names) {
+  const EventNames::Found opened = names.Key(key.object);
+  if (!key.name.empty() && opened.name && *opened.name != key.name && IsWholeKey(*opened.name)) {
+    at_read_.push_back(std::move(key));
+  } else {
+    names.SetKey(key.object, std::move(key.name), read_time_);
+  }
+}
+
 void OpenKeyNames::Taken(const RawRecord& record, const MergeOrder& order, EventNames& names) {
   if (awaited_ && ChangesKey(record)) {
     if (early_.size() < kMostEarly) {
@@ -62,8 +67,7 @@ void OpenKeyNames::Taken(const RawRecord& record, const MergeOrder& order, Event
     return;
   }
   for (; !pending_.empty() && pending_.back().after <= order; pending_.pop_back()) {
-    OpenObject& key = pending_.back().key;
-    names.SetKey(key.object, std::move(key.name), read_time_);
+    Give(std::move(pending_.back().key), names);
   }
   if (pending_.empty()) {
     pending_ = {};
@@ -145,7 +149,7 @@ SettledKeys OpenKeyNames::Settle(std::wstring_view missing, const ReorderWindow&
     if (after) {
       pending_.push_back({.after = *after, .key = std::move(key)});
     } else {
-      names.SetKey(key.object, std::move(key.name), read_time_);
+      Give(std::move(key), names);
     }
   }
   std::ranges::sort(pending_, std::ranges::greater{}, &Pending::after);
@@ -162,6 +166,10 @@ std::size_t OpenKeyNames::RetainedBytes() const noexcept {
   std::size_t bytes = (early_.capacity() * sizeof(Early)) + (pending_.capacity() * sizeof(Pending));
   for (const Pending& pending : pending_) {
     bytes += text(pending.key);
+  }
+  bytes += at_read_.capacity() * sizeof(OpenObject);
+  for (const OpenObject& key : at_read_) {
+    bytes += text(key);
   }
   if (keys_) {
     bytes += keys_->keys.capacity() * sizeof(OpenObject);

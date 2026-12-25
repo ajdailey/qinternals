@@ -59,6 +59,12 @@ ProcessTracker::ProcessTracker(const TrackerLimits& limits, std::int64_t join_wi
   }
 }
 
+void ProcessTracker::MarkInContainer(std::uint32_t id) {
+  if (ProcessInstance* process = Find(id)) {
+    process->in_container = true;
+  }
+}
+
 const ProcessInstance* ProcessTracker::Instance(std::uint32_t id) const {
   const auto found = instances_.find(id);
   return found != instances_.end() ? &found->second : nullptr;
@@ -100,13 +106,17 @@ ProcessInstance& ProcessTracker::At(std::uint32_t pid, std::int64_t time) {
   // Events of a process can follow its exit, but not past a gap that may hide the PID's reuse.
   const bool stale = process != nullptr && process->end < gap_ && gap_ <= time;
   if (process == nullptr || stale) {
+    const auto evicted = evicted_running_.find(pid);
+    const std::uint32_t before = evicted != evicted_running_.end() ? evicted->second : 0;
     process = &Create(pid, time);
     process->unknown = true;
+    process->parent = before;
   }
   return *process;
 }
 
 ProcessInstance& ProcessTracker::Create(std::uint32_t pid, std::int64_t start) {
+  evicted_running_.erase(pid);
   const std::uint32_t id = next_id_++;
   ProcessInstance& created =
       instances_
@@ -220,6 +230,8 @@ void ProcessTracker::SetCommandLine(ProcessInstance& process, CommandLine comman
 void ProcessTracker::Exited(std::uint32_t pid, std::int64_t time) {
   if (ProcessInstance* process = RanAt(Newest(pid), time)) {
     End(*process, time);
+  } else {
+    evicted_running_.erase(pid);
   }
 }
 
@@ -331,7 +343,8 @@ std::size_t ProcessTracker::RetainedBytes() const noexcept {
   for (const Unload& unload : unloads_) {
     unloads += unload.path.size() * sizeof(wchar_t);
   }
-  return unloads + (instances_.size() * kInstance) + (newest_.size() * kNewest) +
+  return unloads + (instances_.size() * kInstance) +
+         ((newest_.size() + evicted_running_.size()) * kNewest) +
          (ended_.size() * sizeof(std::uint32_t)) + (modules_ * kModule) + text_bytes_ +
          module_text_bytes_;
 }
@@ -362,6 +375,9 @@ void ProcessTracker::Remove(std::uint32_t id) {
     const auto newest = newest_.find(process.info.key.pid);
     if (newest != newest_.end() && newest->second == id) {
       newest_.erase(newest);
+      if (process.end == kNotEnded) {
+        evicted_running_[process.info.key.pid] = id;
+      }
     }
     ++evicted_;
     instances_.erase(found);

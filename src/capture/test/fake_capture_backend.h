@@ -325,6 +325,8 @@ class FakeBackend final : public CaptureBackend {
   SessionFaults faults{};
   std::shared_ptr<FakeSource> manifest_source = std::make_shared<FakeSource>(L"capture", calls);
   std::shared_ptr<FakeSource> kernel_source = std::make_shared<FakeSource>(L"kernel", calls);
+  SessionFaults keys_faults{};  // The key rundown's.
+  std::shared_ptr<FakeSource> keys_source = std::make_shared<FakeSource>(L"keys", calls);
   std::shared_ptr<std::atomic<bool>> reading = std::make_shared<std::atomic<bool>>(false);
 
   bool Elevated() override { return elevated; }
@@ -361,8 +363,10 @@ class FakeBackend final : public CaptureBackend {
     if (spec.kind == L"kernel" && fail_kernel) {
       return std::unexpected(Error::Win32(kErrorBadLength, L"StartTraceW(kernel)"));
     }
-    return std::make_unique<FakeSession>(
-        spec.kind, calls, spec.kind == L"kernel" ? kernel_source : manifest_source, faults);
+    const bool keys = spec.kind == L"keys";
+    const auto& capture_source = spec.kind == L"kernel" ? kernel_source : manifest_source;
+    return std::make_unique<FakeSession>(spec.kind, calls, keys ? keys_source : capture_source,
+                                         keys ? keys_faults : faults);
   }
   Result<void> StopByName(const etw::SessionSpec& spec) override {
     calls->Add(L"stop by name " + spec.kind);

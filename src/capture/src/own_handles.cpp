@@ -1,7 +1,9 @@
 #include "own_handles.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -26,6 +28,17 @@ std::vector<OpenObject> ObjectsOf(std::vector<OwnHandle> own,
   const auto repeated = std::ranges::unique(objects, {}, &OpenObject::object);
   objects.erase(repeated.begin(), repeated.end());
   return objects;
+}
+
+std::size_t StillOpen(const std::set<std::uint64_t>& objects,
+                      const std::vector<native::SystemHandle>& table) {
+  std::set<std::uint64_t> open;
+  for (const native::SystemHandle& row : table) {
+    if (objects.contains(row.object)) {
+      open.insert(row.object);
+    }
+  }
+  return open.size();
 }
 
 }  // namespace qi::capture::detail

@@ -82,6 +82,7 @@ CaptureSessions::Shared::Shared(workers::Workers& pool, LogSink& sink,
     : workers(&pool),
       log(&sink),
       backend(std::move(capture_backend)),
+      key_rundown(pool, sink, backend),
       session_lock(sink, std::wstring(kComponent), L"capture",
                    {.locked = [this] { ShutdownStopLocked(); },
                     .by_name = [this] { return StopByName(); }}) {}

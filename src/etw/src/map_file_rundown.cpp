@@ -1,9 +1,6 @@
 #include "qi/etw/map_file_rundown.h"
 
-#include <wil/resource.h>
-
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -22,10 +19,9 @@
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
 #include "qi/etw/classic_events.h"
-#include "qi/etw/consumer.h"
+#include "qi/etw/rundown_session.h"
 #include "qi/etw/session.h"
 #include "qi/etw/session_backend.h"
-#include "qi/etw/session_lock.h"
 #include "qi/native/etw_calls.h"
 
 namespace qi::etw {
@@ -35,119 +31,11 @@ constexpr std::wstring_view kComponent = L"etw";
 constexpr std::wstring_view kRundownKind = L"rundown";
 constexpr std::uint32_t kErrorAccessDenied = 5;  // ERROR_ACCESS_DENIED
 constexpr std::uint32_t kErrorOutOfMemory = 14;  // ERROR_OUTOFMEMORY: an exception's stand-in.
-constexpr std::uint32_t kErrorOperationAborted = 995;  // ERROR_OPERATION_ABORTED
-constexpr std::uint32_t kErrorCancelled = 1223;        // ERROR_CANCELLED
-constexpr std::uint32_t kErrorTimeout = 1460;          // ERROR_TIMEOUT
+constexpr std::uint32_t kErrorCancelled = 1223;  // ERROR_CANCELLED
 constexpr std::uint32_t kRundownBufferKib = 256;
 constexpr std::uint32_t kRundownMinimumBuffers = 64;
 constexpr std::uint32_t kRundownMaximumBuffers = 256;
 constexpr std::chrono::seconds kDrainBound{10};
-constexpr std::chrono::milliseconds kStopPoll{100};
-
-// The collector, fed on the consumer thread; read once the thread has ended.
-class CollectingSink final : public native::EtwEventSink {
- public:
-  void OnEvent(const native::EtwEvent& event) noexcept override {
-    delivering_.store(true);
-    try {
-      collector_.Add(event);
-    } catch (const std::exception&) {
-      failed_ = true;  // Out of memory: the views read so far stand, the rundown fails.
-    }
-  }
-
-  // An event has arrived: ProcessTrace is delivering. Any thread.
-  [[nodiscard]] bool delivering() const noexcept { return delivering_.load(); }
-  // Read once the consumer thread has ended.
-  [[nodiscard]] const RundownCollector& collector() const noexcept { return collector_; }
-  [[nodiscard]] bool failed() const noexcept { return failed_; }
-
-  // The consumer's end, on its thread: keeps the first error.
-  void Ended(const Error& error) noexcept {
-    try {
-      const std::scoped_lock lock(mutex_);
-      if (!ended_) {
-        ended_ = error;
-      }
-    } catch (...) {
-      return;  // Out of memory copying the text: the end reads as canceled.
-    }
-  }
-  [[nodiscard]] std::optional<Error> ended() {
-    const std::scoped_lock lock(mutex_);
-    return ended_;
-  }
-
- private:
-  std::atomic<bool> delivering_{false};
-  RundownCollector collector_;
-  bool failed_ = false;
-  std::mutex mutex_;  // Guards ended_; held for no call.
-  std::optional<Error> ended_;
-};
-
-// The rundown's session, set under its SessionLock, which is held across the session calls only:
-// the waits for the first event and for the drain run without it.
-struct RundownSessions {
-  RundownSessions(workers::Workers& pool, LogSink& sink, std::unique_ptr<SessionBackend> sessions)
-      : workers(&pool),
-        log(&sink),
-        backend(std::move(sessions)),
-        session_lock(sink, std::wstring(kComponent), L"map-file rundown",
-                     {.locked = [this] { static_cast<void>(StopLocked()); },
-                      .by_name = [this] { return backend->StopByName(MapFileRundownSession()); }}) {
-  }
-
-  // The session's final losses; nullopt when its stop did not return them, or none runs. Under
-  // session_lock.
-  std::optional<native::EtwLosses> StopLocked() noexcept {
-    const std::unique_ptr<TraceSession> stopping = std::move(session);
-    if (!stopping) {
-      return std::nullopt;
-    }
-    return StopSession(*stopping, kRundownKind, *log, kComponent);
-  }
-  std::optional<native::EtwLosses> Stop() {
-    const std::unique_lock lock = session_lock.Lock();
-    return StopLocked();
-  }
-  // Stop for a scope's end; a lock that fails leaves the session to shutdown step 4.
-  void StopIfPossible() noexcept {
-    try {
-      static_cast<void>(Stop());
-    } catch (...) {
-      return;
-    }
-  }
-
-  workers::Workers* workers;
-  LogSink* log;
-  std::unique_ptr<SessionBackend> backend;
-  std::unique_ptr<TraceSession> session;
-  SessionLock session_lock;
-};
-
-// Polls `done` until it is true, `stop` is requested or kDrainBound passes.
-template <typename Done>
-[[nodiscard]] Result<void> WaitFor(const Done& done, const std::stop_token& stop,
-                                   std::wstring_view what) {
-  const auto deadline = std::chrono::steady_clock::now() + kDrainBound;
-  while (!done()) {
-    if (stop.stop_requested()) {
-      return std::unexpected(Error::Win32(kErrorCancelled, L"map-file rundown canceled"));
-    }
-    if (std::chrono::steady_clock::now() >= deadline) {
-      return std::unexpected(
-          Error::Win32(kErrorTimeout, std::format(L"map-file rundown: {} within 10 s", what)));
-    }
-  }
-  return {};
-}
-
-[[nodiscard]] std::chrono::milliseconds Between(std::chrono::steady_clock::time_point from,
-                                                std::chrono::steady_clock::time_point to) {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(to - from);
-}
 
 }  // namespace
 
@@ -195,92 +83,36 @@ std::wstring ToText(const RundownCounts& counts) {
   return text;
 }
 
-namespace {
-
-[[nodiscard]] Result<RundownViews> RunRundown(RundownSessions& sessions,
-                                              const std::stop_token& stop) {
-  if (!sessions.backend->Elevated()) {
-    return std::unexpected(
-        Error::Win32(kErrorAccessDenied, L"map-file rundown: administrator rights needed"));
-  }
-  const SessionSpec spec = MapFileRundownSession();
-  auto sink = std::make_shared<CollectingSink>();
-  // For an exception below: a failed thread start leaves no session running.
-  auto abandon = wil::scope_exit([&sessions]() noexcept { sessions.StopIfPossible(); });
-  std::shared_ptr<TraceSource> source;
-  {
-    const std::unique_lock lock = sessions.session_lock.Lock();
-    Result<std::unique_ptr<TraceSession>> started = sessions.backend->Start(spec);
-    if (!started) {
-      return std::unexpected(started.error());
-    }
-    sessions.session = *std::move(started);
-    Result<std::shared_ptr<TraceSource>> opened = sessions.session->Open(sink);
-    if (!opened) {
-      static_cast<void>(sessions.StopLocked());
-      return std::unexpected(opened.error());
-    }
-    source = *std::move(opened);
-  }
-  const auto session_started = std::chrono::steady_clock::now();
-  // The session's stop ends ProcessTrace once the last buffer is delivered: that end is expected.
-  Result<Consumer> consumer = Consumer::Start(*sessions.workers, spec.kind, std::move(source),
-                                              [sink](const Error& error) { sink->Ended(error); });
-  if (!consumer) {
-    static_cast<void>(sessions.Stop());
-    return std::unexpected(consumer.error());
-  }
-  // A session stopped before ProcessTrace runs is assumed (not measured) to deliver nothing.
-  const Result<void> started =
-      WaitFor([&sink, &consumer] { return sink->delivering() || consumer->WaitEnded(kStopPoll); },
-              stop, L"no event arrived");
-  if (!started || !sink->delivering()) {
-    static_cast<void>(sessions.Stop());
-    consumer->Close();
-    if (!started) {
-      return std::unexpected(started.error());
-    }
-    // Only a close ends the consumer without `ended`: the stop of shutdown step 2.
-    return std::unexpected(
-        sink->ended().value_or(Error::Win32(kErrorCancelled, L"map-file rundown canceled")));
-  }
-  const auto stopping = std::chrono::steady_clock::now();
-  const std::optional<native::EtwLosses> losses = sessions.Stop();
-  abandon.release();
-  const Result<void> drained = WaitFor([&consumer] { return consumer->WaitEnded(kStopPoll); }, stop,
-                                       L"the consumer did not drain");
-  if (!drained) {
-    consumer->Close();
-    return std::unexpected(drained.error());
-  }
-  if (sink->failed()) {
-    return std::unexpected(Error::Win32(kErrorOutOfMemory, L"map-file rundown: out of memory"));
-  }
-  // The stop ends ProcessTrace with ERROR_OPERATION_ABORTED; any other end lost the views after it.
-  // No end at all is a trace closed during the drain: shutdown step 2.
-  const Error ended = sink->ended().value_or(
-      Error::Win32(kErrorCancelled, L"map-file rundown canceled: the trace was closed"));
-  if (ended.code() != kErrorOperationAborted) {
-    return std::unexpected(ended);
-  }
-  RundownViews result{.views = sink->collector().Views(), .counts = sink->collector().Counts()};
-  result.counts.losses = losses;
-  result.counts.start_to_stop = Between(session_started, stopping);
-  result.counts.stop_to_drained = Between(stopping, std::chrono::steady_clock::now());
-  if (!result.counts.Complete()) {
-    sessions.log->Write(LogLevel::kWarn, kComponent,
-                        L"map-file rundown incomplete: " + ToText(result.counts));
-  }
-  return result;
-}
-
-}  // namespace
-
 MapFileRundown::Run MakeMapFileRundownRun(workers::Workers& workers, LogSink& log,
                                           std::unique_ptr<SessionBackend> backend) {
-  auto sessions = std::make_shared<RundownSessions>(workers, log, std::move(backend));
-  sessions->session_lock.StopAtShutdown(workers, L"map-file rundown", sessions);
-  return [sessions](const std::stop_token& stop) { return RunRundown(*sessions, stop); };
+  const std::shared_ptr<SessionBackend> shared = std::move(backend);
+  const auto session =
+      std::make_shared<RundownSession>(workers, log, shared,
+                                       RundownSession::Options{.what = L"map-file rundown",
+                                                               .spec = MapFileRundownSession(),
+                                                               .attach_bound = kDrainBound,
+                                                               .drain_bound = kDrainBound});
+  return [shared, session, &log](const std::stop_token& stop) -> Result<RundownViews> {
+    if (!shared->Elevated()) {
+      return std::unexpected(
+          Error::Win32(kErrorAccessDenied, L"map-file rundown: administrator rights needed"));
+    }
+    const auto collector = std::make_shared<RundownCollector>();
+    const Result<RundownSession::End> end =
+        session->Run([collector](const native::EtwEvent& event) { collector->Add(event); }, stop);
+    if (!end) {
+      return std::unexpected(end.error());
+    }
+    RundownViews result{.views = collector->Views(), .counts = collector->Counts()};
+    result.counts.losses = end->losses;
+    result.counts.start_to_stop = end->start_to_stop;
+    result.counts.stop_to_drained = end->stop_to_drained;
+    if (!result.counts.Complete()) {
+      log.Write(LogLevel::kWarn, kComponent,
+                L"map-file rundown incomplete: " + ToText(result.counts));
+    }
+    return result;
+  };
 }
 
 MapFileRundown::MapFileRundown(Run run, Clock now) : run_(std::move(run)), now_(std::move(now)) {

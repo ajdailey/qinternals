@@ -44,9 +44,10 @@ struct HeldRecord {
   std::uint32_t gap = 0;           // Its channel's gaps before it: a join ends where this changes.
   Channel channel = Channel::kKernel;
   Operation joined_from = Operation::kNone;
-  bool late = false;  // Older than a record already taken when it arrived.
-  bool used = false;  // Joined to an earlier record: it has no row or effect of its own.
-  bool cut = false;   // Its command line is cut, and the whole one not read yet.
+  bool late = false;          // Older than a record already taken when it arrived.
+  bool used = false;          // Joined to an earlier record: it has no row or effect of its own.
+  bool cut = false;           // Its command line is cut, and the whole one not read yet.
+  std::uint64_t key_use = 0;  // KeyBlocks' number of its operation; 0 for none.
   std::uint64_t stack_match = 0;  // The other part of its stack has this id and has not come.
 
   [[nodiscard]] MergeOrder Order() const noexcept {

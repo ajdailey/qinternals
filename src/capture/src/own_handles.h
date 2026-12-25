@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -21,5 +22,9 @@ struct OwnHandle {
 [[nodiscard]] std::vector<OpenObject> ObjectsOf(std::vector<OwnHandle> own,
                                                 const std::vector<native::SystemHandle>& table,
                                                 std::uint32_t own_pid);
+
+// How many of `objects` still have a handle in `table`: the others were closed meanwhile.
+[[nodiscard]] std::size_t StillOpen(const std::set<std::uint64_t>& objects,
+                                    const std::vector<native::SystemHandle>& table);
 
 }  // namespace qi::capture::detail

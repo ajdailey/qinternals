@@ -49,6 +49,9 @@ class EventNames {
   [[nodiscard]] Found Key(std::uint64_t object) { return keys_.Find(object); }
   // An empty name ends the earlier one. `opener`: as NameTable::Set.
   void SetKey(std::uint64_t object, std::wstring name, std::int64_t time, std::uint32_t opener = 0);
+  void SetKey(std::uint64_t object, Name name, std::int64_t time) {
+    keys_.Set(object, std::move(name), time);
+  }
   void EraseKey(std::uint64_t object, std::int64_t time) { keys_.Erase(object, time); }
 
   [[nodiscard]] std::uint64_t evicted() const noexcept {

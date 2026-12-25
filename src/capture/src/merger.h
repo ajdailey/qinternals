@@ -16,10 +16,12 @@
 #include "container_processes.h"
 #include "event_names.h"
 #include "filter_passes.h"
+#include "key_blocks.h"
 #include "open_key_names.h"
 #include "process_tracker.h"
 #include "qi/capture/event.h"
 #include "qi/capture/event_store.h"
+#include "qi/capture/key_block_names.h"
 #include "qi/capture/known_process.h"
 #include "qi/capture/merge_counters.h"
 #include "qi/capture/open_objects.h"
@@ -76,6 +78,13 @@ class Merger {
   // whether more are due.
   bool Advance(std::int64_t now, MostRows most = {});
   void SetOpenKeys(OpenKeys keys) { open_keys_.Set(std::move(keys)); }
+  // The start's control blocks, before SetOpenKeys.
+  void SetKeyBlocks(KeyBlockNames names) { block_names_ = std::move(names); }
+  // Records of `channel` up to `now` can be missing without a marker so far.
+  void MissingUpTo(Channel channel, std::int64_t now) { key_blocks_.Restart(channel, now); }
+  [[nodiscard]] const KeyBlockCounts& key_block_counts() const noexcept {
+    return key_blocks_.counts();
+  }
   [[nodiscard]] bool AwaitsOpenKeys() const noexcept { return open_keys_.awaited(); }
   // Whether every record from before the read of the open keys can be here at `now`.
   [[nodiscard]] bool OpenKeysDue(std::int64_t now) const noexcept {
@@ -91,6 +100,7 @@ class Merger {
   // dropped then.
   void SettleOpenKeys(std::wstring_view missing) {
     settled_ = open_keys_.Settle(missing, held_, names_);
+    key_blocks_.SetRundown(std::exchange(block_names_, {}), missing.empty());
   }
   // What the wait's end gave, once.
   [[nodiscard]] std::optional<SettledKeys> TakeSettledKeys() noexcept {
@@ -119,6 +129,8 @@ class Merger {
   void OnFile(HeldRecord& held, std::uint32_t slot);
   void OnFileCreate(const HeldRecord& held, StoredEvent row);
   void OnRegistry(const HeldRecord& held);
+  // The key of a registry operation: the name of the key object `object`, or its control block's.
+  [[nodiscard]] EventNames::Found KeyName(const HeldRecord& held, std::uint64_t object);
   void OnProcessStart(HeldRecord& held, std::uint32_t slot);
   void OnKernelProcessStart(const HeldRecord& held);
   // The command line of a kernel start record, whole when it was read from the process that
@@ -152,6 +164,8 @@ class Merger {
   std::optional<SettledKeys> settled_;
   ProcessTracker processes_;
   ContainerProcesses containers_;
+  KeyBlocks key_blocks_;
+  KeyBlockNames block_names_;  // Until they are settled.
   std::int64_t last_time_ = std::numeric_limits<std::int64_t>::min();
   std::int64_t gap_ = kBeforeCapture;  // The latest gap in either channel.
   MergeCounters counters_;

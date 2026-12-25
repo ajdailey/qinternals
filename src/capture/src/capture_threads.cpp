@@ -201,18 +201,22 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
   detail::MergePump pump({.kernel = run.kernel.get(), .manifest = run.manifest.get()}, merger,
                          environment.now);
   steady_clock::time_point next_view = steady_clock::now();
+  LossCounts lost_seen;
   while (!stop.stop_requested()) {
     Orders now_ordered;
+    bool lost = false;
     // With a record from before the read of the open keys missing, no name from it is certain.
     std::wstring_view missing =
         sessions->state() == CaptureState::kEnded ? L"a session ended by itself" : L"";
     {
       const std::scoped_lock lock(mutex);
-      if (missing.empty() && LostWithoutMarker(next.losses)) {
-        missing = kEventsLost;
+      if (LostWithoutMarker(next.losses)) {
+        missing = missing.empty() ? kEventsLost : missing;
+        lost = std::exchange(lost_seen, next.losses) != next.losses;
       }
       now_ordered = std::exchange(orders, {.clear_from = std::nullopt,
                                            .open_keys = std::nullopt,
+                                           .key_blocks = {},
                                            .finish = orders.finish,
                                            .drained = orders.drained,
                                            .deadline = orders.deadline});
@@ -221,10 +225,16 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
       ReplaceStore(run, merger, *now_ordered.clear_from);
     }
     if (now_ordered.open_keys) {
+      merger.SetKeyBlocks(std::move(now_ordered.key_blocks));
       merger.SetOpenKeys(*std::move(now_ordered.open_keys));
     }
     if (!missing.empty() && merger.AwaitsOpenKeys()) {
       merger.SettleOpenKeys(missing);
+    }
+    if (lost) {
+      const std::int64_t now = environment.now();
+      merger.MissingUpTo(Channel::kKernel, now);
+      merger.MissingUpTo(Channel::kManifest, now);
     }
     const detail::MergePump::Turn turn = pump.Run();
     if (merger.AwaitsOpenKeys()) {
@@ -234,6 +244,7 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
     if (now_ordered.finish && (turn.emptied || environment.stop_clock() >= now_ordered.deadline)) {
       const bool complete = turn.emptied && FinishStore(run, merger, now_ordered, stop);
       Measure(run, merger);
+      LogKeyBlocks(merger);
       MergeEnded(run.id, complete, complete ? L"" : L"the stop's bound came before every row");
       return;
     }
@@ -249,6 +260,7 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
     }
   }
   Measure(run, merger);
+  LogKeyBlocks(merger);
   MergeEnded(run.id, false, std::wstring(kCutShort));
 }
 

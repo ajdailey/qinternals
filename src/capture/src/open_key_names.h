@@ -26,7 +26,8 @@ struct SettledKeys {
 // The start's read of the open keys on its way into the merge's names. A key object had its name at
 // OpenKeys::time, so it has it from its last change before that time on: an open or a close. The
 // names wait until every record up to that time can have arrived, and each is given out after the
-// record of that change, in place of the name an earlier open gave. Not thread-safe.
+// record of that change. A differing whole name that an open gave stands until that time: a close
+// and an open at the address can be missing from the records. Not thread-safe.
 class OpenKeyNames {
  public:
   // `awaited`: the rows wait for Set and Settle.
@@ -34,6 +35,8 @@ class OpenKeyNames {
 
   // Every record, as it arrives.
   void Arrived(Channel channel, const RawRecord& record) noexcept;
+  // Before the row of a record of `time`: gives out the names due at the read's time.
+  void Before(std::int64_t time, EventNames& names);
   // Every record, as it leaves the window: gives out the names due after it.
   void Taken(const RawRecord& record, const MergeOrder& order, EventNames& names);
 
@@ -65,6 +68,8 @@ class OpenKeyNames {
   [[nodiscard]] std::size_t RetainedBytes() const noexcept;
 
  private:
+  // Gives out `key`'s name, or keeps it for Before.
+  void Give(OpenObject key, EventNames& names);
   // Why no name can be given out, as the records that left the window tell; empty when they do not.
   [[nodiscard]] std::wstring_view NoneFor(std::wstring_view missing) const noexcept;
 
@@ -95,6 +100,7 @@ class OpenKeyNames {
       std::numeric_limits<std::int64_t>::min();  // The last gap among them.
   std::int64_t read_time_ = 0;                   // OpenKeys::time.
   std::vector<Pending> pending_;                 // The next one last.
+  std::vector<OpenObject> at_read_;              // Given out by Before.
 };
 
 }  // namespace qi::capture::detail

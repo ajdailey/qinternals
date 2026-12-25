@@ -164,14 +164,27 @@ TEST(MergeOpenKeysTest, AKeyOpenedBeforeTheReadIsNamedFromItsOpenOn) {
   EXPECT_EQ(rows.at(2).path, kMachine) << "the key itself told the whole name";
 }
 
-// A close can have had no record, and a key opened through a link has another name.
-TEST(MergeOpenKeysTest, TheReadsNameReplacesAnEarlierOpensWholeOne) {
+// A close can have had no record, and a key opened through a link has another name: from the read's
+// time on its name is certain, before it the open's can be right.
+TEST(MergeOpenKeysTest, TheReadsNameReplacesAnEarlierOpensWholeOneFromItsTimeOn) {
   OpenKeysRig rig;
-  rig.AddAll({Open(kT, kUser), Query(kT + 1), Query(kRead + 1)});
+  rig.AddAll({Open(kT, kUser), Query(kRead), Query(kRead + 1)});
   const std::vector<Row> rows = rig.FinishWith();
   ASSERT_EQ(rows.size(), 3U);
   EXPECT_EQ(rows.at(0).path, kUser) << "the name asked for";
-  EXPECT_EQ(rows.at(1).path, kMachine);
+  EXPECT_EQ(rows.at(1).path, kUser);
+  EXPECT_EQ(rows.at(2).path, kMachine);
+}
+
+// The open's record had left the window before the names came.
+TEST(MergeOpenKeysTest, AStoredOpensWholeNameStandsUntilTheReadToo) {
+  OpenKeysRig rig;
+  rig.Add(Open(kT, kUser));
+  while (rig.merger().Flush(1)) {
+  }
+  rig.AddAll({Query(kRead), Query(kRead + 1)});
+  const std::vector<Row> rows = rig.FinishWith();
+  EXPECT_EQ(rows.at(1).path, kUser);
   EXPECT_EQ(rows.at(2).path, kMachine);
 }
 

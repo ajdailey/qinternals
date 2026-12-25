@@ -25,7 +25,7 @@ session first, then the order their channel delivered, whichever channel arrived
 | Operation and completion | IRP, by the next completion before the IRP's next use and before a gap in its channel | The row has the operation's time, the completion's status and the duration between. Without one inside the window the row is stored `kUnpaired`, with no status |
 | Rename, link and delete path | IRP and file object, either order, not across a gap | Sets the kind and the new path |
 | File path | File object, else file key | Open files at the start, creates, renames, `FileCreate` and `FileRundown` names. An object keeps the name it was opened by, brought up to date with later renames of that name through any object of the file |
-| Registry path | Key object, also of the base key | [Open keys](#names-of-the-open-keys), opens and creates (joined to their base key), key name records. A value's name follows the key's path. Without the key's name the path is the end of one, `kPartialPath`. A process [in a container](#keys-opened-in-a-container) gives no name |
+| Registry path | Key object, also of the base key | [Open keys](#names-of-the-open-keys), opens and creates (joined to their base key), key name records, [control blocks](#names-from-control-blocks). A value's name follows the key's path. Without the key's name the path is the end of one, `kPartialPath`. A process [in a container](#keys-opened-in-a-container) gives no name |
 | Process | PID and time | An instance per start. A record goes to the instance that ran at its time, so a reused PID never takes the earlier process's name |
 | Command line | PID, both sessions' start records in either order | The kernel record's. Windows cuts it at 512 or 1,024 characters by build, so one of 511 or more is read from the process, and kept when it continues the record's text and the process has the create time of the start or of the start's process list. Otherwise the record's text stays, and at a length that can be a cut one (511, 512, 1,023, 1,024) the process's rows carry `kCutCommandLine` and the rows with it in their detail `kCutDetail` |
 | User part of a stack | Match id, in either order | The addresses of the user part, behind the kernel part's ([below](#stacks-in-two-parts)) |
@@ -93,8 +93,8 @@ its last open or close before that time on.
 2. The held records then give each key's last open or close up to the read. The key takes its name
    once that record is stored, or at once without one. Rows before it, of whatever key had the
    address, show no whole path.
-3. The read's name replaces the one an earlier open gave, whole or partial. An open or a close after
-   the read has its usual effect. An open with a relative name just after the read replaces a whole
+3. The read's name replaces the one an earlier open gave: a partial one at that place, a whole one
+   that differs from the read's time on. An open or a close after the read has its usual effect. An open with a relative name just after the read replaces a whole
    name by a partial one, also when it is of the object the read had named.
 
 With a gap of the manifest channel before the read, the names wait until its marker is stored. No
@@ -106,8 +106,8 @@ open key is named when:
 - A record was lost without a marker: events or buffers of a session, or one that could not be
   decoded. Or a session ended by itself before the names were settled.
 
-One INFO line tells how many keys are named, and how many handles were refused to a key that no
-other handle named, or why no key is named.
+One INFO line tells how many keys are named, and how many keys still open after the read no handle
+could name, or why no key is named.
 
 - Past the window's size the oldest rows are stored before the names come, without a whole path.
 - When the close of one key and the open of the next at its address both arrive after manifest
@@ -115,26 +115,71 @@ other handle named, or why no key is named.
   path. With one of them in time no path is wrong.
 - A key renamed after its open and the read keeps the old name, whole, and so do the keys below it.
 
+## Names from control blocks
+
+Some keys no handle names (those of protected processes) and no open names whole (those opened below
+one of them). `detail::KeyBlocks` names them by their key control block, the kernel's object for one
+key, which the kernel session's registry events carry with its name. Its records of blocks and
+operations go to `KeyBlocks` as they arrive and are not held.
+
+1. **Block names** (`BlockNames`). A block has the name of its create event from then to its delete.
+   One from before the capture has its name from the rundown that Windows gives when a registry
+   session stops: `KeyRundown` starts and stops one at the capture's start, before the open keys are
+   read. A block that an event names before the rundown takes nothing from it.
+2. **Pairs** (`OperationPairs`). A manifest record and a kernel event are one operation when both
+   have the same thread and operation, lie within 50 us (`kReachMicroseconds`), and neither has
+   another one in that reach. An open by a whole name is never paired: its event has another key's
+   block.
+3. **Evidence** (`KeyEvidence`), for each key object from one open or close to the next. The base key
+   of one paired open below it is enough. Of other operations two (`kAgreeing`) must have the same
+   block and none another one; beside an open they do not count. A key with two blocks has no name
+   and is counted.
+4. The operations still held count too, but for those of the last 500 ms, whose event in the other
+   session can still come. A row can so take its name from an operation up to 1.5 s after it.
+
+The block's name replaces a missing or partial one. A whole name stays, unless the block's is below
+`\REGISTRY\WC`. When the evidence turns, the name goes from the rows after it.
+
+| Missing | Effect |
+|---|---|
+| Records of the kernel session | Every block's name goes. Later creates name again; the rundown does not |
+| Records of the manifest session | Every key's evidence goes |
+| Records lost without a marker | Both, when the merge sees the count rise |
+| The rundown fails, or loses an event | One WARN; keys of blocks from before the capture stay unnamed |
+| A bound (1,048,576 operations, 524,288 keys) | Everything goes, counted in `names_evicted` |
+| A bound of the names (262,144 blocks, 64 MiB of text) | The name is refused, counted in `names_evicted` |
+
+After missing records no operation of the next 2 s is paired or named. A name given before stays in
+use, as every other does, and its rows carry `kNameBeforeGap`. One INFO line at the merge's end has
+the rundown's names, the keys with two blocks and the restarts at a bound.
+
+- A key that is opened below another before that one has a name keeps its partial path until its own
+  control block is certain.
+- A key's rows stay partial when its operations have no kernel event near, or several.
+
 ## Keys opened in a container
 
 In a process-isolated Windows container a key opened as `\REGISTRY\MACHINE\...` can be the
-container's copy, below `\REGISTRY\WC`, and the open's record has the name asked for. An open or
-create with a relative name that ends in `STATUS_REPARSE_GLOBAL` (0x368) shows such a process.
-`detail::ContainerProcesses` marks it when the record arrives, with every process it started, before
-or after.
+container's copy, below `\REGISTRY\WC`, and the open's record has the name asked for. When the key's
+control block then has a name below `\REGISTRY\WC`, the process that opened it runs in a container.
+`detail::ContainerProcesses` marks it, with every process it started, before or after. A process
+that asked for the copy itself is not marked: services of the host do.
 
-- A key that a marked process opened gives no name to a row, nor to an open below it: the path is
-  partial. The open's own row keeps the name asked for.
-- The names of the start's read, of key name records and of other processes' opens stay.
+- A key that a marked process opened by a whole name has that name in the open's own row only. Later
+  rows have its control block's, or a partial path; so do keys opened below it, by any process.
+- The names of the start's read, of key name records, of control blocks and of other processes'
+  opens stay, also for the keys that a marked process opens below them.
 - The mark ends with the process: the next one with its PID has none. Once a process is marked, an
-  evicted one counts as marked.
+  evicted one counts as marked, and so do the processes it started and the later records of one
+  evicted while it runs.
 
 These rows can still have the host's name, whole:
 
-- Rows stored before the mark: more than 2 s before the first such open.
-- Rows of a container's process that makes no such open and does not descend from one that does, as
+- The open's own row, which has the name asked for.
+- Rows stored before the first operation that shows the container: more than 1.5 s before it, less
+  when a full window stores rows early.
+- Rows of a container's process that opens no such key and does not descend from one that does, as
   far as the start's list and the start records tell.
-- A key that an unmarked process opened below one that a process marked later had opened.
 
 ## Sources
 

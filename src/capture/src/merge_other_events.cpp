@@ -10,6 +10,7 @@
 
 #include "merger.h"
 #include "record_text.h"
+#include "registry_records.h"
 
 namespace qi::capture::detail {
 namespace {
@@ -36,6 +37,30 @@ static_assert(static_cast<unsigned>(Operation::kUdpReceive) -
 
 }  // namespace
 
+EventNames::Found Merger::KeyName(const HeldRecord& held, std::uint64_t object) {
+  const KeyBlocks::Answer block = key_blocks_.KeyOf(held, containers_);
+  if (block.container != 0) {
+    containers_.Mark(processes_, block.container);
+  }
+  EventNames::Found found = names_.Key(object);
+  if (block.given && found.name == block.given && found.name != block.name) {
+    names_.EraseKey(object, found.time);
+    found = {};
+  }
+  // A late record's address can have had another key before the name was learned. In a container
+  // the name an open asked for is not the key's.
+  if ((held.late && found.time > held.record.time) || containers_.Has(processes_, found.opener)) {
+    found = {};
+  }
+  const bool better = block.name && (!found.name || !IsWholeKey(*found.name) ||
+                                     (IsContainerKey(*block.name) && found.name != block.name));
+  if (better) {
+    names_.SetKey(object, block.name, held.record.time);
+    return names_.Key(object);
+  }
+  return found;
+}
+
 void Merger::OnRegistry(const HeldRecord& held) {
   const RawRecord& record = held.record;
   StoredEvent row =
@@ -50,29 +75,26 @@ void Merger::OnRegistry(const HeldRecord& held) {
         (found.name && found.time < gap_ ? event_flag::kNameBeforeGap : 0U) |
         (!path.empty() && !IsWholeKey(path) ? event_flag::kPartialPath : 0U));
   };
-  // A late record's address can have had another key before the name was learned. In a container
-  // the name an open asked for is not the key's.
-  const auto key_name = [this, &held](std::uint64_t object) {
-    EventNames::Found found = names_.Key(object);
-    const bool uncertain =
-        (held.late && found.time > held.record.time) || containers_.Has(processes_, found.opener);
-    return uncertain ? EventNames::Found{} : found;
-  };
   if (record.operation == Operation::kRegCreateKey || record.operation == Operation::kRegOpenKey) {
-    const EventNames::Found base = second.empty() ? key_name(record.key) : EventNames::Found{};
+    const EventNames::Found base = second.empty() ? KeyName(held, record.key) : EventNames::Found{};
     std::wstring path = JoinKey(base.name ? std::wstring_view(*base.name) : second, name);
     row.flags |= name_flags(base, path);
-    ProcessInstance& process = processes_.At(record.pid, row.time);
-    containers_.Taken(held, process);
+    const ProcessInstance& process = processes_.At(record.pid, row.time);
+    // A joined name rests on the open that gave the base's.
+    const bool joined = base.name && !IsWholeKey(name);
+    const std::uint32_t opener = joined ? base.opener : process.info.id;
     Store(held, row, process, path);
     if (failed || held.late) {
       names_.EraseKey(record.object, record.time);
     } else {
-      names_.SetKey(record.object, std::move(path), record.time, process.info.id);
+      const ProcessInstance* asked = processes_.Instance(opener);
+      key_blocks_.Opened(held, path,
+                         {.id = opener, .pid = asked != nullptr ? asked->info.key.pid : 0});
+      names_.SetKey(record.object, std::move(path), record.time, opener);
     }
     return;
   }
-  const EventNames::Found found = key_name(record.object);
+  const EventNames::Found found = KeyName(held, record.object);
   // The event's own key name is set in rundown records only.
   const std::wstring path = JoinKey(found.name ? std::wstring_view(*found.name) : name, second);
   row.flags |= name_flags(found, path);

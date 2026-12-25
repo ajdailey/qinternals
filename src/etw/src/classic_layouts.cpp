@@ -96,9 +96,17 @@ constexpr std::array<std::uint8_t, 5> kInfoOpcodes{69, 70, 71, 74, 75};  // Set,
                                                                          // query, FSCTL.
 constexpr std::array<std::uint8_t, 2> kDirectoryOpcodes{72, 77};  // Enumeration, notification.
 constexpr std::array<std::uint8_t, 1> kFilterOpcodes{file_io::kFilterPreOperation};
-constexpr std::array<std::uint8_t, 4> kKeyOpcodes{registry_op::kKcbCreate, registry_op::kKcbDelete,
-                                                  registry_op::kKcbRundownBegin,
-                                                  registry_op::kKcbRundownEnd};
+constexpr std::array<std::uint8_t, 19> kKeyOpcodes{
+    registry_op::kCreate,          registry_op::kOpen,
+    registry_op::kDelete,          registry_op::kQuery,
+    registry_op::kSetValue,        registry_op::kDeleteValue,
+    registry_op::kQueryValue,      registry_op::kEnumerateKey,
+    registry_op::kEnumerateValue,  registry_op::kQueryMultipleValue,
+    registry_op::kSetInformation,  registry_op::kFlush,
+    registry_op::kKcbCreate,       registry_op::kKcbDelete,
+    registry_op::kKcbRundownBegin, registry_op::kKcbRundownEnd,
+    registry_op::kClose,           registry_op::kSetSecurity,
+    registry_op::kQuerySecurity};
 constexpr std::array<std::uint8_t, 3> kProcessOpcodes{process_op::kStart, process_op::kEnd,
                                                       process_op::kRundownStart};
 

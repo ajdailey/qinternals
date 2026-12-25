@@ -22,6 +22,7 @@ it.
 | `consumer.h` | `TraceSource`, `OpenRealTimeSource`, `Consumer`, `ConsumerEnded` |
 | `clean_stale.h` | `CleanStale`, `SessionControl`, `StaleSessions` |
 | `classic_events.h` | The FileIo, Registry, Process, Image and RT_LostEvent event classes, their opcodes and classic flags; `ReadMapFile`, `ReadFileName`, `ReadImage` |
+| `rundown_session.h` | `RundownSession` |
 | `map_file_rundown.h` | `MappedView`, `RundownViews`, `RundownCounts`, `MapFileRundown`, `MakeMapFileRundownRun`, `RundownCollector`, `MapFileRundownSession`, `kMaxRundownReuse` |
 | `classic_layouts.h` | `ClassicLayout`, `ClassicLayoutKeys` |
 | `schema_cache.h` | `SchemaCache`, `LayoutLookup` |
@@ -96,7 +97,7 @@ takes it only when no call holds it, for a periodic call that can skip a turn (t
 |---|---|---|
 | `services::Counting<Kind>`, one per kind | The Kernel-Network or the Kernel-Disk counters session | `CounterSource::StopByName` |
 | `capture::CaptureSessions` | `capture`, `kernel` | Both, by kind |
-| The map-file rundown (`MakeMapFileRundownRun`) | `rundown` | `rundown` |
+| `RundownSession`, one per kind: the map-file rundown and the capture's key rundown | `rundown`, `keys` | That one |
 
 `SessionBackend` starts sessions (`TraceSession`: open, enable, flush, losses, stop) and stops one by
 name; `MakeSystemSessionBackend` is `Session` under this process's key, and tests use fakes.
@@ -157,6 +158,7 @@ version took 190 to 260 ms on a quiet 26300 and 0.3 to 3.0 s under load, on the 
 | FileIo names | 2 | 0, 32, 35, 36 |
 | FileIo create and operations | 3 | 64 to 75, 77 |
 | FileIo filter callback | 3 | 96 |
+| Registry key operations | 2 | 10 to 21, 27 to 29 |
 | Registry key control blocks | 2 | 22 to 25 |
 | Process | 4 | 1, 2, 3 |
 
@@ -177,10 +179,24 @@ TDH has no schema for the FileIo map events (opcodes 37-40, observed on 26300).
 
 A rundown's name events carry the file key where `FileIo_Name` names the file object.
 
+## Rundown session
+
+`RundownSession` is one named session that runs only for the events Windows logs as a session starts
+and stops. `Run`, on a worker, hands every event to the caller on the consumer's thread:
+
+1. Starts the session and its consumer, and waits up to `attach_bound` for the first event. With
+   `needs_event` a run without one fails; without, it goes on: a quiet system may have none.
+2. Stops the session and waits up to `drain_bound` for the consumer. The result has the stop call's
+   losses, or none when the stop did not return them.
+
+A stop request, the shutdown, a consumer that ends by itself, a passed bound or an exception from
+the caller's function fails the run, and the session is stopped on every path. A failed run can
+return while the function still runs, so the function owns what it writes to.
+
 ## Map-file rundown
 
 `MakeMapFileRundownRun` gives the run that lists the file views of every process, on a worker, over
-a `SessionBackend`:
+a `RundownSession`:
 
 1. Starts system-logger session `QInternals-rundown-<pid>-<create time>` with `VAMAP` for the
    views, `IMAGE_LOAD` for the image events, and `FILE_IO`, `FILE_IO_INIT`, `DISK_FILE_IO` and
@@ -312,6 +328,7 @@ not verified on other builds or on ARM64.
 | `ClassicEventsTest` | Each map event form for both pointer sizes, any other size refused; a name read to its terminator or, without one, to the payload's end, and a payload without a name refused; an Image event for both pointer sizes, every cut before the name refused |
 | `SessionLockTest` | A free lock stops under it; a call held past the bound stops by name with one WARN; two steps share one bound; the step stops only while its owner exists |
 | `RundownCollectorTest`, `RundownCountsTest`, `MapFileRundownTest` | Views named only with an end event of their process, base and key, by an image event or their file key's name event, nameless views kept, every count; without a name event, a System view named by another process's image event, an image without its own view or of another size naming nothing; a key with two image names left unnamed and counted; an image's name kept over a name event that differs, which is counted, the first 8 of them listed, and printed without user names; a deleted name dropped, a renamed file's new one kept; key 0 never named; a `FileRundown` name before its view not kept, a `Name` or `FileCreate` one kept; other Image opcodes left out; each loss alone incomplete, as no map event or no image start event is; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a complete result reused within the caller's period and discarded past it or the cap, an incomplete one not reused |
+| `RundownSessionTest` | Over a fake backend: every event and the stop's losses; a run without an event, with and without the need of one; a drain past its bound; a stop request, a failed start, an exception from the caller |
 | `RundownRunTest` | Over a fake backend: the run names the views delivered and stops its session; a view named by its image event with no `FileRundown` event is a complete run; losses from the stop, and views without an image start event, returned with the views and one WARN, as a run without a map event is; a failed stop made by name; a trace closed during the drain cancels the run; a consumer that fails before the first event ends the run at once with its error, and one that fails after it fails the run with no views kept; an exception after the start stops the session |
 | `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a stop after a stop by name reads as not running; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; a close after the session's stop drops what is queued; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (`System32\ntdll.dll` on every build; on 26300 also `vertdll.dll` under `System32` and `ntdll.dll` under `SysWOW64`), leaves no session, and prints the Windows build, every count, the keys with two names and System's views with their file keys, without user names (`test_support::RundownReport`); two callers share one rundown |
 
