@@ -185,6 +185,7 @@ constexpr std::uint64_t kKeyObject = 0xFFFF'B000'0000'1000;
 TEST(MergePumpTest, TheOpenKeysAreDueOnceTheWindowHasPassedSinceTheirRead) {
   PumpRig rig(AwaitingKeys());
   rig.Queue(Query(kRead - 1));
+  rig.Queue(Query(kRead + kWindow));
   rig.merger().SetOpenKeys(Keys());
   rig.SetNow(kRead + kWindow - 1);
   EXPECT_FALSE(rig.Run().keys_due);
@@ -202,15 +203,15 @@ TEST(MergePumpTest, TheOpenKeysWaitForTheMarkerOfATrailingGap) {
   ChannelLimits two = kManifestChannelLimits;
   two.records = 2;
   PumpRig rig(AwaitingKeys(), {}, two);
-  for (int i = 0; i < 3; ++i) {
-    rig.Queue(Query(kRead - 1));
-  }
+  rig.Queue(Query(kRead - 1));
+  rig.Queue(Query(kRead + kWindow));  // It alone would make them due.
+  rig.Queue(Query(kRead + kWindow));
   ASSERT_NE(rig.dropped(), 0U);
   rig.merger().SetOpenKeys(Keys());
   for (int turn = 0; turn < 2; ++turn) {
     EXPECT_FALSE(rig.Run().keys_due);
   }
-  rig.Queue(Query(kRead + 1));
+  rig.Queue(Query(kRead + kWindow));
   static_cast<void>(rig.Run());
   EXPECT_TRUE(rig.Run().keys_due);
   rig.merger().SettleOpenKeys({});

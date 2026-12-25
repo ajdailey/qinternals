@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "merge_pump.h"
 #include "merger.h"
 #include "qi/capture/capture.h"
 #include "qi/workers/operation.h"
@@ -39,6 +40,7 @@ struct Capture::Shared {
     CaptureThread starter;
     std::size_t open_bytes = 0;  // The open objects' memory, which the sessions hold until
                                  // the merge ends.
+    std::optional<std::int64_t> stopping{};  // When the merge saw that a stop drains.
   };
   // What a turn of the merge does besides its records.
   struct Orders {
@@ -79,8 +81,9 @@ struct Capture::Shared {
   void MergeUntilStopped(Run& run, detail::Merger& merger, const std::stop_token& stop);
   void FlushUntilStopped(const std::stop_token& stop);
 
-  // Settles the names of the open keys once the losses can be polled, also while a stop drains.
-  void SettleDueKeys(detail::Merger& merger);
+  // After `turn`, settles the names of the open keys that are due, once the losses can be polled,
+  // or drops them when the wait has to end. Also while a stop drains.
+  void SettleKeys(Run& run, detail::Merger& merger, const detail::MergePump::Turn& turn);
   // Logs, once, how many names of the open keys the merge has, or why none.
   void LogOpenKeys(detail::Merger& merger) const;
   // Stores what is held, then the trailing gaps; false when `deadline` or `stop` came first.

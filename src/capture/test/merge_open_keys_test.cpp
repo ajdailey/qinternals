@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -110,12 +111,32 @@ TEST(MergeOpenKeysTest, NothingIsStoredUntilTheNamesAreSettled) {
   EXPECT_TRUE(rig.Rows().empty());
   EXPECT_FALSE(rig.merger().OpenKeysDue(kRead + kWindow)) << "none read yet";
   rig.merger().SetOpenKeys(Keys());
+  EXPECT_FALSE(rig.merger().OpenKeysDue(kRead + kWindow)) << "nothing as new came";
+  rig.Add(Query(kRead + kWindow, kOther));
   EXPECT_FALSE(rig.merger().OpenKeysDue(kRead + kWindow - 1));
   EXPECT_TRUE(rig.merger().OpenKeysDue(kRead + kWindow));
   rig.merger().SettleOpenKeys({});
   rig.merger().Advance(kRead + kWindow);
   ASSERT_EQ(rig.Rows().size(), 1U);
   EXPECT_EQ(rig.Rows().at(0).path, kMachine);
+}
+
+// The kernel session has no opens and closes, and another processor's buffer can come after a
+// record that is only a little newer.
+TEST(MergeOpenKeysTest, OnlyAManifestRecordAWindowNewerThanTheReadMakesTheNamesDue) {
+  constexpr std::int64_t kLater = kRead + (2 * kWindow);
+  OpenKeysRig rig;
+  rig.merger().SetOpenKeys(Keys());
+  rig.Add(Make(Operation::kThreadStart, Source::kKernelFile, kLater));
+  EXPECT_FALSE(rig.merger().OpenKeysDue(kLater));
+  rig.Add(Query(kRead + kWindow - 1));
+  EXPECT_FALSE(rig.merger().OpenKeysDue(kLater));
+  EXPECT_FALSE(rig.merger().OpenKeysOverdue(kLater, std::nullopt));
+  EXPECT_TRUE(rig.merger().OpenKeysOverdue(kLater, kRead + kWindow)) << "a stop drains";
+  EXPECT_FALSE(rig.merger().OpenKeysOverdue(kLater, kRead + kWindow + 1));
+  EXPECT_TRUE(rig.merger().OpenKeysOverdue(kLater + kWindow, std::nullopt));
+  rig.Add(Query(kRead + kWindow));
+  EXPECT_TRUE(rig.merger().OpenKeysDue(kLater));
 }
 
 // The key was closed, and its address used again before the read: the earlier rows are another

@@ -61,7 +61,7 @@ void Merger::Add(Channel channel, const RawRecord& record, const PartReader& par
   ++counters_.records;
   counters_.late += held.late ? 1U : 0U;
   held_.JoinStacks(slot);
-  open_keys_.Arrived(record);
+  open_keys_.Arrived(channel, record);
   const bool names_command_line = record.operation == Operation::kKernelProcessStart ||
                                   record.operation == Operation::kKernelProcessRundown;
   if (names_command_line && options_.read_command_line &&

@@ -80,6 +80,11 @@ class Merger {
   [[nodiscard]] bool OpenKeysDue(std::int64_t now) const noexcept {
     return open_keys_.Due(now, window_);
   }
+  // Whether the wait for that has to end. `stopping`: since when a stop drains.
+  [[nodiscard]] bool OpenKeysOverdue(std::int64_t now,
+                                     std::optional<std::int64_t> stopping) const noexcept {
+    return open_keys_.Overdue(now, window_, stopping);
+  }
   // Takes over the names of the open keys and ends the wait for them. `missing`, a static text,
   // tells why a record from before their read can be missing without a marker: the names are
   // dropped then.

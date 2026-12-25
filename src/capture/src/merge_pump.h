@@ -26,6 +26,7 @@ class MergePump {
     std::size_t taken = 0;
     bool emptied = false;   // Both channels.
     bool keys_due = false;  // Every record from before the open keys' read is here.
+    std::int64_t safe = 0;  // Up to when every queued record was taken.
     bool idle = false;      // Nothing is left to do until more records come or time passes.
   };
 

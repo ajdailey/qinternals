@@ -228,8 +228,8 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
       merger.SettleOpenKeys(missing);
     }
     const detail::MergePump::Turn turn = pump.Run();
-    if (turn.keys_due) {
-      SettleDueKeys(merger);
+    if (merger.AwaitsOpenKeys()) {
+      SettleKeys(run, merger, turn);
     }
     LogOpenKeys(merger);
     if (now_ordered.finish && (turn.emptied || environment.stop_clock() >= now_ordered.deadline)) {
@@ -253,10 +253,18 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
   MergeEnded(run.id, false, std::wstring(kCutShort));
 }
 
-void Capture::Shared::SettleDueKeys(detail::Merger& merger) {
-  // The last poll can be older than the read.
-  if (const std::optional<LossCounts> losses = sessions->TryPollLosses()) {
-    merger.SettleOpenKeys(LostWithoutMarker(*losses) ? kEventsLost : std::wstring_view());
+void Capture::Shared::SettleKeys(Run& run, detail::Merger& merger,
+                                 const detail::MergePump::Turn& turn) {
+  if (!run.stopping && phase.load() == CapturePhase::kStopping) {
+    run.stopping = turn.safe;
+  }
+  if (turn.keys_due) {
+    // The last poll can be older than the read.
+    if (const std::optional<LossCounts> losses = sessions->TryPollLosses()) {
+      merger.SettleOpenKeys(LostWithoutMarker(*losses) ? kEventsLost : std::wstring_view());
+    }
+  } else if (merger.OpenKeysOverdue(turn.safe, run.stopping)) {
+    merger.SettleOpenKeys(L"no event from after the read came in time");
   }
 }
 

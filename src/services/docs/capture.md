@@ -31,7 +31,8 @@ exports only while neither runs: a start empties the store. `CaptureController` 
   then stopped.
 - `Ticket::Cancel` reaches the reads of the open files and keys between two names. A cancel that
   comes after both loses: the completion then has a running capture, which the controller stops.
-- The first rows come about 2 s after the start's end, when the names of the open keys are settled.
+- The first rows come about 2 s after the start's end, when the names of the open keys are settled,
+  and at most 6 s after it when no newer event comes.
 - A failed or canceled start delivers no update after its completion.
 
 ## State

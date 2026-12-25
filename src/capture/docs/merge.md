@@ -85,8 +85,10 @@ time.
 name and address at one time, `OpenKeys::time`, while the registry provider ran, so it had them from
 its last open or close before that time on.
 
-1. No row is stored until 2 s after the read, when the records from before it have arrived, and the
-   merge has polled the losses.
+1. No row is stored until 2 s after the read, when a manifest record 2 s newer than the read has
+   arrived, so that the ones from before it have too, and the merge has polled the losses. Without
+   such a record 6 s after the read, or 2 s into a stop's drain, the wait ends and no key is named.
+   A stop that has drained needs none.
 2. The held records then give each key's last open or close up to the read. The key takes its name
    once that record is stored, or at once without one. Rows before it, of whatever key had the
    address, show no whole path.
@@ -106,9 +108,9 @@ open key is named when:
 One INFO line tells how many keys are named, or why none is.
 
 - Past the window's size the oldest rows are stored before the names come, without a whole path.
-- When the close of one key and the open of the next at its address both arrive more than 2 s after
-  their times, the first key's rows before its close have the next one's whole path. With one of them
-  in time no path is wrong.
+- When the close of one key and the open of the next at its address both arrive after manifest
+  records more than 2 s newer, the first key's rows before its close can have the next one's whole
+  path. With one of them in time no path is wrong.
 - A key renamed after its open or the read keeps the old name, whole, and so do the keys below it.
 
 ## Sources

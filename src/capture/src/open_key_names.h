@@ -10,6 +10,7 @@
 #include "event_names.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/raw_record.h"
+#include "qi/capture/record_channel.h"
 #include "reorder_window.h"
 
 namespace qi::capture::detail {
@@ -31,16 +32,27 @@ class OpenKeyNames {
   OpenKeyNames(bool awaited, CaptureThread reader) noexcept : awaited_(awaited), reader_(reader) {}
 
   // Every record, as it arrives.
-  void Arrived(const RawRecord& record) noexcept;
+  void Arrived(Channel channel, const RawRecord& record) noexcept;
   // Every record, as it leaves the window: gives out the names due after it. `gap`: the latest gap.
   void Taken(const RawRecord& record, const MergeOrder& order, EventNames& names, std::int64_t gap);
 
   // After the wait's end the names are dropped.
   void Set(OpenKeys keys);
   [[nodiscard]] bool awaited() const noexcept { return awaited_; }
-  // Whether the names are there and `window` has passed since their read.
+  // Whether every record from before the read can be here: `window` has passed since, and the
+  // manifest channel, which has the opens and closes, has given a record as new. One a little newer
+  // than the read does not do: another processor's buffer can still come, up to `window` late.
   [[nodiscard]] bool Due(std::int64_t now, std::int64_t window) const noexcept {
-    return awaited_ && keys_ && now - keys_->time >= window;
+    return awaited_ && keys_ &&
+           (keys_->keys.empty() ||
+            (now - keys_->time >= window && newest_manifest_ - keys_->time >= window));
+  }
+  // Whether the wait for that record ends without it. `stopping`: since when a stop drains, after
+  // which no new event comes.
+  [[nodiscard]] bool Overdue(std::int64_t now, std::int64_t window,
+                             std::optional<std::int64_t> stopping) const noexcept {
+    return awaited_ && keys_ &&
+           (now - keys_->time >= kMostWindows * window || (stopping && now - *stopping >= window));
   }
   // Ends the wait. `missing`, a static text, tells why a record from before the read can be
   // missing: no name is certain then, and none is given out. Empty when none is missing.
@@ -58,6 +70,9 @@ class OpenKeyNames {
   // Changes kept from records that left the window before the names were settled.
   static constexpr std::size_t kMostEarly = std::size_t{1} << 20;
 
+  // Windows after the read in which the manifest record has to come.
+  static constexpr std::int64_t kMostWindows = 3;
+
   struct Early {
     std::uint64_t object = 0;
     std::int64_t time = 0;
@@ -72,6 +87,7 @@ class OpenKeyNames {
   std::optional<OpenKeys> keys_;                                 // Until they are settled.
   std::int64_t end_ = std::numeric_limits<std::int64_t>::max();  // OpenKeys::end, once known.
   std::int64_t first_registry_ = std::numeric_limits<std::int64_t>::max();
+  std::int64_t newest_manifest_ = 0;
   std::vector<Early> early_;
   bool early_cut_ = false;
   std::int64_t early_marker_ =

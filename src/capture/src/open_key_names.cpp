@@ -38,7 +38,10 @@ constexpr std::wstring_view kGap = L"events were dropped after the read";
 
 }  // namespace
 
-void OpenKeyNames::Arrived(const RawRecord& record) noexcept {
+void OpenKeyNames::Arrived(Channel channel, const RawRecord& record) noexcept {
+  if (awaited_ && channel == Channel::kManifest) {
+    newest_manifest_ = std::max(newest_manifest_, record.time);
+  }
   if (awaited_ && record.source == Source::kRegistry) {
     first_registry_ = std::min(first_registry_, record.time);
   }
