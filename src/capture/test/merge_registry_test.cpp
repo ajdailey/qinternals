@@ -122,5 +122,13 @@ TEST(MergeRegistryTest, AKeyOpenBeforeTheStartIsNamed) {
   EXPECT_EQ(rig.Finish().at(0).path, std::wstring(kMachine) + L"\\V");
 }
 
+TEST(MergeRegistryTest, AnOpenWithoutANameEndsTheKeyObjectsEarlierName) {
+  MergeRig rig;
+  rig.AddAll({OpenKey(kT, kMachine), OpenKey(kT + 1, L""), SetValue(kT + 2, kKeyObject, L"V")});
+  const Row row = rig.Finish().back();
+  EXPECT_EQ(row.path, L"V");
+  EXPECT_TRUE(row.Has(event_flag::kPartialPath));
+}
+
 }  // namespace
 }  // namespace qi::capture

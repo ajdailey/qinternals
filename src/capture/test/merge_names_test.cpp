@@ -68,6 +68,30 @@ constexpr std::int64_t kLater = 10;  // After four of them.
   return rows.empty() ? L"no row" : rows.back().path;
 }
 
+// The kernel session's close can come after the other's and give the object its key's name again.
+TEST(MergeNamesTest, ACreateWithoutAPathEndsTheObjectsEarlierName) {
+  constexpr std::uint64_t kNewKey = kKey + 0x100;
+  constexpr std::int64_t kClosed = kT + (2 * kStep);
+  constexpr std::int64_t kWritten = kT + (2 * kLater);
+  for (const Operation create : {Operation::kFileCreate, Operation::kKernelFileCreate}) {
+    MergeRig rig;
+    rig.AddAll(Create(kT, kObject, kPathA));
+    rig.AddAll(Write(kT + kStep, kObject));
+    rig.AddAll({FileOp(Operation::kFileClose, kClosed), FileEnd(kClosed + 1)});
+    Rec kernel_close = Make(Operation::kKernelFileOperation, Source::kKernelFile, kClosed + 2);
+    kernel_close.record.object = kObject;
+    kernel_close.record.key = kKey;
+    rig.Add(kernel_close);
+    Rec open = Make(create, create == Operation::kFileCreate ? Source::kFile : Source::kKernelFile,
+                    kT + kLater);
+    open.record.object = kObject;
+    rig.Add(open);
+    rig.AddAll({FileOp(Operation::kFileWrite, kWritten, {.object = kObject, .key = kNewKey}),
+                FileEnd(kWritten + 1)});
+    EXPECT_EQ(rig.Finish().back().path, L"");
+  }
+}
+
 TEST(MergeNamesTest, ARenameReachesTheFilesOtherHandles) {
   MergeRig rig;
   rig.AddAll(Create(kT, kObject, kPathA));

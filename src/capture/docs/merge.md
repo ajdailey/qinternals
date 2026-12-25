@@ -13,7 +13,10 @@ session first, then the order their channel delivered, whichever channel arrived
   with `event_flag::kLate`, and sets no name.
 - Past the window's record or byte bound the oldest record leaves early.
 - `dropped_before` and a trailing gap become a `kDropped` row at their place: `value` is the count,
-  `info` the `Channel`. A session's own losses have no place in time and stay counters.
+  `info` the `Channel`.
+- Events and buffers a session itself lost have no place in time. They stay counters, and no join
+  sees a gap there: after a lost close and a lost create, rows have the earlier object's name,
+  without `kNameBeforeGap`.
 
 ## Joins
 
@@ -28,15 +31,15 @@ session first, then the order their channel delivered, whichever channel arrived
 | User part of a stack | Match id, in either order | The addresses of the user part, behind the kernel part's ([below](#stacks-in-two-parts)) |
 | Stack module | Address, in the modules loaded at the row's time | The images and drivers of the start's rundown, whatever the time of its record, then each load and unload. A kernel session's load or unload that comes late changes nothing. Kernel addresses use the drivers |
 
-A name ends with its object: a file object at its close or a failed create, a file key at its name's
-delete, a key object at its close or a failed open, a KCB at its delete. A rename logs the old
-name's delete inside the operation, which ends nothing: a delete between the rename and its
-completion, or of the name the rename took from the key. Any other delete ends the key's name
-whatever its spelling, as a file opened by its short name is deleted by its long one. A rename whose
-completion was lost takes every delete of its old name as its own, since both sessions report one. A
-rename without a path removes the old name from every object that had it. A name learned before a
-gap stays in use, and its rows carry `kNameBeforeGap`: the gap can hold the event that ended it. An
-ended process takes no record after a gap.
+A name ends with its object: a file object at its close, or at a create that failed or has no path,
+a file key at its name's delete, a key object at its close or a failed open, a KCB at its delete. A
+rename logs the old name's delete inside the operation, which ends nothing: a delete between the
+rename and its completion, or of the name the rename took from the key. Any other delete ends the
+key's name whatever its spelling, as a file opened by its short name is deleted by its long one. A
+rename whose completion was lost takes every delete of its old name as its own, since both sessions
+report one. A rename without a path removes the old name from every object that had it. A name
+learned before a gap stays in use, and its rows carry `kNameBeforeGap`: the gap can hold the event
+that ended it. An ended process takes no record after a gap.
 
 - A rename that failed and whose completion was lost keeps the file's name past the file's own
   delete, until the key's next name.

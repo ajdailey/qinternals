@@ -69,6 +69,10 @@ EventNames::Found EventNames::File(std::uint64_t object, std::uint64_t key, bool
 
 void EventNames::SetFile(std::uint64_t object, std::uint64_t key, std::wstring path,
                          std::int64_t time) {
+  if (path.empty()) {
+    objects_.Erase(object, time);
+    return;
+  }
   const Name name = Share(std::move(path));
   objects_.Set(object, name, time);
   file_keys_.Set(key, name, time);
@@ -118,6 +122,10 @@ EventNames::Found EventNames::Key(std::uint64_t object) {
 }
 
 void EventNames::SetKey(std::uint64_t object, std::wstring name, std::int64_t time) {
+  if (name.empty()) {
+    keys_.Erase(object, time);
+    return;
+  }
   keys_.Set(object, Share(std::move(name)), time);
 }
 

@@ -30,6 +30,7 @@ class EventNames {
   // key's name learned since stands over it when the two end in different file names. With one file
   // name the key's is another link's, or an earlier path of the file.
   [[nodiscard]] Found File(std::uint64_t object, std::uint64_t key, bool learn);
+  // A create. Without a path the object has no name, and its earlier one ends.
   void SetFile(std::uint64_t object, std::uint64_t key, std::wstring path, std::int64_t time);
   // Without its new name, none is better than the old one.
   void RenameFile(const FileRename& rename);
@@ -48,6 +49,7 @@ class EventNames {
   // A key object's name, else that of the key control block at the same address; a whole one of
   // either before a partial one.
   [[nodiscard]] Found Key(std::uint64_t object);
+  // An empty name ends the earlier one.
   void SetKey(std::uint64_t object, std::wstring name, std::int64_t time);
   void EraseKey(std::uint64_t object, std::int64_t time) { keys_.Erase(object, time); }
   void SetControlBlock(std::uint64_t block, std::wstring name, std::int64_t time);
