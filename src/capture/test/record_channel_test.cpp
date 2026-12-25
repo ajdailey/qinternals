@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -169,13 +170,20 @@ TEST(RecordChannelTest, AZeroLimitIsRefused) {
                std::invalid_argument);
 }
 
-// How much `make` adds to the process's physical memory.
+// How much `make` adds to the process's physical memory: the median of several attempts, since the
+// rest of the process can take or give back memory during one.
 template <typename Make>
 [[nodiscard]] std::size_t Added(const Make& make) {
-  const std::size_t before = native::testing::WorkingSetBytes();
-  const auto made = make();
-  const std::size_t after = native::testing::WorkingSetBytes();
-  return after > before ? after - before : 0;
+  constexpr std::size_t kAttempts = 5;
+  std::array<std::size_t, kAttempts> added{};
+  for (std::size_t& bytes : added) {
+    const std::size_t before = native::testing::WorkingSetBytes();
+    const auto made = make();
+    const std::size_t after = native::testing::WorkingSetBytes();
+    bytes = after > before ? after - before : 0;
+  }
+  std::ranges::sort(added);
+  return added.at(kAttempts / 2);
 }
 
 // The physical memory AddressSanitizer itself takes for `allocated` bytes: it keeps one shadow byte
@@ -201,8 +209,10 @@ TEST(RecordChannelTest, AnIdleChannelTakesNoPhysicalMemory) {
   if (untouched > kLarge.bytes / 2) {
     GTEST_SKIP() << "this build's allocator writes to what it allocates";
   }
-  EXPECT_LT(Added([] { return std::make_unique<RecordChannel>(kLarge); }),
-            (16 * kMebibyte) + ShadowBytes(kReserved));
+  constexpr std::size_t kLimit = (16 * kMebibyte) + ShadowBytes(kReserved);
+  EXPECT_LT(Added([] { return std::make_unique<RecordChannel>(kLarge); }), kLimit);
+  EXPECT_GT(Added([] { return std::vector<std::byte>(kReserved); }), kLimit)
+      << "memory that is written shows";
 }
 
 }  // namespace
