@@ -28,7 +28,9 @@ qi_add_core_library(
   src/merger.cpp
   src/module_list.cpp
   src/name_table.cpp
+  src/open_key_names.cpp
   src/open_objects.cpp
+  src/own_handles.cpp
   src/payload_fields.cpp
   src/path_name_use.cpp
   src/process_tracker.cpp
@@ -60,6 +62,7 @@ target_link_libraries(
 # wrong.
 qi_add_test(
   capture
+  test/capture_open_keys_test.cpp
   test/capture_sessions_test.cpp
   test/capture_sink_test.cpp
   test/capture_stop_test.cpp
@@ -80,6 +83,7 @@ qi_add_test(
   test/merge_memory_test.cpp
   test/merge_names_test.cpp
   test/merge_network_test.cpp
+  test/merge_open_keys_test.cpp
   test/merge_order_test.cpp
   test/merge_process_test.cpp
   test/merge_pump_test.cpp
@@ -87,6 +91,7 @@ qi_add_test(
   test/merge_stack_modules_test.cpp
   test/merge_stacks_test.cpp
   test/name_table_test.cpp
+  test/own_handles_test.cpp
   test/qic_fuzz_test.cpp
   test/qic_changes.cpp
   test/qic_format_test.cpp

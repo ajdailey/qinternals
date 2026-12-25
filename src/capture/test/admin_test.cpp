@@ -197,7 +197,7 @@ class CaptureAdminTest : public ::testing::Test {
     report(L"sockets");
     EXPECT_TRUE(test_support::SuspendedChild().started());
     report(L"child process");
-    static_cast<void>(MakeSystemOpenObjects(names_, native::RunProbes(), log_)->Read({}));
+    static_cast<void>(MakeSystemOpenObjects(names_, native::RunProbes(), log_)->ReadFiles({}));
     report(L"open-handle snapshot");
     WarmUpSession();
     EXPECT_EQ(ConsumersLeft(), std::vector<std::wstring>{});
@@ -351,7 +351,11 @@ TEST_F(CaptureAdminTest, TheOpenHandleSnapshotNamesObjectsOpenedBeforeTheStart) 
     const std::wstring* file_name = FindOpenObject(open->files, file_object);
     ASSERT_NE(file_name, nullptr);
     EXPECT_TRUE(file_name->ends_with(L"opened-before.txt")) << *file_name;
-    const std::wstring* key_name = FindOpenObject(open->keys, key_object);
+    const OpenKeys keys = sessions->ReadOpenKeys(std::stop_token());
+    EXPECT_TRUE(keys.incomplete.empty()) << keys.incomplete;
+    EXPECT_LE(keys.time, keys.end);
+    EXPECT_TRUE(std::ranges::is_sorted(keys.keys, {}, &OpenObject::object));
+    const std::wstring* key_name = FindOpenObject(keys.keys, key_object);
     ASSERT_NE(key_name, nullptr);
     EXPECT_NE(key_name->find(L"QInternalsTest"), std::wstring::npos);
     EXPECT_TRUE(sessions->Stop()) << DrainError(*sessions);
@@ -397,6 +401,9 @@ class HoldingBackend final : public CaptureBackend {
   bool Elevated() override { return system_->Elevated(); }
   OpenObjects ReadOpenObjects(const std::stop_token& stop) override {
     return system_->ReadOpenObjects(stop);
+  }
+  OpenKeys ReadOpenKeys(const std::stop_token& stop) override {
+    return system_->ReadOpenKeys(stop);
   }
   Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
     Result<std::unique_ptr<etw::TraceSession>> started = system_->Start(spec);

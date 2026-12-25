@@ -448,7 +448,7 @@ each architecture:
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, host names of addresses, and the symbol engine over the shipped `dbghelp.dll` |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
-| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open-handle snapshot, the event decoders, the bounded queues with their loss accounting, the merge, the store, the CSV export and the capture file format |
+| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open files and keys at the start, the event decoders, the bounded queues with their loss accounting, the merge, the store, the CSV export and the capture file format |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |

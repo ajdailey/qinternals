@@ -71,6 +71,19 @@ class ReorderWindow {
   [[nodiscard]] std::uint32_t First() const;
   // First's record leaves the order and stays in its slot and its chain.
   void TakeFirst();
+  // Visits `channel`'s held records but one that was taken, in no order.
+  template <typename Visit>
+  void ForEach(Channel channel, const Visit& visit) const {
+    for (std::uint32_t slot = runs_.at(static_cast<std::size_t>(channel)).first; slot != kNoSlot;
+         slot = slots_.At(slot).queued) {
+      visit(slots_.At(slot));
+    }
+    for (const Entry& entry : heap_) {
+      if (entry.order.channel == channel) {
+        visit(slots_.At(entry.slot));
+      }
+    }
+  }
   // Frees a taken record's slot.
   void Release(std::uint32_t slot);
   void SetJoined(HeldRecord& held, std::wstring text);

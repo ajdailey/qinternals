@@ -45,5 +45,14 @@ TEST(LossWarningsTest, EachReasonWarnsOncePerCapture) {
   EXPECT_EQ(log.Count(L"WARN"), 10U);
 }
 
+TEST(LossCountsTest, OnlyADroppedRecordHasAMarker) {
+  EXPECT_FALSE(LostWithoutMarker({.dropped = 1, .gaps = 1}));
+  for (const LossCounts& lost :
+       {LossCounts{.decode_failed = 1}, LossCounts{.oversized = 1}, LossCounts{.decoder_threw = 1},
+        LossCounts{.events_lost = 1}, LossCounts{.buffers_lost = 1}}) {
+    EXPECT_TRUE(LostWithoutMarker(lost));
+  }
+}
+
 }  // namespace
 }  // namespace qi::capture

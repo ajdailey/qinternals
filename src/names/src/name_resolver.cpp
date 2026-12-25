@@ -135,41 +135,52 @@ HandleName NameResolver::TokenName(void* token, const std::stop_token& stop) {
 }
 
 HandleName NameResolver::Resolve(const HandleRef& ref, const std::stop_token& stop) {
+  return ResolveHeld(ref, stop).name;
+}
+
+HeldName NameResolver::ResolveHeld(const HandleRef& ref, const std::stop_token& stop) {
   if (stop.stop_requested()) {
-    return FailedName(Error::Win32(kErrorCancelled, L"name query canceled"));
+    return {.name = FailedName(Error::Win32(kErrorCancelled, L"name query canceled")),
+            .handle = std::nullopt};
   }
   const Holder& holder = HolderOf(ref.process, ref.listed);
   if (!holder.process) {
-    return holder.refusal;
+    return {.name = holder.refusal, .handle = std::nullopt};
   }
   const std::wstring_view type = types_.Name(ref.type_index);
   Result<native::DuplicatedHandle> copy =
       native::DuplicatedHandle::Duplicate(*holder.process, ref.handle, AccessFor(type));
   if (!copy) {
-    return RefusedDuplicate(holder, copy.error());
+    return {.name = RefusedDuplicate(holder, copy.error()), .handle = std::nullopt};
   }
+  HandleName name = NameOf(*copy, type, stop);
+  return {.name = std::move(name), .handle = *std::move(copy)};
+}
+
+HandleName NameResolver::NameOf(const native::DuplicatedHandle& copy, std::wstring_view type,
+                                const std::stop_token& stop) {
   if (!type.empty()) {
-    const Result<std::wstring> now = native::QueryObjectTypeName(copy->get());
+    const Result<std::wstring> now = native::QueryObjectTypeName(copy.get());
     if (now && *now != type) {
       return Reason(NameReason::kHandleClosed);  // Closed, and the value reused.
     }
   }
   if (type == kKeyType) {
-    return sources_.keys->Query(copy->get());
+    return sources_.keys->Query(copy.get());
   }
   if (type == kProcessType) {
-    const Result<std::uint32_t> pid = native::ProcessIdOfHandle(copy->get());
+    const Result<std::uint32_t> pid = native::ProcessIdOfHandle(copy.get());
     return pid ? Named(ProcessLabel(*pid)) : FailedName(pid.error());
   }
   if (type == kThreadType) {
-    const Result<native::ThreadIdentity> ids = native::ThreadIdentityOfHandle(copy->get());
+    const Result<native::ThreadIdentity> ids = native::ThreadIdentityOfHandle(copy.get());
     return ids ? Named(std::format(L"{}: {}", ProcessLabel(ids->pid), ids->tid))
                : FailedName(ids.error());
   }
   if (type == kTokenType) {
-    return TokenName(copy->get(), stop);
+    return TokenName(copy.get(), stop);
   }
-  return sources_.names->Query(copy->get());
+  return sources_.names->Query(copy.get());
 }
 
 }  // namespace qi::names

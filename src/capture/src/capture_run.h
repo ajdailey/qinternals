@@ -36,12 +36,14 @@ struct Capture::Shared {
     std::shared_ptr<const OpenObjects> open;
     std::shared_ptr<EventStore> store;
     native::PerformanceClock clock;
+    CaptureThread starter;
     std::size_t open_bytes = 0;  // The open objects' memory, which the sessions hold until
                                  // the merge ends.
   };
   // What a turn of the merge does besides its records.
   struct Orders {
     std::optional<std::int64_t> clear_from;
+    std::optional<OpenKeys> open_keys;  // The start's read, for the merger.
     bool finish = false;
     bool drained = false;  // The consumers had: their trailing gaps are known.
     std::chrono::steady_clock::time_point deadline;
@@ -68,6 +70,9 @@ struct Capture::Shared {
 
   [[nodiscard]] Result<void> StartThreads(const std::shared_ptr<Shared>& self,
                                           const std::shared_ptr<Run>& run);
+  // Reads the open keys, which the running merge waits for, and orders it to take them.
+  // ERROR_CANCELLED when `stop` came.
+  [[nodiscard]] Result<void> HandOverOpenKeys(const std::stop_token& stop);
   // The two threads' tasks.
   void Merge(Run& run, const std::stop_token& stop) noexcept;
   void MergeUntilStopped(Run& run, detail::Merger& merger, const std::stop_token& stop);

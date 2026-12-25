@@ -30,17 +30,18 @@ class Workers;
 
 namespace qi::capture {
 
-// Where the capture's sessions, open objects and event layouts come from. Elevated and
-// ReadOpenObjects can run on two threads at once, and beside a session call: a start that was
-// canceled may still be in its snapshot when the next one begins.
+// Where the capture's sessions, open objects and event layouts come from. Elevated,
+// ReadOpenObjects and ReadOpenKeys can run on two threads at once, and beside a session call: a
+// start that was canceled may still be in its snapshot when the next one begins.
 class CaptureBackend : public etw::SessionBackend {
  public:
   [[nodiscard]] virtual OpenObjects ReadOpenObjects(const std::stop_token& stop) = 0;
+  [[nodiscard]] virtual OpenKeys ReadOpenKeys(const std::stop_token& stop) = 0;
   // native::QueryEventLayout outside tests.
   [[nodiscard]] virtual etw::LayoutLookup Layouts() = 0;
 };
 
-// etw sessions of this process, `open_objects` for the open-handle snapshot.
+// etw sessions of this process, `open_objects` for the open files and keys.
 [[nodiscard]] std::unique_ptr<CaptureBackend> MakeSystemCaptureBackend(
     std::unique_ptr<OpenObjectSource> open_objects);
 
@@ -59,7 +60,7 @@ struct FilterRows {
 };
 
 // The capture's sessions and their consumers. Start: enter kStarting; without the session lock,
-// probe (elevation) and take the open-handle snapshot; under the lock, start both sessions, both
+// probe (elevation) and read the open files; under the lock, start both sessions, both
 // consumers (qi-etw-manifest, qi-etw-kernel), then the manifest providers. Stop: under the lock,
 // stop both sessions (each consumer receives its last buffers) and enter kStopping; without it,
 // wait for both consumers under one deadline (stop_bound); under it, close both traces, report the
@@ -84,7 +85,7 @@ class CaptureSessions {
 
   // Fails at once with ERROR_BUSY while a Stop waits for the consumers. Otherwise fails with
   // ERROR_INVALID_STATE unless stopped, ERROR_ELEVATION_REQUIRED unelevated, ERROR_CANCELLED when
-  // `stop`, a Stop, the shutdown or the destructor comes during the open-handle snapshot, or the
+  // `stop`, a Stop, the shutdown or the destructor comes during the read of the open files, or the
   // first failed call; a failed start leaves nothing running. Blocks: call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const std::stop_token& stop);
   // ERROR_ELEVATION_REQUIRED unelevated, else success. Changes nothing.
@@ -116,6 +117,10 @@ class CaptureSessions {
   [[nodiscard]] std::shared_ptr<RecordChannel> manifest_channel() const;
   [[nodiscard]] std::shared_ptr<RecordChannel> kernel_channel() const;
   [[nodiscard]] std::shared_ptr<const OpenObjects> open_objects() const;
+  // The registry keys open now, for a running capture. Takes no lock. A failed read is no failure
+  // of the capture: OpenKeys::incomplete says why, and one WARN is logged unless `stop` ended it.
+  // Blocks: call it from a worker, while something drains the channels.
+  [[nodiscard]] OpenKeys ReadOpenKeys(const std::stop_token& stop);
   // Lets go of both channels and the open objects, for when nothing reads them any more. The
   // channels' losses so far stay in PollLosses. A consumer still running keeps its channel to its
   // end.

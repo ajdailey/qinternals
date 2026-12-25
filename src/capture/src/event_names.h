@@ -15,8 +15,8 @@ namespace qi::capture::detail {
 
 // The names of the capture's files and registry keys, kept as the records that set and end them
 // come: a file object has a name from its create to its close, a file key until its name record is
-// deleted, a key object until its close and a key control block until its delete. The open objects
-// of the start come first. NT names throughout.
+// deleted, a key object until its close and a key control block until its delete. The open files of
+// the start come first. NT names throughout.
 class EventNames {
  public:
   using Found = NameTable::Found;
@@ -52,6 +52,12 @@ class EventNames {
   // An empty name ends the earlier one.
   void SetKey(std::uint64_t object, std::wstring name, std::int64_t time);
   void EraseKey(std::uint64_t object, std::int64_t time) { keys_.Erase(object, time); }
+  struct Learned {
+    std::int64_t time = 0;  // When the key had the name.
+    std::int64_t gap = 0;   // The latest gap.
+  };
+  // A name read from the key itself. A whole one that a record gave since the gap stays.
+  void LearnKey(std::uint64_t object, std::wstring name, const Learned& when);
   void SetControlBlock(std::uint64_t block, std::wstring name, std::int64_t time);
   void EraseControlBlock(std::uint64_t block, std::int64_t time) { blocks_.Erase(block, time); }
 

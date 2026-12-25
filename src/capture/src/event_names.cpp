@@ -36,9 +36,6 @@ EventNames::EventNames(const NameLimits& limits, const OpenObjects& open)
   for (const OpenObject& file : open.files) {
     objects_.Set(file.object, Share(file.name), kBeforeCapture);
   }
-  for (const OpenObject& key : open.keys) {
-    keys_.Set(key.object, Share(key.name), kBeforeCapture);
-  }
 }
 
 EventNames::Found EventNames::File(std::uint64_t object, std::uint64_t key, bool learn) {
@@ -127,6 +124,13 @@ void EventNames::SetKey(std::uint64_t object, std::wstring name, std::int64_t ti
     return;
   }
   keys_.Set(object, Share(std::move(name)), time);
+}
+
+void EventNames::LearnKey(std::uint64_t object, std::wstring name, const Learned& when) {
+  const Found known = keys_.Find(object);
+  if (!known.name || !IsWholeKey(*known.name) || known.time < when.gap) {
+    keys_.Set(object, Share(std::move(name)), when.time);
+  }
 }
 
 void EventNames::SetControlBlock(std::uint64_t block, std::wstring name, std::int64_t time) {

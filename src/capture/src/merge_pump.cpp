@@ -9,14 +9,19 @@ namespace qi::capture::detail {
 
 MergePump::Turn MergePump::Run() {
   const std::int64_t now = (*now_)();  // Before the channels are read.
+  // Without one, the marker of every gap up to `now` is queued.
+  const bool gap_unmarked = channels_.manifest->TrailingGap() != 0;
   const Taken kernel = Take(*channels_.kernel, Channel::kKernel);
   const Taken manifest = Take(*channels_.manifest, Channel::kManifest);
   Turn turn{.taken = kernel.records + manifest.records,
             .emptied = kernel.records < kChannelRecords && manifest.records < kChannelRecords};
   // Before the stores: a record stored first keeps its cut command line.
   const bool cut = merger_->ReadCommandLines(kTurnReads);
-  const bool due =
-      merger_->Advance(std::min({now, kernel.safe, manifest.safe}), {.count = kTurnStores});
+  const std::int64_t safe = std::min({now, kernel.safe, manifest.safe});
+  if (!gap_unmarked && merger_->OpenKeysDue(safe)) {
+    merger_->SettleOpenKeys(true);
+  }
+  const bool due = merger_->Advance(safe, {.count = kTurnStores});
   turn.idle = turn.emptied && !cut && !due;
   return turn;
 }

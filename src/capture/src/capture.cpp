@@ -16,6 +16,8 @@
 #include "qi/capture/losses.h"
 #include "qi/common/error.h"
 #include "qi/common/log_sink.h"
+#include "qi/native/system_info.h"
+#include "qi/native/threads.h"
 #include "qi/workers/workers.h"
 
 namespace qi::capture {
@@ -121,10 +123,14 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
       run->manifest = shared.sessions->manifest_channel();
       run->kernel = shared.sessions->kernel_channel();
       run->open = shared.sessions->open_objects();
+      run->starter = {.pid = native::CurrentProcessId(), .tid = native::CurrentThreadId()};
       names_given_up = run->open->given_up;
       started = shared.StartThreads(shared_, run);
       if (started && shared.environment.after_threads_start) {
         shared.environment.after_threads_start();
+      }
+      if (started) {
+        started = shared.HandOverOpenKeys(start_stop.get_token());
       }
     }
   } catch (...) {
@@ -162,6 +168,17 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
   shared.next.reason = started.error().ToString();
   shared.SetPhaseLocked(CapturePhase::kStopped);
   return started;
+}
+
+Result<void> Capture::Shared::HandOverOpenKeys(const std::stop_token& stop) {
+  OpenKeys keys = sessions->ReadOpenKeys(stop);
+  if (stop.stop_requested()) {
+    return std::unexpected(Error::Win32(kErrorCancelled, L"start of the capture"));
+  }
+  const std::scoped_lock lock(mutex);
+  orders.open_keys = std::move(keys);
+  changed.notify_all();
+  return {};
 }
 
 Result<void> Capture::CheckElevated() const { return shared_->sessions->CheckElevated(); }

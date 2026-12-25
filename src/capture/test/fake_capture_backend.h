@@ -17,6 +17,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -295,7 +296,10 @@ class FakeBackend final : public CaptureBackend {
   std::size_t names_given_up = 0;        // ReadOpenObjects' given_up.
   bool wait_for_stop = false;            // ReadOpenObjects returns only once its stop is requested.
   std::shared_ptr<SnapshotGate> gate{};  // ReadOpenObjects passes it, when set.
-  std::function<void()> at_kernel_start{};  // Called by the kernel session's start, when set.
+  bool keys_wait_for_stop = false;       // The same for ReadOpenKeys,
+  std::shared_ptr<SnapshotGate> key_gate{};  // and the gate it passes.
+  bool keys_fail = false;                    // ReadOpenKeys throws.
+  std::function<void()> at_kernel_start{};   // Called by the kernel session's start, when set.
   SessionFaults faults{};
   std::shared_ptr<FakeSource> manifest_source = std::make_shared<FakeSource>(L"capture", calls);
   std::shared_ptr<FakeSource> kernel_source = std::make_shared<FakeSource>(L"kernel", calls);
@@ -309,15 +313,25 @@ class FakeBackend final : public CaptureBackend {
       gate->Pass();
     }
     if (wait_for_stop) {
-      std::mutex mutex;
-      std::condition_variable_any changed;
-      std::unique_lock lock(mutex);
-      changed.wait(lock, stop, [] { return false; });
+      UntilStopped(stop);
     }
     OpenObjects open;
     open.given_up = names_given_up;
     open.files.push_back({.object = 1, .name = L"\\Device\\HarddiskVolume9\\mock\\open.txt"});
     return open;
+  }
+  OpenKeys ReadOpenKeys(const std::stop_token& stop) override {
+    calls->Add(L"open keys");
+    if (key_gate) {
+      key_gate->Pass();
+    }
+    if (keys_wait_for_stop) {
+      UntilStopped(stop);
+    }
+    if (keys_fail) {
+      throw std::runtime_error("mock failure");
+    }
+    return {};
   }
   Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
     const bool plain = spec.kind == L"capture" && !spec.stacks;
@@ -336,6 +350,14 @@ class FakeBackend final : public CaptureBackend {
     return {};
   }
   etw::LayoutLookup Layouts() override { return LookupOf(std::nullopt); }
+
+ private:
+  static void UntilStopped(const std::stop_token& stop) {
+    std::mutex mutex;
+    std::condition_variable_any changed;
+    std::unique_lock lock(mutex);
+    changed.wait(lock, stop, [] { return false; });
+  }
 };
 
 // The sorted qi- thread names once they equal `expected`, or when kBound passes: a thread names

@@ -80,14 +80,14 @@ never waits on `ProcessTrace`. The session's owner stops the session at step 4 t
 ## Session lock
 
 `SessionLock` is held across an owner's session calls (start, update, stop), so one call runs at a
-time and two starts never share a session name. It is never held across a wait for a consumer or
-the capture's open-handle snapshot. Shutdown step 4 (`StopAtShutdown`) and the owner's destructor
-(`StopAll`) wait `kStopLockBound` (1 s) for it and run the owner's stop under it; step 4 waits 1 s for
-all its locks together. Past the bound a worker is still inside a session call: the stop ends the
-owner's sessions by name instead and logs one WARN (`<owner>: a session call has not returned;
-stop by name: <outcome>`). The step holds its owner weakly and does nothing once the owner is gone.
-Lock order: this lock first; code under it takes only locks held for no call. `TryLock` takes it only
-when no call holds it, for a periodic call that can skip a turn (the capture's flush).
+time and two starts never share a session name. It is never held across a wait for a consumer or the
+capture's reads of open files and keys. Shutdown step 4 (`StopAtShutdown`) and the owner's
+destructor (`StopAll`) wait `kStopLockBound` (1 s) for it and run the owner's stop under it; step 4
+waits 1 s for all its locks together. Past the bound a worker is still inside a session call: the
+stop ends the owner's sessions by name instead and logs one WARN (`<owner>: a session call has not
+returned; stop by name: <outcome>`). The step holds its owner weakly and does nothing once the owner
+is gone. Lock order: this lock first; code under it takes only locks held for no call. `TryLock`
+takes it only when no call holds it, for a periodic call that can skip a turn (the capture's flush).
 
 | Owner | Sessions | Stopped by name |
 |---|---|---|

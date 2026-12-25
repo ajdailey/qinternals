@@ -245,7 +245,7 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
   }();
   if (open && (*open)->given_up != 0 && shared.log->Enabled(LogLevel::kInfo)) {
     shared.log->Write(LogLevel::kInfo, L"capture",
-                      std::format(L"open files and keys: {} name queries given up after {} ms",
+                      std::format(L"open files: {} name queries given up after {} ms",
                                   (*open)->given_up, kOpenObjectNameWait.count()));
   }
   const std::unique_lock lock = shared.session_lock.Lock();
@@ -347,6 +347,23 @@ std::shared_ptr<RecordChannel> CaptureSessions::kernel_channel() const {
 std::shared_ptr<const OpenObjects> CaptureSessions::open_objects() const {
   const std::scoped_lock lock(shared_->view_mutex);
   return shared_->open;
+}
+
+OpenKeys CaptureSessions::ReadOpenKeys(const std::stop_token& stop) {
+  const std::shared_ptr<Shared> owner = shared_;
+  OpenKeys open;
+  try {
+    open = owner->backend->ReadOpenKeys(stop);
+  } catch (...) {
+    open = {};
+    open.incomplete = CurrentExceptionText();
+  }
+  if (!open.incomplete.empty() && !stop.stop_requested()) {
+    owner->log->Write(
+        LogLevel::kWarn, L"capture",
+        L"open registry keys, rows of the others lack the start of the path: " + open.incomplete);
+  }
+  return open;
 }
 
 void CaptureSessions::ReleaseRecords() noexcept {

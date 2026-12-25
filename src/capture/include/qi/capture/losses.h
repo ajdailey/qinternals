@@ -26,6 +26,12 @@ struct LossCounts {
   friend bool operator==(const LossCounts&, const LossCounts&) = default;
 };
 
+// Whether a record is missing without a gap marker in its channel: when is not known.
+[[nodiscard]] constexpr bool LostWithoutMarker(const LossCounts& counts) noexcept {
+  return (counts.decode_failed | counts.oversized | counts.decoder_threw | counts.events_lost |
+          counts.buffers_lost) != 0;
+}
+
 // The first error text of each reason that keeps one, for its WARN.
 struct LossTexts {
   std::optional<std::wstring> decode_failed{};

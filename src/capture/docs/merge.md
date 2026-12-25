@@ -24,8 +24,8 @@ session first, then the order their channel delivered, whichever channel arrived
 |---|---|---|
 | Operation and completion | IRP, by the next completion before the IRP's next use and before a gap in its channel | The row has the operation's time, the completion's status and the duration between. Without one inside the window the row is stored `kUnpaired`, with no status |
 | Rename, link and delete path | IRP and file object, either order, not across a gap | Sets the kind and the new path |
-| File path | File object, else file key | Open objects at the start, creates, renames, `FileCreate` and `FileRundown` names. An object keeps the name it was opened by, brought up to date with later renames of that name through any object of the file |
-| Registry path | Key object, else the KCB at the address | Open objects at the start, opens and creates (joined to their base key), KCB names. A value's name follows the key's path. Without the key's name the path is the end of one, `kPartialPath` |
+| File path | File object, else file key | Open files at the start, creates, renames, `FileCreate` and `FileRundown` names. An object keeps the name it was opened by, brought up to date with later renames of that name through any object of the file |
+| Registry path | Key object, else the KCB at the address | [Open keys](#names-of-the-open-keys), opens and creates (joined to their base key), KCB names. A value's name follows the key's path. Without the key's name the path is the end of one, `kPartialPath` |
 | Process | PID and time | An instance per start. A record goes to the instance that ran at its time, so a reused PID never takes the earlier process's name |
 | Command line | PID, both sessions' start records in either order | The kernel record's. Windows cuts it at 512 or 1,024 characters by build, so one of 511 or more is read from the process, and kept when it continues the record's text and the process has the create time of the start or of the start's process list. Otherwise the record's text stays, and at a length that can be a cut one (511, 512, 1,023, 1,024) the process's rows carry `kCutCommandLine` and the rows with it in their detail `kCutDetail` |
 | User part of a stack | Match id, in either order | The addresses of the user part, behind the kernel part's ([below](#stacks-in-two-parts)) |
@@ -46,12 +46,13 @@ that ended it. An ended process takes no record after a gap.
 - Two hard links share a file key. The key has one name, the newest, so a map row, which has the key
   alone, can show the other link's. The delete of the link whose name the key has leaves the key
   without a name until the next open, although the other link stays.
-- A name of the open objects gives way to a name its file key learned after the start when the two
+- A name of the open files gives way to a name its file key learned after the start when the two
   end in different file names, case aside: the object can have been closed and used again before the
   sessions started. With one file name it stays, as the key's is then another hard link's or an
   earlier path of the file. An object used again before the sessions started for a file of the same
   name in another folder therefore keeps the earlier file's path. A link with another file name
   still takes its place.
+- A late registry record takes no name that was learned after its time.
 - A rename whose completion was lost can have failed. It is applied when the key's next name is its
   target, and dropped when that is another name.
 - A handle opened by a file's short name does not follow a rename.
@@ -76,6 +77,32 @@ time.
   providers started; a load that the manifest session reported first adds nothing. When the kernel
   session's unload comes first, the manifest session's row still has the path, for the last 64
   unloads.
+
+## Names of the open keys
+
+`detail::OpenKeyNames` gives out the names of the keys opened before the capture. Each key had its
+name and address at one time, `OpenKeys::time`, while the registry provider ran, so it had them from
+its last open or close before that time on.
+
+1. No row is stored until 2 s after the read, when the records from before it have arrived.
+2. The held records then give each key's last open or close up to the read. The key takes its name
+   once that record is stored, or at once without one. Rows before it, of whatever key had the
+   address, show no whole path.
+3. An open or a close after the read has its usual effect. A whole name that an open gave stays; a
+   partial one is replaced.
+
+With a gap of the manifest channel before the read, the names wait until its marker is stored. No
+open key is named when:
+
+- The manifest channel has a gap after the read, up to when the names are given out.
+- The read failed. Handles it did not reach or could not duplicate have no name.
+- No registry record is as old as the read: the provider may have started after it.
+- A record was lost without a marker: events or buffers of a session, or one that could not be
+  decoded. Or a session ended by itself before the names were settled.
+
+Past the window's size the oldest rows are stored before the names come, without a whole path. A
+close that arrives more than 2 s after its time comes too late to end a name: rows between it and
+the read can then have the name of the next key at the address.
 
 ## Sources
 

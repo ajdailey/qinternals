@@ -50,8 +50,13 @@ void Merger::OnRegistry(const HeldRecord& held) {
         (found.name && found.time < gap_ ? event_flag::kNameBeforeGap : 0U) |
         (!path.empty() && !IsWholeKey(path) ? event_flag::kPartialPath : 0U));
   };
+  // A late record's address can have had another key before the name was learned.
+  const auto key_name = [this, &held](std::uint64_t object) {
+    EventNames::Found found = names_.Key(object);
+    return held.late && found.time > held.record.time ? EventNames::Found{} : found;
+  };
   if (record.operation == Operation::kRegCreateKey || record.operation == Operation::kRegOpenKey) {
-    const EventNames::Found base = second.empty() ? names_.Key(record.key) : EventNames::Found{};
+    const EventNames::Found base = second.empty() ? key_name(record.key) : EventNames::Found{};
     std::wstring path = JoinKey(base.name ? std::wstring_view(*base.name) : second, name);
     row.flags |= name_flags(base, path);
     Store(held, row, processes_.At(record.pid, row.time), path);
@@ -62,7 +67,7 @@ void Merger::OnRegistry(const HeldRecord& held) {
     }
     return;
   }
-  const EventNames::Found found = names_.Key(record.object);
+  const EventNames::Found found = key_name(record.object);
   // The event's own key name is set in rundown records only.
   const std::wstring path = JoinKey(found.name ? std::wstring_view(*found.name) : name, second);
   row.flags |= name_flags(found, path);

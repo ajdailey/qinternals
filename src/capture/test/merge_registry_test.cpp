@@ -9,7 +9,6 @@
 
 #include "merge_rig.h"
 #include "qi/capture/event.h"
-#include "qi/capture/open_objects.h"
 #include "qi/capture/raw_record.h"
 
 namespace qi::capture {
@@ -112,14 +111,6 @@ TEST(MergeRegistryTest, APartialPathStaysMarkedOnEveryRowOfItsKey) {
   EXPECT_TRUE(rows.at(3).Has(event_flag::kPartialPath)) << "not below \\REGISTRY";
   EXPECT_EQ(rows.at(4).path, L"");
   EXPECT_FALSE(rows.at(4).Has(event_flag::kPartialPath)) << "no name at all";
-}
-
-TEST(MergeRegistryTest, AKeyOpenBeforeTheStartIsNamed) {
-  OpenObjects open;
-  open.keys.push_back({.object = kKeyObject, .name = kMachine});
-  MergeRig rig(test::MillisecondOptions(), open);
-  rig.Add(SetValue(kT, kKeyObject, L"V"));
-  EXPECT_EQ(rig.Finish().at(0).path, std::wstring(kMachine) + L"\\V");
 }
 
 TEST(MergeRegistryTest, AnOpenWithoutANameEndsTheKeyObjectsEarlierName) {

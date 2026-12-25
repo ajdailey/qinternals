@@ -10,10 +10,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "event_names.h"
 #include "filter_passes.h"
+#include "open_key_names.h"
 #include "process_tracker.h"
 #include "qi/capture/event.h"
 #include "qi/capture/event_store.h"
@@ -44,6 +46,10 @@ struct MergeOptions {
   // The whole command line of a running process, for one the kernel's record cut; nullopt when it
   // cannot be read. Called by ReadCommandLines.
   std::function<std::optional<RunningCommandLine>(std::uint32_t pid)> read_command_line{};
+  // Advance stores nothing until SetOpenKeys' names are settled.
+  bool await_open_keys = false;
+  // Its registry records until that read's end have no row.
+  CaptureThread capture_thread{};
 };
 
 // What one Merger::Advance stores at most.
@@ -68,6 +74,15 @@ class Merger {
   // Stores the rows of the records whose window has passed at `now`, at most `most` records;
   // whether more are due.
   bool Advance(std::int64_t now, MostRows most = {});
+  void SetOpenKeys(OpenKeys keys) { open_keys_.Set(std::move(keys)); }
+  [[nodiscard]] bool AwaitsOpenKeys() const noexcept { return open_keys_.awaited(); }
+  // Whether every record from before the read of the open keys can be here at `now`.
+  [[nodiscard]] bool OpenKeysDue(std::int64_t now) const noexcept {
+    return open_keys_.Due(now, window_);
+  }
+  // Takes over the names of the open keys and ends the wait for them. `complete`: no record from
+  // before their read is missing without a marker; otherwise the names are dropped.
+  void SettleOpenKeys(bool complete) { open_keys_.Settle(complete, held_, names_, gap_); }
   // Reads the whole command lines of at most `most` held records that have a cut one; whether more
   // are waiting. A record stored before its turn keeps the cut one. Each read queries the process
   // and can wait on its memory.
@@ -120,6 +135,7 @@ class Merger {
   std::int64_t first_time_ = std::numeric_limits<std::int64_t>::min();
   ReorderWindow held_;
   EventNames names_;
+  OpenKeyNames open_keys_;
   ProcessTracker processes_;
   std::int64_t last_time_ = std::numeric_limits<std::int64_t>::min();
   std::int64_t gap_ = kBeforeCapture;  // The latest gap in either channel.

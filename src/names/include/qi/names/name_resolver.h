@@ -6,12 +6,14 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/names/handle_name.h"
 #include "qi/names/name_sources.h"
 #include "qi/names/type_table.h"
+#include "qi/native/handles.h"
 #include "qi/native/processes.h"
 
 namespace qi::names {
@@ -22,6 +24,12 @@ struct HandleRef {
   bool listed = true;  // The snapshot's process list holds the holder's PID.
   std::uint64_t handle = 0;
   std::uint16_t type_index = 0;
+};
+
+// A name and the handle it was read from: while it is open, the object stays at its address.
+struct HeldName {
+  HandleName name;
+  std::optional<native::DuplicatedHandle> handle;
 };
 
 // The image name of a process by PID, for the names of process and thread handles; empty when
@@ -49,7 +57,8 @@ using AccountNameOf = std::function<std::optional<std::wstring>(const native::Us
 // TokenStatistics | | Any other | NT name; empty for an unnamed object | NameQuery (the terminable
 // worker) |
 //
-// A reuse of the handle value by an object of the same type is not detected. Used by one thread at
+// A reuse of the handle value by an object of the same type is not detected: ResolveHeld gives the
+// duplicate, whose own object a caller can look up. Used by one thread at
 // a time; the sources' worker outlives it.
 class NameResolver {
  public:
@@ -63,6 +72,8 @@ class NameResolver {
   // Never blocks past the name query's deadline, or past `stop` on an account name. With `stop`
   // requested, a handle not yet queried fails with ERROR_CANCELLED.
   [[nodiscard]] HandleName Resolve(const HandleRef& ref, const std::stop_token& stop);
+  // The same, with the duplicate the name was read from, null when there was none.
+  [[nodiscard]] HeldName ResolveHeld(const HandleRef& ref, const std::stop_token& stop);
 
  private:
   // A holder opened for duplication, or why it could not be.
@@ -71,6 +82,9 @@ class NameResolver {
     HandleName refusal;
   };
 
+  // The name of the object `copy` refers to, listed with `type`.
+  [[nodiscard]] HandleName NameOf(const native::DuplicatedHandle& copy, std::wstring_view type,
+                                  const std::stop_token& stop);
   [[nodiscard]] const Holder& HolderOf(const ProcessKey& key, bool listed);
   [[nodiscard]] HandleName RefusedDuplicate(const Holder& holder, const Error& error) const;
   [[nodiscard]] std::wstring ProcessLabel(std::uint32_t pid) const;
