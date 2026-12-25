@@ -178,10 +178,11 @@ void Merger::Join(HeldRecord& held, std::uint32_t slot) {
     case Operation::kKernelFileCreate:
     case Operation::kKernelFileOperation:
     case Operation::kRegKeyName:
-    case Operation::kKcbName:
-    case Operation::kKcbNameDelete:
       OnName(held);
       return;
+    case Operation::kKcbName:
+    case Operation::kKcbNameDelete:
+      return;  // No other record has a control block's address.
     case Operation::kProcessStart:
       OnProcessStart(held, slot);
       return;
@@ -242,9 +243,6 @@ void Merger::OnName(const HeldRecord& held) {
     case Operation::kKernelFileNameDelete:
       names_.EraseFileKey(record.object, NameText(held), record.time);
       return;
-    case Operation::kKcbNameDelete:
-      names_.EraseControlBlock(record.object, record.time);
-      return;
     default:
       break;
   }
@@ -268,7 +266,6 @@ void Merger::OnName(const HeldRecord& held) {
       names_.SetKey(record.object, NameText(held), record.time);
       return;
     default:
-      names_.SetControlBlock(record.object, NameText(held), record.time);
       return;
   }
 }

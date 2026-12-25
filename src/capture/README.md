@@ -348,7 +348,7 @@ No line is logged per event.
 | Consumer wait at stop | 7.5 s for both consumers (`stop_bound` less the merge's 2.5 s), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
 | Reorder window | 2 s, 1,048,576 records, 256 MiB of parts and joined texts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
 | Key opens and closes that leave the window before the open keys are read | 1,048,576 (16 MiB) | No open key is named |
-| Name tables (file objects, file keys, key objects, KCBs) | 524,288 names and 64 MiB of text each | The one unused longest goes, counted (`names_evicted`) |
+| Name tables (file objects, file keys, key objects) | 524,288 names and 64 MiB of text each | The one unused longest goes, counted (`names_evicted`) |
 | File renames | 16,384, 8 MiB of names; one object follows at most the last 256 of its file | The oldest goes, counted (`names_evicted`): objects opened before it keep the old name |
 | Renames without a completion | 256, one a file key | The oldest goes, counted (`names_evicted`): its file keeps the old name |
 | Threads in a filter pass | 4,096 | The one silent longest goes, counted (`filter_threads_evicted`): its operation in progress can have a second row |
@@ -376,7 +376,7 @@ bytes) for an operation, none for a completion, and one user part of a stack in 
 kernel channel's 6 bytes count the names, which few of its records have. Records and parts fill at
 the same time only where the mean is higher: 256 bytes and 32.
 
-The memory outside the store is bounded by about 1.3 GiB as counted, and the names of the open files
+The memory outside the store is bounded by about 1.2 GiB as counted, and the names of the open files
 and keys, computed from the bounds above. `MergeBytes` counts entries and texts, not the heap's own
 cost of each: a name's control block, string object and heap header, tens of MiB for each full name
 table. `CaptureView::merge_bytes` has what is in use:
@@ -384,7 +384,7 @@ table. `CaptureView::merge_bytes` has what is in use:
 | `MergeBytes` | At most |
 |---|---|
 | `window` | 516 MiB: 196 MiB of slots, 256 MiB of parts, 64 MiB of indexes |
-| `names` | 410 MiB: about 100 MiB a table, 10 MiB of renames; for the first seconds also 262,144 names of open keys |
+| `names` | 310 MiB: about 100 MiB a table, 10 MiB of renames; for the first seconds also 262,144 names of open keys |
 | `processes` | 160 MiB, modules included |
 | `filter_passes` | 1 MiB |
 | `channels` | 256 MiB: 160 MiB kernel, 96 MiB manifest, allocated at the start, freed with the merge |
@@ -427,7 +427,7 @@ one into `fuzz-seeds/qic_load`.
 | `CaptureStopTest` | Over the same backend: a stop right after the start, and one during its session calls, that waits for the consumers to attach, one past the attach bound, and one whose consumer ended; two consumers that outlive the stop sharing one deadline, and the later `Stop` still false, also after a failed start and when the shutdown closed the traces; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence and either result, the destructor's stop by name at once; the losses taken from the stop, reported by the user's stop, kept until the next start, and not reported by the shutdown's; a session that fails to stop stopped by name; a consumer that fails during the drain reads as not drained, its error kept until the next start |
 | `CaptureStoreTest` | `Capture` over the same backend: a `Clear` during the merge's last turn, and one before and after a stop that the merge outlives; a replaced store freed on the I/O pool, not by the merge, `Clear` or `Start`; `merge_bytes` running and stopped; released channels freed with their losses kept; a stop that ends in its bound beside a merge that does not end, and beside one that runs out of time, in the queue or in the window's last rows, which tells the rows left out |
 | `CaptureTest` | `Capture` over the same backend: both threads per start and none after a stop, the destructor and the shutdown; a start right after a stop; the sessions' losses in the view; the flushes; the costly option on, or unavailable after one probe; a stop during the snapshot, during a full queue (the queue's rows and the trailing gap), past its bound and beside another stop; a session that ends by itself; a merge that throws; `Clear` running and stopped |
-| `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeImagesTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object, KCB and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; the images of the start's rundown in stacks and process names; an image load or unload both sessions report, or the kernel's alone; a listed image for rows before its record, and for the new process of a reused PID |
+| `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeImagesTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; the images of the start's rundown in stacks and process names; an image load or unload both sessions report, or the kernel's alone; a listed image for rows before its record, and for the new process of a reused PID |
 | `CaptureOpenKeysTest` | The open keys read after the providers are enabled; a stop during the read, a `Clear` during it, and a read that fails |
 | `MergeOpenKeysTest` | The names of the open keys: none stored before they are settled; a key closed or opened before the read; an open and a close after it winning, also when stored before the names came; no name before a gap ends, with a gap after the read, with records missing, from a read before the provider ran, from a failed read, or for a late record; the read's own records without a row |
 | `OwnHandlesTest` | A name goes to the object of its own handle, not of the listed one; handles without a row or an address |

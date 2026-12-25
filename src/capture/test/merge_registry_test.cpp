@@ -24,21 +24,22 @@ using test::RegistryOp;
 using test::Row;
 
 constexpr std::uint64_t kKeyObject = 0xFFFF'B000'0000'1000;
-constexpr std::uint64_t kBlock = 0xFFFF'B000'0000'2000;
+constexpr std::uint64_t kBase = 0xFFFF'B000'0000'2000;
 constexpr const wchar_t* kMachine = L"\\REGISTRY\\MACHINE\\MOCK";
 
-// An open of `relative` under the control block of the rig, or of none.
+// An open of `relative` under kBase.
 [[nodiscard]] Rec OpenKey(std::int64_t time, std::wstring relative,
                           const test::OpenedKey& key = {.object = kKeyObject}) {
   Rec made = RegistryOp(Operation::kRegOpenKey, time, key);
-  made.record.key = kBlock;
+  made.record.key = kBase;
   made.name = std::move(relative);
   return made;
 }
 
-[[nodiscard]] Rec Block(Operation operation, std::int64_t time, std::wstring name) {
-  Rec made = Make(operation, Source::kKernelRegistry, time);
-  made.record.object = kBlock;
+// The provider's record of a key object's name.
+[[nodiscard]] Rec KeyName(std::int64_t time, const test::OpenedKey& key, std::wstring name) {
+  Rec made = Make(Operation::kRegKeyName, Source::kRegistry, time);
+  made.record.object = key.object;
   made.name = std::move(name);
   return made;
 }
@@ -51,7 +52,7 @@ constexpr const wchar_t* kMachine = L"\\REGISTRY\\MACHINE\\MOCK";
 
 TEST(MergeRegistryTest, ARelativeOpenJoinsItsBaseAndNamesItsKeyObject) {
   const std::vector<Row> rows =
-      BothOrders({Block(Operation::kKcbName, 990, kMachine), OpenKey(1000, L"Sub"),
+      BothOrders({KeyName(990, {.object = kBase}, kMachine), OpenKey(1000, L"Sub"),
                   SetValue(1001, kKeyObject, L"Value")});
   ASSERT_EQ(rows.size(), 2U);
   EXPECT_EQ(rows.at(0).path, std::wstring(kMachine) + L"\\Sub");
@@ -61,24 +62,24 @@ TEST(MergeRegistryTest, ARelativeOpenJoinsItsBaseAndNamesItsKeyObject) {
 
 TEST(MergeRegistryTest, AWholeNameIgnoresTheBase) {
   const std::vector<Row> rows = BothOrders(
-      {Block(Operation::kKcbName, 990, kMachine), OpenKey(1000, L"\\Registry\\User\\Mock")});
+      {KeyName(990, {.object = kBase}, kMachine), OpenKey(1000, L"\\Registry\\User\\Mock")});
   ASSERT_EQ(rows.size(), 1U);
   EXPECT_EQ(rows.at(0).path, L"\\Registry\\User\\Mock");
 }
 
-TEST(MergeRegistryTest, AReusedKeyObjectOrControlBlockNeverKeepsItsOldName) {
-  const std::vector<Row> rows =
-      BothOrders({Block(Operation::kKcbName, 990, kMachine), OpenKey(1000, L"Sub"),
-                  RegistryOp(Operation::kRegCloseKey, 1002, {.object = kKeyObject}),
-                  SetValue(1003, kKeyObject, L"V"),
-                  Block(Operation::kKcbNameDelete, 1004, kMachine), OpenKey(1005, L"Other")});
-  ASSERT_EQ(rows.size(), 4U);
+TEST(MergeRegistryTest, AReusedKeyObjectOrBaseNeverKeepsItsOldName) {
+  const std::vector<Row> rows = BothOrders(
+      {KeyName(990, {.object = kBase}, kMachine), OpenKey(1000, L"Sub"),
+       RegistryOp(Operation::kRegCloseKey, 1002, {.object = kKeyObject}),
+       SetValue(1003, kKeyObject, L"V"),
+       RegistryOp(Operation::kRegCloseKey, 1004, {.object = kBase}), OpenKey(1005, L"Other")});
+  ASSERT_EQ(rows.size(), 5U);
   EXPECT_EQ(rows.at(1).path, std::wstring(kMachine) + L"\\Sub") << "the close itself";
   EXPECT_FALSE(rows.at(1).Has(event_flag::kPartialPath));
   EXPECT_EQ(rows.at(2).path, L"V") << "the key object after its close";
   EXPECT_TRUE(rows.at(2).Has(event_flag::kPartialPath));
-  EXPECT_EQ(rows.at(3).path, L"Other") << "the control block after its delete";
-  EXPECT_TRUE(rows.at(3).Has(event_flag::kPartialPath));
+  EXPECT_EQ(rows.at(4).path, L"Other") << "the base after its close";
+  EXPECT_TRUE(rows.at(4).Has(event_flag::kPartialPath));
 }
 
 TEST(MergeRegistryTest, AFailedOpenNamesNothing) {
@@ -95,12 +96,11 @@ TEST(MergeRegistryTest, AFailedOpenNamesNothing) {
 // opened, until a record names the key whole.
 TEST(MergeRegistryTest, APartialPathStaysMarkedOnEveryRowOfItsKey) {
   constexpr std::int64_t kWhole = 1004;
-  Rec whole = Block(Operation::kKcbName, kWhole, kMachine);
-  whole.record.object = kKeyObject;
   const std::vector<Row> rows =
-      BothOrders({OpenKey(1000, L"Software\\Mock"), SetValue(1002, kKeyObject, L"V"), whole,
+      BothOrders({OpenKey(1000, L"Software\\Mock"), SetValue(1002, kKeyObject, L"V"),
+                  KeyName(kWhole, {.object = kKeyObject}, kMachine),
                   SetValue(1005, kKeyObject, L"V"), OpenKey(1006, L"\\REGISTRYX"),
-                  RegistryOp(Operation::kRegQueryKey, 1007, {.object = kBlock})});
+                  RegistryOp(Operation::kRegQueryKey, 1007, {.object = kBase})});
   ASSERT_EQ(rows.size(), 5U);
   EXPECT_EQ(rows.at(0).path, L"Software\\Mock");
   EXPECT_TRUE(rows.at(0).Has(event_flag::kPartialPath));
@@ -111,6 +111,17 @@ TEST(MergeRegistryTest, APartialPathStaysMarkedOnEveryRowOfItsKey) {
   EXPECT_TRUE(rows.at(3).Has(event_flag::kPartialPath)) << "not below \\REGISTRY";
   EXPECT_EQ(rows.at(4).path, L"");
   EXPECT_FALSE(rows.at(4).Has(event_flag::kPartialPath)) << "no name at all";
+}
+
+// A key object can have the address of a control block freed before it.
+TEST(MergeRegistryTest, AControlBlocksNameIsNoKeyObjects) {
+  Rec block = Make(Operation::kKcbName, Source::kKernelRegistry, kT);
+  block.record.object = kKeyObject;
+  block.name = kMachine;
+  const std::vector<Row> rows = BothOrders({block, SetValue(kT + 1, kKeyObject, L"V")});
+  ASSERT_EQ(rows.size(), 1U);
+  EXPECT_EQ(rows.at(0).path, L"V");
+  EXPECT_TRUE(rows.at(0).Has(event_flag::kPartialPath));
 }
 
 TEST(MergeRegistryTest, AnOpenWithoutANameEndsTheKeyObjectsEarlierName) {

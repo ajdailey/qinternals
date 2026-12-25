@@ -158,8 +158,8 @@ using detail::WithLayout;
   return std::nullopt;
 }
 
-// Registry: key control block names (create and rundown), which name the base of a relative open,
-// and their deletes.
+// Registry: key control block names (create and rundown) and their deletes. The merge names nothing
+// by them: Kernel-Registry gives the address of the key object, not of its control block.
 [[nodiscard]] Result<std::optional<Draft>> DecodeRegistry(const native::EtwEvent& event,
                                                           etw::SchemaCache& schemas) {
   const std::uint8_t opcode = event.opcode;

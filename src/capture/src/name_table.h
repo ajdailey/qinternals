@@ -27,9 +27,9 @@ struct NameLimits {
   std::size_t bytes = kBytes;  // Of the names' text.
 };
 
-// Names by kernel address (a file object, file key, key object or key control block), with the time
-// each was learned. Bounded by entries and by text: past either, the entry unused longest is
-// evicted and counted. Records come in time order but for late ones: Set replaces an older name
+// Names by kernel address (a file object, file key or key object), with the time each was
+// learned. Bounded by entries and by text: past either, the entry unused longest is evicted and
+// counted. Records come in time order but for late ones: Set replaces an older name
 // only, and Erase keeps a newer one. Not thread-safe.
 class NameTable {
  public:

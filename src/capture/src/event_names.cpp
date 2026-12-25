@@ -32,7 +32,7 @@ constexpr std::wstring_view kRegistryRoot = L"\\REGISTRY";
 }  // namespace
 
 EventNames::EventNames(const NameLimits& limits, const OpenObjects& open)
-    : objects_(limits), file_keys_(limits), keys_(limits), blocks_(limits) {
+    : objects_(limits), file_keys_(limits), keys_(limits) {
   for (const OpenObject& file : open.files) {
     objects_.Set(file.object, Share(file.name), kBeforeCapture);
   }
@@ -109,15 +109,6 @@ void EventNames::EraseFileKey(std::uint64_t key, std::wstring_view deleted, std:
   renames_.Erase(key, time);
 }
 
-EventNames::Found EventNames::Key(std::uint64_t object) {
-  Found found = keys_.Find(object);
-  if (found.name && IsWholeKey(*found.name)) {
-    return found;
-  }
-  Found block = blocks_.Find(object);
-  return block.name && (!found.name || IsWholeKey(*block.name)) ? block : found;
-}
-
 void EventNames::SetKey(std::uint64_t object, std::wstring name, std::int64_t time) {
   if (name.empty()) {
     keys_.Erase(object, time);
@@ -131,10 +122,6 @@ void EventNames::LearnKey(std::uint64_t object, std::wstring name, const Learned
   if (!known.name || !IsWholeKey(*known.name) || known.time < when.gap) {
     keys_.Set(object, Share(std::move(name)), when.time);
   }
-}
-
-void EventNames::SetControlBlock(std::uint64_t block, std::wstring name, std::int64_t time) {
-  blocks_.Set(block, Share(std::move(name)), time);
 }
 
 bool IsWholeKey(std::wstring_view name) {

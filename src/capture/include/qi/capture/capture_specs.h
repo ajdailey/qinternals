@@ -18,10 +18,10 @@ inline constexpr std::uint64_t kFileNameKeyword = 0x10;
 inline constexpr std::uint64_t kProcessKeywords = 0x70;
 inline constexpr std::uint64_t kAllKeywords = ~std::uint64_t{0};
 // Classic flags of the kernel session: process (command lines), IMAGE_LOAD (the images loaded
-// before the start, and each load after it), registry (key control block names), VAMAP (view maps),
-// DISK_FILE_IO and FILE_IO_INIT (names for the mapped files). Left out: FILE_IO, whose completions
-// add events and no names, and DISK_IO, which DISK_FILE_IO is documented as needing: on 26300 the
-// name events arrive without it, and nothing here reads a disk event.
+// before the start, and each load after it), registry (key control block names, which name no row),
+// VAMAP (view maps), DISK_FILE_IO and FILE_IO_INIT (names for the mapped files). Left out: FILE_IO,
+// whose completions add events and no names, and DISK_IO, which DISK_FILE_IO is documented as
+// needing: on 26300 the name events arrive without it, and nothing here reads a disk event.
 inline constexpr std::uint32_t kKernelFlags =
     etw::classic_flag::kProcess | etw::classic_flag::kImageLoad | etw::classic_flag::kRegistry |
     etw::classic_flag::kVaMap | etw::classic_flag::kDiskFileIo | etw::classic_flag::kFileIoInit;
