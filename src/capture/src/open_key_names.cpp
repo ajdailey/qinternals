@@ -80,11 +80,15 @@ void OpenKeyNames::Set(OpenKeys keys) {
 }
 
 std::wstring_view OpenKeyNames::NoneFor(std::wstring_view missing) const noexcept {
+  constexpr std::wstring_view kNoneRead = L"the read gave none";
+  if (keys_ && keys_->keys.empty()) {
+    return kNoneRead;
+  }
   if (!missing.empty()) {
     return missing;
   }
-  if (!keys_ || keys_->keys.empty()) {
-    return L"the read gave none";
+  if (!keys_) {
+    return kNoneRead;
   }
   if (early_cut_) {
     return L"too many keys were opened and closed during the read";

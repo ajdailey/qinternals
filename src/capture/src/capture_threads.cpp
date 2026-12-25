@@ -40,7 +40,6 @@ constexpr milliseconds kIdleWait{25};
 constexpr std::size_t kFlushRecords = detail::MergePump::kTurnStores;
 // The flush thread reads the losses every so many flushes: once a second.
 constexpr unsigned kFlushesPerLossRead = 4;
-constexpr std::wstring_view kEventsLost = L"events were lost or could not be decoded";
 constexpr std::wstring_view kCutShort = L"the capture was cut short: the program closes";
 
 // The Win32 code of the exception in flight, for a catch (...) block.
@@ -251,21 +250,6 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
   }
   Measure(run, merger);
   MergeEnded(run.id, false, std::wstring(kCutShort));
-}
-
-void Capture::Shared::SettleKeys(Run& run, detail::Merger& merger,
-                                 const detail::MergePump::Turn& turn) {
-  if (!run.stopping && phase.load() == CapturePhase::kStopping) {
-    run.stopping = turn.safe;
-  }
-  if (turn.keys_due) {
-    // The last poll can be older than the read.
-    if (const std::optional<LossCounts> losses = sessions->TryPollLosses()) {
-      merger.SettleOpenKeys(LostWithoutMarker(*losses) ? kEventsLost : std::wstring_view());
-    }
-  } else if (merger.OpenKeysOverdue(turn.safe, run.stopping)) {
-    merger.SettleOpenKeys(L"no event from after the read came in time");
-  }
 }
 
 bool Capture::Shared::FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,

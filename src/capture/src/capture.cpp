@@ -186,6 +186,35 @@ Result<void> Capture::Shared::HandOverOpenKeys(const std::stop_token& stop) {
   return {};
 }
 
+void Capture::Shared::SettleKeys(Run& run, detail::Merger& merger,
+                                 const detail::MergePump::Turn& turn) {
+  if (!run.stopping && phase.load() == CapturePhase::kStopping) {
+    run.stopping = turn.now;
+  }
+  if (turn.keys_due) {
+    // The last poll can be older than the read.
+    if (const std::optional<LossCounts> losses = sessions->TryPollLosses()) {
+      merger.SettleOpenKeys(LostWithoutMarker(*losses) ? kEventsLost : std::wstring_view());
+      return;
+    }
+  }
+  // By the clock: with a backlog the time of the records taken stands far behind it.
+  if (!merger.OpenKeysOverdue(turn.now, run.stopping)) {
+    return;
+  }
+  if (turn.keys_due) {
+    merger.SettleOpenKeys(L"the losses could not be read in time");
+  } else if (!merger.OpenKeysOverdue(turn.now, std::nullopt)) {
+    merger.SettleOpenKeys(L"the stop still waited for events");
+  } else if (turn.gap_unmarked) {
+    merger.SettleOpenKeys(L"events were dropped, and none came after them in time");
+  } else if (!turn.emptied) {
+    merger.SettleOpenKeys(L"the events waiting were not all read in time");
+  } else {
+    merger.SettleOpenKeys(L"no event from 2 s after the read came in time");
+  }
+}
+
 void Capture::Shared::LogOpenKeys(detail::Merger& merger) const {
   const std::optional<detail::SettledKeys> settled = merger.TakeSettledKeys();
   if (settled && log->Enabled(LogLevel::kInfo)) {

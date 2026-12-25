@@ -256,6 +256,12 @@ TEST(MergeOpenKeysTest, AFailedReadNamesNothingAndEndsTheWait) {
   EXPECT_EQ(rig.settled().none_for, L"the read gave none");
 }
 
+TEST(MergeOpenKeysTest, AReadWithoutKeysIsTheReasonWhateverElseIsMissing) {
+  OpenKeysRig rig;
+  EXPECT_TRUE(rig.FinishWith({}, false).empty());
+  EXPECT_EQ(rig.settled().none_for, L"the read gave none");
+}
+
 // A record that arrives after newer ones were stored can be of the key before.
 TEST(MergeOpenKeysTest, ALateRecordFromBeforeTheReadTakesNoName) {
   OpenKeysRig rig;

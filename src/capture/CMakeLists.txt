@@ -62,6 +62,7 @@ target_link_libraries(
 # wrong.
 qi_add_test(
   capture
+  test/capture_key_wait_test.cpp
   test/capture_open_keys_test.cpp
   test/capture_sessions_test.cpp
   test/capture_sink_test.cpp

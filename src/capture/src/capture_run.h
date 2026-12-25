@@ -10,6 +10,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "merge_pump.h"
@@ -25,6 +26,8 @@ inline constexpr std::chrono::milliseconds kMergeStopShare{2500};
 // The last part of a stop's bound, in which the merge stores no more and its thread ends: this
 // long, or a tenth of a shorter bound.
 inline constexpr std::chrono::milliseconds kMergeEndShare{500};
+// Why no open key is named, for the log.
+inline constexpr std::wstring_view kEventsLost = L"events were lost or could not be decoded";
 
 // What the capture's callers share with its two threads. `mutex` guards the members under it, for
 // their reads and writes only: never across a session call, a store call or a wait.
