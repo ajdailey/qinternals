@@ -420,7 +420,7 @@ one into `fuzz-seeds/qic_load`.
 | Test | Covers |
 |---|---|
 | `SpscQueueTest` | Full and empty; one producer and one consumer on `Workers` threads at capacities 1 to 65,536, order kept, the seed printed; below capacity the producer never meets a full queue |
-| `RecordChannelTest` | A two-record queue: Dropped equals produced minus queued, one marker per gap with its count, the trailing gap, sequences; a full byte ring drops alike; parts across the ring's wrap; each loss reason apart; an idle channel takes no physical memory (skipped where the allocator writes to new memory) |
+| `RecordChannelTest` | A two-record queue: Dropped equals produced minus queued, one marker per gap with its count, the trailing gap, sequences; a full byte ring drops alike; parts across the ring's wrap; each loss reason apart; an idle channel takes no physical memory beyond AddressSanitizer's shadow (skipped where the allocator writes to new memory) |
 | `LossWarningsTest`, `LossCountsTest` | One WARN per reason per capture whatever the counts do after; the losses without a gap marker |
 | `ManifestDecodersTest`, `KernelDecoderTest` | Synthetic events for every operation each decoder reads, manifest and classic; cut payloads, missing fields and versions without a schema fail; other ids decode to nothing without a schema lookup; of the Image events the start rundown, the loads and the unloads are read |
 | `KernelLayoutsTest` | Each kernel event with a built-in layout decodes for both pointer sizes without a lookup |

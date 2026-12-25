@@ -178,9 +178,21 @@ template <typename Make>
   return after > before ? after - before : 0;
 }
 
+// The physical memory AddressSanitizer itself takes for `allocated` bytes: it keeps one shadow byte
+// for 8, written at the allocation. 0 in other builds.
+[[nodiscard]] constexpr std::size_t ShadowBytes([[maybe_unused]] std::size_t allocated) noexcept {
+#if defined(__SANITIZE_ADDRESS__)
+  constexpr std::size_t kBytesPerShadowByte = 8;
+  return allocated / kBytesPerShadowByte;
+#else
+  return 0;
+#endif
+}
+
 TEST(RecordChannelTest, AnIdleChannelTakesNoPhysicalMemory) {
   static constexpr ChannelLimits kLarge{
       .records = std::size_t{1} << 19U, .bytes = 64 * kMebibyte, .max_record_bytes = 1024};
+  static constexpr std::size_t kReserved = (kLarge.records * sizeof(RawRecord)) + kLarge.bytes;
   const std::size_t untouched = Added([] {
     auto memory = std::make_unique<std::pmr::monotonic_buffer_resource>(kLarge.bytes);
     static_cast<void>(memory->allocate(1));
@@ -189,7 +201,8 @@ TEST(RecordChannelTest, AnIdleChannelTakesNoPhysicalMemory) {
   if (untouched > kLarge.bytes / 2) {
     GTEST_SKIP() << "this build's allocator writes to what it allocates";
   }
-  EXPECT_LT(Added([] { return std::make_unique<RecordChannel>(kLarge); }), 16 * kMebibyte);
+  EXPECT_LT(Added([] { return std::make_unique<RecordChannel>(kLarge); }),
+            (16 * kMebibyte) + ShadowBytes(kReserved));
 }
 
 }  // namespace

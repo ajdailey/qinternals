@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <semaphore>
 #include <stdexcept>
 #include <stop_token>
@@ -365,9 +366,18 @@ TEST(SymbolEngineTest, HandlesAndModulesReturnToTheirStart) {
   };
   use();  // System DLLs keep handles from their first use.
   const std::size_t modules = ModuleCount();
+  // A handle of the first use that a system thread closes only after the guard has counted it takes
+  // the count below its start, and is no leak. Over several uses, one leaked by each still shows
+  // beside it, as does one of others closed by each.
+  constexpr int kUses = 8;
   const test_support::HandleCountGuard handles;
-  use();
-  EXPECT_EQ(handles.Delta(), 0);
+  for (int i = 0; i < kUses; ++i) {
+    use();
+  }
+  const std::optional<std::int64_t> delta = handles.Delta();
+  ASSERT_TRUE(delta.has_value());
+  EXPECT_LE(*delta, 0) << "handles left open";
+  EXPECT_GT(*delta, -kUses) << "handles of others closed";
   EXPECT_EQ(ModuleCount(), modules);
   std::vector<std::wstring> expected = at_start;
   const std::wstring msdia = (ProgramFolder() / native::kMsDiaFile).wstring();
