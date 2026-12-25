@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,8 @@
 
 namespace qi::capture::detail {
 namespace {
+
+constexpr std::wstring_view kGap = L"events were dropped after the read";
 
 // Whether another key object can be at the record's address from this record on.
 [[nodiscard]] bool ChangesKey(const RawRecord& record) noexcept {
@@ -73,16 +76,33 @@ void OpenKeyNames::Set(OpenKeys keys) {
   }
 }
 
-void OpenKeyNames::Settle(bool complete, const ReorderWindow& held, EventNames& names,
-                          std::int64_t gap) {
+std::wstring_view OpenKeyNames::NoneFor(std::wstring_view missing) const noexcept {
+  if (!missing.empty()) {
+    return missing;
+  }
+  if (!keys_ || keys_->keys.empty()) {
+    return L"the read gave none";
+  }
+  if (early_cut_) {
+    return L"too many keys were opened and closed during the read";
+  }
+  // One from before the read shows that the provider ran by then: the changes since the read have
+  // records.
+  if (first_registry_ > read_time_) {
+    return L"no registry event is as old as the read";
+  }
+  return early_marker_ > read_time_ ? kGap : std::wstring_view();
+}
+
+SettledKeys OpenKeyNames::Settle(std::wstring_view missing, const ReorderWindow& held,
+                                 EventNames& names, std::int64_t gap) {
   awaited_ = false;
+  SettledKeys settled{
+      .read = keys_ ? keys_->keys.size() : 0, .named = 0, .none_for = NoneFor(missing)};
   const std::vector<Early> early = std::exchange(early_, {});
   std::optional<OpenKeys> read = std::exchange(keys_, std::nullopt);
-  // A registry record from before the read shows that the provider ran by then: the changes since
-  // the read have records.
-  if (!read || !complete || early_cut_ || first_registry_ > read_time_ ||
-      early_marker_ > read_time_) {
-    return;
+  if (!read || !settled.none_for.empty()) {
+    return settled;
   }
   std::vector<OpenObject>& keys = read->keys;
   for (const Early& change : early) {
@@ -107,10 +127,12 @@ void OpenKeyNames::Settle(bool complete, const ReorderWindow& held, EventNames& 
     }
   });
   if (marker && marker->time > read_time_) {
-    return;
+    settled.none_for = kGap;
+    return settled;
   }
   for (std::size_t i = 0; i < changed.size(); ++i) {
     OpenObject& key = keys.at(i);
+    settled.named += key.name.empty() ? 0U : 1U;
     const std::optional<MergeOrder> after = std::max(marker, changed.at(i));
     if (after) {
       pending_.push_back({.after = *after, .key = std::move(key)});
@@ -119,6 +141,7 @@ void OpenKeyNames::Settle(bool complete, const ReorderWindow& held, EventNames& 
     }
   }
   std::ranges::sort(pending_, std::ranges::greater{}, &Pending::after);
+  return settled;
 }
 
 bool OpenKeyNames::OwnRead(const RawRecord& record) const noexcept {

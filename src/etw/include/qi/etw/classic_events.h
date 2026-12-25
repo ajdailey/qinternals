@@ -63,8 +63,7 @@ inline constexpr std::uint8_t kUnmapFile = 38;
 inline constexpr std::uint8_t kMapFileRundownStart = 39;
 inline constexpr std::uint8_t kMapFileRundownEnd = 40;
 inline constexpr std::uint8_t kCreate = 64;
-inline constexpr std::uint8_t kFirstOperation = 65;  // Cleanup.
-inline constexpr std::uint8_t kClose = 66;
+inline constexpr std::uint8_t kFirstOperation = 65;        // Cleanup.
 inline constexpr std::uint8_t kLastOperation = 77;         // Directory change notification.
 inline constexpr std::uint8_t kFilterPreOperation = 0x60;  // A filter's callback begins.
 }  // namespace file_io

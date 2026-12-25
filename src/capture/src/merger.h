@@ -80,9 +80,16 @@ class Merger {
   [[nodiscard]] bool OpenKeysDue(std::int64_t now) const noexcept {
     return open_keys_.Due(now, window_);
   }
-  // Takes over the names of the open keys and ends the wait for them. `complete`: no record from
-  // before their read is missing without a marker; otherwise the names are dropped.
-  void SettleOpenKeys(bool complete) { open_keys_.Settle(complete, held_, names_, gap_); }
+  // Takes over the names of the open keys and ends the wait for them. `missing`, a static text,
+  // tells why a record from before their read can be missing without a marker: the names are
+  // dropped then.
+  void SettleOpenKeys(std::wstring_view missing) {
+    settled_ = open_keys_.Settle(missing, held_, names_, gap_);
+  }
+  // What the wait's end gave, once.
+  [[nodiscard]] std::optional<SettledKeys> TakeSettledKeys() noexcept {
+    return std::exchange(settled_, std::nullopt);
+  }
   // Reads the whole command lines of at most `most` held records that have a cut one; whether more
   // are waiting. A record stored before its turn keeps the cut one. Each read queries the process
   // and can wait on its memory.
@@ -136,6 +143,7 @@ class Merger {
   ReorderWindow held_;
   EventNames names_;
   OpenKeyNames open_keys_;
+  std::optional<SettledKeys> settled_;
   ProcessTracker processes_;
   std::int64_t last_time_ = std::numeric_limits<std::int64_t>::min();
   std::int64_t gap_ = kBeforeCapture;  // The latest gap in either channel.

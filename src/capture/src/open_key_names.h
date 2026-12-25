@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "event_names.h"
@@ -12,6 +13,13 @@
 #include "reorder_window.h"
 
 namespace qi::capture::detail {
+
+// What became of the read's names, for the log.
+struct SettledKeys {
+  std::size_t read = 0;
+  std::size_t named = 0;
+  std::wstring_view none_for;  // Why none is given out; static text.
+};
 
 // The start's read of the open keys on its way into the merge's names. A key object had its name at
 // OpenKeys::time, so it has it from its last change before that time on: an open or a close. The
@@ -34,15 +42,19 @@ class OpenKeyNames {
   [[nodiscard]] bool Due(std::int64_t now, std::int64_t window) const noexcept {
     return awaited_ && keys_ && now - keys_->time >= window;
   }
-  // Ends the wait. Without `complete`, a record from before the read can be missing: no name is
-  // certain, and none is given out.
-  void Settle(bool complete, const ReorderWindow& held, EventNames& names, std::int64_t gap);
+  // Ends the wait. `missing`, a static text, tells why a record from before the read can be
+  // missing: no name is certain then, and none is given out. Empty when none is missing.
+  [[nodiscard]] SettledKeys Settle(std::wstring_view missing, const ReorderWindow& held,
+                                   EventNames& names, std::int64_t gap);
 
   // Whether the reader made this registry record, by the end of the read.
   [[nodiscard]] bool OwnRead(const RawRecord& record) const noexcept;
   [[nodiscard]] std::size_t RetainedBytes() const noexcept;
 
  private:
+  // Why no name can be given out, as the records that left the window tell; empty when they do not.
+  [[nodiscard]] std::wstring_view NoneFor(std::wstring_view missing) const noexcept;
+
   // Changes kept from records that left the window before the names were settled.
   static constexpr std::size_t kMostEarly = std::size_t{1} << 20;
 

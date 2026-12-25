@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -172,13 +173,28 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
 
 Result<void> Capture::Shared::HandOverOpenKeys(const std::stop_token& stop) {
   OpenKeys keys = sessions->ReadOpenKeys(stop);
-  if (stop.stop_requested()) {
-    return std::unexpected(Error::Win32(kErrorCancelled, L"start of the capture"));
+  const bool stopped = stop.stop_requested();
+  if (!stopped && keys.end == 0) {  // The read threw.
+    keys.end = environment.now();
   }
   const std::scoped_lock lock(mutex);
+  if (stopped && merge_error == 0) {
+    return std::unexpected(Error::Win32(kErrorCancelled, L"start of the capture"));
+  }
   orders.open_keys = std::move(keys);
   changed.notify_all();
   return {};
+}
+
+void Capture::Shared::LogOpenKeys(detail::Merger& merger) const {
+  const std::optional<detail::SettledKeys> settled = merger.TakeSettledKeys();
+  if (settled && log->Enabled(LogLevel::kInfo)) {
+    log->Write(
+        LogLevel::kInfo, L"capture",
+        settled->none_for.empty()
+            ? std::format(L"open registry keys: {} of {} named", settled->named, settled->read)
+            : std::format(L"open registry keys: none named, {}", settled->none_for));
+  }
 }
 
 Result<void> Capture::CheckElevated() const { return shared_->sessions->CheckElevated(); }
@@ -213,8 +229,9 @@ bool Capture::Stop() {
   bool drained = false;
   std::optional<LossCounts> losses;
   try {
-    drained = shared.sessions->Stop();
+    const bool stopped = shared.sessions->Stop();
     losses = shared.sessions->PollLosses();  // With those the stop returned.
+    drained = stopped;                       // Not when the losses are not known.
   } catch (...) {
     shared.log->Write(LogLevel::kWarn, L"capture", L"stop of the sessions failed");
   }

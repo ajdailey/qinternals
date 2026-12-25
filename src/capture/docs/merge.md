@@ -49,9 +49,10 @@ ended process takes no record after a gap.
 - A name of the open files gives way to a name its file key learned after the start when the two
   end in different file names, case aside: the object can have been closed and used again before the
   sessions started. With one file name it stays, as the key's is then another hard link's or an
-  earlier path of the file. An object used again before the sessions started for a file of the same
-  name in another folder therefore keeps the earlier file's path. A link with another file name
-  still takes its place.
+  earlier path of the file. A link with another file name still takes its place. An object
+  that another file used again before the sessions started shows the earlier file's path, whole:
+  - Until its file key has a name, and always for an object without a file key (a pipe, a device).
+  - For the object's life when the new file has the same name in another folder.
 - A late registry record takes no name that was learned after its time.
 - A rename whose completion was lost can have failed. It is applied when the key's next name is its
   target, and dropped when that is another name.
@@ -84,12 +85,14 @@ time.
 name and address at one time, `OpenKeys::time`, while the registry provider ran, so it had them from
 its last open or close before that time on.
 
-1. No row is stored until 2 s after the read, when the records from before it have arrived.
+1. No row is stored until 2 s after the read, when the records from before it have arrived, and the
+   merge has polled the losses.
 2. The held records then give each key's last open or close up to the read. The key takes its name
    once that record is stored, or at once without one. Rows before it, of whatever key had the
    address, show no whole path.
 3. An open or a close after the read has its usual effect. A whole name that an open gave stays; a
-   partial one is replaced.
+   partial one is replaced. An open with a relative name just after the read replaces a whole name
+   by a partial one, also when it is of the object the read had named.
 
 With a gap of the manifest channel before the read, the names wait until its marker is stored. No
 open key is named when:
@@ -100,9 +103,13 @@ open key is named when:
 - A record was lost without a marker: events or buffers of a session, or one that could not be
   decoded. Or a session ended by itself before the names were settled.
 
-Past the window's size the oldest rows are stored before the names come, without a whole path. A
-close that arrives more than 2 s after its time comes too late to end a name: rows between it and
-the read can then have the name of the next key at the address.
+One INFO line tells how many keys are named, or why none is.
+
+- Past the window's size the oldest rows are stored before the names come, without a whole path.
+- When the close of one key and the open of the next at its address both arrive more than 2 s after
+  their times, the first key's rows before its close have the next one's whole path. With one of them
+  in time no path is wrong.
+- A key renamed after its open or the read keeps the old name, whole, and so do the keys below it.
 
 ## Sources
 

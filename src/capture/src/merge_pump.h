@@ -24,8 +24,9 @@ class MergePump {
 
   struct Turn {
     std::size_t taken = 0;
-    bool emptied = false;  // Both channels.
-    bool idle = false;     // Nothing is left to do until more records come or time passes.
+    bool emptied = false;   // Both channels.
+    bool keys_due = false;  // Every record from before the open keys' read is here.
+    bool idle = false;      // Nothing is left to do until more records come or time passes.
   };
 
   struct Channels {

@@ -44,8 +44,9 @@ constexpr std::int64_t kFarPast = 100'000'000;  // Every record's window has pas
 class PumpRig {
  public:
   explicit PumpRig(const detail::MergeOptions& options = test::MillisecondOptions(),
-                   const OpenObjects& open = {})
-      : merger_(options, open, open.processes, store_) {}
+                   const OpenObjects& open = {},
+                   const ChannelLimits& manifest = kManifestChannelLimits)
+      : manifest_(manifest), merger_(options, open, open.processes, store_) {}
 
   void Queue(const Rec& rec) {
     test::Push(rec.channel == Channel::kKernel ? kernel_ : manifest_, rec);
@@ -56,13 +57,14 @@ class PumpRig {
   [[nodiscard]] MergePump::Turn Run() { return pump_.Run(); }
   [[nodiscard]] std::vector<Row> Rows() const { return test::RowsOf(store_); }
   [[nodiscard]] detail::Merger& merger() { return merger_; }
+  [[nodiscard]] std::uint64_t dropped() const { return manifest_.TrailingGap(); }
   [[nodiscard]] std::uint64_t stored() const { return store_.Stored(); }
 
  private:
   std::int64_t now_ = kFarPast;
   EventStore store_{StoreLimits{}};
   RecordChannel kernel_{kManifestChannelLimits};
-  RecordChannel manifest_{kManifestChannelLimits};
+  RecordChannel manifest_;
   detail::Merger merger_;
   std::function<std::int64_t()> clock_ = [this] { return now_; };
   MergePump pump_{{.kernel = &kernel_, .manifest = &manifest_}, merger_, clock_};
@@ -161,6 +163,62 @@ TEST(MergePumpTest, ATurnReadsAFewCommandLines) {
   ASSERT_EQ(rows.size(), kProcesses);
   EXPECT_TRUE(std::ranges::all_of(
       rows, [&](const Row& row) { return row.command_line == cut + L" tail"; }));
+}
+
+constexpr std::int64_t kRead = 1500;  // The read of the open keys,
+constexpr std::uint64_t kKeyObject = 0xFFFF'B000'0000'1000;
+
+[[nodiscard]] detail::MergeOptions AwaitingKeys() {
+  detail::MergeOptions options = test::MillisecondOptions();
+  options.await_open_keys = true;
+  return options;
+}
+[[nodiscard]] OpenKeys Keys() {
+  return {.time = kRead,
+          .end = kRead,
+          .keys = {{.object = kKeyObject, .name = L"\\REGISTRY\\MACHINE\\MOCK"}}};
+}
+[[nodiscard]] Rec Query(std::int64_t time) {
+  return test::RegistryOp(Operation::kRegQueryKey, time, {.object = kKeyObject});
+}
+
+TEST(MergePumpTest, TheOpenKeysAreDueOnceTheWindowHasPassedSinceTheirRead) {
+  PumpRig rig(AwaitingKeys());
+  rig.Queue(Query(kRead - 1));
+  rig.merger().SetOpenKeys(Keys());
+  rig.SetNow(kRead + kWindow - 1);
+  EXPECT_FALSE(rig.Run().keys_due);
+  rig.SetNow(kRead + kWindow);
+  EXPECT_TRUE(rig.Run().keys_due);
+  EXPECT_TRUE(rig.Rows().empty());
+  rig.merger().SettleOpenKeys({});
+  EXPECT_FALSE(rig.Run().keys_due);
+  ASSERT_EQ(rig.Rows().size(), 1U);
+  EXPECT_EQ(rig.Rows().at(0).path, L"\\REGISTRY\\MACHINE\\MOCK");
+}
+
+// Records were dropped and no later one carries the marker yet: a close can be among them.
+TEST(MergePumpTest, TheOpenKeysWaitForTheMarkerOfATrailingGap) {
+  ChannelLimits two = kManifestChannelLimits;
+  two.records = 2;
+  PumpRig rig(AwaitingKeys(), {}, two);
+  for (int i = 0; i < 3; ++i) {
+    rig.Queue(Query(kRead - 1));
+  }
+  ASSERT_NE(rig.dropped(), 0U);
+  rig.merger().SetOpenKeys(Keys());
+  for (int turn = 0; turn < 2; ++turn) {
+    EXPECT_FALSE(rig.Run().keys_due);
+  }
+  rig.Queue(Query(kRead + 1));
+  static_cast<void>(rig.Run());
+  EXPECT_TRUE(rig.Run().keys_due);
+  rig.merger().SettleOpenKeys({});
+  static_cast<void>(rig.Run());
+  const std::vector<Row> rows = rig.Rows();
+  ASSERT_FALSE(rows.empty());
+  EXPECT_TRUE(std::ranges::none_of(
+      rows, [](const Row& row) { return row.path.starts_with(L"\\REGISTRY"); }));
 }
 
 }  // namespace

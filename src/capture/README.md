@@ -47,16 +47,17 @@ from a worker.
 - `CaptureView::losses` has the losses polled while running, then those the stop returned.
 - `Start` waits up to 1 s for the last run's threads to end, then fails with `ERROR_INVALID_STATE`.
 - `Start` reads the open registry keys after both threads run, so that the merge empties the
-  channels meanwhile, and without a lock. The merge stores no row until 2 s after the read
-  ([docs/merge.md](docs/merge.md#names-of-the-open-keys)). A stop during the read ends it between
-  two names and fails the start with `ERROR_CANCELLED`.
+  channels meanwhile, and without a lock. The merge stores no row until 2 s after the read, when it
+  polls the losses itself, or until a stop has drained
+  ([docs/merge.md](docs/merge.md#names-of-the-open-keys)). A stop during the read ends it between two
+  names and fails the start with `ERROR_CANCELLED`.
 - `Stop` during a start cancels the start. A second `Stop` waits for the first and has its result.
 - `TryFlush` and `TryPollLosses` take the session lock only when no call holds it, and skip that turn
   otherwise, so they never queue before a stop. A stop, `PollLosses` or shutdown step 4 can wait for
   one flush of both sessions in progress. A flush that fails logs one WARN per capture.
 - A merge that throws (out of memory) logs an ERROR, stops the sessions and leaves `kFailed`. One
-  that throws before `Start` returns fails that start with `ERROR_OUTOFMEMORY`
-  (`ERROR_INTERNAL_ERROR` for another exception) and leaves `kStopped`.
+  that throws before `Start` returns ends the read of the open keys, fails that start with
+  `ERROR_OUTOFMEMORY` (`ERROR_INTERNAL_ERROR` for another exception) and leaves `kStopped`.
 - `Clear` puts an empty store in place at the merge's next turn and advances the generation;
   `CaptureView::clearing` is set until then. Names, processes and `dropped` stay; rows of events
   before the call are left out. A `Clear` after the merge's last turn takes effect when its thread
@@ -202,7 +203,7 @@ requested.
 | When | Before the sessions | Once the providers are enabled and the merge runs |
 | Name query | On the program's `qi-names` worker, 50 ms each: a handle with a synchronous read pending never answers. Those given up are counted (`given_up`, `CaptureView::open_names_given_up`) and logged once a start | On the calling thread |
 | Address | The listed handle's | That of QInternals' own duplicate |
-| An address used again | The name can be that of a closed file ([rule](docs/merge.md#joins)) | Not possible: see below |
+| An address used again | The name can be that of a closed file, also in another folder or before the new file has a name ([rule](docs/merge.md#joins)) | Not possible: see below |
 
 The system's backend adds the running processes with their images (`OpenObjects::processes`).
 
@@ -214,7 +215,8 @@ process, that can be duplicated. One that only a protected process or System has
 `PROCESS_DUP_HANDLE`, has no name. While the duplicates are open, a registry hive with one of those
 keys cannot be unloaded.
 
-The read's own registry operations have no row.
+The read's own registry operations have no row. A process that closes its last handle to a key
+during the read has no row for that close.
 
 ## CSV export
 
@@ -428,13 +430,13 @@ one into `fuzz-seeds/qic_load`.
 | `CaptureStoreTest` | `Capture` over the same backend: a `Clear` during the merge's last turn, and one before and after a stop that the merge outlives; a replaced store freed on the I/O pool, not by the merge, `Clear` or `Start`; `merge_bytes` running and stopped; released channels freed with their losses kept; a stop that ends in its bound beside a merge that does not end, and beside one that runs out of time, in the queue or in the window's last rows, which tells the rows left out |
 | `CaptureTest` | `Capture` over the same backend: both threads per start and none after a stop, the destructor and the shutdown; a start right after a stop; the sessions' losses in the view; the flushes; the costly option on, or unavailable after one probe; a stop during the snapshot, during a full queue (the queue's rows and the trailing gap), past its bound and beside another stop; a session that ends by itself; a merge that throws; `Clear` running and stopped |
 | `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeImagesTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; the images of the start's rundown in stacks and process names; an image load or unload both sessions report, or the kernel's alone; a listed image for rows before its record, and for the new process of a reused PID |
-| `CaptureOpenKeysTest` | The open keys read after the providers are enabled; a stop during the read, a `Clear` during it, and a read that fails |
+| `CaptureOpenKeysTest` | The open keys read after the providers are enabled; a stop during the read, a `Clear` during it, a merge and a read that fail; a key named in its row once the window passed, at a stop and while a stop drains, and not after a loss, an ended session or a stop that did not drain; the log line; the read's own operations without a row |
 | `MergeOpenKeysTest` | The names of the open keys: none stored before they are settled; a key closed or opened before the read; an open and a close after it winning, also when stored before the names came; no name before a gap ends, with a gap after the read, with records missing, from a read before the provider ran, from a failed read, or for a late record; the read's own records without a row |
 | `OwnHandlesTest` | A name goes to the object of its own handle, not of the listed one; handles without a row or an address |
 | `MergeStacksTest` | A user part next to its operation, inside and past the window, before a late operation, across a gap, of a completion, and of two operations of one thread; one without its operation is counted and makes no row |
 | `MergeCommandLineTest` | Command lines of the lengths each build cuts at, cut, whole and of a process that is gone; one read from its own process only; a terminator and half a surrogate pair at the cut |
 | `MergeNamesTest`, `FileRenamesTest`, `UnconfirmedRenamesTest` | A rename seen through the file's other handles and not through a hard link's; a rename without its path or its completion; the name delete that a rename logs, also under another spelling; a name learned since the start over or beside the snapshot's; a reused and a deleted file key |
-| `MergePumpTest` | What a turn takes, stores and reads at most; no late row while one channel is behind |
+| `MergePumpTest` | What a turn takes, stores and reads at most; no late row while one channel is behind; the open keys' names due once the window passed, and not before a trailing gap's marker came |
 | `MergeStackModulesTest` | The same addresses again after a module was loaded, unloaded or replaced there, in another process, after a reused PID, and as a half and a whole stack: each row has the modules of its process and time |
 | `MergeMemoryTest`, `SlotPoolTest`, `LruSlotsTest` | A burst's slots given back while records stay held; what each `MergeBytes` part counts; the text bounds |
 | `HashIndexTest`, `NameTableTest`, `ProcessTrackerTest`, `ModuleListTest` | The merge's tables, their bounds and counters; keys chosen for one slot of an index spread |

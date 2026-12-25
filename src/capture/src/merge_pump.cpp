@@ -18,9 +18,7 @@ MergePump::Turn MergePump::Run() {
   // Before the stores: a record stored first keeps its cut command line.
   const bool cut = merger_->ReadCommandLines(kTurnReads);
   const std::int64_t safe = std::min({now, kernel.safe, manifest.safe});
-  if (!gap_unmarked && merger_->OpenKeysDue(safe)) {
-    merger_->SettleOpenKeys(true);
-  }
+  turn.keys_due = !gap_unmarked && merger_->OpenKeysDue(safe);
   const bool due = merger_->Advance(safe, {.count = kTurnStores});
   turn.idle = turn.emptied && !cut && !due;
   return turn;

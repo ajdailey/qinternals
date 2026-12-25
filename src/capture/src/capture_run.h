@@ -71,13 +71,18 @@ struct Capture::Shared {
   [[nodiscard]] Result<void> StartThreads(const std::shared_ptr<Shared>& self,
                                           const std::shared_ptr<Run>& run);
   // Reads the open keys, which the running merge waits for, and orders it to take them.
-  // ERROR_CANCELLED when `stop` came.
+  // ERROR_CANCELLED when `stop` came, but success when the merge's failure requested it: Start has
+  // the merge's error.
   [[nodiscard]] Result<void> HandOverOpenKeys(const std::stop_token& stop);
   // The two threads' tasks.
   void Merge(Run& run, const std::stop_token& stop) noexcept;
   void MergeUntilStopped(Run& run, detail::Merger& merger, const std::stop_token& stop);
   void FlushUntilStopped(const std::stop_token& stop);
 
+  // Settles the names of the open keys once the losses can be polled, also while a stop drains.
+  void SettleDueKeys(detail::Merger& merger);
+  // Logs, once, how many names of the open keys the merge has, or why none.
+  void LogOpenKeys(detail::Merger& merger) const;
   // Stores what is held, then the trailing gaps; false when `deadline` or `stop` came first.
   [[nodiscard]] bool FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
                                  const std::stop_token& stop) const;

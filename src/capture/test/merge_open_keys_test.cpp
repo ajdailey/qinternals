@@ -63,9 +63,13 @@ class OpenKeysRig : public MergeRig {
   // The rows once `keys` came and every record from before their read can have.
   [[nodiscard]] std::vector<Row> FinishWith(OpenKeys keys = Keys(), bool complete = true) {
     merger().SetOpenKeys(std::move(keys));
-    merger().SettleOpenKeys(complete);
+    merger().SettleOpenKeys(complete ? L"" : L"mock loss");
+    settled_ = merger().TakeSettledKeys().value_or(detail::SettledKeys{});
+    EXPECT_FALSE(merger().TakeSettledKeys().has_value());
     return Finish();
   }
+  // What FinishWith's settling gave.
+  [[nodiscard]] const detail::SettledKeys& settled() const { return settled_; }
 
  private:
   [[nodiscard]] static detail::MergeOptions Options() {
@@ -74,6 +78,8 @@ class OpenKeysRig : public MergeRig {
     options.capture_thread = kReader;
     return options;
   }
+
+  detail::SettledKeys settled_;
 };
 
 [[nodiscard]] bool Partial(const Row& row) { return row.Has(event_flag::kPartialPath); }
@@ -93,6 +99,8 @@ TEST(MergeOpenKeysTest, AKeyOpenBeforeTheStartIsNamedInEveryRow) {
   EXPECT_EQ(rows.at(0).path, std::wstring(kMachine) + L"\\V") << "a row from before the read";
   EXPECT_EQ(rows.at(1).path, kMachine);
   EXPECT_FALSE(Partial(rows.at(0)) || Partial(rows.at(1)));
+  EXPECT_EQ(rig.settled().named, 1U);
+  EXPECT_EQ(rig.settled().none_for, L"");
 }
 
 TEST(MergeOpenKeysTest, NothingIsStoredUntilTheNamesAreSettled) {
@@ -104,7 +112,7 @@ TEST(MergeOpenKeysTest, NothingIsStoredUntilTheNamesAreSettled) {
   rig.merger().SetOpenKeys(Keys());
   EXPECT_FALSE(rig.merger().OpenKeysDue(kRead + kWindow - 1));
   EXPECT_TRUE(rig.merger().OpenKeysDue(kRead + kWindow));
-  rig.merger().SettleOpenKeys(true);
+  rig.merger().SettleOpenKeys({});
   rig.merger().Advance(kRead + kWindow);
   ASSERT_EQ(rig.Rows().size(), 1U);
   EXPECT_EQ(rig.Rows().at(0).path, kMachine);
@@ -169,6 +177,8 @@ TEST(MergeOpenKeysTest, AChangeThatWasStoredBeforeTheNamesCameStillCounts) {
     ExpectNoKeyName(rows.at(early));
   }
   EXPECT_EQ(rows.at(4).path, kUser) << "no change of this one";
+  EXPECT_EQ(rig.settled().read, 2U);
+  EXPECT_EQ(rig.settled().named, 1U);
 }
 
 // A close can be among the lost records.
@@ -197,6 +207,7 @@ TEST(MergeOpenKeysTest, WithAGapAfterTheReadNoNameIsTaken) {
     const std::vector<Row> rows = rig.FinishWith();
     ExpectNoKeyName(rows.front());
     ExpectNoKeyName(rows.back());
+    EXPECT_EQ(rig.settled().none_for, L"events were dropped after the read");
   }
 }
 
@@ -204,6 +215,7 @@ TEST(MergeOpenKeysTest, WithRecordsMissingNoNameIsTaken) {
   OpenKeysRig rig;
   rig.Add(Query(kT));
   ExpectNoKeyName(rig.FinishWith(Keys(), false).at(0));
+  EXPECT_EQ(rig.settled().none_for, L"mock loss");
 }
 
 // The provider can start after the call that enables it returns.
@@ -211,6 +223,7 @@ TEST(MergeOpenKeysTest, NoNameIsTakenFromAReadBeforeTheProviderRan) {
   OpenKeysRig rig;
   rig.Add(Query(kRead + 1));
   ExpectNoKeyName(rig.FinishWith().at(0));
+  EXPECT_EQ(rig.settled().none_for, L"no registry event is as old as the read");
 }
 
 TEST(MergeOpenKeysTest, AFailedReadNamesNothingAndEndsTheWait) {
@@ -218,8 +231,8 @@ TEST(MergeOpenKeysTest, AFailedReadNamesNothingAndEndsTheWait) {
   rig.Add(Query(kT));
   rig.merger().SetOpenKeys({.keys = {}, .incomplete = L"mock failure"});
   EXPECT_TRUE(rig.merger().OpenKeysDue(kT + kWindow));
-  rig.merger().SettleOpenKeys(true);
-  ExpectNoKeyName(rig.Finish().at(0));
+  ExpectNoKeyName(rig.FinishWith({.keys = {}, .incomplete = L"mock failure"}).at(0));
+  EXPECT_EQ(rig.settled().none_for, L"the read gave none");
 }
 
 // A record that arrives after newer ones were stored can be of the key before.
@@ -227,7 +240,7 @@ TEST(MergeOpenKeysTest, ALateRecordFromBeforeTheReadTakesNoName) {
   OpenKeysRig rig;
   rig.Add(Query(kT + kStep));
   rig.merger().SetOpenKeys(Keys());
-  rig.merger().SettleOpenKeys(true);
+  rig.merger().SettleOpenKeys({});
   while (rig.merger().Flush(1)) {
   }
   rig.AddAll({Query(kT), Query(kRead + kStep)});
@@ -256,7 +269,7 @@ TEST(MergeOpenKeysTest, TheNamesWaitingAreCountedAndFreed) {
   rig.merger().SetOpenKeys(Keys());
   const std::size_t waiting = rig.merger().RetainedBytes().names;
   EXPECT_GE(waiting, before + (std::wstring(kMachine).size() * sizeof(wchar_t)));
-  rig.merger().SettleOpenKeys(true);
+  rig.merger().SettleOpenKeys({});
   EXPECT_GT(rig.merger().RetainedBytes().names, before) << "after the close";
   static_cast<void>(rig.Finish());
 }
