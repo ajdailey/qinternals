@@ -62,6 +62,7 @@ void Merger::Add(Channel channel, const RawRecord& record, const PartReader& par
   counters_.late += held.late ? 1U : 0U;
   held_.JoinStacks(slot);
   open_keys_.Arrived(channel, record);
+  containers_.Arrived(held);
   const bool names_command_line = record.operation == Operation::kKernelProcessStart ||
                                   record.operation == Operation::kKernelProcessRundown;
   if (names_command_line && options_.read_command_line &&
@@ -136,7 +137,7 @@ MergeCounters Merger::Counters() const noexcept {
 MergeBytes Merger::RetainedBytes() const noexcept {
   return {.window = held_.RetainedBytes() + (cut_.size() * sizeof(std::uint32_t)),
           .names = names_.RetainedBytes() + open_keys_.RetainedBytes(),
-          .processes = processes_.RetainedBytes(),
+          .processes = processes_.RetainedBytes() + containers_.RetainedBytes(),
           .filter_passes = filter_passes_.RetainedBytes()};
 }
 
@@ -153,7 +154,7 @@ void Merger::ProcessFirst() {
   if (!held.used) {
     Join(held, slot);
   }
-  open_keys_.Taken(held.record, held.Order(), names_, gap_);
+  open_keys_.Taken(held.record, held.Order(), names_);
   last_time_ = std::max(last_time_, held.record.time);
   held_.Release(slot);
 }

@@ -50,20 +50,25 @@ void Merger::OnRegistry(const HeldRecord& held) {
         (found.name && found.time < gap_ ? event_flag::kNameBeforeGap : 0U) |
         (!path.empty() && !IsWholeKey(path) ? event_flag::kPartialPath : 0U));
   };
-  // A late record's address can have had another key before the name was learned.
+  // A late record's address can have had another key before the name was learned. In a container
+  // the name an open asked for is not the key's.
   const auto key_name = [this, &held](std::uint64_t object) {
     EventNames::Found found = names_.Key(object);
-    return held.late && found.time > held.record.time ? EventNames::Found{} : found;
+    const bool uncertain =
+        (held.late && found.time > held.record.time) || containers_.Has(processes_, found.opener);
+    return uncertain ? EventNames::Found{} : found;
   };
   if (record.operation == Operation::kRegCreateKey || record.operation == Operation::kRegOpenKey) {
     const EventNames::Found base = second.empty() ? key_name(record.key) : EventNames::Found{};
     std::wstring path = JoinKey(base.name ? std::wstring_view(*base.name) : second, name);
     row.flags |= name_flags(base, path);
-    Store(held, row, processes_.At(record.pid, row.time), path);
+    ProcessInstance& process = processes_.At(record.pid, row.time);
+    containers_.Taken(held, process);
+    Store(held, row, process, path);
     if (failed || held.late) {
       names_.EraseKey(record.object, record.time);
     } else {
-      names_.SetKey(record.object, std::move(path), record.time);
+      names_.SetKey(record.object, std::move(path), record.time, process.info.id);
     }
     return;
   }
@@ -79,6 +84,8 @@ void Merger::OnRegistry(const HeldRecord& held) {
 
 void Merger::OnProcessStart(HeldRecord& held, std::uint32_t slot) {
   const RawRecord& record = held.record;
+  // One no source has introduced gets its instance, which Started looks up.
+  static_cast<void>(processes_.At(record.info2, record.time));
   ProcessInstance& child =
       processes_.Started({.pid = record.pid, .create_time = record.value}, record.info2,
                          Utf16Text(held.Bytes(Part::kName)), record.time);

@@ -47,15 +47,9 @@ class EventNames {
   void EraseFileKey(std::uint64_t key, std::wstring_view deleted, std::int64_t time);
 
   [[nodiscard]] Found Key(std::uint64_t object) { return keys_.Find(object); }
-  // An empty name ends the earlier one.
-  void SetKey(std::uint64_t object, std::wstring name, std::int64_t time);
+  // An empty name ends the earlier one. `opener`: as NameTable::Set.
+  void SetKey(std::uint64_t object, std::wstring name, std::int64_t time, std::uint32_t opener = 0);
   void EraseKey(std::uint64_t object, std::int64_t time) { keys_.Erase(object, time); }
-  struct Learned {
-    std::int64_t time = 0;  // When the key had the name.
-    std::int64_t gap = 0;   // The latest gap.
-  };
-  // A name read from the key itself. A whole one that a record gave since the gap stays.
-  void LearnKey(std::uint64_t object, std::wstring name, const Learned& when);
 
   [[nodiscard]] std::uint64_t evicted() const noexcept {
     return objects_.evicted() + file_keys_.evicted() + keys_.evicted() + renames_.evicted() +

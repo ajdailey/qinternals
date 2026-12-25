@@ -8,7 +8,7 @@
 
 namespace qi::capture::detail {
 
-void NameTable::Set(std::uint64_t address, Name name, std::int64_t time) {
+void NameTable::Set(std::uint64_t address, Name name, std::int64_t time, std::uint32_t opener) {
   if (address == 0 || !name || name->empty()) {
     return;
   }
@@ -20,13 +20,14 @@ void NameTable::Set(std::uint64_t address, Name name, std::int64_t time) {
     text_bytes_ = text_bytes_ - TextBytes(entry.name) + TextBytes(name);
     entry.name = std::move(name);
     entry.time = time;
+    entry.opener = opener;
     slots_.Touch(*known);
   } else {
     const std::uint32_t at = slots_.Acquire();
     entries_.resize(std::max(entries_.size(), std::size_t{at} + 1));
     index_.Set(address, at);
     text_bytes_ += TextBytes(name);
-    entries_.at(at) = {.address = address, .time = time, .name = std::move(name)};
+    entries_.at(at) = {.address = address, .time = time, .name = std::move(name), .opener = opener};
   }
   while (index_.size() > limits_.entries || (text_bytes_ > limits_.bytes && index_.size() > 1)) {
     Remove(slots_.oldest());
@@ -52,7 +53,7 @@ NameTable::Found NameTable::Find(std::uint64_t address) {
   }
   slots_.Touch(*known);
   const Entry& entry = entries_.at(*known);
-  return {.name = entry.name, .time = entry.time};
+  return {.name = entry.name, .time = entry.time, .opener = entry.opener};
 }
 
 std::size_t NameTable::RetainedBytes() const noexcept {

@@ -164,10 +164,15 @@ TEST(MergeOpenKeysTest, AKeyOpenedBeforeTheReadIsNamedFromItsOpenOn) {
   EXPECT_EQ(rows.at(2).path, kMachine) << "the key itself told the whole name";
 }
 
-TEST(MergeOpenKeysTest, AWholeNameOfAnOpenStays) {
+// A close can have had no record, and a key opened through a link has another name.
+TEST(MergeOpenKeysTest, TheReadsNameReplacesAnEarlierOpensWholeOne) {
   OpenKeysRig rig;
-  rig.AddAll({Open(kT, kUser), Query(kT + 1)});
-  EXPECT_EQ(rig.FinishWith().at(1).path, kUser);
+  rig.AddAll({Open(kT, kUser), Query(kT + 1), Query(kRead + 1)});
+  const std::vector<Row> rows = rig.FinishWith();
+  ASSERT_EQ(rows.size(), 3U);
+  EXPECT_EQ(rows.at(0).path, kUser) << "the name asked for";
+  EXPECT_EQ(rows.at(1).path, kMachine);
+  EXPECT_EQ(rows.at(2).path, kMachine);
 }
 
 TEST(MergeOpenKeysTest, AnOpenOrACloseAfterTheReadWins) {

@@ -218,11 +218,11 @@ void Capture::Shared::SettleKeys(Run& run, detail::Merger& merger,
 void Capture::Shared::LogOpenKeys(detail::Merger& merger) const {
   const std::optional<detail::SettledKeys> settled = merger.TakeSettledKeys();
   if (settled && log->Enabled(LogLevel::kInfo)) {
-    log->Write(
-        LogLevel::kInfo, L"capture",
-        settled->none_for.empty()
-            ? std::format(L"open registry keys: {} of {} named", settled->named, settled->read)
-            : std::format(L"open registry keys: none named, {}", settled->none_for));
+    log->Write(LogLevel::kInfo, L"capture",
+               settled->none_for.empty()
+                   ? std::format(L"open registry keys: {} of {} named, {} refused", settled->named,
+                                 settled->read, settled->refused)
+                   : std::format(L"open registry keys: none named, {}", settled->none_for));
   }
 }
 

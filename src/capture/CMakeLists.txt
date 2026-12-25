@@ -7,6 +7,7 @@ qi_add_core_library(
   src/capture_specs.cpp
   src/capture_stop.cpp
   src/capture_threads.cpp
+  src/container_processes.cpp
   src/csv_exporter.cpp
   src/csv_rows.cpp
   src/decode_support.cpp
@@ -79,6 +80,7 @@ qi_add_test(
   test/losses_test.cpp
   test/manifest_decoders_test.cpp
   test/merge_command_line_test.cpp
+  test/merge_containers_test.cpp
   test/merge_files_test.cpp
   test/merge_images_test.cpp
   test/merge_memory_test.cpp

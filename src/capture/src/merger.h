@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "container_processes.h"
 #include "event_names.h"
 #include "filter_passes.h"
 #include "open_key_names.h"
@@ -89,7 +90,7 @@ class Merger {
   // tells why a record from before their read can be missing without a marker: the names are
   // dropped then.
   void SettleOpenKeys(std::wstring_view missing) {
-    settled_ = open_keys_.Settle(missing, held_, names_, gap_);
+    settled_ = open_keys_.Settle(missing, held_, names_);
   }
   // What the wait's end gave, once.
   [[nodiscard]] std::optional<SettledKeys> TakeSettledKeys() noexcept {
@@ -150,6 +151,7 @@ class Merger {
   OpenKeyNames open_keys_;
   std::optional<SettledKeys> settled_;
   ProcessTracker processes_;
+  ContainerProcesses containers_;
   std::int64_t last_time_ = std::numeric_limits<std::int64_t>::min();
   std::int64_t gap_ = kBeforeCapture;  // The latest gap in either channel.
   MergeCounters counters_;

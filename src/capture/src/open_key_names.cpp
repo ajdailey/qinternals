@@ -47,8 +47,7 @@ void OpenKeyNames::Arrived(Channel channel, const RawRecord& record) noexcept {
   }
 }
 
-void OpenKeyNames::Taken(const RawRecord& record, const MergeOrder& order, EventNames& names,
-                         std::int64_t gap) {
+void OpenKeyNames::Taken(const RawRecord& record, const MergeOrder& order, EventNames& names) {
   if (awaited_ && ChangesKey(record)) {
     if (early_.size() < kMostEarly) {
       early_.push_back({.object = record.object, .time = record.time});
@@ -64,7 +63,7 @@ void OpenKeyNames::Taken(const RawRecord& record, const MergeOrder& order, Event
   }
   for (; !pending_.empty() && pending_.back().after <= order; pending_.pop_back()) {
     OpenObject& key = pending_.back().key;
-    names.LearnKey(key.object, std::move(key.name), {.time = read_time_, .gap = gap});
+    names.SetKey(key.object, std::move(key.name), read_time_);
   }
   if (pending_.empty()) {
     pending_ = {};
@@ -102,10 +101,12 @@ std::wstring_view OpenKeyNames::NoneFor(std::wstring_view missing) const noexcep
 }
 
 SettledKeys OpenKeyNames::Settle(std::wstring_view missing, const ReorderWindow& held,
-                                 EventNames& names, std::int64_t gap) {
+                                 EventNames& names) {
   awaited_ = false;
-  SettledKeys settled{
-      .read = keys_ ? keys_->keys.size() : 0, .named = 0, .none_for = NoneFor(missing)};
+  SettledKeys settled{.read = keys_ ? keys_->keys.size() : 0,
+                      .named = 0,
+                      .refused = keys_ ? keys_->refused : 0,
+                      .none_for = NoneFor(missing)};
   const std::vector<Early> early = std::exchange(early_, {});
   std::optional<OpenKeys> read = std::exchange(keys_, std::nullopt);
   if (!read || !settled.none_for.empty()) {
@@ -144,7 +145,7 @@ SettledKeys OpenKeyNames::Settle(std::wstring_view missing, const ReorderWindow&
     if (after) {
       pending_.push_back({.after = *after, .key = std::move(key)});
     } else {
-      names.LearnKey(key.object, std::move(key.name), {.time = read_time_, .gap = gap});
+      names.SetKey(key.object, std::move(key.name), read_time_);
     }
   }
   std::ranges::sort(pending_, std::ranges::greater{}, &Pending::after);

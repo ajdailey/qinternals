@@ -19,13 +19,14 @@ namespace qi::capture::detail {
 struct SettledKeys {
   std::size_t read = 0;
   std::size_t named = 0;
+  std::size_t refused = 0;     // OpenKeys::refused.
   std::wstring_view none_for;  // Why none is given out; static text.
 };
 
 // The start's read of the open keys on its way into the merge's names. A key object had its name at
 // OpenKeys::time, so it has it from its last change before that time on: an open or a close. The
 // names wait until every record up to that time can have arrived, and each is given out after the
-// record of that change. Not thread-safe.
+// record of that change, in place of the name an earlier open gave. Not thread-safe.
 class OpenKeyNames {
  public:
   // `awaited`: the rows wait for Set and Settle.
@@ -33,8 +34,8 @@ class OpenKeyNames {
 
   // Every record, as it arrives.
   void Arrived(Channel channel, const RawRecord& record) noexcept;
-  // Every record, as it leaves the window: gives out the names due after it. `gap`: the latest gap.
-  void Taken(const RawRecord& record, const MergeOrder& order, EventNames& names, std::int64_t gap);
+  // Every record, as it leaves the window: gives out the names due after it.
+  void Taken(const RawRecord& record, const MergeOrder& order, EventNames& names);
 
   // After the wait's end the names are dropped.
   void Set(OpenKeys keys);
@@ -57,7 +58,7 @@ class OpenKeyNames {
   // Ends the wait. `missing`, a static text, tells why a record from before the read can be
   // missing: no name is certain then, and none is given out. Empty when none is missing.
   [[nodiscard]] SettledKeys Settle(std::wstring_view missing, const ReorderWindow& held,
-                                   EventNames& names, std::int64_t gap);
+                                   EventNames& names);
 
   // Whether the reader made this registry record, by the end of the read.
   [[nodiscard]] bool OwnRead(const RawRecord& record) const noexcept;

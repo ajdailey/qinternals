@@ -354,6 +354,7 @@ TEST_F(CaptureAdminTest, TheOpenHandleSnapshotNamesObjectsOpenedBeforeTheStart) 
     EXPECT_TRUE(file_name->ends_with(L"opened-before.txt")) << *file_name;
     const OpenKeys keys = sessions->ReadOpenKeys(std::stop_token());
     EXPECT_TRUE(keys.incomplete.empty()) << keys.incomplete;
+    EXPECT_GT(keys.refused, 0U) << "System's own handles";
     EXPECT_LE(keys.time, keys.end);
     EXPECT_TRUE(std::ranges::is_sorted(keys.keys, {}, &OpenObject::object));
     const std::wstring* key_name = FindOpenObject(keys.keys, key_object);

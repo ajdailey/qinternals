@@ -112,7 +112,7 @@ TEST_F(CaptureOpenKeysTest, AKeyOfTheReadIsNamedInItsRowsAndTheReadsOwnHaveNone)
   ASSERT_TRUE(capture->Start(test::SmallOptions(), StoreLimits{}, {}).has_value());
   PassTheWindow();
   EXPECT_EQ(Paths(*capture), Named());
-  EXPECT_EQ(log_.Count(L"INFO open registry keys: 1 of 1 named"), 1U);
+  EXPECT_EQ(log_.Count(L"INFO open registry keys: 1 of 1 named, 2 refused"), 1U);
   EXPECT_TRUE(capture->Stop());
   EXPECT_EQ(Paths(*capture), std::vector<std::wstring>(2, kKeyName));
   EXPECT_EQ(log_.Count(L"INFO open registry keys"), 1U);

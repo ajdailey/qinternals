@@ -54,6 +54,27 @@ ProcessTracker::ProcessTracker(const TrackerLimits& limits, std::int64_t join_wi
     instance.info.parent_pid = process.parent_pid;
     SetImage(instance, process.name);
   }
+  for (auto& [id, instance] : instances_) {
+    FindParent(instance);
+  }
+}
+
+const ProcessInstance* ProcessTracker::Instance(std::uint32_t id) const {
+  const auto found = instances_.find(id);
+  return found != instances_.end() ? &found->second : nullptr;
+}
+
+void ProcessTracker::FindParent(ProcessInstance& process) {
+  if (process.parent != 0) {
+    return;
+  }
+  const ProcessInstance* parent = RanAt(Newest(process.info.parent_pid), process.start);
+  // One created later has the PID of a parent that ended.
+  const std::uint64_t created = process.info.key.create_time;
+  if (parent != nullptr && parent != &process &&
+      (created == 0 || parent->info.key.create_time <= created)) {
+    process.parent = parent->info.id;
+  }
 }
 
 ProcessInstance* ProcessTracker::Find(std::uint32_t id) {
@@ -135,6 +156,7 @@ ProcessInstance& ProcessTracker::Started(const ProcessKey& key, std::uint32_t pa
   ProcessInstance& process = StartedAt(key, time, Channel::kManifest);
   process.info.key.create_time = key.create_time;
   process.info.parent_pid = parent_pid;
+  FindParent(process);
   SetImage(process, std::move(image));
   return process;
 }
@@ -143,6 +165,7 @@ ProcessInstance& ProcessTracker::KernelStarted(KernelProcess record, std::int64_
   ProcessInstance& process = StartedAt({.pid = record.pid}, time, Channel::kKernel);
   if (!process.from_manifest) {
     process.info.parent_pid = record.parent_pid;
+    FindParent(process);
     SetImage(process, std::move(record.name));
   }
   return process;
@@ -162,6 +185,7 @@ ProcessInstance& ProcessTracker::Running(KernelProcess record, std::int64_t time
                                  : Create(record.pid, time);
   process.unknown = false;
   process.info.parent_pid = record.parent_pid;
+  FindParent(process);
   SetImage(process, std::move(record.name));
   ++process.info.revision;
   if (ProcessInstance* old = exited != 0 ? Find(exited) : nullptr) {

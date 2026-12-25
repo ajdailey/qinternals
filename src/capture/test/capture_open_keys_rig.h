@@ -157,8 +157,10 @@ class CaptureOpenKeysTest : public CaptureFixture {
     backend->layout = QueryOf().layout();
     backend->read_keys = [source = backend->manifest_source] {
       EXPECT_TRUE(source->Deliver([](native::EtwEventSink& sink) { DeliverEvent(sink, {}); }));
-      return OpenKeys{
-          .time = kRead, .end = kRead, .keys = {{.object = kKeyObject, .name = kKeyName}}};
+      return OpenKeys{.time = kRead,
+                      .end = kRead,
+                      .keys = {{.object = kKeyObject, .name = kKeyName}},
+                      .refused = 2};
     };
     return backend;
   }

@@ -325,7 +325,8 @@ The CSV file has one row for each event, with these columns:
 | Stack | The call stack, the innermost frame first: the module and the offset in it, or an address where the module is not known |
 
 - `(not captured)` stands for a value Windows did not report. A registry path that starts with `(not
-  captured)\` lacks its first part, and a command line that ends in `(cut short)` lacks its end.
+  captured)\` lacks its first part, which is usual for programs in a Windows container. A command
+  line that ends in `(cut short)` lacks its end.
 - A row with only a time and a **Detail** such as `12 events dropped (buffer full)` marks a gap in
   the recording.
 - When memory use reaches its limit, `qi` discards the oldest events and reports how many.

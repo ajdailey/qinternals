@@ -109,19 +109,13 @@ void EventNames::EraseFileKey(std::uint64_t key, std::wstring_view deleted, std:
   renames_.Erase(key, time);
 }
 
-void EventNames::SetKey(std::uint64_t object, std::wstring name, std::int64_t time) {
+void EventNames::SetKey(std::uint64_t object, std::wstring name, std::int64_t time,
+                        std::uint32_t opener) {
   if (name.empty()) {
     keys_.Erase(object, time);
     return;
   }
-  keys_.Set(object, Share(std::move(name)), time);
-}
-
-void EventNames::LearnKey(std::uint64_t object, std::wstring name, const Learned& when) {
-  const Found known = keys_.Find(object);
-  if (!known.name || !IsWholeKey(*known.name) || known.time < when.gap) {
-    keys_.Set(object, Share(std::move(name)), when.time);
-  }
+  keys_.Set(object, Share(std::move(name)), time, opener);
 }
 
 bool IsWholeKey(std::wstring_view name) {

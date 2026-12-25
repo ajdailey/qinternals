@@ -212,8 +212,8 @@ handle table again and looks up its own handles there (`detail::ObjectsOf`), the
 with an open handle stays at its address, so each name and address belong together at that time,
 whatever became of the listed handle. A key is named through the first of its handles, in any
 process, that can be duplicated. One that only a protected process or System has open, which refuse
-`PROCESS_DUP_HANDLE`, has no name. While the duplicates are open, a registry hive with one of those
-keys cannot be unloaded.
+`PROCESS_DUP_HANDLE`, has no name; `OpenKeys::refused` counts the handles to such keys. While the
+duplicates are open, a registry hive with one of those keys cannot be unloaded.
 
 The read's own registry operations have no row. A process that closes its last handle to a key
 during the read has no row for that close.
@@ -386,7 +386,7 @@ table. `CaptureView::merge_bytes` has what is in use:
 | `MergeBytes` | At most |
 |---|---|
 | `window` | 516 MiB: 196 MiB of slots, 256 MiB of parts, 64 MiB of indexes |
-| `names` | 310 MiB: about 100 MiB a table, 10 MiB of renames; for the first seconds also 262,144 names of open keys |
+| `names` | 322 MiB: about 104 MiB a table, 10 MiB of renames; for the first seconds also 262,144 names of open keys |
 | `processes` | 160 MiB, modules included |
 | `filter_passes` | 1 MiB |
 | `channels` | 256 MiB: 160 MiB kernel, 96 MiB manifest, allocated at the start, freed with the merge |
@@ -431,7 +431,8 @@ one into `fuzz-seeds/qic_load`.
 | `CaptureTest` | `Capture` over the same backend: both threads per start and none after a stop, the destructor and the shutdown; a start right after a stop; the sessions' losses in the view; the flushes; the costly option on, or unavailable after one probe; a stop during the snapshot, during a full queue (the queue's rows and the trailing gap), past its bound and beside another stop; a session that ends by itself; a merge that throws; `Clear` running and stopped |
 | `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeImagesTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; the images of the start's rundown in stacks and process names; an image load or unload both sessions report, or the kernel's alone; a listed image for rows before its record, and for the new process of a reused PID |
 | `CaptureOpenKeysTest` | The open keys read after the providers are enabled; a stop during the read, a `Clear` during it, a merge and a read that fail; a key named in its row once the window passed and at a stop, and not after a loss, an ended session, a stop that did not drain or without a newer record; a close and an open that come 3 s late with the read's own events, or after the bound; both bounds of the wait under a full queue, and with the losses not readable; events dropped just before a stop; rows stored while a stop drains; the log line; the read's own operations without a row |
-| `MergeOpenKeysTest` | The names of the open keys: none stored before they are settled; a key closed or opened before the read; an open and a close after it winning, also when stored before the names came; no name before a gap ends, with a gap after the read, with records missing, from a read before the provider ran, from a failed read, or for a late record; the read's own records without a row |
+| `MergeContainersTest` | A process that a relative open sent to the host's registry marks, and those it started: its keys have no name after their open, also in rows held when the mark came; other statuses, other processes and the next one of its PID; a name read from the key; an evicted process |
+| `MergeOpenKeysTest` | The names of the open keys: none stored before they are settled; the read's name over an earlier open's; a key closed or opened before the read; an open and a close after it winning, also when stored before the names came; no name before a gap ends, with a gap after the read, with records missing, from a read before the provider ran, from a failed read, or for a late record; the read's own records without a row |
 | `OwnHandlesTest` | A name goes to the object of its own handle, not of the listed one; handles without a row or an address |
 | `MergeStacksTest` | A user part next to its operation, inside and past the window, before a late operation, across a gap, of a completion, and of two operations of one thread; one without its operation is counted and makes no row |
 | `MergeCommandLineTest` | Command lines of the lengths each build cuts at, cut, whole and of a process that is gone; one read from its own process only; a terminator and half a surrogate pair at the cut |
