@@ -362,7 +362,7 @@ each: a name's control block, string object and heap header, tens of MiB for eac
 
 | `MergeBytes` | At most |
 |---|---|
-| `window` | 548 MiB: 196 MiB of slots, 256 MiB of parts, 96 MiB of indexes |
+| `window` | 516 MiB: 196 MiB of slots, 256 MiB of parts, 64 MiB of indexes |
 | `names` | 410 MiB: about 100 MiB a table, 10 MiB of renames |
 | `processes` | 160 MiB, modules included |
 | `filter_passes` | 1 MiB |
@@ -372,10 +372,6 @@ each: a name's control block, string object and heap header, tens of MiB for eac
 A name that several entries share counts once for each. The window's slots, 1,024 to a block, are
 freed as blocks empty, but for 32 blocks (6 MiB), while records stay held; its indexes shrink with
 their entries.
-
-[Naming a map by a later operation](docs/merge.md#maps-before-their-files-first-operation) adds no
-field to a held record, only index entries of 21 to 128 bytes: one for each file key and two for
-each file object with a create or close in the window. Their bound is in `window`'s.
 
 ## Fuzz targets
 
@@ -414,7 +410,6 @@ one into `fuzz-seeds/qic_load`.
 | `MergeStacksTest` | A user part next to its operation, inside and past the window, before a late operation, across a gap, of a completion, and of two operations of one thread; one without its operation is counted and makes no row |
 | `MergeCommandLineTest` | Command lines of the lengths each build cuts at, cut, whole and of a process that is gone; one read from its own process only; a terminator and half a surrogate pair at the cut |
 | `MergeNamesTest`, `FileRenamesTest`, `UnconfirmedRenamesTest` | A rename seen through the file's other handles and not through a hard link's; a rename without its path or its completion; the name delete that a rename logs, also under another spelling; a name learned since the start over or beside the snapshot's; a reused and a deleted file key |
-| `MergeMapsTest` | A map or unmap named by a later operation, in both arrival orders and up to the window's end; not across a close, a reused object or key, or a gap, by an object of the start, for a late map, or past the search's bound |
 | `MergePumpTest` | What a turn takes, stores and reads at most; no late row while one channel is behind |
 | `MergeStackModulesTest` | The same addresses again after a module was loaded, unloaded or replaced there, in another process, after a reused PID, and as a half and a whole stack: each row has the modules of its process and time |
 | `MergeMemoryTest`, `SlotPoolTest`, `LruSlotsTest` | A burst's slots given back while records stay held; what each `MergeBytes` part counts; the text bounds |

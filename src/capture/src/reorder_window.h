@@ -61,9 +61,8 @@ struct HeldRecord {
 
 // The records of both channels held until their time leaves the reorder window, given out in
 // MergeOrder. Records that belong together are chained in that order: an IRP's operations,
-// completions and paths; a process's start and exit records by PID; and of the kernel session, a
-// file key's maps, names and operations, and a file object's changes (creates and closes). After a
-// burst the slots are given back while records stay held (SlotPool). Not thread-safe.
+// completions and paths, and a process's start and exit records by PID. After a burst the slots are
+// given back while records stay held (SlotPool). Not thread-safe.
 class ReorderWindow {
  public:
   // Copies the record in; its slot stays valid until Release.
@@ -78,10 +77,6 @@ class ReorderWindow {
   // Puts the two parts of a stack together, when `slot` has one and the other is held: the user
   // part's addresses go behind the kernel part's, and its record is used.
   void JoinStacks(std::uint32_t slot);
-  // The file object's first held change, or kNoSlot.
-  [[nodiscard]] std::uint32_t FirstChange(std::uint64_t object) const;
-  // Whether either channel dropped records right before one that is held.
-  [[nodiscard]] bool HoldsGap() const noexcept { return held_gaps_ != 0; }
 
   [[nodiscard]] HeldRecord& At(std::uint32_t slot) { return slots_.At(slot); }
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
@@ -89,7 +84,7 @@ class ReorderWindow {
   [[nodiscard]] std::size_t bytes() const noexcept { return bytes_; }
   [[nodiscard]] std::size_t RetainedBytes() const noexcept {
     return slots_.RetainedBytes() + bytes_ + (heap_.capacity() * sizeof(Entry)) +
-           chains_.RetainedBytes() + changes_.RetainedBytes() + stacks_.RetainedBytes();
+           chains_.RetainedBytes() + stacks_.RetainedBytes();
   }
 
  private:
@@ -115,12 +110,10 @@ class ReorderWindow {
   std::vector<Entry> heap_;                      // The records of no run, the first on top.
   std::array<std::uint32_t, kChannels> gaps_{};  // Gaps met so far.
   HashIndex<std::uint64_t> chains_;              // Each chain's last slot.
-  HashIndex<std::uint64_t> changes_;             // The first slot of each file object's chain.
   HashIndex<std::uint64_t> stacks_;              // By stack_match, the parts not joined.
   std::optional<MergeOrder> taken_;              // The latest order given out.
   std::size_t size_ = 0;
   std::size_t bytes_ = 0;
-  std::size_t held_gaps_ = 0;  // Held records with dropped_before.
 };
 
 }  // namespace qi::capture::detail

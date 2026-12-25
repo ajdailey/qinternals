@@ -22,7 +22,6 @@ session first, then the order their channel delivered, whichever channel arrived
 | Operation and completion | IRP, by the next completion before the IRP's next use and before a gap in its channel | The row has the operation's time, the completion's status and the duration between. Without one inside the window the row is stored `kUnpaired`, with no status |
 | Rename, link and delete path | IRP and file object, either order, not across a gap | Sets the kind and the new path |
 | File path | File object, else file key | Open objects at the start, creates, renames, `FileCreate` and `FileRundown` names. An object keeps the name it was opened by, brought up to date with later renames of that name through any object of the file |
-| Path of a map or unmap | File key | The key's name. Without one, that of the first file object to show the key afterwards ([below](#maps-before-their-files-first-operation)) |
 | Registry path | Key object, else the KCB at the address | Open objects at the start, opens and creates (joined to their base key), KCB names. A value's name follows the key's path. Without the key's name the path is the end of one, `kPartialPath` |
 | Process | PID and time | An instance per start. A record goes to the instance that ran at its time, so a reused PID never takes the earlier process's name |
 | Command line | PID, both sessions' start records in either order | The kernel record's. Windows cuts it at 512 or 1,024 characters by build, so one of 511 or more is read from the process, and kept when it continues the record's text and the process has the create time of the start or of the start's process list. Otherwise the record's text stays, and at a length that can be a cut one (511, 512, 1,023, 1,024) the process's rows carry `kCutCommandLine` and the rows with it in their detail `kCutDetail` |
@@ -74,27 +73,6 @@ time.
   providers started; a load that the manifest session reported first adds nothing. When the kernel
   session's unload comes first, the manifest session's row still has the path, for the last 64
   unloads.
-
-## Maps before their file's first operation
-
-A create does not report its file key; the object's next operation does. A view mapped between the
-two has a key without a name when its row is stored. `Merger::NameShownAfter` then searches the
-records of the key that the window still holds, for the first kernel session operation through a file
-object that was named at the map's time. The map or unmap takes that name, the one before any later
-rename. The row stays unnamed when:
-
-- The object was closed or created between the map and the operation, or its name comes from the open
-  objects of the start.
-- The key's name was deleted in between, or a name record gave it another name.
-- The window holds a gap of either channel, also one after the operation: a marker does not tell
-  when in its channel the records were lost. Or a gap lies between the object's name and the map.
-- The map came late, or the operation is not among the next 256 records of the key.
-- The operation had not arrived when the map's row was stored, 2 s after the map or earlier past the
-  window's size. Stored rows are not changed.
-
-A map during the create itself, before its completion, is matched like one after it. If the file
-that had the key was closed and its key reused inside that time without a name delete, the map has
-the new file's name.
 
 ## Sources
 
