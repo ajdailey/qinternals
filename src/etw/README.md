@@ -63,7 +63,7 @@ An optional `calling` runs on that thread right before `Process`, for an owner w
 the consumer delivered only once it has drained. A task `Workers` skips (its thread first ran past
 shutdown step 2) also reads as ended: the task closure marks it when destroyed, run or not.
 `Drained` is true once `Process` returned by itself, and false when a close came first, which
-discards the last buffers, or the task was skipped. `Failure` holds the error of a `Process` that
+drops the events still queued, or the task was skipped. `Failure` holds the error of a `Process` that
 ended by itself other than by its session's stop.
 
 | Stop path | Closes the trace through |
@@ -74,7 +74,10 @@ ended by itself other than by its session's stop.
 
 The destructor does not wait for the thread; shutdown step 3 joins it. `RealTimeSource::Close`
 takes the trace under its lock and calls `CloseTrace` outside it, so a `Close` from another thread
-never waits on `ProcessTrace`. The session's owner stops the session at step 4 through its
+never waits on `ProcessTrace`. `ProcessTrace` still delivers every event queued before the close, so
+`Close` first closes a `ClosableSink` in front of the owner's sink: those events are dropped
+undecoded and counted nowhere, and only a call already in the sink finishes. A consumer that drained
+has none left. The session's owner stops the session at step 4 through its
 [`SessionLock`](#session-lock).
 
 ## Session lock
@@ -305,12 +308,12 @@ not verified on other builds or on ARM64.
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |
 | `KernelDiskTest` | A read and a write by id with the header's PID, for both pointer sizes; a payload too short and another version refused; other ids and providers left out |
 | `CleanStaleTest` | Over a fake list: only an ended owner's sessions stop, a reused PID included, system-logger names alike; failures reported |
-| `ConsumerTest` | On `Workers` over a fake source: `Close` ends the thread without `ConsumerEnded`; a source that returns runs it once; `calling` runs before `Process`; `Failure` holds an error other than the session's stop; `Drained` only for an end before any close; `WaitEnded` returns once the task has, and at step 4 for a task skipped after step 2 (`Config::before_dedicated_task` holds the thread); the shutdown closes the source and leaves no `qi-` thread; a start after the shutdown began is refused |
+| `ConsumerTest` | On `Workers` over a fake source: `Close` ends the thread without `ConsumerEnded`; a source that returns runs it once; a close with events queued hands the sink none of them, and an end without a close all; `calling` runs before `Process`; `Failure` holds an error other than the session's stop; `Drained` only for an end before any close; `WaitEnded` returns once the task has, and at step 4 for a task skipped after step 2 (`Config::before_dedicated_task` holds the thread); the shutdown closes the source and leaves no `qi-` thread; a start after the shutdown began is refused |
 | `ClassicEventsTest` | Each map event form for both pointer sizes, any other size refused; a name read to its terminator or, without one, to the payload's end, and a payload without a name refused; an Image event for both pointer sizes, every cut before the name refused |
 | `SessionLockTest` | A free lock stops under it; a call held past the bound stops by name with one WARN; two steps share one bound; the step stops only while its owner exists |
 | `RundownCollectorTest`, `RundownCountsTest`, `MapFileRundownTest` | Views named only with an end event of their process, base and key, by an image event or their file key's name event, nameless views kept, every count; without a name event, a System view named by another process's image event, an image without its own view or of another size naming nothing; a key with two image names left unnamed and counted; an image's name kept over a name event that differs, which is counted, the first 8 of them listed, and printed without user names; a deleted name dropped, a renamed file's new one kept; key 0 never named; a `FileRundown` name before its view not kept, a `Name` or `FileCreate` one kept; other Image opcodes left out; each loss alone incomplete, as no map event or no image start event is; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a complete result reused within the caller's period and discarded past it or the cap, an incomplete one not reused |
 | `RundownRunTest` | Over a fake backend: the run names the views delivered and stops its session; a view named by its image event with no `FileRundown` event is a complete run; losses from the stop, and views without an image start event, returned with the views and one WARN, as a run without a map event is; a failed stop made by name; a trace closed during the drain cancels the run; a consumer that fails before the first event ends the run at once with its error, and one that fails after it fails the run with no views kept; an exception after the start stops the session |
-| `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a stop after a stop by name reads as not running; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (`System32\ntdll.dll` on every build; on 26300 also `vertdll.dll` under `System32` and `ntdll.dll` under `SysWOW64`), leaves no session, and prints the Windows build, every count, the keys with two names and System's views with their file keys, without user names (`test_support::RundownReport`); two callers share one rundown |
+| `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a stop after a stop by name reads as not running; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; a close after the session's stop drops what is queued; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (`System32\ntdll.dll` on every build; on 26300 also `vertdll.dll` under `System32` and `ntdll.dll` under `SysWOW64`), leaves no session, and prints the Windows build, every count, the keys with two names and System's views with their file keys, without user names (`test_support::RundownReport`); two callers share one rundown |
 
 The `etw_payload` fuzz target, which runs `PayloadReader`, the classic readers and the capture
 decoders, is described in [capture](../capture/README.md#fuzz-targets).

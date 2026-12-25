@@ -107,7 +107,8 @@ class BlockingTest : public ::testing::Test {
   [[nodiscard]] RecordingLogSink& log() { return log_; }
 
  private:
-  RecordingLogSink log_;
+  // Echoes: a shutdown that ends the process tells why in a WARN only.
+  RecordingLogSink log_{true};
   workers::Workers workers_{{}, log_};
   workers::TerminableWorker* worker_ = &workers_.Terminable(L"names");
 };

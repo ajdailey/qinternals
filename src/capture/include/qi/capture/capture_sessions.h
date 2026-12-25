@@ -93,14 +93,14 @@ class CaptureSessions {
   // True when both consumers of the last capture had drained before its traces were closed, or none
   // ran: each channel holds every record delivered, and its TrailingGap is final. False when one
   // was still running at the deadline, when a failed start, the shutdown (step 2 closes both
-  // traces) or the destructor closed its trace first, which discards the last buffers, or when its
-  // trace failed: drain_error() then has the error. A session that stops before its consumer reads
-  // it loses what it buffered, so a stop right after the start first waits for the consumers to
-  // attach (CaptureOptions::attach_bound). A session
-  // another program stopped reads as drained; ended() tells it. A Stop of a stopped capture returns
-  // that same result. A Stop during a start's snapshot cancels the start and returns at once. A
-  // Stop during another's consumer wait runs no second sequence: it waits for the first and returns
-  // its result (false past the first one's deadline plus 1 s). Blocks: call it from a worker.
+  // traces) or the destructor closed its trace first, which drops the events still queued, or when
+  // its trace failed: drain_error() then has the error. A session that stops before its consumer
+  // reads it loses what it buffered, so a stop right after the start first waits for the consumers
+  // to attach (CaptureOptions::attach_bound). A session another program stopped reads as drained;
+  // ended() tells it. A Stop of a stopped capture returns that same result. A Stop during a start's
+  // snapshot cancels the start and returns at once. A Stop during another's consumer wait runs no
+  // second sequence: it waits for the first and returns its result (false past the first one's
+  // deadline plus 1 s). Blocks: call it from a worker.
   [[nodiscard]] bool Stop();
 
   // Stops waiting for another Stop's result or for the consumers to attach.

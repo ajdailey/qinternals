@@ -214,7 +214,7 @@ void Act(const std::filesystem::path& directory) {
 }
 
 TEST(ClassicLayoutsAdminTest, ABuiltInLayoutEqualsTdhs) {
-  test_support::RecordingLogSink log;
+  test_support::RecordingLogSink log(true);
   workers::Workers workers({}, log);
   const test_support::ScopedTempDir directory;
   const Result<ProcessKey> self = ThisProcessKey();

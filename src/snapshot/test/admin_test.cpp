@@ -178,7 +178,7 @@ class KeptViews final : public SystemViews {
 // with a path, beside its drivers, and nothing missing but nameless views. The rundown's report is
 // printed.
 TEST(SnapshotAdminTest, SystemListsItsNamedViewsFromTheRundown) {
-  test_support::RecordingLogSink log;
+  test_support::RecordingLogSink log(true);
   workers::Workers workers({}, log);
   auto last = std::make_shared<etw::RundownViews>();
   {

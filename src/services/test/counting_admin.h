@@ -174,7 +174,8 @@ class CountingAdminTest : public ::testing::Test {
         << (latest_ && latest_->error ? latest_->error->ToString() : std::wstring());
     EXPECT_TRUE(SessionListed());
   }
-  test_support::RecordingLogSink log_;
+  // Echoes: a shutdown that ends the process tells why in a WARN only.
+  test_support::RecordingLogSink log_{true};
   workers::Workers workers_{{}, log_};
   test_support::ManualDispatcher dispatcher_;
   std::optional<Update> latest_;

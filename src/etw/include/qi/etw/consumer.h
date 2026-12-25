@@ -34,7 +34,8 @@ class TraceSource {
 };
 
 // Real-time session `session_name` (OpenTraceW), its events delivered to `sink` on the thread in
-// Process. The source holds `sink`.
+// Process. The source holds `sink`. After Close it hands `sink` no further event, also none of
+// those still queued: only a call already in `sink` finishes.
 [[nodiscard]] Result<std::shared_ptr<TraceSource>> OpenRealTimeSource(
     const std::wstring& session_name, std::shared_ptr<native::EtwEventSink> sink);
 
@@ -69,8 +70,8 @@ class Consumer {
   // call it from a worker, never from the thread itself.
   [[nodiscard]] bool WaitEnded(std::chrono::milliseconds bound) const;
   // Whether Process returned by itself: its session stopped, or it failed. False while the thread
-  // runs, when a close (Close, the destructor or shutdown step 2) came first, which discards the
-  // last buffers, and for a skipped task. True when this consumer holds no thread.
+  // runs, when a close (Close, the destructor or shutdown step 2) came first, which drops the
+  // events still queued, and for a skipped task. True when this consumer holds no thread.
   [[nodiscard]] bool Drained() const noexcept;
   // The error Process returned, when it ended by itself other than by its session's stop: the
   // events after it are missing. Read it once WaitEnded returned true. Any thread.

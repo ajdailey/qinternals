@@ -144,7 +144,7 @@ error, without another probe by that object.
 
 `Stop` returns true when both consumers had drained (`etw::Consumer::Drained`) before their traces
 were closed: each channel then holds every record delivered and its `TrailingGap` is final. False
-means a trace was closed first and its last buffers were discarded, or a trace failed before or
+means a trace was closed first and the events still queued were dropped, or a trace failed before or
 during the drain: `drain_error()` holds that error. A session that another program stopped reads as
 drained, and `ended()` holds its end. A `Stop` of a stopped capture
 returns the last capture's result, so it stays false after a stop that timed out, and is false after

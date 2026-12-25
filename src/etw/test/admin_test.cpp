@@ -1,8 +1,8 @@
 // Admin lane: needs an elevated token. Real sessions: start, list, losses and stop; a consumer of
-// Kernel-Network that receives this process's loopback traffic and whose Close ends its thread;
-// CleanStale stopping real-time and system-logger sessions planted for a process that is gone and
-// keeping a running process's and QInternals-Boot; the map-file rundown's System views, and two
-// callers sharing one rundown.
+// Kernel-Network that receives this process's loopback traffic and whose Close ends its thread; a
+// close with events queued, which drops them; CleanStale stopping real-time and system-logger
+// sessions planted for a process that is gone and keeping a running process's and QInternals-Boot;
+// the map-file rundown's System views, and two callers sharing one rundown.
 
 #include <gtest/gtest.h>
 #include <windows.h>
@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <semaphore>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -122,7 +123,7 @@ TEST(EtwAdminTest, AStopAfterAStopByNameReadsAsNotRunning) {
 }
 
 TEST(EtwAdminTest, AConsumerReceivesLoopbackTrafficAndCloseEndsItsThread) {
-  test_support::RecordingLogSink log;
+  test_support::RecordingLogSink log(true);
   workers::Workers workers({}, log);
   const Result<ProcessKey> self = ThisProcessKey();
   ASSERT_TRUE(self.has_value());
@@ -158,6 +159,66 @@ TEST(EtwAdminTest, AConsumerReceivesLoopbackTrafficAndCloseEndsItsThread) {
   workers.Shutdown(workers::Trigger::kRunEnd);
 }
 
+// Counts its events; the first waits for Release.
+class HeldSink final : public native::EtwEventSink {
+ public:
+  void OnEvent(const native::EtwEvent& /*event*/) noexcept override {
+    if (events_.fetch_add(1) == 0) {
+      static_cast<void>(released_.try_acquire_for(kBound));
+    }
+  }
+  void Release() { released_.release(); }
+  [[nodiscard]] int events() const noexcept { return events_.load(); }
+
+ private:
+  std::atomic<int> events_{0};
+  std::binary_semaphore released_{0};
+};
+
+// The stopped session's buffers are the consumer's to read when the close comes.
+TEST(EtwAdminTest, ACloseDropsTheEventsStillQueued) {
+  constexpr int kDatagrams = 200;
+  test_support::RecordingLogSink log(true);
+  workers::Workers workers({}, log);
+  const Result<ProcessKey> self = ThisProcessKey();
+  ASSERT_TRUE(self.has_value());
+  const SessionSpec spec = KernelNetworkSession();
+  Result<Session> session = Session::Start(spec, *self);
+  ASSERT_TRUE(session.has_value()) << session.error().ToString();
+  const auto sink = std::make_shared<HeldSink>();
+  Result<std::shared_ptr<TraceSource>> source = OpenRealTimeSource(session->name(), sink);
+  ASSERT_TRUE(source.has_value()) << source.error().ToString();
+  Result<Consumer> consumer =
+      Consumer::Start(workers, spec.kind, *std::move(source), [](const Error& /*error*/) {});
+  ASSERT_TRUE(consumer.has_value());
+  ASSERT_TRUE(session->EnableProviders().has_value());
+  Result<native::testing::LoopbackSocket> receiver =
+      native::testing::LoopbackSocket::BindUdp(false);
+  Result<native::testing::LoopbackSocket> sender = native::testing::LoopbackSocket::BindUdp(false);
+  ASSERT_TRUE(receiver.has_value() && sender.has_value());
+  const std::vector<std::byte> datagram(100, std::byte{1});
+  const auto exchange = [&] {
+    ASSERT_TRUE(sender->SendTo(*receiver, datagram).has_value());
+    ASSERT_TRUE(receiver->ReceiveFrom(datagram.size()).has_value());
+  };
+  const auto deadline = std::chrono::steady_clock::now() + kBound;
+  while (sink->events() == 0 && std::chrono::steady_clock::now() < deadline) {
+    exchange();
+    std::this_thread::sleep_for(kPoll);
+  }
+  ASSERT_EQ(sink->events(), 1) << "held in its first event";
+  for (int i = 0; i < kDatagrams; ++i) {
+    exchange();
+  }
+  EXPECT_TRUE(session->Stop().has_value());
+  consumer->Close();
+  sink->Release();
+  EXPECT_TRUE(consumer->WaitEnded(kBound));
+  EXPECT_EQ(sink->events(), 1);
+  EXPECT_FALSE(consumer->Drained());
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
 TEST(EtwAdminTest, CleanStaleStopsAGoneOwnersSessionAndKeepsARunningOnes) {
   test_support::SuspendedChild gone;
   test_support::SuspendedChild running;
@@ -173,7 +234,7 @@ TEST(EtwAdminTest, CleanStaleStopsAGoneOwnersSessionAndKeepsARunningOnes) {
       native::StartRealTimeSession(SessionName(L"network", running_key));
   ASSERT_TRUE(live.has_value()) << live.error().ToString();
 
-  test_support::RecordingLogSink log;
+  test_support::RecordingLogSink log(true);
   CleanStale(log);
   EXPECT_TRUE(ListedBecomes(stale->name(), false));
   EXPECT_TRUE(Listed(live->name()));
@@ -205,7 +266,7 @@ TEST(EtwAdminTest, CleanStaleTreatsSystemLoggerSessionsAlikeAndKeepsTheBootSessi
   // A boot session of this name may already run (armed by an earlier capture): it stays either way.
   Result<native::EtwSession> boot = native::StartRealTimeSession(L"QInternals-Boot");
 
-  test_support::RecordingLogSink log;
+  test_support::RecordingLogSink log(true);
   CleanStale(log);
   EXPECT_TRUE(ListedBecomes(stale->name(), false));
   EXPECT_TRUE(Listed(live->name()));
@@ -222,7 +283,7 @@ TEST(EtwAdminTest, CleanStaleTreatsSystemLoggerSessionsAlikeAndKeepsTheBootSessi
 // Expected on every build: System32's ntdll.dll. 26300 names two more (P4c): System32's vertdll.dll
 // and the 32-bit ntdll.dll under SysWOW64. The report is printed on success too.
 TEST(EtwAdminTest, TheMapFileRundownListsSystemsNamedViews) {
-  test_support::RecordingLogSink log;
+  test_support::RecordingLogSink log(true);
   workers::Workers workers({}, log);
   const MapFileRundown::Run run = MakeMapFileRundownRun(workers, log, MakeSystemSessionBackend());
   const Result<RundownViews> rundown = run(std::stop_token());
@@ -259,7 +320,7 @@ TEST(EtwAdminTest, TheMapFileRundownListsSystemsNamedViews) {
 }
 
 TEST(EtwAdminTest, TwoCallersShareOneRundown) {
-  test_support::RecordingLogSink log;
+  test_support::RecordingLogSink log(true);
   workers::Workers workers({}, log);
   std::atomic<int> runs{0};
   std::atomic<bool> go{false};

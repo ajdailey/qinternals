@@ -34,7 +34,7 @@ qi_add_test(
   test/session_name_test.cpp
   test/session_test.cpp
   test/session_lock_test.cpp)
-target_include_directories(qi_etw_test PRIVATE test)
+target_include_directories(qi_etw_test PRIVATE src test)
 target_link_libraries(qi_etw_test PRIVATE qi::test_support)
 
 # Elevated: real sessions, their consumer, stale sessions planted for CleanStale, and the built-in

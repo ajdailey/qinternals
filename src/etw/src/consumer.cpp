@@ -15,6 +15,7 @@
 #include <string_view>
 #include <utility>
 
+#include "closable_sink.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/etw_calls.h"
@@ -33,7 +34,7 @@ constexpr std::uint32_t kErrorOperationAborted = 995;  // ERROR_OPERATION_ABORTE
 // measured; the window is a few instructions).
 class RealTimeSource final : public TraceSource {
  public:
-  RealTimeSource(native::EtwTrace trace, std::shared_ptr<native::EtwEventSink> sink)
+  RealTimeSource(native::EtwTrace trace, std::shared_ptr<detail::ClosableSink> sink)
       : trace_(std::move(trace)), sink_(std::move(sink)) {}
   RealTimeSource(const RealTimeSource&) = delete;
   RealTimeSource& operator=(const RealTimeSource&) = delete;
@@ -54,6 +55,7 @@ class RealTimeSource final : public TraceSource {
   }
 
   void Close() noexcept override {
+    sink_->Close();  // First: CloseTrace still delivers what is queued.
     native::EtwTrace closing;
     {
       const std::scoped_lock lock(mutex_);
@@ -65,7 +67,7 @@ class RealTimeSource final : public TraceSource {
  private:
   std::mutex mutex_;  // Guards trace_; held for no call.
   native::EtwTrace trace_;
-  std::shared_ptr<native::EtwEventSink> sink_;  // Outlives every ProcessTrace on trace_.
+  std::shared_ptr<detail::ClosableSink> sink_;  // Outlives every ProcessTrace on trace_.
 };
 
 }  // namespace
@@ -97,11 +99,12 @@ struct Consumer::State {
 
 Result<std::shared_ptr<TraceSource>> OpenRealTimeSource(
     const std::wstring& session_name, std::shared_ptr<native::EtwEventSink> sink) {
-  Result<native::EtwTrace> trace = native::OpenRealTimeTrace(session_name, *sink);
+  auto closable = std::make_shared<detail::ClosableSink>(std::move(sink));
+  Result<native::EtwTrace> trace = native::OpenRealTimeTrace(session_name, *closable);
   if (!trace) {
     return std::unexpected(trace.error());
   }
-  return std::make_shared<RealTimeSource>(*std::move(trace), std::move(sink));
+  return std::make_shared<RealTimeSource>(*std::move(trace), std::move(closable));
 }
 
 Consumer::Consumer(std::shared_ptr<State> state) noexcept : state_(std::move(state)) {}
