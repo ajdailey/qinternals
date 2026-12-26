@@ -1,6 +1,8 @@
 // Consumer on Workers over a fake source that blocks in Process until closed: Close ends the
-// thread without `ended`; a source that returns by itself runs `ended` once; Workers' shutdown
-// closes the source and leaves no qi-etw thread; a start after the shutdown began is refused.
+// thread without `ended`; a source that returns by itself runs `ended` once; WaitEnded returns once
+// the thread's task has, or once Workers skipped it; only an end before any close reads as drained;
+// Workers' shutdown closes the source and leaves no qi-etw thread; a start after the shutdown began
+// is refused.
 
 #include "qi/etw/consumer.h"
 
@@ -53,9 +55,9 @@ class FakeSource final : public TraceSource {
     changed_.notify_all();
   }
 
-  [[nodiscard]] bool WaitProcessing() {
+  [[nodiscard]] bool WaitProcessing(std::chrono::milliseconds bound = kBound) {
     std::unique_lock lock(mutex_);
-    return changed_.wait_for(lock, kBound, [this] { return processing_; });
+    return changed_.wait_for(lock, bound, [this] { return processing_; });
   }
   [[nodiscard]] int closes() {
     const std::scoped_lock lock(mutex_);
@@ -109,6 +111,7 @@ TEST(ConsumerTest, CloseEndsTheThreadWithoutEnded) {
     EXPECT_EQ(test_support::QiThreadNames(), std::vector<std::wstring>{L"qi-etw-test"});
     consumer->Close();
     EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+    EXPECT_FALSE(consumer->Drained());
     workers.Shutdown(workers::Trigger::kRunEnd);
   }
   EXPECT_TRUE(ended.errors().empty());
@@ -125,6 +128,9 @@ TEST(ConsumerTest, ASourceThatEndsByItselfRunsEndedOnce) {
   const std::vector<Error> errors = ended.WaitForOne();
   ASSERT_EQ(errors.size(), 1U);
   EXPECT_EQ(errors.at(0).code(), kErrorBadLength);
+  EXPECT_TRUE(consumer->WaitEnded(kBound));
+  consumer->Close();
+  EXPECT_TRUE(consumer->Drained()) << "the close came after the end";
   workers.Shutdown(workers::Trigger::kRunEnd);
   EXPECT_EQ(ended.errors().size(), 1U);
 }
@@ -141,10 +147,71 @@ TEST(ConsumerTest, TheShutdownClosesTheSourceAndLeavesNoThread) {
     ASSERT_TRUE(source->WaitProcessing());
     workers.Shutdown(workers::Trigger::kWindowClose);
     EXPECT_GE(source->closes(), 1);
+    EXPECT_FALSE((*consumer)->Drained());
   }
   EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
   EXPECT_EQ(log.Count(L"WARN"), 0U);
   consumer.reset();
+}
+
+TEST(ConsumerTest, WaitEndedWaitsForTheThreadToReturn) {
+  test_support::RecordingLogSink log;
+  EndedCalls ended;
+  workers::Workers workers({}, log);
+  auto source = std::make_shared<FakeSource>();
+  Result<Consumer> consumer = Consumer::Start(workers, L"test", source, ended.Callback());
+  ASSERT_TRUE(consumer.has_value());
+  ASSERT_TRUE(source->WaitProcessing());
+  EXPECT_FALSE(consumer->WaitEnded(std::chrono::milliseconds(50)));
+  consumer->Close();
+  EXPECT_TRUE(consumer->WaitEnded(kBound));
+  EXPECT_TRUE(Consumer::Start(workers, L"test",
+                              std::make_shared<FakeSource>(Result<void>(
+                                  std::unexpected(Error::Win32(kErrorBadLength, L"ProcessTrace")))),
+                              ended.Callback())
+                  ->WaitEnded(kBound));
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
+// A gate a Dedicated thread waits at before its task, opened by shutdown step 2.
+class Gate {
+ public:
+  void Wait() {
+    std::unique_lock lock(mutex_);
+    changed_.wait(lock, [this] { return open_; });
+  }
+  void Open() {
+    const std::scoped_lock lock(mutex_);
+    open_ = true;
+    changed_.notify_all();
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  bool open_ = false;
+};
+
+// Workers skips the task of a thread that first runs past shutdown step 2: the consumer still
+// reads ended, so step 4 waits for nothing.
+TEST(ConsumerTest, ASkippedTaskEndsTheConsumer) {
+  test_support::RecordingLogSink log;
+  EndedCalls ended;
+  auto gate = std::make_shared<Gate>();
+  workers::Workers workers({.before_dedicated_task = [gate] { gate->Wait(); }}, log);
+  workers.AddShutdownStep(workers::Phase::kCancel, L"open the gate", [gate] { gate->Open(); });
+  auto source = std::make_shared<FakeSource>();
+  Result<Consumer> consumer = Consumer::Start(workers, L"test", source, ended.Callback());
+  ASSERT_TRUE(consumer.has_value());
+  std::optional<bool> ended_at_step4;
+  workers.AddShutdownStep(workers::Phase::kStopSessions, L"read the consumer", [&] {
+    ended_at_step4 = consumer->WaitEnded(std::chrono::milliseconds(0));
+  });
+  workers.Shutdown(workers::Trigger::kWindowClose);
+  EXPECT_EQ(ended_at_step4, std::optional<bool>(true));
+  EXPECT_FALSE(consumer->Drained()) << "nothing read its buffers";
+  EXPECT_FALSE(source->WaitProcessing(std::chrono::milliseconds(0)));
+  EXPECT_TRUE(ended.errors().empty());
 }
 
 TEST(ConsumerTest, AStartAfterTheShutdownBeganIsRefusedAndClosesTheSource) {

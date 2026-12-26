@@ -45,6 +45,7 @@ desktop.ini
 !/README.md
 !/docs/building.md
 !/docs/ci.md
+!/src/capture/README.md
 !/src/cli/README.md
 !/src/controllers/README.md
 !/src/enrich/README.md
@@ -53,6 +54,7 @@ desktop.ini
 !/src/log/README.md
 !/src/names/README.md
 !/src/native/README.md
+!/src/native/docs/etw.md
 !/src/paths/README.md
 !/src/pe/README.md
 !/src/query/README.md

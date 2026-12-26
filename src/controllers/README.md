@@ -360,7 +360,9 @@ Modules tab and `qi modules`.
   the rows shown (`ModuleService::Sort`, busy); one during a search, or Show NT Paths under a Path
   sort, sorts the arriving rows again before they show, as part of the search.
 - `SearchFor` takes a pattern from the Handles tab and searches; a refused one only shows why.
-- Auto-refresh runs as `HandlesController`'s.
+- Auto-refresh runs as `HandlesController`'s. Its searches pass the interval as
+  `ModuleQuery::views_reuse`, so System's views come from a rundown at most one interval old; a
+  search the user starts runs a new rundown.
 - With Verify, off at first, a search checks every file (`ModuleQuery::check`); the state carries the
   files checked so far. Options > Verify Signatures does not set it. Not verified only, enabled with it,
   leaves out the rows with a plain verified signature, as `qi modules -u`: an untrusted, unknown or
@@ -392,7 +394,8 @@ Modules tab and `qi modules`.
 Behind `ProcessModulesView`. It drives the lower pane's Modules view as `ProcessHandlesController`
 does the Handles view, through `ModuleService::Search` for the PID, mapped views and the reason of a
 failed process included. One PID is one process in a module snapshot, so a reuse leaves every row
-out. With Verify Signatures on, the signatures of the rows on screen are checked in the background
+out. A query passes the process list's update interval (`SetRefreshInterval`) as
+`ModuleQuery::views_reuse`, so System's views come from a rundown at most one interval old. With Verify Signatures on, the signatures of the rows on screen are checked in the background
 ([FileFactsTracker](#filefactstracker)). A query forgets the facts of a row with another file at its
 base, on screen or not, and has the rows on screen with facts read again (`Recheck`). Verify Signature
 works as on the Modules tab; with the column hidden, its notice alone gives the verdict.
@@ -463,8 +466,8 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 |---|---|
 | `ProcessesControllerTest` | The `ProcessesController` contract above, in three source files (the counting in `ProcessesTrafficTest`); also a submission that throws after its task was queued, a closed Dispatcher and a controller destroyed with results queued |
 | `HandlesControllerTest` | The `HandlesController` contract above: batches appended, a replaced search dropped, cancel, failure, a refused pattern, Refresh, Auto-refresh, the sort, a sort of replaced rows dropped, an Auto-refresh's rows shown with their order and leaving a sort running, hiding stopping an Auto-refresh, `Stop`, batches appended without moving the rows, a small result giving back its room |
-| `ModulesControllerTest` | The `ModulesController` contract above: rows and failures of a search, a replaced search dropped, cancel, failure, a refused pattern, the filters and Refresh, the sort, Auto-refresh with a stale result, `SearchFor`, the enablement table, `Stop` |
-| `ProcessModulesControllerTest` | The `ProcessModulesController` contract above: the virtual size as the change mark, a process change, a PID reuse, a canceled and a failed query, a hidden pane, the signatures of the rows on screen, another file at a base on screen and off, a check that ends after another file came, `Stop` |
+| `ModulesControllerTest` | The `ModulesController` contract above: rows and failures of a search, a replaced search dropped, cancel, failure, a refused pattern, the filters and Refresh, the sort, Auto-refresh with its views reuse and a stale result, `SearchFor`, the enablement table, `Stop` |
+| `ProcessModulesControllerTest` | The `ProcessModulesController` contract above: the virtual size as the change mark, the update interval as `views_reuse`, a process change, a PID reuse, a canceled and a failed query, a hidden pane, the signatures of the rows on screen, another file at a base on screen and off, a check that ends after another file came, `Stop` |
 | `DotNetTrackerTest` | The `DotNetTracker` contract above |
 | `FileFactsTrackerTest` | The `FileFactsTracker` contract above, on a clock the test moves |
 | `ProcessesFilesTest` | The file reads of the Processes tab: by column, highlight and screen, hidden and minimized, a reused PID and the exiting row, an option changed during a check, Verified Signer shown by the option, the sort's two placements, Verify Signature and a refused one, Stop and the rows it stopped |

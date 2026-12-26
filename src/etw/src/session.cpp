@@ -4,6 +4,7 @@
 #include <expected>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
@@ -22,23 +23,36 @@ constexpr std::uint32_t kErrorAlreadyExists = 183;  // ERROR_ALREADY_EXISTS
 
 Result<Session> Session::Start(const SessionSpec& spec, const ProcessKey& owner) {
   const std::wstring name = SessionName(spec.kind, owner);
-  Result<native::EtwSession> started = native::StartRealTimeSession(name);
+  const native::EtwSessionSettings settings{
+      .mode = spec.mode,
+      .buffer_kib = spec.buffer_kib,
+      .minimum_buffers = spec.minimum_buffers,
+      .maximum_buffers = spec.maximum_buffers,
+      .flush_seconds = static_cast<std::uint32_t>(spec.flush_timer.count()),
+      .classic_flags = spec.classic_flags};
+  Result<native::EtwSession> started = native::StartSession(name, settings);
   if (!started && started.error().code() == kErrorAlreadyExists) {
     if (Result<void> stopped = native::StopSessionByName(name); !stopped) {
       return std::unexpected(stopped.error());
     }
-    started = native::StartRealTimeSession(name);
+    started = native::StartSession(name, settings);
   }
   if (!started) {
     return std::unexpected(started.error());
   }
-  return Session(*std::move(started), spec.providers);
+  std::vector<native::EtwProvider> providers = spec.providers;
+  if (!spec.stacks) {
+    for (native::EtwProvider& provider : providers) {
+      provider.stacks = false;
+    }
+  }
+  return Session(*std::move(started), std::move(providers));
 }
 
 Result<void> Session::EnableProviders() {
   for (const native::EtwProvider& provider : providers_) {
     if (Result<void> enabled = native::EnableProvider(session_, provider); !enabled) {
-      Stop();
+      session_ = native::EtwSession();
       return std::unexpected(enabled.error());
     }
   }
@@ -47,7 +61,9 @@ Result<void> Session::EnableProviders() {
 
 Result<native::EtwLosses> Session::Losses() const { return native::QueryLosses(session_); }
 
-void Session::Stop() noexcept { session_ = native::EtwSession(); }
+Result<native::EtwLosses> Session::Stop() { return session_.Stop(); }
+
+Result<void> Session::StopByName() { return session_.StopByName(); }
 
 Result<ProcessKey> ThisProcessKey() {
   const Result<native::ProcessTimes> times = native::ProcessHandle::Current().Times();

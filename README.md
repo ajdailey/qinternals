@@ -205,9 +205,9 @@ CSV adds these columns:
   `SysWOW64\ntdll.dll`, where Windows reports `System32`.
 - A protected process lists its images and views, with `(unavailable: protected process)` as the
   load count and reason.
-- The System process lists the kernel drivers when `qi` runs as administrator. Without
-  administrator rights, Windows withholds the driver addresses, and stderr reports that the drivers
-  were not listed.
+- The System process lists the kernel drivers and the files mapped into it, such as `ntdll.dll`,
+  when `qi` runs as administrator. Without administrator rights, Windows withholds the driver
+  addresses, and stderr reports that the drivers were not listed.
 - A process whose memory cannot be read is reported on stderr, and the search continues.
 
 These options add the signature and version of each row's file:
@@ -336,11 +336,12 @@ each architecture:
 | [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers, and the signs of a packed image |
 | [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
 | [`src/paths/`](src/paths/README.md) | NT path translation, file identity and the paths on a share |
-| [`src/etw/`](src/etw/README.md) | Real-time ETW sessions, their consumer threads, the event payload reader, the Kernel-Network decoder and the cleanup of stale sessions |
+| [`src/etw/`](src/etw/README.md) | Real-time and system-logger ETW sessions, their consumer threads, the event payload reader, the Kernel-Network decoder, the map-file rundown and the cleanup of stale sessions |
 | [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle, module and endpoint snapshots, with the process handle cache |
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, host names of addresses, and the symbol engine over the shipped `dbghelp.dll` |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
+| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open-handle snapshot, the event decoders and the bounded queues with their loss accounting |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |

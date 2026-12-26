@@ -135,7 +135,8 @@ name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows kee
 ## ModuleService
 
 `MakeModuleService` builds the service over the process list, loader walk and image flags the probe
-report allows (`snapshot::ModuleSnapshotter`), the path map, the upper-case table and the program's
+report allows (`snapshot::ModuleSnapshotter`), System's views (`snapshot::ChooseSystemViews`: the
+map-file rundown when elevated), the path map, the upper-case table and the program's
 `enrich::Enricher`; it blocks, so a program calls it from a worker.
 
 | Method | Pool | Busy | Delivers |
@@ -288,7 +289,8 @@ after the workers' join and before the `Workers` object: its destructor cancels 
 session; `qinternals.exe` makes it after `MakeNetworkService`, and `qi.exe` never makes one. Its
 `NetworkCounting` runs over a `CounterSource`: on this system the `Microsoft-Windows-Kernel-Network`
 session of [`etw`](../etw/README.md#kernel-network), named `QInternals-network-<pid>-<create time>`,
-its consumer on `qi-etw-network`. Destroy the service after the workers' join and before the
+started and stopped by name through `etw::MakeSystemSessionBackend`, its consumer on
+`qi-etw-network`. Destroy the service after the workers' join and before the
 `Workers` object, as `NetworkService`.
 
 | Method | Pool | Busy | Delivers |
@@ -314,7 +316,7 @@ the session stopped is a new attempt, counting from zero:
 | Running | `kCounting`, `since` the start, the lost count | Runs until the last `Stop`'s task or shutdown step 4 |
 
 The start, each update and the stop run on the I/O pool under the attempt's lock
-(`std::timed_mutex`), which is held across the session calls so one runs at a time; `Count` and
+(`etw::SessionLock`), which is held across the session calls so one runs at a time; `Count` and
 `Stop` touch only an atomic token and controller-thread state, so the controller thread never waits
 on it. A task's update is dropped for a subscriber once a `Stop` of it comes after the `Count` that
 submitted the task, so a show never receives an earlier show's state. Shutdown step 4
@@ -546,7 +548,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `network counters join` | Continuous | `NetworkCountersService::Count`: a subscriber joining a running session |
 | `network counters` | Continuous | `NetworkCountersService::Count`: the interval |
 | `network counters stop` | Continuous | `NetworkCountersService::Stop`: the last one's posted stop |
-| `etw-{}` | Continuous | `etw::Consumer`'s `qi-etw-<kind>` thread: `qi-etw-network` |
+| `etw-{}` | Continuous | `etw::Consumer`'s `qi-etw-<kind>` thread: `qi-etw-network`; `qi-etw-rundown`, inside a module snapshot's task; `qi-etw-manifest` and `qi-etw-kernel`, started by `capture::CaptureSessions` |
 
 ## Testing
 

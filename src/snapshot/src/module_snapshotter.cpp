@@ -1,20 +1,29 @@
 #include "qi/snapshot/module_snapshotter.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "header_cache.h"
 #include "module_join.h"
 #include "probe_choice.h"
+#include "qi/common/log_sink.h"
+#include "qi/etw/map_file_rundown.h"
+#include "qi/etw/session_backend.h"
+#include "qi/native/elevation.h"
 #include "qi/native/files.h"
 #include "qi/native/processes.h"
 #include "qi/native/text.h"
@@ -25,6 +34,11 @@
 namespace qi::snapshot {
 namespace {
 
+constexpr std::wstring_view kComponent = L"snapshot";
+// ModuleProcess::views_failure of a read that was not Complete, and of one that named no view.
+constexpr const wchar_t* kViewsIncomplete = L"incomplete";
+constexpr const wchar_t* kNoViewNamed = L"no view named";
+constexpr std::size_t kSourceCount = 7;  // The members of ModuleSources.
 // The DOS, file and optional headers and a full section table fit in 8 KiB.
 constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
 
@@ -38,6 +52,66 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
           (row.name.size() >= scope.process.size() &&
            native::EqualsIgnoringCase(std::wstring_view(row.name).substr(0, scope.process.size()),
                                       scope.process)));
+}
+
+// `sources` after a check that every source is set.
+[[nodiscard]] ModuleSources& Checked(ModuleSources& sources) {
+  const std::array<std::pair<bool, const char*>, kSourceCount> set{
+      {{sources.processes != nullptr, "processes"},
+       {sources.opener != nullptr, "opener"},
+       {sources.loader != nullptr, "loader"},
+       {sources.image_flags != nullptr, "image_flags"},
+       {sources.drivers != nullptr, "drivers"},
+       {sources.headers != nullptr, "headers"},
+       {sources.system_views != nullptr, "system_views"}}};
+  for (const auto& [present, name] : set) {
+    if (!present) {
+      throw std::invalid_argument(std::string("ModuleSources::") + name + " is null");
+    }
+  }
+  return sources;
+}
+
+// Whether no view of `views` has a name; true without a view: System has some on every build
+// measured (20348, 26100, 26300).
+[[nodiscard]] bool NoneNamed(const std::vector<etw::MappedView>& views) {
+  return std::ranges::all_of(views,
+                             [](const etw::MappedView& view) { return view.nt_path.empty(); });
+}
+
+// System's named user-mode views: mapped views, in no loader list. A view the rundown names no
+// file for is left out, as a nameless view is for every process, and counted in `process`'s
+// unnamed_views. Sets its views_failure when the read was not Complete or named none of them; the
+// rows stand.
+[[nodiscard]] Result<std::vector<ModuleRow>> SystemViewRows(ModuleProcess& process,
+                                                            SystemViews& source,
+                                                            std::chrono::milliseconds reuse,
+                                                            const std::stop_token& stop) {
+  Result<etw::RundownViews> read = source.Read(stop, reuse);
+  if (!read) {
+    return std::unexpected(read.error());
+  }
+  if (!read->counts.Complete()) {
+    process.views_failure = kViewsIncomplete;
+  } else if (NoneNamed(read->views)) {
+    process.views_failure = kNoViewNamed;
+  }
+  std::vector<ModuleRow> rows;
+  for (etw::MappedView& view : read->views) {
+    if (view.nt_path.empty()) {
+      ++process.unnamed_views;
+      continue;
+    }
+    ModuleRow row;
+    row.process = process.key;
+    row.base = view.base;
+    row.size = view.size;
+    row.kind = ModuleKind::kMapped;
+    row.nt_path = std::move(view.nt_path);
+    row.loader_reason = LoaderReason::kNotListed;
+    rows.push_back(std::move(row));
+  }
+  return rows;
 }
 
 // The rows of one process other than System, from its region walk on `handle` (a HANDLE with
@@ -119,13 +193,50 @@ std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report) 
   return std::make_unique<NtImageFlags>();
 }
 
+RundownSystemViews::RundownSystemViews(workers::Workers& workers, LogSink& log)
+    : RundownSystemViews(etw::MakeMapFileRundownRun(workers, log, etw::MakeSystemSessionBackend()),
+                         log) {}
+
+RundownSystemViews::RundownSystemViews(etw::MapFileRundown::Run run, LogSink& log)
+    : rundown_(std::move(run)), log_(&log) {}
+
+Result<etw::RundownViews> RundownSystemViews::Read(const std::stop_token& stop,
+                                                   std::chrono::milliseconds reuse) {
+  Result<etw::RundownViews> read = rundown_.Views(stop, reuse);
+  if (!read) {
+    return std::unexpected(read.error());
+  }
+  std::erase_if(read->views, [](const etw::MappedView& view) { return view.pid != kSystemPid; });
+  // The rundown logs its own WARN for a run that is not Complete.
+  if (read->counts.Complete() && NoneNamed(read->views) && !none_named_logged_.exchange(true)) {
+    log_->Write(LogLevel::kWarn, kComponent,
+                std::format(L"none of System's {} views named: {}", read->views.size(),
+                            etw::ToText(read->counts)));
+  }
+  return read;
+}
+
+Result<etw::RundownViews> UnavailableSystemViews::Read(const std::stop_token& /*stop*/,
+                                                       std::chrono::milliseconds /*reuse*/) {
+  return std::unexpected(detail::Unavailable(L"System's views", reason_));
+}
+
+std::unique_ptr<SystemViews> ChooseSystemViews(workers::Workers& workers, LogSink& log) {
+  const Result<native::Elevation> elevation = native::QueryElevation();
+  if (!elevation || !elevation->elevated) {
+    return std::make_unique<UnavailableSystemViews>(
+        L"administrator rights needed for the map-file rundown");
+  }
+  return std::make_unique<RundownSystemViews>(workers, log);
+}
+
 Result<pe::ImageHeaders> FileHeaderReader::Read(const std::wstring& path) {
   const Result<std::vector<std::byte>> bytes = native::ReadFileHead(path, kHeaderBytes);
   return bytes ? pe::ParseHeaders(*bytes) : std::unexpected(bytes.error());
 }
 
 ModuleSnapshotter::ModuleSnapshotter(ModuleSources sources)
-    : handles_(std::move(sources.opener)), sources_(std::move(sources)) {}
+    : handles_(std::move(Checked(sources).opener)), sources_(std::move(sources)) {}
 
 Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
     const ModuleScope& scope, const std::stop_token& stop) {
@@ -144,7 +255,9 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
                                                   .name = std::move(row.name),
                                                   .protected_process = false,
                                                   .failure = {},
-                                                  .drivers_withheld = false});
+                                                  .drivers_withheld = false,
+                                                  .views_failure = {},
+                                                  .unnamed_views = 0});
     }
   }
   std::ranges::sort(live);
@@ -165,6 +278,14 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
     const bool system = process.key.pid == kSystemPid;
     if (system) {
       process.protected_process = true;
+      Result<std::vector<ModuleRow>> views =
+          SystemViewRows(process, *sources_.system_views, scope.views_reuse, stop);
+      if (!views) {
+        if (stop.stop_requested()) {
+          return std::unexpected(Canceled());
+        }
+        process.views_failure = views.error().ToString();
+      }
       Result<std::vector<native::KernelDriver>> drivers = sources_.drivers->Read();
       if (!drivers) {
         process.failure = drivers.error().ToString();
@@ -173,6 +294,10 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
         continue;
       }
       rows = detail::DriverRows(process.key, *drivers);
+      if (views) {
+        std::ranges::move(*views, std::back_inserter(rows));
+        std::ranges::stable_sort(rows, {}, &ModuleRow::base);
+      }
     } else {
       // The cache checks the open against the listed create time.
       Result<std::shared_ptr<OpenedProcess>> opened =

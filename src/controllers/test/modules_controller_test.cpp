@@ -325,8 +325,8 @@ TEST_F(ModulesControllerTest, ASortOrdersTheRowsAndTheNextSearchArrivesSorted) {
   EXPECT_EQ(controller().state().busy_count, 0U);
 }
 
-// Only while the tab is visible, continuous, and at once when it shows again; hiding stops one in
-// flight.
+// Only while the tab is visible, continuous, reusing System's views for one interval, and at once
+// when it shows again; hiding stops one in flight.
 TEST_F(ModulesControllerTest, AutoRefreshRunsWhileVisible) {
   controller().Start();
   controller().SetAutoRefresh(kInterval);
@@ -340,6 +340,8 @@ TEST_F(ModulesControllerTest, AutoRefreshRunsWhileVisible) {
   service().Fire();
   dispatcher().Drain();
   ASSERT_EQ(service().queries().size(), 2U);
+  EXPECT_EQ(service().queries().front().views_reuse, std::chrono::milliseconds{0});
+  EXPECT_EQ(service().queries().back().views_reuse, kInterval) << "System's views for one period";
   EXPECT_FALSE(service().busy(1));
   EXPECT_EQ(controller().state().busy_count, 0U);
   EXPECT_EQ(controller().state().background_count, 1U);

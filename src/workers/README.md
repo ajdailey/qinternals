@@ -29,7 +29,7 @@ reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` 
 |---|---|---|
 | `qi-cpu-<n>` | `Submit(Pool::kCpu)`, up to `Config::cpu_threads` (default the logical processor count) | Shutdown step 2 |
 | `qi-io-<n>` | `Submit(Pool::kIo)`, up to `Config::io_threads` (default 4) | Shutdown step 2 |
-| `qi-<role>` | `Dedicated(role)`, for a loop that blocks: the ETW consumers `qi-etw-<kind>` in `ProcessTrace` (`etw`) | Its task returns |
+| `qi-<role>` | `Dedicated(role)`, for a loop that blocks: the ETW consumers `qi-etw-<kind>` in `ProcessTrace` (`etw`): `qi-etw-network` (`services`), `qi-etw-manifest` and `qi-etw-kernel` (`capture`), `qi-etw-rundown` (`snapshot`, through `etw`) | Its task returns |
 | `qi-<role>` | `DedicatedUntilRelease(role)`, for a thread the other shutdown steps log through: the log writer `qi-log` | [After step 5](#after-step-5) |
 | `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and `qi-token-sid` (`services`, the handle search's token names), the administrator prompt `qi-elevate` and Open File Location `qi-file-location` (both `services`), the signature checks `qi-verify-<n>`, up to 4, and the address-name lookups `qi-dns-<n>`, up to 4 (both `enrich`) | [After step 5](#after-step-5), or with the process |
 | `qi-<role>` | `Terminable(role)`, for a call that can block without end: the name queries `qi-names` (`services`) | Shutdown step 2, or `TerminateThread` at its deadline |

@@ -139,9 +139,12 @@ OperationHandle Workers::StartDedicated(const std::wstring& role, Task task, std
     entry = registry_->Start(
         std::format(L"qi-{}", role),
         [registry = registry_.get(), log = log_, forward = std::move(forward), operation, stopped,
-         body = std::move(task)](detail::ThreadEntry& self,
-                                 const std::stop_token& /*stop*/) mutable {
+         before = config_.before_dedicated_task, body = std::move(task)](
+            detail::ThreadEntry& self, const std::stop_token& /*stop*/) mutable {
           registry->SetTask(&self, operation->name);
+          if (before) {
+            before();
+          }
           detail::RunTask(*operation, body, false, stopped, forward ? *forward : *log);
         },
         join_group);

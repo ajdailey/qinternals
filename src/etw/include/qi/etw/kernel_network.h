@@ -25,7 +25,8 @@ inline constexpr native::Guid kKernelNetworkProvider{
 inline constexpr std::uint64_t kKernelNetworkKeywords = 0x30;
 inline constexpr std::uint8_t kTraceLevelVerbose = 5;
 
-// The Network tab's session: kind "network", Kernel-Network at the verbose level, both keywords.
+// The Network tab's session: kind "network", Kernel-Network at the verbose level, both keywords,
+// with the system's buffer and flush settings.
 [[nodiscard]] SessionSpec KernelNetworkSession();
 
 enum class NetworkProtocol : std::uint8_t { kTcp, kUdp };

@@ -124,6 +124,18 @@ TEST(AdminTest, EtwSessionStopsWhenDestroyed) {
   EXPECT_EQ(guard.Delta(), std::optional<std::int64_t>(0));
 }
 
+// A stop by name releases the session: neither Stop nor the destructor uses its handle again.
+TEST(AdminTest, EtwSessionStopByNameReleasesTheSession) {
+  EtwSession session = StartTestSession();
+  ASSERT_TRUE(session.IsOpen());
+  const Result<void> stopped = session.StopByName();
+  ASSERT_TRUE(stopped.has_value()) << stopped.error().ToString();
+  EXPECT_FALSE(session.IsOpen());
+  EXPECT_EQ(QuerySession(session.name()), static_cast<ULONG>(ERROR_WMI_INSTANCE_NOT_FOUND));
+  EXPECT_TRUE(session.StopByName().has_value());
+  EXPECT_TRUE(session.Stop().has_value());
+}
+
 TEST(AdminTest, EtwSessionMoveAssignmentStopsTheTarget) {
   EtwSession target = StartTestSession({}, 1);
   ASSERT_TRUE(target.IsOpen());

@@ -1,10 +1,12 @@
 // Elevated: every process Toolhelp32 lists is in the process list taken at the same time, with
 // the same parent PID and, where this token can open it, the same create time; the System
-// process's kernel drivers carry bases and their files' sizes.
+// process's kernel drivers carry bases and their files' sizes, and its named user-mode views come
+// from the map-file rundown.
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -14,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "qi/common/expected.h"
+#include "qi/etw/map_file_rundown.h"
 #include "qi/native/processes.h"
 #include "qi/native/scoped_privilege.h"
 #include "qi/native/text.h"
@@ -21,7 +25,12 @@
 #include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/process_snapshotter.h"
 #include "qi/snapshot/sources.h"
+#include "qi/test_support/qi_threads.h"
+#include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/result_value.h"
+#include "qi/test_support/rundown_report.h"
+#include "qi/workers/shutdown.h"
+#include "qi/workers/workers.h"
 
 namespace qi::snapshot {
 namespace {
@@ -93,12 +102,14 @@ TEST(SnapshotAdminTest, KernelDriversHaveBasesAndSizes) {
   const Result<native::ScopedPrivilege> debug =
       native::ScopedPrivilege::Enable(native::Privilege::kDebug);
   ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
-  ModuleSnapshotter snapshotter(ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                                              .opener = std::make_unique<NativeProcessOpener>(),
-                                              .loader = std::make_unique<PebLoaderWalk>(),
-                                              .image_flags = std::make_unique<NtImageFlags>(),
-                                              .drivers = std::make_unique<NativeKernelDriverList>(),
-                                              .headers = std::make_unique<FileHeaderReader>()});
+  ModuleSnapshotter snapshotter(
+      ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                    .opener = std::make_unique<NativeProcessOpener>(),
+                    .loader = std::make_unique<PebLoaderWalk>(),
+                    .image_flags = std::make_unique<NtImageFlags>(),
+                    .drivers = std::make_unique<NativeKernelDriverList>(),
+                    .headers = std::make_unique<FileHeaderReader>(),
+                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot = ValueOf(
       snapshotter.TakeModules(ModuleScope{.pid = kSystemPid, .process = {}}, std::stop_token()));
   ASSERT_TRUE(snapshot.has_value());
@@ -117,12 +128,14 @@ TEST(SnapshotAdminTest, AProtectedProcessKeepsItsRegionsWithoutLoaderFields) {
   const Result<native::ScopedPrivilege> debug =
       native::ScopedPrivilege::Enable(native::Privilege::kDebug);
   ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
-  ModuleSnapshotter snapshotter(ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                                              .opener = std::make_unique<NativeProcessOpener>(),
-                                              .loader = std::make_unique<PebLoaderWalk>(),
-                                              .image_flags = std::make_unique<NtImageFlags>(),
-                                              .drivers = std::make_unique<NativeKernelDriverList>(),
-                                              .headers = std::make_unique<FileHeaderReader>()});
+  ModuleSnapshotter snapshotter(
+      ModuleSources{.processes = std::make_unique<NtProcessList>(),
+                    .opener = std::make_unique<NativeProcessOpener>(),
+                    .loader = std::make_unique<PebLoaderWalk>(),
+                    .image_flags = std::make_unique<NtImageFlags>(),
+                    .drivers = std::make_unique<NativeKernelDriverList>(),
+                    .headers = std::make_unique<FileHeaderReader>(),
+                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot =
       ValueOf(snapshotter.TakeModules(ModuleScope{.pid = std::nullopt, .process = L"csrss.exe"},
                                       std::stop_token()));
@@ -140,6 +153,63 @@ TEST(SnapshotAdminTest, AProtectedProcessKeepsItsRegionsWithoutLoaderFields) {
     }
   }
   snapshotter.ReleaseHandles();
+}
+
+// Keeps the last read of `inner`, for a failure message.
+class KeptViews final : public SystemViews {
+ public:
+  KeptViews(std::unique_ptr<SystemViews> inner, std::shared_ptr<etw::RundownViews> last)
+      : inner_(std::move(inner)), last_(std::move(last)) {}
+  [[nodiscard]] Result<etw::RundownViews> Read(const std::stop_token& stop,
+                                               std::chrono::milliseconds reuse) override {
+    Result<etw::RundownViews> read = inner_->Read(stop, reuse);
+    if (read) {
+      *last_ = *read;
+    }
+    return read;
+  }
+
+ private:
+  std::unique_ptr<SystemViews> inner_;
+  std::shared_ptr<etw::RundownViews> last_;
+};
+
+// The views come from ChooseSystemViews, as the module service takes them: mapped rows of System
+// with a path, beside its drivers, and no views_failure. The rundown's report is printed.
+TEST(SnapshotAdminTest, SystemListsItsNamedViewsFromTheRundown) {
+  test_support::RecordingLogSink log;
+  workers::Workers workers({}, log);
+  auto last = std::make_shared<etw::RundownViews>();
+  {
+    ModuleSnapshotter snapshotter(ModuleSources{
+        .processes = std::make_unique<NtProcessList>(),
+        .opener = std::make_unique<NativeProcessOpener>(),
+        .loader = std::make_unique<PebLoaderWalk>(),
+        .image_flags = std::make_unique<NtImageFlags>(),
+        .drivers = std::make_unique<NativeKernelDriverList>(),
+        .headers = std::make_unique<FileHeaderReader>(),
+        .system_views = std::make_unique<KeptViews>(ChooseSystemViews(workers, log), last)});
+    const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot = ValueOf(
+        snapshotter.TakeModules(ModuleScope{.pid = kSystemPid, .process = {}}, std::stop_token()));
+    ASSERT_TRUE(snapshot.has_value());
+    test_support::PrintRundownReport(*last, kSystemPid);
+    ASSERT_EQ((*snapshot)->processes.size(), 1U);
+    EXPECT_TRUE((*snapshot)->processes.front().views_failure.empty())
+        << (*snapshot)->processes.front().views_failure << "\n"
+        << test_support::RundownReport(*last, kSystemPid);
+    const auto views = std::ranges::count((*snapshot)->rows, ModuleKind::kMapped, &ModuleRow::kind);
+    RecordProperty("system_views", static_cast<int>(views));
+    EXPECT_GT(views, 0) << test_support::RundownReport(*last, kSystemPid);
+    for (const ModuleRow& row : (*snapshot)->rows) {
+      if (row.kind == ModuleKind::kMapped) {
+        EXPECT_FALSE(row.nt_path.empty());
+        EXPECT_EQ(row.loader_reason, LoaderReason::kNotListed);
+      }
+    }
+    EXPECT_TRUE(std::ranges::is_sorted((*snapshot)->rows, {}, &ModuleRow::base));
+  }
+  workers.Shutdown(workers::Trigger::kRunEnd);
+  EXPECT_TRUE(test_support::QiThreadsAfter(std::chrono::seconds(30)).empty());
 }
 
 }  // namespace

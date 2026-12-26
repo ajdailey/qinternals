@@ -39,7 +39,7 @@ qi_add_fuzz_target(process_params process_params/process_params_fuzz.cpp)
 target_include_directories(qi_fuzz_process_params PRIVATE "${PROJECT_SOURCE_DIR}/src/native/src")
 target_link_libraries(qi_fuzz_process_params PRIVATE qi::native)
 
-# The ETW payload walker and the Kernel-Network decoder over a layout the input describes
-# (FuzzCorpusTest in src/etw replays the corpus).
+# The ETW payload walker, the classic fixed layouts and the capture decoders over a layout the
+# input describes (FuzzCorpusTest in src/capture replays the corpus and the seeds it generates).
 qi_add_fuzz_target(etw_payload etw_payload/etw_payload_fuzz.cpp)
-target_link_libraries(qi_fuzz_etw_payload PRIVATE qi::etw)
+target_link_libraries(qi_fuzz_etw_payload PRIVATE qi::etw qi::capture)

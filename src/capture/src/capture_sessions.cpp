@@ -1,0 +1,256 @@
+#include "qi/capture/capture_sessions.h"
+
+#include <wil/resource.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <utility>
+
+#include "capture_shared.h"
+#include "qi/capture/capture_sink.h"
+#include "qi/capture/capture_specs.h"
+#include "qi/capture/decoders.h"
+#include "qi/capture/losses.h"
+#include "qi/capture/open_objects.h"
+#include "qi/capture/record_channel.h"
+#include "qi/common/error.h"
+#include "qi/common/exception_text.h"
+#include "qi/common/expected.h"
+#include "qi/etw/consumer.h"
+#include "qi/etw/session.h"
+#include "qi/etw/session_backend.h"
+#include "qi/etw/session_lock.h"
+
+namespace qi::capture {
+namespace {
+
+constexpr std::uint32_t kErrorAccessDenied = 5;     // ERROR_ACCESS_DENIED
+constexpr std::uint32_t kErrorOutOfMemory = 14;     // ERROR_OUTOFMEMORY: an exception's stand-in.
+constexpr std::uint32_t kErrorBusy = 170;           // ERROR_BUSY
+constexpr std::uint32_t kErrorCancelled = 1223;     // ERROR_CANCELLED
+constexpr std::uint32_t kErrorInvalidState = 5023;  // ERROR_INVALID_STATE
+
+[[nodiscard]] Error Canceled() { return Error::Win32(kErrorCancelled, L"capture start canceled"); }
+
+// The open-handle snapshot of a start, or why there is none. Without session_lock.
+[[nodiscard]] Result<std::shared_ptr<const OpenObjects>> ReadSnapshot(CaptureBackend& backend,
+                                                                      const std::stop_token& stop) {
+  try {
+    if (!backend.Elevated()) {
+      return std::unexpected(
+          Error::Win32(kErrorAccessDenied, L"capture: administrator rights needed"));
+    }
+    auto open = std::make_shared<const OpenObjects>(backend.ReadOpenObjects(stop));
+    if (stop.stop_requested()) {
+      return std::unexpected(Canceled());
+    }
+    return open;
+  } catch (...) {
+    return std::unexpected(
+        Error::Win32(kErrorOutOfMemory, L"capture start: " + CurrentExceptionText()));
+  }
+}
+
+}  // namespace
+
+std::uint64_t CaptureSessions::Shared::BeginStartLocked(const CaptureOptions& with,
+                                                        const std::stop_source& canceler) {
+  options = with;
+  start_canceler = canceler;
+  warnings = LossWarnings();
+  manifest_losses = {};
+  kernel_losses = {};
+  // MarkEnded checks its generation under the same mutex.
+  const std::scoped_lock view(view_mutex);
+  ended.reset();
+  manifest_channel.reset();
+  kernel_channel.reset();
+  open.reset();
+  state.store(CaptureState::kStarting);
+  return generation.fetch_add(1) + 1;
+}
+
+bool CaptureSessions::Shared::StartIsCurrentLocked(std::uint64_t mine) const noexcept {
+  return state.load() == CaptureState::kStarting && generation.load() == mine;
+}
+
+Result<void> CaptureSessions::Shared::StartSessionsLocked(
+    std::uint64_t mine, const std::weak_ptr<Shared>& weak,
+    std::shared_ptr<const OpenObjects> objects) {
+  auto manifest_records = std::make_shared<RecordChannel>(options.manifest_channel);
+  auto kernel_records = std::make_shared<RecordChannel>(options.kernel_channel);
+  {
+    const std::scoped_lock view(view_mutex);
+    manifest_channel = manifest_records;
+    kernel_channel = kernel_records;
+    open = std::move(objects);
+  }
+  Result<std::unique_ptr<etw::TraceSession>> manifest_session =
+      backend->Start(ManifestSessionSpec(options));
+  if (!manifest_session) {
+    return std::unexpected(manifest_session.error());
+  }
+  manifest = *std::move(manifest_session);
+  Result<std::unique_ptr<etw::TraceSession>> kernel_session =
+      backend->Start(KernelSessionSpec(options));
+  if (!kernel_session) {
+    return std::unexpected(kernel_session.error());
+  }
+  kernel = *std::move(kernel_session);
+  const auto consumer_ended = [weak, mine](const Error& error) {
+    if (const std::shared_ptr<Shared> alive = weak.lock()) {
+      alive->MarkEnded(mine, error);
+    }
+  };
+  Result<std::shared_ptr<etw::TraceSource>> manifest_source = manifest->Open(
+      std::make_shared<CaptureSink>(ManifestDecoders(), backend->Layouts(), manifest_records));
+  if (!manifest_source) {
+    return std::unexpected(manifest_source.error());
+  }
+  Result<std::shared_ptr<etw::TraceSource>> kernel_source = kernel->Open(
+      std::make_shared<CaptureSink>(KernelDecoders(), backend->Layouts(), kernel_records));
+  if (!kernel_source) {
+    return std::unexpected(kernel_source.error());
+  }
+  Result<etw::Consumer> manifest_drain =
+      etw::Consumer::Start(*workers, L"manifest", *std::move(manifest_source), consumer_ended);
+  if (!manifest_drain) {
+    return std::unexpected(manifest_drain.error());
+  }
+  manifest_consumer = *std::move(manifest_drain);
+  Result<etw::Consumer> kernel_drain =
+      etw::Consumer::Start(*workers, L"kernel", *std::move(kernel_source), consumer_ended);
+  if (!kernel_drain) {
+    return std::unexpected(kernel_drain.error());
+  }
+  kernel_consumer = *std::move(kernel_drain);
+  if (Result<void> enabled = manifest->EnableProviders(); !enabled) {
+    return std::unexpected(enabled.error());
+  }
+  CaptureState expected = CaptureState::kStarting;
+  if (!state.compare_exchange_strong(expected, CaptureState::kRunning)) {
+    const std::scoped_lock view(view_mutex);
+    return std::unexpected(
+        ended.value_or(Error::Win32(kErrorCancelled, L"capture start: a consumer ended")));
+  }
+  return {};
+}
+
+CaptureSessions::CaptureSessions(workers::Workers& workers, LogSink& log,
+                                 std::unique_ptr<CaptureBackend> backend)
+    : shared_(std::make_shared<Shared>(workers, log, std::move(backend))) {
+  shared_->session_lock.StopAtShutdown(workers, L"capture sessions", shared_);
+}
+
+CaptureSessions::~CaptureSessions() { shared_->session_lock.StopAll(); }
+
+Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::stop_token& stop) {
+  const std::shared_ptr<Shared> owner = shared_;
+  Shared& shared = *owner;
+  std::stop_source canceler;
+  std::uint64_t mine = 0;
+  {
+    const std::unique_lock lock = shared.session_lock.Lock();
+    const CaptureState now = shared.state.load();
+    if (now == CaptureState::kStopping) {
+      return std::unexpected(Error::Win32(kErrorBusy, L"capture start: a stop is in progress"));
+    }
+    if (now != CaptureState::kStopped) {
+      return std::unexpected(Error::Win32(kErrorInvalidState, L"capture start: not stopped"));
+    }
+    mine = shared.BeginStartLocked(options, canceler);
+  }
+  // For an exception below.
+  auto abandon = wil::scope_exit([&shared, mine]() noexcept { shared.AbandonStart(mine); });
+  Result<std::shared_ptr<const OpenObjects>> open = [&] {
+    const std::stop_callback forward(stop, [&canceler]() noexcept { canceler.request_stop(); });
+    return ReadSnapshot(*shared.backend, canceler.get_token());
+  }();
+  const std::unique_lock lock = shared.session_lock.Lock();
+  if (!shared.StartIsCurrentLocked(mine)) {
+    abandon.release();  // Whoever ended this start owns the state.
+    return std::unexpected(Canceled());
+  }
+  Result<void> started;
+  try {
+    started = open ? shared.StartSessionsLocked(mine, owner, *std::move(open))
+                   : Result<void>(std::unexpected(open.error()));
+  } catch (...) {
+    started = std::unexpected(
+        Error::Win32(kErrorOutOfMemory, L"capture start: " + CurrentExceptionText()));
+  }
+  if (!started) {
+    shared.CloseLocked(Shared::Report::kYes);
+  }
+  abandon.release();
+  return started;
+}
+
+bool CaptureSessions::Stop() {
+  const std::shared_ptr<Shared> owner = shared_;
+  std::optional<Shared::Draining> draining;
+  std::shared_ptr<Shared::StopRun> joined;
+  {
+    const std::unique_lock lock = owner->session_lock.Lock();
+    switch (owner->state.load()) {
+      case CaptureState::kStopped:
+        return owner->last_drained.load();
+      case CaptureState::kStarting:
+        // The start is in its snapshot, without the lock: it ends once it sees its generation gone.
+        owner->CloseLocked(Shared::Report::kNo);
+        return owner->last_drained.load();
+      case CaptureState::kStopping: {
+        const std::scoped_lock view(owner->view_mutex);
+        joined = owner->stop_run;
+        break;
+      }
+      default:
+        draining = owner->BeginStopLocked();
+        break;
+    }
+  }
+  if (joined) {
+    return owner->WaitForStop(joined);
+  }
+  return owner->FinishStop(*std::move(draining));
+}
+
+std::size_t CaptureSessions::waiting_stops() const {
+  const std::scoped_lock lock(shared_->view_mutex);
+  return shared_->waiting_stops;
+}
+
+CaptureState CaptureSessions::state() const noexcept { return shared_->state.load(); }
+
+std::optional<Error> CaptureSessions::ended() const {
+  const std::scoped_lock lock(shared_->view_mutex);
+  return shared_->ended;
+}
+
+std::shared_ptr<RecordChannel> CaptureSessions::manifest_channel() const {
+  const std::scoped_lock lock(shared_->view_mutex);
+  return shared_->manifest_channel;
+}
+
+std::shared_ptr<RecordChannel> CaptureSessions::kernel_channel() const {
+  const std::scoped_lock lock(shared_->view_mutex);
+  return shared_->kernel_channel;
+}
+
+std::shared_ptr<const OpenObjects> CaptureSessions::open_objects() const {
+  const std::scoped_lock lock(shared_->view_mutex);
+  return shared_->open;
+}
+
+LossCounts CaptureSessions::PollLosses() {
+  const std::shared_ptr<Shared> owner = shared_;
+  const std::unique_lock lock = owner->session_lock.Lock();
+  return owner->LossesLocked();
+}
+
+}  // namespace qi::capture

@@ -37,7 +37,8 @@ using detail::TicketOf;
           .loader = snapshot::ChooseLoaderWalk(*context.report),
           .image_flags = snapshot::ChooseImageFlags(*context.report),
           .drivers = std::make_unique<snapshot::NativeKernelDriverList>(),
-          .headers = std::make_unique<snapshot::FileHeaderReader>()};
+          .headers = std::make_unique<snapshot::FileHeaderReader>(),
+          .system_views = snapshot::ChooseSystemViews(*context.workers, *context.log)};
 }
 
 class SystemModuleService final : public ModuleService {

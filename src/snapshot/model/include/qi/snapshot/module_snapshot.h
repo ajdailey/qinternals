@@ -97,6 +97,12 @@ struct ModuleProcess {
   // System only: the driver list failed because every driver address is withheld (a token
   // without administrator rights).
   bool drivers_withheld = false;
+  // System only: why its user-mode views are not listed; "incomplete" when the rundown was not
+  // Complete (etw::RundownCounts), so a view or its name can be missing; "no view named" when it
+  // was and named none of them, or had none; empty when every named view is listed.
+  std::wstring views_failure{};
+  // System only: its user-mode views left out because the rundown gave them no name.
+  std::size_t unnamed_views = 0;
 
   friend bool operator==(const ModuleProcess&, const ModuleProcess&) = default;
 };
@@ -108,6 +114,10 @@ struct ModuleScope {
   // Also reads the headers of images on a share or a mapped drive, whose server can hold the call
   // without end; otherwise their relocation and architecture stay unknown.
   bool share_headers = false;
+  // System's views from a rundown that ended less than this long ago are used again (at most
+  // etw::kMaxRundownReuse); 0 runs a rundown for this snapshot. A periodic refresh passes its
+  // interval.
+  std::chrono::milliseconds views_reuse{0};
 
   friend bool operator==(const ModuleScope&, const ModuleScope&) = default;
 };

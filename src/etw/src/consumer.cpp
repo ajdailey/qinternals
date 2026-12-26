@@ -1,6 +1,8 @@
 #include "qi/etw/consumer.h"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -70,10 +72,22 @@ struct Consumer::State {
   std::shared_ptr<TraceSource> source;
   ConsumerEnded ended;
   std::atomic<bool> closed{false};
+  std::atomic<bool> drained{false};  // Process returned before any Close.
+  std::mutex mutex;                  // Guards finished; held for no call.
+  std::condition_variable changed;
+  bool finished = false;  // The thread's task has returned, or never runs.
 
   void Close() noexcept {
     closed.store(true);
     source->Close();
+  }
+
+  void Finish() noexcept {
+    {
+      const std::scoped_lock lock(mutex);
+      finished = true;
+    }
+    changed.notify_all();
   }
 };
 
@@ -100,17 +114,35 @@ Consumer::~Consumer() { Close(); }
 
 Result<Consumer> Consumer::Start(workers::Workers& workers, std::wstring_view kind,
                                  std::shared_ptr<TraceSource> source, ConsumerEnded ended) {
+  // Marks the task finished when the task closure is destroyed: after the task returns or throws,
+  // after Workers skips a task whose thread first runs past shutdown step 2, and when Workers
+  // refuses the thread.
+  class FinishOnDestroy {
+   public:
+    explicit FinishOnDestroy(std::shared_ptr<State> finishing) noexcept
+        : state_(std::move(finishing)) {}
+    FinishOnDestroy(const FinishOnDestroy&) = delete;
+    FinishOnDestroy& operator=(const FinishOnDestroy&) = delete;
+    FinishOnDestroy(FinishOnDestroy&&) = delete;
+    FinishOnDestroy& operator=(FinishOnDestroy&&) = delete;
+    ~FinishOnDestroy() { state_->Finish(); }
+
+   private:
+    std::shared_ptr<State> state_;
+  };
   auto state = std::make_shared<State>();
   state->source = std::move(source);
   state->ended = std::move(ended);
-  const workers::OperationHandle thread =
-      workers.Dedicated(std::format(L"etw-{}", kind), [state](const std::stop_token& stop) {
+  const workers::OperationHandle thread = workers.Dedicated(
+      std::format(L"etw-{}", kind),
+      [state, finish = std::make_shared<FinishOnDestroy>(state)](const std::stop_token& stop) {
         // Shutdown step 2 stops the token: closing the source ends ProcessTrace.
         const std::stop_callback on_stop(stop, [&state]() noexcept { state->Close(); });
         const Result<void> processed = state->source->Process();
         if (state->closed.load()) {
           return;
         }
+        state->drained.store(true);
         state->ended(processed ? Error::Win32(kErrorOperationAborted,
                                               L"ProcessTrace returned: the session stopped")
                                : processed.error());
@@ -128,5 +160,15 @@ void Consumer::Close() noexcept {
     state_->Close();
   }
 }
+
+bool Consumer::WaitEnded(std::chrono::milliseconds bound) const {
+  if (!state_) {
+    return true;
+  }
+  std::unique_lock lock(state_->mutex);
+  return state_->changed.wait_for(lock, bound, [this] { return state_->finished; });
+}
+
+bool Consumer::Drained() const noexcept { return !state_ || state_->drained.load(); }
 
 }  // namespace qi::etw

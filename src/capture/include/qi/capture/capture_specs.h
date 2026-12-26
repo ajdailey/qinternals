@@ -1,0 +1,54 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <string_view>
+
+#include "qi/capture/record_channel.h"
+#include "qi/etw/classic_events.h"
+#include "qi/etw/session.h"
+
+namespace qi::capture {
+
+// Kernel-File keywords: file name, file I/O, operation end, create, read, write, delete path,
+// rename and set-link path (0x10-0x800). Create-new-file (0x1000) repeats creates.
+inline constexpr std::uint64_t kFileKeywords = 0xFF0;
+inline constexpr std::uint64_t kFileNameKeyword = 0x10;
+// Kernel-Process keywords: process, thread, image.
+inline constexpr std::uint64_t kProcessKeywords = 0x70;
+inline constexpr std::uint64_t kAllKeywords = ~std::uint64_t{0};
+// Classic flags of the kernel session: process (command lines), registry (key control block
+// names), VAMAP (view maps), DISK_FILE_IO and FILE_IO_INIT (names for the mapped files). P1c
+// measured FILE_IO (completions) adding events and no names, so it is left out.
+inline constexpr std::uint32_t kKernelFlags =
+    etw::classic_flag::kProcess | etw::classic_flag::kRegistry | etw::classic_flag::kVaMap |
+    etw::classic_flag::kDiskFileIo | etw::classic_flag::kFileIoInit;
+
+inline constexpr std::chrono::seconds kDefaultStopBound{5};
+
+// The kinds of the two sessions (etw::SessionSpec::kind).
+inline constexpr std::wstring_view kManifestSessionKind = L"capture";
+inline constexpr std::wstring_view kKernelSessionKind = L"kernel";
+
+// What a capture starts with. The buffers and flush timer are provisional until the event rates
+// are measured.
+struct CaptureOptions {
+  bool stacks = true;  // Stacks on file and registry events.
+  std::uint32_t buffer_kib = etw::kDefaultBufferKib;
+  std::uint32_t minimum_buffers = etw::kDefaultMinimumBuffers;
+  std::uint32_t maximum_buffers = etw::kDefaultMaximumBuffers;
+  std::chrono::seconds flush_timer{1};
+  ChannelLimits manifest_channel = kDefaultChannelLimits;
+  ChannelLimits kernel_channel = kDefaultChannelLimits;
+  // How long a stop waits for both consumers to drain, once both sessions are stopped.
+  std::chrono::milliseconds stop_bound{kDefaultStopBound};
+};
+
+// QInternals-capture-<pid>-<create time>: Kernel-File (kFileKeywords, the file name rundown),
+// -Registry (every keyword), both with stacks; -Process (kProcessKeywords) and -Network (every
+// keyword), at the verbose level.
+[[nodiscard]] etw::SessionSpec ManifestSessionSpec(const CaptureOptions& options);
+// QInternals-kernel-<pid>-<create time>: the system logger with kKernelFlags.
+[[nodiscard]] etw::SessionSpec KernelSessionSpec(const CaptureOptions& options);
+
+}  // namespace qi::capture

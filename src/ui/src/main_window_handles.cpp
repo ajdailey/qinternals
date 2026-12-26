@@ -185,6 +185,7 @@ void MainWindow::FollowSelection() {
     const UiSpan step(dispatcher, L"lower pane follow");
     process_handles_->Follow(processes_state_.selection, processes_state_.snapshot,
                              processes_state_.selected_handles);
+    process_modules_->SetRefreshInterval(processes_state_.interval);
     process_modules_->Follow(processes_state_.selection, processes_state_.snapshot,
                              processes_state_.selected_virtual_size);
   }

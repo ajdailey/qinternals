@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -31,6 +32,8 @@ constexpr std::size_t kFirstSessionSlots = 64;
 constexpr std::size_t kMaxSessionSlots = 1024;
 constexpr std::size_t kPointer32 = 4;
 constexpr std::size_t kPointer64 = 8;
+// EVENT_EXTENDED_ITEM_STACK_TRACE64 and 32 start with a 64-bit match id.
+constexpr std::size_t kStackMatchIdBytes = 8;
 
 // EVENT_TRACE_PROPERTIES with room for the session and log file names.
 struct Properties {
@@ -67,6 +70,34 @@ struct Properties {
   return out;
 }
 
+// The event's stack trace item, if it has one: a 64-bit match id, then the return addresses.
+void ReadStack(const EVENT_RECORD& record, EtwEvent& event) {
+  if (record.ExtendedData == nullptr) {
+    return;
+  }
+  const std::span<const EVENT_HEADER_EXTENDED_DATA_ITEM> items(record.ExtendedData,
+                                                               record.ExtendedDataCount);
+  for (const EVENT_HEADER_EXTENDED_DATA_ITEM& item : items) {
+    std::size_t frame_bytes = 0;
+    if (item.ExtType == EVENT_HEADER_EXT_TYPE_STACK_TRACE64) {
+      frame_bytes = kPointer64;
+    } else if (item.ExtType == EVENT_HEADER_EXT_TYPE_STACK_TRACE32) {
+      frame_bytes = kPointer32;
+    } else {
+      continue;
+    }
+    if (item.DataPtr == 0 || item.DataSize < kStackMatchIdBytes) {
+      return;
+    }
+    const std::size_t frames = (item.DataSize - kStackMatchIdBytes) / frame_bytes;
+    const std::span<const std::byte> data(
+        std::bit_cast<const std::byte*>(static_cast<std::uintptr_t>(item.DataPtr)), item.DataSize);
+    event.stack = data.subspan(kStackMatchIdBytes, frames * frame_bytes);
+    event.stack_frame_bytes = frame_bytes;
+    return;
+  }
+}
+
 void WINAPI OnEventRecord(PEVENT_RECORD record) {
   if (record == nullptr || record->UserContext == nullptr) {
     return;
@@ -91,6 +122,7 @@ void WINAPI OnEventRecord(PEVENT_RECORD record) {
     event.payload = std::span(static_cast<const std::byte*>(record->UserData),
                               static_cast<std::size_t>(record->UserDataLength));
   }
+  ReadStack(*record, event);
   event.record = record;
   static_cast<EtwEventSink*>(record->UserContext)->OnEvent(event);
 }
@@ -130,7 +162,7 @@ void WriteAt(Object& object, std::size_t offset, const T& value) {
 
 }  // namespace
 
-Result<EtwSession> StartRealTimeSession(const std::wstring& name) {
+Result<EtwSession> StartSession(const std::wstring& name, const EtwSessionSettings& settings) {
   if (name.empty() || name.size() >= kNameChars) {
     return std::unexpected(Error::Win32(ERROR_INVALID_PARAMETER, L"StartTraceW: session name"));
   }
@@ -139,6 +171,14 @@ Result<EtwSession> StartRealTimeSession(const std::wstring& name) {
   start.properties.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
   start.properties.Wnode.ClientContext = 1;  // Query performance counter time stamps.
   start.properties.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
+  if (settings.mode == EtwLoggerMode::kSystemLogger) {
+    start.properties.LogFileMode |= EVENT_TRACE_SYSTEM_LOGGER_MODE;
+    start.properties.EnableFlags = settings.classic_flags;
+  }
+  start.properties.BufferSize = settings.buffer_kib;
+  start.properties.MinimumBuffers = settings.minimum_buffers;
+  start.properties.MaximumBuffers = settings.maximum_buffers;
+  start.properties.FlushTimer = settings.flush_seconds;
   start.properties.LoggerNameOffset = offsetof(Properties, session_name);
   // A real-time session takes no log file name: the offset stays 0.
   CONTROLTRACE_ID handle = 0;
@@ -149,13 +189,28 @@ Result<EtwSession> StartRealTimeSession(const std::wstring& name) {
   return detail::EtwOwnerAccess::AdoptSession(handle, name);
 }
 
+Result<EtwSession> StartRealTimeSession(const std::wstring& name) {
+  return StartSession(name, EtwSessionSettings{});
+}
+
 Result<void> EnableProvider(const EtwSession& session, const EtwProvider& provider) {
   const GUID id = ToGuid(provider.id);
-  const ULONG status = EnableTraceEx2(session.handle(), &id, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-                                      provider.level, provider.keywords, 0, 0, nullptr);
+  ENABLE_TRACE_PARAMETERS parameters{};
+  parameters.Version = ENABLE_TRACE_PARAMETERS_VERSION_2;
+  parameters.EnableProperty = provider.stacks ? EVENT_ENABLE_PROPERTY_STACK_TRACE : 0;
+  ULONG status = EnableTraceEx2(session.handle(), &id, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                                provider.level, provider.keywords, 0, 0, &parameters);
   if (status != ERROR_SUCCESS) {
     return std::unexpected(
         Error::Win32(status, std::format(L"EnableTraceEx2({})", session.name())));
+  }
+  if (provider.rundown_keywords != 0) {
+    status = EnableTraceEx2(session.handle(), &id, EVENT_CONTROL_CODE_CAPTURE_STATE, provider.level,
+                            provider.rundown_keywords, 0, 0, nullptr);
+    if (status != ERROR_SUCCESS) {
+      return std::unexpected(
+          Error::Win32(status, std::format(L"EnableTraceEx2(capture state {})", session.name())));
+    }
   }
   return {};
 }

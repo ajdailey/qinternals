@@ -1,0 +1,154 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <type_traits>
+
+namespace qi::capture {
+
+// The provider or event class a record came from.
+enum class Source : std::uint8_t {
+  kFile,            // Microsoft-Windows-Kernel-File.
+  kRegistry,        // Microsoft-Windows-Kernel-Registry.
+  kProcess,         // Microsoft-Windows-Kernel-Process.
+  kNetwork,         // Microsoft-Windows-Kernel-Network.
+  kKernelFile,      // FileIo (system logger).
+  kKernelRegistry,  // Registry (system logger).
+  kKernelProcess,   // Process (system logger).
+};
+
+// What a record reports. The fields each one fills are in src/capture/README.md.
+enum class Operation : std::uint8_t {
+  kNone,
+  // Kernel-File.
+  kFileName,  // A file key named (name create, rundown).
+  kFileNameDelete,
+  kFileCreate,
+  kFileCleanup,
+  kFileClose,
+  kFileRead,
+  kFileWrite,
+  kFileSetInformation,
+  kFileSetDelete,
+  kFileRename,
+  kFileDirEnum,
+  kFileFlush,
+  kFileQueryInformation,
+  kFileFsctl,
+  kFileOperationEnd,  // The status of the IRP an earlier record started.
+  kFileDirNotify,
+  kFileDeletePath,
+  kFileRenamePath,
+  kFileSetLinkPath,
+  kFileSetSecurity,
+  kFileQuerySecurity,
+  kFileQueryEa,
+  kFileSetEa,
+  // Kernel-Registry.
+  kRegCreateKey,
+  kRegOpenKey,
+  kRegDeleteKey,
+  kRegQueryKey,
+  kRegSetValue,
+  kRegDeleteValue,
+  kRegQueryValue,
+  kRegEnumKey,
+  kRegEnumValue,
+  kRegQueryMultipleValue,
+  kRegSetInfoKey,
+  kRegFlushKey,
+  kRegCloseKey,
+  kRegQuerySecurity,
+  kRegSetSecurity,
+  kRegKeyName,  // A key object named (create, rundown).
+  // Kernel-Process.
+  kProcessStart,
+  kProcessStop,
+  kThreadStart,
+  kThreadStop,
+  kImageLoad,
+  // Kernel-Network.
+  kTcpSend,
+  kTcpReceive,
+  kTcpConnect,
+  kTcpDisconnect,
+  kTcpRetransmit,
+  kTcpAccept,
+  kTcpReconnect,
+  kTcpCopy,
+  kUdpSend,
+  kUdpReceive,
+  // System logger.
+  kKernelFileName,  // A file object or key named (Name, FileCreate, FileRundown).
+  kKernelFileNameDelete,
+  kKernelFileCreate,     // Create initiation: the file object and its open path.
+  kKernelFileOperation,  // Another initiation: ties a file object to its file key.
+  kMapFile,
+  kUnmapFile,
+  kMapFileRundown,
+  kKcbName,  // A key control block named (create, rundown).
+  kKernelProcessStart,
+  kKernelProcessRundown,
+  kKernelProcessEnd,
+};
+
+// The variable-length parts of a record, kept in its channel's byte ring.
+enum class Part : std::uint8_t {
+  kName,    // UTF-16LE: a path, key name or image name; ANSI where the flags say so.
+  kDetail,  // UTF-16LE: a second name (value name, rename target, command line); network addresses.
+  kStack,   // Return addresses, stack_frame_bytes each, innermost first.
+};
+inline constexpr std::size_t kPartCount = 3;
+
+namespace record_flag {
+inline constexpr std::uint8_t kHasStatus = 0x01;  // `status` was in the event.
+inline constexpr std::uint8_t kIpv6 = 0x02;       // Network addresses are 16 bytes, not 4.
+inline constexpr std::uint8_t kAnsiName = 0x04;   // The name part is ANSI (classic image names).
+}  // namespace record_flag
+
+// One decoded event: fixed size and trivially copyable, so a bounded queue holds it without
+// allocation. Field meanings per operation are in src/capture/README.md.
+struct RawRecord {
+  std::int64_t time = 0;  // Query performance counter units.
+  std::uint64_t irp = 0;
+  std::uint64_t object = 0;  // File object, key object, KCB, view base.
+  std::uint64_t key = 0;     // File key, base key object, image base.
+  std::uint64_t value = 0;   // Byte offset, extra information, view or image size.
+  std::uint64_t value2 = 0;
+  std::uint64_t sequence = 0;  // Position in its channel's stream, from 0; set by the channel.
+  std::uint32_t pid = 0;
+  std::uint32_t tid = 0;
+  std::uint32_t status = 0;  // NTSTATUS, with record_flag::kHasStatus.
+  std::uint32_t size = 0;    // I/O, data or packet size.
+  std::uint32_t info = 0;    // Information class, options, disposition, type, ports.
+  std::uint32_t info2 = 0;   // Attributes, share access, parent PID, exit code, index.
+  // Records the channel dropped (queue full) right before this one: the gap's marker. A run past
+  // UINT32_MAX reads UINT32_MAX here; LossCounts::dropped stays exact. A 64-bit field would take
+  // the record past 128 bytes.
+  std::uint32_t dropped_before = 0;
+  Source source = Source::kFile;
+  Operation operation = Operation::kNone;
+  std::uint8_t flags = 0;
+  std::uint8_t stack_frame_bytes = 0;                   // 8 or 4; 0 without a stack.
+  std::array<std::uint64_t, kPartCount> part_offset{};  // Byte ring positions, by Part.
+  std::array<std::uint32_t, kPartCount> part_size{};
+};
+
+inline constexpr std::size_t kRawRecordBytes = 128;
+static_assert(std::is_trivially_copyable_v<RawRecord>);
+static_assert(sizeof(RawRecord) <= kRawRecordBytes);
+
+[[nodiscard]] constexpr std::size_t PartIndex(Part part) noexcept {
+  return static_cast<std::size_t>(part);
+}
+
+// A record before the channel stores it: the parts are views into the event, valid during its
+// callback.
+struct Draft {
+  RawRecord record{};
+  std::array<std::span<const std::byte>, kPartCount> parts{};
+};
+
+}  // namespace qi::capture

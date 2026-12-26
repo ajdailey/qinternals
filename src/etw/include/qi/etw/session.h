@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,9 +13,22 @@
 
 namespace qi::etw {
 
+// The default buffers of a session, provisional until the capture's event rates are measured.
+inline constexpr std::uint32_t kDefaultBufferKib = 1024;
+inline constexpr std::uint32_t kDefaultMinimumBuffers = 64;
+inline constexpr std::uint32_t kDefaultMaximumBuffers = 1024;
+
+// A session to start. A buffer value or flush timer of 0 is the system's choice.
 struct SessionSpec {
   std::wstring kind;  // Lower-case ASCII letters: the <kind> of the session name.
-  std::vector<native::EtwProvider> providers{};
+  native::EtwLoggerMode mode = native::EtwLoggerMode::kRealTime;
+  std::vector<native::EtwProvider> providers{};  // Real time only.
+  std::uint32_t classic_flags = 0;               // System logger only: EVENT_TRACE_FLAG_* bits.
+  std::uint32_t buffer_kib = kDefaultBufferKib;
+  std::uint32_t minimum_buffers = kDefaultMinimumBuffers;
+  std::uint32_t maximum_buffers = kDefaultMaximumBuffers;
+  std::chrono::seconds flush_timer{1};  // Whole seconds: the documented FlushTimer unit.
+  bool stacks = true;                   // false enables every provider without its stacks.
 };
 
 // One real-time session this process started, stopped when destroyed or by Stop. A move-only
@@ -22,20 +37,24 @@ class Session {
  public:
   Session() noexcept = default;
 
-  // Starts real-time session SessionName(spec.kind, owner) with the system's buffer settings; no
-  // provider is enabled yet. A session of that name, left by an earlier start in this process, is
-  // stopped and the start made once more.
+  // Starts real-time session SessionName(spec.kind, owner) in the spec's mode, with its buffers,
+  // flush timer and classic flags; no provider is enabled yet. A session of that name, left by an
+  // earlier start in this process, is stopped and the start made once more.
   [[nodiscard]] static Result<Session> Start(const SessionSpec& spec, const ProcessKey& owner);
-  // Enables each provider of the spec. Call it once the consumer is open, so the first buffers have
-  // a reader. Fails with the first provider that fails; the session is stopped then.
+  // Enables each provider of the spec, with its stacks while the spec's `stacks` is set. Call it
+  // once the consumer is open, so the first buffers have a reader. Fails with the first provider
+  // that fails; the session is stopped then.
   [[nodiscard]] Result<void> EnableProviders();
 
   [[nodiscard]] bool IsOpen() const noexcept { return session_.IsOpen(); }
   [[nodiscard]] const std::wstring& name() const noexcept { return session_.name(); }
   // EventsLost and RealTimeBuffersLost so far.
   [[nodiscard]] Result<native::EtwLosses> Losses() const;
-  // ControlTraceW stop. Idempotent.
-  void Stop() noexcept;
+  // ControlTraceW stop, with the session's final losses (native::EtwSession::Stop). Again after a
+  // stop: no losses.
+  [[nodiscard]] Result<native::EtwLosses> Stop();
+  // The stop by name, for a session Stop failed on (native::EtwSession::StopByName).
+  [[nodiscard]] Result<void> StopByName();
 
  private:
   Session(native::EtwSession session, std::vector<native::EtwProvider> providers) noexcept

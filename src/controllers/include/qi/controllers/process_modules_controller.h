@@ -100,6 +100,11 @@ class ProcessModulesController final : public ControllerBase {
   // (ProcessesState::snapshot) and the process's virtual size in it (selected_virtual_size).
   void Follow(std::optional<ProcessKey> process, std::uint64_t snapshot,
               std::optional<std::uint64_t> virtual_size);
+  // View input: the process list's update interval. A query takes System's mapped views from a
+  // rundown up to that old (services::ModuleQuery::views_reuse); 0 until set.
+  void SetRefreshInterval(std::chrono::milliseconds interval) noexcept {
+    refresh_interval_ = interval;
+  }
   // View input: whether the pane shows its Modules view.
   void SetVisible(bool visible);
   void SetNtPaths(bool nt_paths);
@@ -138,6 +143,7 @@ class ProcessModulesController final : public ControllerBase {
   std::size_t first_on_screen_ = 0;
   std::size_t on_screen_ = 0;
   bool visible_ = false;
+  std::chrono::milliseconds refresh_interval_{0};
   SelectionQuery selection_;
   bool nt_paths_ = false;
   std::size_t found_ = 0;

@@ -136,7 +136,8 @@ void ProcessModulesController::StartQuery(const ProcessKey& process) {
                                             .process = {},
                                             .mapped_views = true,
                                             .relocated_only = false,
-                                            .failed_processes = true},
+                                            .failed_processes = true,
+                                            .views_reuse = refresh_interval_},
                       std::nullopt, generation, Enter(kQueryKind, services::Busy::kContinuous), {},
                       WhileAlive([this](std::uint64_t done_generation,
                                         Result<services::ModuleSearchResult> result) {

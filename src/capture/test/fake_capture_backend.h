@@ -1,0 +1,386 @@
+// A CaptureBackend without Windows sessions, for the CaptureSessions tests: it records its calls in
+// order, and its trace sources, open-handle snapshot and session faults are the test's to set.
+
+#pragma once
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <stop_token>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "qi/capture/capture_sessions.h"
+#include "qi/capture/capture_specs.h"
+#include "qi/capture/open_objects.h"
+#include "qi/capture/record_channel.h"
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/etw/consumer.h"
+#include "qi/etw/schema_cache.h"
+#include "qi/etw/session.h"
+#include "qi/etw/session_backend.h"
+#include "qi/native/etw_calls.h"
+#include "qi/test_support/qi_threads.h"
+#include "qi/test_support/recording_log_sink.h"
+#include "qi/workers/shutdown.h"
+#include "qi/workers/workers.h"
+#include "synthetic_events.h"
+
+namespace qi::capture::test {
+
+inline constexpr std::chrono::seconds kBound{5};
+// The stop bound of a stop the test ends by draining the sources: only a defect reaches it.
+inline constexpr std::chrono::seconds kHeld{30};
+inline constexpr std::uint32_t kErrorAccessDenied = 5;
+inline constexpr std::uint32_t kErrorBadLength = 24;
+inline constexpr std::uint32_t kErrorBusy = 170;
+inline constexpr std::uint32_t kErrorCancelled = 1223;
+inline constexpr std::uint32_t kErrorInvalidState = 5023;
+inline constexpr ChannelLimits kSmall{.records = 16, .bytes = 4096, .max_record_bytes = 1024};
+
+// What the fake backend was asked, in order.
+struct Calls {
+  std::mutex mutex;
+  std::vector<std::wstring> log;
+
+  void Add(std::wstring call) {
+    const std::scoped_lock lock(mutex);
+    log.push_back(std::move(call));
+  }
+  [[nodiscard]] std::vector<std::wstring> Taken() {
+    const std::scoped_lock lock(mutex);
+    return log;
+  }
+};
+
+// Blocks in Process until Close, until its session stops (unless it outlives the stop), or until
+// the test ends it with an error. Records each Close.
+class FakeSource final : public etw::TraceSource {
+ public:
+  FakeSource(std::wstring kind, std::shared_ptr<Calls> calls)
+      : kind_(std::move(kind)), calls_(std::move(calls)) {}
+
+  Result<void> Process() override {
+    std::unique_lock lock(mutex_);
+    changed_.wait(lock, [this] { return closed_ || drained_ || failure_.has_value(); });
+    if (failure_) {
+      return std::unexpected(*failure_);
+    }
+    if (drained_) {
+      return {};
+    }
+    return std::unexpected(Error::Win32(kErrorCancelled, L"ProcessTrace"));
+  }
+  void Close() noexcept override {
+    try {
+      calls_->Add(L"close " + kind_);
+    } catch (...) {
+      return;
+    }
+    const std::scoped_lock lock(mutex_);
+    closed_ = true;
+    changed_.notify_all();
+  }
+  // A new session's trace: a later start opens the source again.
+  void Reopen() {
+    const std::scoped_lock lock(mutex_);
+    closed_ = false;
+    drained_ = false;
+    failure_.reset();
+  }
+  void End(const Error& error) {
+    const std::scoped_lock lock(mutex_);
+    failure_ = error;
+    changed_.notify_all();
+  }
+  // The session's stop no longer ends Process: only Close or Drain does.
+  void OutliveStop() {
+    const std::scoped_lock lock(mutex_);
+    outlives_stop_ = true;
+  }
+  // The session stopped: Process returns once its last buffers are delivered.
+  void SessionStopped() {
+    const std::scoped_lock lock(mutex_);
+    if (!outlives_stop_) {
+      drained_ = true;
+      changed_.notify_all();
+    }
+  }
+  // Ends Process as the session's stop does, for a source that outlives the stop.
+  void Drain() {
+    const std::scoped_lock lock(mutex_);
+    drained_ = true;
+    changed_.notify_all();
+  }
+
+ private:
+  std::wstring kind_;
+  std::shared_ptr<Calls> calls_;
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  bool closed_ = false;
+  bool drained_ = false;
+  bool outlives_stop_ = false;
+  std::optional<Error> failure_;
+};
+
+// What each fake session loses and which of its calls fail.
+struct SessionFaults {
+  std::uint32_t lost = 0;          // Losses' events_lost,
+  std::uint32_t lost_at_stop = 0;  // and those Stop returns.
+  std::optional<Error> stop{};     // Stop's failure.
+  std::optional<Error> enable{};   // EnableProviders' failure.
+};
+
+class FakeSession final : public etw::TraceSession {
+ public:
+  FakeSession(std::wstring kind, std::shared_ptr<Calls> calls, std::shared_ptr<FakeSource> source,
+              SessionFaults faults)
+      : kind_(std::move(kind)),
+        calls_(std::move(calls)),
+        source_(std::move(source)),
+        faults_(std::move(faults)) {}
+
+  Result<std::shared_ptr<etw::TraceSource>> Open(
+      std::shared_ptr<native::EtwEventSink> sink) override {
+    calls_->Add(L"open " + kind_);
+    source_->Reopen();
+    sink_ = std::move(sink);
+    return std::shared_ptr<etw::TraceSource>(source_);
+  }
+  Result<void> EnableProviders() override {
+    calls_->Add(L"enable " + kind_);
+    return faults_.enable ? Result<void>(std::unexpected(*faults_.enable)) : Result<void>();
+  }
+  Result<native::EtwLosses> Losses() override {
+    return native::EtwLosses{.events_lost = faults_.lost, .real_time_buffers_lost = 0};
+  }
+  Result<native::EtwLosses> Stop() override {
+    calls_->Add(L"stop " + kind_);
+    source_->SessionStopped();
+    if (faults_.stop) {
+      return std::unexpected(*faults_.stop);
+    }
+    return native::EtwLosses{.events_lost = faults_.lost_at_stop, .real_time_buffers_lost = 0};
+  }
+  Result<void> StopByName() override {
+    calls_->Add(L"session stop by name " + kind_);
+    return {};
+  }
+
+ private:
+  std::wstring kind_;
+  std::shared_ptr<Calls> calls_;
+  std::shared_ptr<FakeSource> source_;
+  std::shared_ptr<native::EtwEventSink> sink_;
+  SessionFaults faults_;
+};
+
+// Holds the first `held` open-handle snapshots, whatever their stop tokens say, until the test
+// releases each by its number, from 1.
+class SnapshotGate {
+ public:
+  explicit SnapshotGate(int held = 1) : held_(held) {}
+
+  // Called by each snapshot.
+  void Pass() {
+    std::unique_lock lock(mutex_);
+    const int mine = ++entered_;
+    changed_.notify_all();
+    if (mine <= held_) {
+      changed_.wait(lock, [this, mine] { return released_.contains(mine); });
+    }
+  }
+  void Release(int snapshot = 1) {
+    const std::scoped_lock lock(mutex_);
+    released_.insert(snapshot);
+    changed_.notify_all();
+  }
+  // Whether `count` snapshots have begun, within kBound.
+  [[nodiscard]] bool Entered(int count) {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, kBound, [this, count] { return entered_ >= count; });
+  }
+
+ private:
+  int held_;
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  int entered_ = 0;
+  std::set<int> released_;
+};
+
+class FakeBackend final : public CaptureBackend {
+ public:
+  explicit FakeBackend(std::shared_ptr<Calls> log) : calls(std::move(log)) {}
+
+  std::shared_ptr<Calls> calls;
+  bool elevated = true;
+  bool fail_kernel = false;
+  bool wait_for_stop = false;            // ReadOpenObjects returns only once its stop is requested.
+  std::shared_ptr<SnapshotGate> gate{};  // ReadOpenObjects passes it, when set.
+  SessionFaults faults{};
+  std::shared_ptr<FakeSource> manifest_source = std::make_shared<FakeSource>(L"capture", calls);
+  std::shared_ptr<FakeSource> kernel_source = std::make_shared<FakeSource>(L"kernel", calls);
+  std::shared_ptr<std::atomic<bool>> reading = std::make_shared<std::atomic<bool>>(false);
+
+  bool Elevated() override { return elevated; }
+  OpenObjects ReadOpenObjects(const std::stop_token& stop) override {
+    calls->Add(L"open objects");
+    reading->store(true);
+    if (gate) {
+      gate->Pass();
+    }
+    if (wait_for_stop) {
+      std::mutex mutex;
+      std::condition_variable_any changed;
+      std::unique_lock lock(mutex);
+      changed.wait(lock, stop, [] { return false; });
+    }
+    OpenObjects open;
+    open.files.push_back({.object = 1, .name = L"\\Device\\HarddiskVolume9\\mock\\open.txt"});
+    return open;
+  }
+  Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
+    calls->Add(L"start " + spec.kind);
+    if (spec.kind == L"kernel" && fail_kernel) {
+      return std::unexpected(Error::Win32(kErrorBadLength, L"StartTraceW(kernel)"));
+    }
+    return std::make_unique<FakeSession>(
+        spec.kind, calls, spec.kind == L"kernel" ? kernel_source : manifest_source, faults);
+  }
+  Result<void> StopByName(const etw::SessionSpec& spec) override {
+    calls->Add(L"stop by name " + spec.kind);
+    return {};
+  }
+  etw::LayoutLookup Layouts() override { return LookupOf(std::nullopt); }
+};
+
+// The sorted qi- thread names once they equal `expected`, or when kBound passes: a thread names
+// itself once it runs.
+[[nodiscard]] inline std::vector<std::wstring> ThreadsBecome(
+    const std::vector<std::wstring>& expected) {
+  const auto deadline = std::chrono::steady_clock::now() + kBound;
+  for (;;) {
+    std::vector<std::wstring> threads = test_support::QiThreadNames();
+    std::ranges::sort(threads);
+    if (threads == expected || std::chrono::steady_clock::now() >= deadline) {
+      return threads;
+    }
+    std::this_thread::yield();
+  }
+}
+
+// A Stop's result, set on a worker.
+class StopResult {
+ public:
+  void Set(bool drained) {
+    const std::scoped_lock lock(mutex_);
+    drained_ = drained;
+    changed_.notify_all();
+  }
+  // The result once set, or nullopt when kBound passes first.
+  [[nodiscard]] std::optional<bool> Wait() {
+    std::unique_lock lock(mutex_);
+    changed_.wait_for(lock, kBound, [this] { return drained_.has_value(); });
+    return drained_;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  std::optional<bool> drained_;
+};
+
+// The qi-etw- threads left once none is, or when kBound passes. A pool thread stays until the
+// shutdown.
+[[nodiscard]] inline std::vector<std::wstring> ConsumerThreadsAfter() {
+  const auto deadline = std::chrono::steady_clock::now() + kBound;
+  for (;;) {
+    std::vector<std::wstring> threads = test_support::QiThreadNames();
+    std::erase_if(threads, [](const std::wstring& name) { return !name.starts_with(L"qi-etw-"); });
+    if (threads.empty() || std::chrono::steady_clock::now() >= deadline) {
+      return threads;
+    }
+    std::this_thread::yield();
+  }
+}
+
+// How many of `calls` equal `call`.
+[[nodiscard]] inline std::size_t CountOf(const std::vector<std::wstring>& calls,
+                                         const std::wstring& call) {
+  return static_cast<std::size_t>(std::ranges::count(calls, call));
+}
+
+[[nodiscard]] inline bool StateBecomes(const CaptureSessions& sessions, CaptureState state) {
+  const auto deadline = std::chrono::steady_clock::now() + kBound;
+  while (sessions.state() != state && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  return sessions.state() == state;
+}
+
+[[nodiscard]] inline CaptureOptions SmallOptions() {
+  CaptureOptions options;
+  options.manifest_channel = kSmall;
+  options.kernel_channel = kSmall;
+  return options;
+}
+
+// CaptureSessions over a FakeBackend on Workers. No qi- thread is left after a test.
+class CaptureFixture : public ::testing::Test {
+ public:
+  void TearDown() override {
+    workers_.Shutdown(workers::Trigger::kRunEnd);
+    EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+  }
+
+  [[nodiscard]] std::unique_ptr<FakeBackend> Backend() {
+    return std::make_unique<FakeBackend>(calls_);
+  }
+
+  // Starts a capture whose consumers outlive the sessions' stop, then a Stop on a worker; returns
+  // once that Stop waits for the consumers (both sessions stopped), with its result to come in
+  // `stopped`. The wait ends when the test drains the sources, or at `bound`.
+  void StopIntoTheWait(CaptureSessions& sessions, const std::shared_ptr<StopResult>& stopped,
+                       std::chrono::milliseconds bound = kHeld) {
+    CaptureOptions options = SmallOptions();
+    options.stop_bound = bound;
+    ASSERT_TRUE(sessions.Start(options, std::stop_token()).has_value());
+    StopOnAWorker(sessions, stopped);
+    ASSERT_TRUE(StateBecomes(sessions, CaptureState::kStopping));
+  }
+
+  void StopOnAWorker(CaptureSessions& sessions, const std::shared_ptr<StopResult>& stopped) {
+    static_cast<void>(workers_.Submit(
+        workers::Pool::kIo, L"capture stop",
+        [&sessions, stopped](const std::stop_token& /*stop*/) { stopped->Set(sessions.Stop()); }));
+  }
+
+  // A backend whose consumers outlive the sessions' stop.
+  [[nodiscard]] std::unique_ptr<FakeBackend> OutlivingBackend() {
+    std::unique_ptr<FakeBackend> backend = Backend();
+    backend->manifest_source->OutliveStop();
+    backend->kernel_source->OutliveStop();
+    return backend;
+  }
+
+  test_support::RecordingLogSink log_;
+  workers::Workers workers_{{}, log_};
+  std::shared_ptr<Calls> calls_ = std::make_shared<Calls>();
+};
+
+}  // namespace qi::capture::test

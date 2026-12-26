@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -42,8 +43,8 @@ using ConsumerEnded = std::function<void(const Error& error)>;
 
 // One session's consumer: TraceSource::Process on a Workers::Dedicated thread, qi-etw-<kind>
 // (ProcessTrace takes one real-time session per call). Close, the destructor and Workers'
-// shutdown step 2 (the thread's stop token) close the source, so Process returns; nothing waits
-// for the thread, which step 3 joins.
+// shutdown step 2 (the thread's stop token) close the source, so Process returns; the destructor
+// does not wait for the thread, which step 3 joins.
 class Consumer {
  public:
   Consumer(const Consumer&) = delete;
@@ -61,6 +62,14 @@ class Consumer {
 
   // Closes the source; `ended` does not run after this, unless it is already running. Idempotent.
   void Close() noexcept;
+  // Waits at most `bound` for the thread's task to return; true once it has, once Workers skipped
+  // it (its thread first ran past shutdown step 2), or when this consumer holds no thread. Blocks:
+  // call it from a worker, never from the thread itself.
+  [[nodiscard]] bool WaitEnded(std::chrono::milliseconds bound) const;
+  // Whether Process returned by itself: its session stopped, or it failed. False while the thread
+  // runs, when a close (Close, the destructor or shutdown step 2) came first, which discards the
+  // last buffers, and for a skipped task. True when this consumer holds no thread.
+  [[nodiscard]] bool Drained() const noexcept;
 
  private:
   struct State;

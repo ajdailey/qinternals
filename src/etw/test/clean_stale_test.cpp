@@ -72,6 +72,26 @@ TEST(CleanStaleTest, OnlySessionsOfAnOwnerThatIsGoneAreStopped) {
   EXPECT_TRUE(cleaned.failures.empty());
 }
 
+// The system-logger sessions (kernel, rundown) carry the same names: a dead owner's are stopped, a
+// running second instance's kept, and QInternals-Boot and the kernel's own logger never match.
+TEST(CleanStaleTest, SystemLoggerSessionsFollowTheSameRule) {
+  Script script{.names = {
+                    L"QInternals-kernel-100-7000",   // A running second instance: kept.
+                    L"QInternals-rundown-100-7000",  // Kept.
+                    L"QInternals-kernel-300-7000",   // A dead owner: stopped.
+                    L"QInternals-rundown-300-7000",  // Stopped.
+                    L"QInternals-Boot",
+                    L"NT Kernel Logger",
+                    L"Circular Kernel Context Logger",
+                }};
+  FakeControl control(script);
+  const StaleSessions cleaned = CleanStale(control);
+  const std::vector<std::wstring> expected{L"QInternals-kernel-300-7000",
+                                           L"QInternals-rundown-300-7000"};
+  EXPECT_EQ(script.stops, expected);
+  EXPECT_EQ(cleaned.stopped, expected);
+}
+
 TEST(CleanStaleTest, AFailedStopIsReportedAndTheRestGoOn) {
   Script script{.names = {L"QInternals-network-200-1", L"QInternals-network-300-1"},
                 .refused = {L"QInternals-network-200-1"}};
