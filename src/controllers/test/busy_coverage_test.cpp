@@ -84,9 +84,10 @@ const Table& CoverageTable() {
       {"launch", Busy::kContinuous},         // LaunchCalls' qi-launch thread, held by the shell.
       {"app mode", Busy::kContinuous},       // SettingsService::ReadAppMode, System theme.
       {"save settings", Busy::kContinuous},  // The settings saves, one at a time.
-      {"flush settings", Busy::kBusy},       // SettingsService::Flush, Restart as Administrator.
-      {"restart elevated", Busy::kBusy},     // RestartService::Restart.
-      {"elevate", Busy::kContinuous},        // Its qi-elevate thread, held by the prompt.
+      {"retry settings save", Busy::kContinuous},  // SharedSettings: a save that failed.
+      {"flush settings", Busy::kBusy},    // SettingsService::Flush, Restart as Administrator.
+      {"restart elevated", Busy::kBusy},  // RestartService::Restart.
+      {"elevate", Busy::kContinuous},     // Its qi-elevate thread, held by the prompt.
       {"qinternals restart event", Busy::kContinuous},  // A restarted instance reports its window.
       {"watchdog", Busy::kContinuous},     // DispatchWatchdog's qi-watchdog thread, -d debug.
       {"endpoint snapshot", Busy::kBusy},  // NetworkService::Take: Refresh Now, qi network.
