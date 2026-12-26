@@ -141,6 +141,7 @@ bool CanKeep(const Signature& signature) noexcept {
     case Verdict::kChanged:
     case Verdict::kNotChecked:
     case Verdict::kImageDiffers:
+    case Verdict::kPartlyCompared:
       return false;
   }
   return false;

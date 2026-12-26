@@ -89,10 +89,12 @@ which stays while the same file is mapped there.
 | `(could not be read: ...)` | The error |
 | `(changed during the check)` | The file's content, name, links or attributes changed during the check |
 | `image in memory differs from its file (...)` | A process's main image runs code its file does not contain |
+| `image in memory not fully compared` | The file has a trusted signature, but the process maps it too many times to compare each mapping. The compared ones match the file. With `, revocation unknown`, the revocation status is unknown too |
 | `(not checked: on a share)` | An automatic check (Auto-refresh, or **Options > Verify Signatures**) skipped a file on a network share, or the process reports a path that is not on a local drive |
 | `(no file)` | The row has no path |
 
-The signer name of a file that is not `verified` proves nothing.
+The signer name proves nothing unless the verdict starts with `verified` or is `image in memory not
+fully compared`.
 
 A root certificate that only the current user trusts does not count: any program the user runs could
 have added it. Such a file reads `not trusted: untrusted root certificate (0x800B0109)`. Root
@@ -114,11 +116,13 @@ count.
   files are not locked; for them, QInternals compares only the name.
 
 The window, and `qi modules -s` for a process's main image, also compare the image in memory with
-its file: the headers and the read-only code, in every mapping of the file. This detects a process
+its file: the headers and the read-only code, in each mapping of the file. This detects a process
 whose file was changed after it started, as Process Herpaderping and Process Doppelganging do.
 
 - A difference, or part of a mapping that cannot be read once the process is open, reads `image in
   memory differs from its file (...)`.
+- When a process maps its file many times, QInternals compares up to 1 GB of these mappings. If more
+  are left and it finds no difference, the verdict is `image in memory not fully compared`.
 - A running process that maps no image of its file reads `image in memory differs from its file (no
   mapping of the file)`.
 - The verdict keeps `(image not compared: ...)` with the reason for a process QInternals cannot open

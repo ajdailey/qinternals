@@ -86,6 +86,7 @@ ProcessFileCheck::ImageFinding ProcessFileCheck::CompareImages(const OpenedFile&
       return {.differs = std::nullopt,
               .reason = Error::Win32(kErrorCancelled, L"image comparison canceled").ToString()};
     }
+    finding.partly = finding.partly || image.left_out;
     const Result<std::optional<std::wstring>> difference =
         image.not_read ? std::unexpected(*image.not_read) : opened.file->CompareImage(image, stop);
     if (!difference && finding.reason.empty()) {
@@ -123,6 +124,10 @@ FileFactsDone ProcessFileCheck::WithFinding(FileFactsDone done, ImageFinding fin
                                   .image = *finding.differs};
     } else {
       facts.signature->image = finding.reason;
+      if (finding.partly && SignerKnown(*facts.signature)) {
+        facts.signature->revocation_known = facts.signature->verdict == Verdict::kVerified;
+        facts.signature->verdict = Verdict::kPartlyCompared;
+      }
     }
     inner(std::make_shared<const FileFacts>(std::move(facts)));
   };

@@ -39,8 +39,9 @@ struct ImageMemory {
     return std::unexpected(Error::Win32(kErrorNotSupported, L"no region query"));
   };
   // Set when nothing can be compared and `base` is not known: the read of the base was given up
-  // (workers::WasGivenUp), or this stands for the mappings left out.
+  // (workers::WasGivenUp), or `left_out`.
   std::optional<Error> not_read = std::nullopt;
+  bool left_out = false;  // Stands for the mappings of the file that are not given.
 };
 
 // One file, open: every call reads through that one open. Each call blocks on the disk, and an
@@ -107,8 +108,8 @@ class FileSource {
   // (native::QueryProcessFlags). An error as ImagePath's, or when it cannot be told.
   [[nodiscard]] virtual Result<bool> SecureProcess(const ProcessKey& process) = 0;
   // The images of `file` (its identity and its name, "a.exe") that `process` maps, through
-  // PROCESS_VM_READ: each MEM_IMAGE region whose mapped file is `file` (detail::MappingsOf, at
-  // most kMostMappings and then one ImageMemory::not_read for the others), and the base its PEB
+  // PROCESS_VM_READ: each MEM_IMAGE region whose mapped file is `file` (detail::MappingsOf, up
+  // to its limit and then one ImageMemory::left_out for the others), and the base its PEB
   // names when no such region is there (ImageMemory::mapped false), which the process can write. An
   // error as ImagePath's, or when the process's memory cannot be read: a protected process, another
   // user's; ERROR_PARTIAL_COPY "memory: not read, the process has exited" when the process is

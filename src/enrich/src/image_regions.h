@@ -15,17 +15,20 @@
 
 namespace qi::enrich::detail {
 
-// An image mapping of a process: its base and the NT path of its file (GetMappedFileNameW).
+// An image mapping of a process, with the NT path of its file (GetMappedFileNameW).
 struct ImageRegion {
   std::uint64_t base = 0;
+  std::uint64_t size = 0;  // Of the whole mapping.
   std::wstring nt_name;
 };
 
 // Opens a path for the identity of its file (paths::Identify).
 using Identify = std::function<Result<paths::FileIdentity>(const std::wstring& path)>;
 
-// The mappings compared with a file. A process maps its own image once, or a few times to read it.
-inline constexpr std::size_t kMostMappings = 16;
+// How much of a process's mappings of one file is compared, and what a small mapping counts for at
+// least: at most 1,024 mappings. A process maps its own image once, or a few times to read it.
+inline constexpr std::uint64_t kMostMappedBytes = std::uint64_t{1} << 30;
+inline constexpr std::uint64_t kLeastMappedBytes = std::uint64_t{1} << 20;
 
 struct FileMappings {
   std::vector<std::uint64_t> bases{};
@@ -33,7 +36,8 @@ struct FileMappings {
   std::optional<Error> left_out = std::nullopt;
 };
 
-// The bases of the first kMostMappings among `regions` that map `file`, whose name is `name`
+// The bases of the mappings among `regions`, the first and those after it that fit in
+// kMostMappedBytes with the ones before, that map `file`, whose name is `name`
 // ("a.exe"): a region of that name whose path paths::OnShare does not hold is opened through
 // `identify`, each path once, and kept for `file`'s identity. A region on a share, which a process
 // can map from a server of its choice, is never opened. Nothing is opened once `stop` is requested.

@@ -29,8 +29,11 @@ enum class Verdict : std::uint8_t {
   // A process's image in memory differs from its file (Signature::image says where): it runs code
   // the file does not hold, whatever the file's signature.
   kImageDiffers,
+  // In place of kVerified and kRevocationUnknown: a process maps its file so often that not every
+  // mapping was compared, and no difference was found in the others.
+  kPartlyCompared,
 };
-inline constexpr std::size_t kVerdictCount = 10;
+inline constexpr std::size_t kVerdictCount = 11;
 
 // Why a signature is not trusted; Signature::chain_errors holds the reason unless it is 0, else
 // Signature::code.
@@ -60,6 +63,7 @@ struct Signature {
   // A process's image: where it differs from its file under kImageDiffers, else why it was not
   // compared; empty when it matched or for no process.
   std::wstring image{};
+  bool revocation_known = true;  // Under kPartlyCompared: false in place of kRevocationUnknown.
 
   friend bool operator==(const Signature&, const Signature&) = default;
 };
@@ -68,7 +72,8 @@ struct Signature {
 // a verdict that trusts it.
 [[nodiscard]] inline bool SignerKnown(const Signature& signature) noexcept {
   return signature.verdict == Verdict::kVerified ||
-         signature.verdict == Verdict::kRevocationUnknown;
+         signature.verdict == Verdict::kRevocationUnknown ||
+         signature.verdict == Verdict::kPartlyCompared;
 }
 
 // What a file's version resource says of it, exact but for the blanks around it. Empty where it

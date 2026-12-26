@@ -188,17 +188,34 @@ TEST_F(ProcessFileCheckTest, AReadGivenUpIsNoDifference) {
   }
 }
 
-// Mappings left out are never a match: matching ones keep the verdict with that reason, and a
-// difference in one compared decides.
-TEST_F(ProcessFileCheckTest, MappingsLeftOutAreTheReason) {
+// Mappings left out are never a match: matching ones give a verdict of their own in place of one
+// that trusts the file, any other verdict stays, and a difference in one compared decides.
+TEST_F(ProcessFileCheckTest, MappingsLeftOutAreNotVerified) {
   constexpr std::uint32_t kErrorNotEnoughQuota = 1816;
   const ProcessFileCheck::OpenedFile opened = Opened();
-  const ImageMemory left_out{
-      .read = {}, .not_read = Error::Win32(kErrorNotEnoughQuota, L"mock: not all compared")};
+  const ImageMemory left_out{.read = {},
+                             .not_read = Error::Win32(kErrorNotEnoughQuota, L"mock: not all"),
+                             .left_out = true};
   files().SetImages(kProcess, {{.base = 0, .read = {}}, left_out});
   const ProcessFileCheck::ImageFinding found = check().CompareImages(opened, kProcess, kPath, {});
   EXPECT_EQ(found.differs, std::nullopt);
-  EXPECT_TRUE(found.reason.contains(L"not all compared")) << found.reason;
+  EXPECT_TRUE(found.partly);
+  const auto given = [&found](Verdict verdict) {
+    Signature signature;
+    ProcessFileCheck::WithFinding(
+        [&signature](const FileFactsResult& result) {
+          signature = result ? test::SignatureIn(**result) : Signature{};
+        },
+        found)(
+        std::make_shared<const FileFacts>(FileFacts{.signature = Signature{.verdict = verdict}}));
+    return signature;
+  };
+  EXPECT_EQ(given(Verdict::kVerified).verdict, Verdict::kPartlyCompared);
+  EXPECT_TRUE(given(Verdict::kVerified).revocation_known);
+  EXPECT_EQ(given(Verdict::kRevocationUnknown).verdict, Verdict::kPartlyCompared);
+  EXPECT_FALSE(given(Verdict::kRevocationUnknown).revocation_known);
+  EXPECT_EQ(given(Verdict::kUnsigned).verdict, Verdict::kUnsigned);
+
   files().SetImages(kProcess, {{.base = test::kPatchedImage, .read = {}}, left_out});
   EXPECT_EQ(check().CompareImages(opened, kProcess, kPath, {}).differs, L"mock patch");
 }

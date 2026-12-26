@@ -226,7 +226,7 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
   std::vector<detail::ImageRegion> images_only;
   for (const native::MappedRegion& region : regions->regions) {
     if (region.kind == native::RegionKind::kImage) {
-      images_only.push_back({.base = region.base, .nt_name = region.nt_name});
+      images_only.push_back({.base = region.base, .size = region.size, .nt_name = region.nt_name});
     }
   }
   const detail::FileMappings mapped = detail::MappingsOf(
@@ -266,7 +266,7 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
     images.push_back({.read = {}, .mapped = false, .not_read = peb_base.error()});
   }
   if (mapped.left_out) {
-    images.push_back({.read = {}, .not_read = mapped.left_out});
+    images.push_back({.read = {}, .not_read = mapped.left_out, .left_out = true});
   }
   if (images.empty() && Ending(*owned)) {
     return std::unexpected(detail::ExitedError(L"memory"));
