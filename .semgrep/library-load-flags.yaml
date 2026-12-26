@@ -1,0 +1,28 @@
+rules:
+  - id: library-load-flags
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      A DLL loads from System32 only: call LoadLibraryExW with LOAD_LIBRARY_SEARCH_SYSTEM32 and no
+      other flag, also for a full path, so that the DLL's own imports resolve there too.
+      LOAD_LIBRARY_AS_IMAGE_RESOURCE alone maps a file as data and is allowed. LoadLibraryW,
+      LoadLibraryA and LoadPackagedLibrary search other folders.
+    paths:
+      exclude:
+        # Loads a test's fixture module, with the flags the test asks for.
+        - "src/native/src/testing/module_fixtures.cpp"
+    patterns:
+      # Regexes, since a pattern misses the call in a declaration such as
+      # unique_hmodule module(LoadLibraryExW(...)), which can parse as a function's. An argument may hold
+      # parentheses two deep.
+      - pattern-either:
+          - pattern-regex: '\bLoadLibraryEx[AW]?\s*\((?!(?:[^(),]|\((?:[^()]|\([^()]*\))*\))*,(?:[^(),]|\((?:[^()]|\([^()]*\))*\))*,\s*LOAD_LIBRARY_(?:SEARCH_SYSTEM32|AS_IMAGE_RESOURCE)\s*\))'
+          # The names with or without a call: &LoadLibraryW passes the function on.
+          - pattern-regex: '\b(LoadLibrary[AW]?|LoadPackagedLibrary)\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
+      # The bans header's list.
+      - pattern-not-regex: '(?m)^\s*#\s*pragma\s+deprecated\b.*$'

@@ -1,0 +1,24 @@
+rules:
+  - id: object-access-lists
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      A null access list gives everyone every right: build one that names who has access. A pipe is
+      created with PIPE_REJECT_REMOTE_CLIENTS, so only this computer can connect.
+    paths:
+      exclude:
+        # Tests make pipes of their own to connect to.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      # Regexes, since a pattern misses the call in a declaration such as
+      # unique_hfile pipe(CreateNamedPipeW(...)), which can parse as a function's. An argument may hold
+      # parentheses two deep.
+      - pattern-either:
+          - pattern-regex: '\bSetSecurityDescriptorDacl\s*\((?=(?:[^(),]|\((?:[^()]|\([^()]*\))*\))*,(?:[^(),]|\((?:[^()]|\([^()]*\))*\))*,\s*(?:nullptr|NULL|0)\s*,)'
+          - pattern-regex: '\bCreateNamedPipe[AW]?\s*\((?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\bPIPE_REJECT_REMOTE_CLIENTS\b)'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

@@ -1,0 +1,21 @@
+rules:
+  - id: registry-writes-in-named-files
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      QInternals writes no registry value. The uninstaller removes every key the program writes, so
+      a file that writes one is excluded here in the change that adds the key to the uninstaller.
+    paths:
+      exclude:
+        # Tests write mock keys and remove them.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      - pattern-regex: '\b(Reg(SetValue|SetKeyValue|CreateKey|DeleteKey|DeleteValue|DeleteTree|CopyTree|RenameKey|LoadKey|RestoreKey|ReplaceKey)|SHSetValue|SHRegSet\w*Value|SHDelete(Key|Value))\w*'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
+      # The bans header's list.
+      - pattern-not-regex: '(?m)^\s*#\s*pragma\s+deprecated\b.*$'

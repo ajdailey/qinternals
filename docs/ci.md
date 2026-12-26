@@ -31,7 +31,7 @@ pass both executables' paths to the gate.
 | `arm64-test` | `windows-11-arm` | `test` with the probe table on the `arm64-release` artifact, natively; nothing compiles on this runner | Skipped |
 | `semgrep` | `windows-2025` | `semgrep`, `planted` | Runs |
 | `asan` | `windows-2025` | `asan` | Skipped |
-| `fuzz` | `windows-2025` | `fuzz`; on failure uploads the crash inputs as `fuzz-artifacts` | Skipped |
+| `fuzz` | `windows-2025` | `fuzz`, from the committed seeds only: this part builds no unit test, so no seed is generated ([Fuzz seeds](building.md#fuzz-seeds)); on failure uploads the crash inputs as `fuzz-artifacts` | Skipped |
 
 Every part also runs `symbol-dlls`. A part fails when one of its builds did not run on its host.
 The build artifacts leave out object files, libraries and the symbol DLLs and are kept 3 days.
