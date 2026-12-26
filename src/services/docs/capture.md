@@ -72,12 +72,12 @@ This user, the Administrators group and SYSTEM can open the file, whatever its f
 holds the activity of all users. A file that replaces one whose list admits only some of them takes
 over that list. A volume without access lists (FAT, exFAT, some shares) restricts nobody.
 
-When a write to the start's file or its rename fails, but for a cancel or a full disk, `Export` logs a
+When a write to the start's file or its rename fails, but for a cancel, a full disk or a used-up quota, `Export` logs a
 WARN and writes the rows once more, from the first, to a new file at the same path with the same
 access list. The handles of the start's file can be dead by then: a server's connection was lost, or a
 USB drive was taken out and put back. The progress begins again. When the new file fails too, the
-export fails with `ERROR_WRITE_FAULT` and names both errors, unless the second is a cancel or a full
-disk, which is then the error.
+export fails with `ERROR_WRITE_FAULT` and names both errors, unless the second is a cancel, a full
+disk or a used-up quota, which is then the error. An error of the rows is not tried again.
 
 A canceled or failed export leaves the target as it was and deletes the temporary file. A process
 that Windows ends first leaves that file; so does another program that keeps it open, which is logged

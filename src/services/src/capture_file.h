@@ -58,10 +58,11 @@ struct ReservedFile {
     const std::wstring& path, const native::ReplacingOptions& options);
 
 // Writes the file CaptureService::Export describes, through `reserved`, if any, which is for
-// `path`, or else through a new one with `options`. When `reserved` fails, but for a stop or a full
-// disk, a new file is written once from the start, and `progress` begins again: the handles of a
-// file made at the start of a recording can be dead by its end (a server or a drive that went away
-// and came back). Both fail: ERROR_WRITE_FAULT, which names both errors. On a worker.
+// `path`, or else through a new one with `options`. When `reserved` itself fails, but for a stop, a
+// full disk or a used-up quota, a new file is written once from the start, and `progress` begins
+// again: the handles of a file made at the start of a recording can be dead by its end (a server or
+// a drive that went away and came back). Both fail: ERROR_WRITE_FAULT, which names both errors. On
+// a worker.
 [[nodiscard]] Result<ExportedFile> SaveCapture(
     const SavedCapture& saved, const std::wstring& path,
     std::optional<native::ReplacingFile> reserved, const native::ReplacingOptions& options,

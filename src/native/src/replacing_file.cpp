@@ -122,6 +122,11 @@ struct ReplacingFile::State {
   [[nodiscard]] std::uint32_t Before(ReplacingStep step) const {
     return options.before_step ? options.before_step(step) : std::uint32_t{ERROR_SUCCESS};
   }
+  // `error`, as one of this file.
+  [[nodiscard]] std::unexpected<Error> Failed(Error error) const {
+    *file_failed = true;
+    return std::unexpected(std::move(error));
+  }
   // One rename to `to`, a name in the folder. ERROR_SUCCESS or its error.
   [[nodiscard]] std::uint32_t Rename(std::wstring_view to, bool replace) const {
     if (const std::uint32_t failed = Before(ReplacingStep::kRename); failed != ERROR_SUCCESS) {
@@ -156,6 +161,7 @@ struct ReplacingFile::State {
   wil::unique_hfile file;
   std::size_t unflushed = 0;  // Bytes written since the last flush.
   bool placed = false;        // The file stays; the destructor deletes it otherwise.
+  std::shared_ptr<bool> file_failed = std::make_shared<bool>(false);
 };
 
 Result<ReplacingFile> ReplacingFile::Create(const std::wstring& path, ReplacingOptions options) {
@@ -228,6 +234,8 @@ ReplacingFile::ReplacingFile(ReplacingFile&& other) noexcept = default;
 ReplacingFile& ReplacingFile::operator=(ReplacingFile&& other) noexcept = default;
 ReplacingFile::~ReplacingFile() = default;
 
+std::shared_ptr<const bool> ReplacingFile::failed() const noexcept { return state_->file_failed; }
+
 void ReplacingFile::Discard(LogSink& log) noexcept {
   if (state_) {
     state_->options.log = &log;
@@ -273,16 +281,16 @@ Result<void> ReplacingFile::Write(std::span<const std::byte> bytes) {
   const auto count = static_cast<DWORD>(bytes.size());
   DWORD written = 0;
   if (const std::uint32_t failed = state_->Before(ReplacingStep::kWrite); failed != ERROR_SUCCESS) {
-    return std::unexpected(
+    return state_->Failed(
         Error::Win32(failed, std::format(L"WriteFile({})", state_->Path(state_->temporary))));
   }
   if (count != 0 &&
       WriteFile(state_->file.get(), bytes.data(), count, &written, nullptr) == FALSE) {
-    return std::unexpected(
+    return state_->Failed(
         LastError(std::format(L"WriteFile({})", state_->Path(state_->temporary))));
   }
   if (written != count) {
-    return std::unexpected(Error::Win32(
+    return state_->Failed(Error::Win32(
         ERROR_WRITE_FAULT, std::format(L"WriteFile({}): {} of {} bytes",
                                        state_->Path(state_->temporary), written, count)));
   }
@@ -291,14 +299,18 @@ Result<void> ReplacingFile::Write(std::span<const std::byte> bytes) {
     return {};
   }
   state_->unflushed = 0;
-  return Flush(state_->file.get(), state_->Path(state_->temporary));
+  if (const Result<void> flushed = Flush(state_->file.get(), state_->Path(state_->temporary));
+      !flushed) {
+    return state_->Failed(flushed.error());
+  }
+  return {};
 }
 
 Result<std::unique_ptr<ReplacingFile::State>> ReplacingFile::Finish() {
   std::unique_ptr<State> state = std::move(state_);
   if (const Result<void> flushed = Flush(state->file.get(), state->Path(state->temporary));
       !flushed) {
-    return std::unexpected(flushed.error());
+    return state->Failed(flushed.error());
   }
   return state;
 }
@@ -311,7 +323,7 @@ Result<void> ReplacingFile::Commit(const std::stop_token& stop) {
   State& state = **finished;
   const std::uint32_t moved = TryWhileInUse(stop, [&state] { return state.Replace(); });
   if (moved != ERROR_SUCCESS) {
-    return std::unexpected(Error::Win32(
+    return state.Failed(Error::Win32(
         moved, std::format(L"rename to {}{}", state.Path(state.name),
                            moved == ERROR_SHARING_VIOLATION ? L": another program has the file open"
                                                             : L"")));
@@ -334,9 +346,10 @@ Result<PlacedFile> ReplacingFile::CommitOrKeep(const std::stop_token& stop) {
              return state.Rename(std::wstring_view(to).substr(state.prefix.size()), replace);
            }},
       state.Path(state.name), stop);
-  if (put) {
-    state.Placed();
+  if (!put) {
+    return state.Failed(put.error());
   }
+  state.Placed();
   return put;
 }
 

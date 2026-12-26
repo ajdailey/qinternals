@@ -51,6 +51,7 @@ inline constexpr std::chrono::milliseconds kDefaultJoinBound{5000};
 inline constexpr std::chrono::milliseconds kDefaultSystemEndJoinBound{3000};
 inline constexpr std::chrono::milliseconds kDefaultCallDeadline{250};
 inline constexpr std::chrono::milliseconds kDefaultReleaseBound{500};
+inline constexpr std::chrono::milliseconds kDefaultReleaseWorkLeast{300};
 
 struct Config {
   std::size_t cpu_threads = 0;  // 0: std::thread::hardware_concurrency(), at least 1.
@@ -62,6 +63,9 @@ struct Config {
   // How long the shutdown waits, after step 5, for the DedicatedAbandonable threads (never past
   // the time the join has) and then for the DedicatedUntilRelease threads to end.
   std::chrono::milliseconds release_bound = kDefaultReleaseBound;
+  // What the join leaves of its time to the release work (AddReleaseWork), when there is some: a
+  // thread that outlives the join does not cost the user the last settings save.
+  std::chrono::milliseconds release_work_least = kDefaultReleaseWorkLeast;
   // Runs on the starting thread before each thread start; a throw is a thread that did not start.
   // Set by tests only.
   std::function<void()> before_thread_start{};
@@ -112,9 +116,10 @@ class TimerHandle {
 // the process) mid-shutdown. Past the join bound, each thread that has not exited is logged at WARN
 // with its task and stack, steps 4 and 5 run, and the process ends with
 // kShutdownIncompleteExitCode. Step 5 begins with the release work (AddReleaseWork), which ends or
-// is left behind within what is left of that bound. After step 5, on both paths, the
-// DedicatedAbandonable threads and then the DedicatedUntilRelease threads are stopped and waited
-// for, each at most Config::release_bound, the first also no longer than that bound.
+// is left behind within what is left of that bound; the join ends Config::release_work_least
+// earlier when there is release work. After step 5, on both paths, the DedicatedAbandonable threads
+// and then the DedicatedUntilRelease threads are stopped and waited for, each at most
+// Config::release_bound, the first also no longer than that bound.
 class Workers {
  public:
   Workers(const Config& config, LogSink& log);
@@ -166,7 +171,8 @@ class Workers {
   // Registers file work for the start of step 5, each on a thread of its own named qi-<role>: a
   // server that does not answer can hold it without end. `prepare` runs on the shutdown's thread,
   // must not block, and returns the work, or none when there is nothing to do. The shutdown waits
-  // for all of them until its time (class comment) is up, at once when it is; one still running is
+  // for all of them until its time (class comment) is up, and at least
+  // Config::release_work_least, also when step 4 took longer; one still running is
   // logged at INFO and left to end with the process, with no change to the exit code. The work must
   // own what it uses, log to the sink it is given only, and leave files whole wherever it is cut
   // off. Ignored once the shutdown began.
@@ -187,9 +193,10 @@ class Workers {
   enum class ShutdownState : std::uint8_t { kNotStarted, kRunning, kDone };
 
   void RunPhase(Phase phase, std::wstring_view description);
-  // Runs the release work and waits for it until deadline_.
+  // Runs the release work and waits for it until deadline_, at least release_least_.
   void RunReleaseWork();
   void StartReleaseWork(Release& release);
+  // Joins until `bound` after the shutdown's start; returns when no thread is left.
   void ReportSurvivors(std::chrono::milliseconds bound);
   // Stops the DedicatedUntilRelease threads and waits for them; true when all ended in time.
   [[nodiscard]] bool StopUntilRelease();
@@ -220,8 +227,9 @@ class Workers {
 
   // The shutdown's thread's own.
   std::chrono::steady_clock::time_point phase_began_;
-  std::chrono::steady_clock::time_point
-      deadline_;  // Of the join, the release work and StopAbandonable.
+  // Of the join, the release work and StopAbandonable.
+  std::chrono::steady_clock::time_point deadline_;
+  std::chrono::milliseconds release_least_{0};  // 0 without release work.
 };
 
 }  // namespace qi::workers

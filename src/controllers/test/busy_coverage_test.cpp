@@ -61,7 +61,7 @@ const Table& CoverageTable() {
       {"symbol download", Busy::kContinuous},           // SymbolDownloader::Fetch: one transfer.
       {"symbol test", Busy::kBusy},                     // SymbolService::Test, Options > Symbols.
       {"clear symbol cache", Busy::kBusy},              // SymbolService::ClearCache.
-      {"open symbol cache", Busy::kBusy},               // SymbolService::OpenCache.
+      {"open-symbol-cache", Busy::kBusy},               // SymbolService::OpenCache.
       {"verify-{}", Busy::kContinuous},                 // Enricher's qi-verify-<n> threads.
       {"file facts", Busy::kContinuous},                // Enricher: the answers of one check.
       {"file facts updates", Busy::kContinuous},        // FileFactsService's feeds: rows on screen.
@@ -76,11 +76,11 @@ const Table& CoverageTable() {
       {"image icon", Busy::kContinuous},     // ImageIconCache: a program's icon, rows on screen.
       {"recent lines", Busy::kBusy},         // LogService::ReadRecentLines, Show Log.
       {"debug log file", Busy::kBusy},       // LogService::SetDebugLogFile.
-      {"open log folder", Busy::kBusy},      // LogService::OpenLogFolder.
+      {"open-log-folder", Busy::kBusy},      // LogService::OpenLogFolder.
       {"save diagnostics", Busy::kBusy},     // LogService::SaveDiagnostics.
       {"about", Busy::kBusy},                // AboutService::ReadAbout, Help > About.
-      {"open link", Busy::kBusy},            // AboutService::OpenProjectPage.
-      {"open file location", Busy::kBusy},   // FileService::OpenFileLocation.
+      {"open-link", Busy::kBusy},            // AboutService::OpenProjectPage.
+      {"open-file-location", Busy::kBusy},   // FileService::OpenFileLocation.
       {"launch", Busy::kContinuous},         // LaunchCalls' qi-launch thread, held by the shell.
       {"app mode", Busy::kContinuous},       // SettingsService::ReadAppMode, System theme.
       {"save settings", Busy::kContinuous},  // The settings saves, one at a time.

@@ -137,14 +137,14 @@ template <typename T>
 }
 
 // Log, Workers with the log writer, the services over a portable location in a temporary folder
-// (or none) and the symbol downloader and engine given (or none), shut down before the services
+// (or none) and the symbol downloader and engine given (or none); shut down before the services
 // are destroyed.
 class Harness {
  public:
   explicit Harness(bool with_folder = true, enrich::SymbolDownloader* downloader = nullptr,
-                   enrich::SymbolEngine* engine = nullptr)
+                   enrich::SymbolEngine* engine = nullptr, const workers::Config& config = {})
       : log_({}),
-        workers_({}, log_),
+        workers_(config, log_),
         location_(with_folder
                       ? std::make_unique<settings::PortableLocation>(folder_.path().wstring())
                       : nullptr),

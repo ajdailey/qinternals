@@ -237,11 +237,12 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
 
 class ShellLogService final : public LogService, ServiceBase {
  public:
-  ShellLogService(ShellContext shell, std::shared_ptr<SharedSettings> shared)
+  ShellLogService(ShellContext shell, std::shared_ptr<SharedSettings> shared,
+                  detail::LaunchCalls launch)
       : ServiceBase(std::move(shell)),
         shared_(std::move(shared)),
         warnings_(*context().dispatcher, L"warnings watch"),
-        launch_(*context().workers, context().launcher) {
+        launch_(std::move(launch)) {
     context().log->SetWarningListener([watch = warnings_, sink = context().log] {
       watch.Offer({.count = sink->WarningCount()});
     });
@@ -262,7 +263,7 @@ class ShellLogService final : public LogService, ServiceBase {
     return context().log->FilePath();
   }
 
-  // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
+  // Each task states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket ReadRecentLines(std::uint64_t generation, BusyGuard busy,
                          Completion<LogLines> done) override {
     return TicketOf(context().workers->Submit(
@@ -286,8 +287,8 @@ class ShellLogService final : public LogService, ServiceBase {
   }
 
   Ticket OpenLogFolder(std::uint64_t generation, BusyGuard busy, Completion<void> done) override {
-    return TicketOf(context().workers->Submit(
-        workers::Pool::kIo, L"open log folder",
+    return TicketOf(context().workers->Dedicated(
+        L"open-log-folder",
         DeliveringTask(MakeDelivery(L"open log folder result", generation, std::move(busy),
                                     Busy::kBusy, std::move(done)),
                        [this](const std::stop_token& stop) { return OpenLogs(stop); })));
@@ -390,10 +391,10 @@ class ShellLogService final : public LogService, ServiceBase {
 
 class ShellAboutService final : public AboutService, ServiceBase {
  public:
-  explicit ShellAboutService(ShellContext shell)
-      : ServiceBase(std::move(shell)), launch_(*context().workers, context().launcher) {}
+  ShellAboutService(ShellContext shell, detail::LaunchCalls launch)
+      : ServiceBase(std::move(shell)), launch_(std::move(launch)) {}
 
-  // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
+  // Each task states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket ReadAbout(std::uint64_t generation, BusyGuard busy, Completion<AboutLines> done) override {
     return TicketOf(context().workers->Submit(
         workers::Pool::kIo, L"about",
@@ -410,8 +411,8 @@ class ShellAboutService final : public AboutService, ServiceBase {
   }
 
   Ticket OpenProjectPage(std::uint64_t generation, BusyGuard busy, Completion<void> done) override {
-    return TicketOf(context().workers->Submit(
-        workers::Pool::kIo, L"open link",
+    return TicketOf(context().workers->Dedicated(
+        L"open-link",
         DeliveringTask(MakeDelivery(L"open link result", generation, std::move(busy), Busy::kBusy,
                                     std::move(done)),
                        [log = context().log, launch = launch_](const std::stop_token& stop) {
@@ -431,14 +432,14 @@ class ShellAboutService final : public AboutService, ServiceBase {
 
 class ShellFileService final : public FileService, ServiceBase {
  public:
-  explicit ShellFileService(ShellContext shell)
-      : ServiceBase(std::move(shell)), launch_(*context().workers, context().launcher) {}
+  ShellFileService(ShellContext shell, detail::LaunchCalls launch)
+      : ServiceBase(std::move(shell)), launch_(std::move(launch)) {}
 
-  // The Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
+  // The Dedicated call states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket OpenFileLocation(std::wstring path, std::uint64_t generation, BusyGuard busy,
                           Completion<void> done) override {
-    return TicketOf(context().workers->Submit(
-        workers::Pool::kIo, L"open file location",
+    return TicketOf(context().workers->Dedicated(
+        L"open-file-location",
         DeliveringTask(MakeDelivery(L"open file location result", generation, std::move(busy),
                                     Busy::kBusy, std::move(done)),
                        [log = context().log, file = std::move(path),
@@ -465,12 +466,14 @@ ShellServices MakeShellServices(const ShellContext& context, const settings::Set
     const std::shared_ptr<SharedSettings> settings = weak.lock();
     return settings ? settings->ExitSave() : workers::ReleaseWork();
   });
+  // One for all: a shell that does not answer holds one call, whichever command made it.
+  const detail::LaunchCalls launch(*context.workers, context.launcher);
   return {.settings = std::make_unique<ShellSettingsService>(context, shared),
-          .log = std::make_unique<ShellLogService>(context, shared),
-          .about = std::make_unique<ShellAboutService>(context),
+          .log = std::make_unique<ShellLogService>(context, shared, launch),
+          .about = std::make_unique<ShellAboutService>(context, launch),
           .restart = detail::MakeRestartService(context),
-          .files = std::make_unique<ShellFileService>(context),
-          .symbols = detail::MakeSymbolService(context, shared)};
+          .files = std::make_unique<ShellFileService>(context, launch),
+          .symbols = detail::MakeSymbolService(context, shared, launch)};
 }
 
 }  // namespace qi::services

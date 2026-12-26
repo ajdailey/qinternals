@@ -285,7 +285,6 @@ TEST(ReplacingFileTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
   EXPECT_EQ(guard.Delta(), kUnchanged);
 }
 
-// The move fails beside a reader that shares delete access too, and the check tells it first.
 // Neither handle takes part in the share check: the rename alone finds them. The file is in use,
 // which a caller can wait out, and not refused.
 TEST(ReplacingFileTest, ATargetOpenForItsAttributesOrMappedIsInUse) {
@@ -347,6 +346,7 @@ TEST(ReplacingFileTest, ADeviceIsNoFileInAFolder) {
   }
 }
 
+// The move fails beside a reader that shares delete access too, and the check tells it first.
 TEST(ReplacingFileTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"rows.csv").wstring();

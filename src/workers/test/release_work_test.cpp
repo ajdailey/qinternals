@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <semaphore>
 #include <stdexcept>
@@ -12,9 +13,13 @@
 #include <thread>
 #include <vector>
 
+#include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/native/threads.h"
+#include "qi/test_support/child_process.h"
 #include "qi/test_support/qi_threads.h"
 #include "qi/test_support/recording_log_sink.h"
+#include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
 #include "test_util.h"
 
@@ -89,6 +94,34 @@ TEST(ReleaseWorkTest, OneThatDoesNotEndIsLeftWithinTheShutdownsTime) {
     gate->release();
     EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
   }
+}
+
+// Run in a child process: a thread that outlives the join ends it.
+TEST(ReleaseWorkChild, DISABLED_AfterASurvivor) {
+  constexpr milliseconds kWork{100};  // A disk's; less than Config::release_work_least.
+  RecordingLogSink log;
+  Workers workers({.join_bound = kShort}, log);
+  workers.AddReleaseWork(L"mock-file", [kWork] {
+    return [kWork](LogSink& /*log*/) {
+      std::this_thread::sleep_for(kWork);
+      std::fputws(L"mock work done\n", stderr);
+      std::fflush(stderr);
+    };
+  });
+  const OperationHandle task =
+      workers.Submit(Pool::kIo, L"ignores-stop",
+                     [](const std::stop_token& /*stop*/) { native::ParkCurrentThread(); });
+  ASSERT_TRUE(WaitUntil([&task] { return task.status() == OperationStatus::kRunning; }));
+  workers.Shutdown(Trigger::kRunEnd);
+  ADD_FAILURE() << "the shutdown returned";
+}
+
+TEST(ReleaseWorkTest, AThreadThatOutlivesTheJoinLeavesItTime) {
+  const Result<test_support::ChildOutcome> child = test_support::RunThisExecutable(
+      test_support::DisabledTestArguments(L"ReleaseWorkChild", L"AfterASurvivor"), kBound);
+  ASSERT_TRUE(child.has_value()) << ::testing::PrintToString(child.error().ToString());
+  EXPECT_EQ(child->exit_code, kShutdownIncompleteExitCode) << child->output;
+  EXPECT_NE(child->output.find("mock work done"), std::string::npos) << child->output;
 }
 
 TEST(ReleaseWorkTest, OneThatThrowsIsLoggedAndTheShutdownGoesOn) {
