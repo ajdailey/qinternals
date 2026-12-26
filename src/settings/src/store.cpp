@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "make_room.h"
 #include "qi/native/files.h"
 #include "qi/native/folders.h"
 
@@ -162,8 +163,19 @@ Result<void> SettingsStore::Save(const Settings& settings) {
   if (disabled_) {
     return std::unexpected(*disabled_);
   }
-  const std::expected<std::vector<std::byte>, SettingsError> bytes =
-      SerializeSettings(settings.values());
+  std::expected<std::vector<std::byte>, SettingsError> bytes = SerializeSettings(settings.values());
+  if (!bytes && (bytes.error().problem == SettingsProblem::kTooManyKeys ||
+                 bytes.error().problem == SettingsProblem::kTooLarge)) {
+    const SettingsValues kept = detail::MakeRoom(settings.values());
+    bytes = SerializeSettings(kept);
+    if (bytes) {
+      Log(left_out_ ? LogLevel::kDebug : LogLevel::kWarn,
+          std::format(L"settings over 1,000 keys or 1 MiB: saved without {} keys, those not of "
+                      L"QInternals first",
+                      settings.values().size() - kept.size()));
+      left_out_ = true;
+    }
+  }
   if (!bytes) {
     return NotSaved(Error::Win32(
         bytes.error().problem == SettingsProblem::kTooLarge ? kFileTooLarge : kInvalidData,

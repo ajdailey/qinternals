@@ -61,7 +61,9 @@ class SettingsStore {
   // Defaults when the file is missing or cannot be used. Waits up to about 250 ms for another
   // program to close the file.
   [[nodiscard]] Settings Load();
-  // Writes through a temporary file and a replace (native::WriteFileReplacing).
+  // Writes through a temporary file and a replace (native::WriteFileReplacing). Settings that are
+  // too many for a file are saved without some, first those this version does not read, with one
+  // WARN.
   [[nodiscard]] Result<void> Save(const Settings& settings);
   // One Save of `settings`, for a thread that can outlive the store, the location and the log: it
   // uses none of them, logs to the sink it is given, and changes nothing here. Between two calls.
@@ -85,6 +87,7 @@ class SettingsStore {
   LogSink* log_;
   StoreParts parts_;
   bool quarantine_ = false;  // Copy the file to .invalid before the first save.
+  bool left_out_ = false;    // A save left keys out for want of room.
   bool failing_ = false;     // The last save failed, with saving enabled.
   std::optional<Error> disabled_;
 };

@@ -34,6 +34,8 @@ template <typename... Arguments>
   switch (signature.verdict) {
     case enrich::Verdict::kRevocationUnknown:
       return signature.mode == native::RevocationMode::kCacheOnly ? words.not_checked_online : text;
+    case enrich::Verdict::kPartlyCompared:
+      return signature.revocation_known ? text : words.partly_no_revocation;
     case enrich::Verdict::kNotTrusted: {
       // The chain's error bits where they are the reason, else Windows' code.
       const std::wstring code = signature.chain_errors != 0
@@ -74,6 +76,7 @@ Result<VerdictWords> LoadVerdictWords() {
   load(IDS_FACTS_SIGNED, {&words.signed_by, 1});
   load(IDS_FACTS_MAPPED_FILE, {&words.mapped_file, 1});
   load(IDS_FACTS_IMAGE_NOT_COMPARED, {&words.image_not_compared, 1});
+  load(IDS_FACTS_PARTLY_NO_REVOCATION, {&words.partly_no_revocation, 1});
   if (failed) {
     return std::unexpected(*failed);
   }
@@ -82,7 +85,8 @@ Result<VerdictWords> LoadVerdictWords() {
 
 std::wstring VerdictText(const enrich::Signature& signature, const VerdictWords& words) {
   const std::wstring text = VerdictAlone(signature, words);
-  return signature.image.empty() || signature.verdict == enrich::Verdict::kImageDiffers
+  return signature.image.empty() || signature.verdict == enrich::Verdict::kImageDiffers ||
+                 signature.verdict == enrich::Verdict::kPartlyCompared
              ? text
              : Filled(words.image_not_compared, text, signature.image);
 }

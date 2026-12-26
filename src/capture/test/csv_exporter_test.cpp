@@ -357,6 +357,26 @@ TEST_F(CsvExporterRingTest, AnExportThatWouldFillTheVolumeEndsAndKeepsTheOldFile
   }
 }
 
+// Without limits, as for a recording: a file is written on a volume that says it has no space.
+TEST_F(CsvExporterRingTest, WithoutLimitsTheSpaceIsNotAsked) {
+  Fill(0);
+  const ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"rows.csv").wstring();
+  int asked = 0;
+  Result<native::ReplacingFile> file =
+      native::ReplacingFile::Create(path, {.space = [&asked] {
+                                      ++asked;
+                                      return native::VolumeSpace{.free = 0, .total = 1};
+                                    }});
+  ASSERT_TRUE(file.has_value()) << file.error().ToString();
+  const Result<CsvFile> done =
+      CsvExporter(Format()).Write(store_.View(), *std::move(file), {},
+                                  [](std::uint64_t /*written*/, std::uint64_t /*total*/) {});
+  ASSERT_TRUE(done.has_value()) << done.error().ToString();
+  EXPECT_EQ(asked, 0);
+  EXPECT_EQ(done->path, path);
+}
+
 TEST_F(CsvExporterRingTest, AFailedExportLeavesNoFile) {
   Fill(0);
   const ScopedTempDir folder;

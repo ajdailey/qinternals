@@ -456,7 +456,8 @@ TEST_F(SystemFilesTest, OnlySomeOfManyMappingsAreGiven) {
       CreateFileMappingW(file.get(), nullptr, PAGE_READONLY | SEC_IMAGE, 0, 0, nullptr));
   ASSERT_TRUE(section) << GetLastError();
   std::vector<wil::unique_mapview_ptr<void>> views;
-  for (std::size_t i = 0; i < detail::kMostMappings; ++i) {  // Beside the one it runs.
+  constexpr std::size_t kMostSmall = detail::kMostMappedBytes / detail::kLeastMappedBytes;
+  for (std::size_t i = 0; i < kMostSmall; ++i) {  // Beside the one it runs.
     views.emplace_back(MapViewOfFile(section.get(), FILE_MAP_READ, 0, 0, 0));
     ASSERT_TRUE(views.back()) << GetLastError();
   }
@@ -467,9 +468,10 @@ TEST_F(SystemFilesTest, OnlySomeOfManyMappingsAreGiven) {
       files.ProcessImage({.pid = GetCurrentProcessId(), .create_time = times->create}, *identity,
                          std::filesystem::path(*path).filename().wstring(), {});
   ASSERT_TRUE(images) << images.error().ToString();
-  // The base the PEB names is one of them or comes beside them.
-  EXPECT_GE(images->size(), detail::kMostMappings + 1);
-  EXPECT_LE(images->size(), detail::kMostMappings + 2);
+  // Fewer than are mapped, for this file is larger than 1 MiB or has one mapping too many.
+  EXPECT_GE(images->size(), 2U);
+  EXPECT_LE(images->size(), kMostSmall + 2);
+  EXPECT_TRUE(images->back().left_out);
   constexpr std::uint32_t kErrorNotEnoughQuota = 1816;
   const std::optional<Error>& left_out = images->back().not_read;
   EXPECT_EQ(left_out ? left_out->code() : 0U, kErrorNotEnoughQuota);

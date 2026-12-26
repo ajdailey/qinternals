@@ -21,7 +21,9 @@
 
 #include "capture_service_fixture.h"
 #include "fake_capture_backend.h"
+#include "mock_capture.h"
 #include "qi/capture/capture_specs.h"
+#include "qi/capture/event_store.h"
 #include "qi/capture/qic_reader.h"
 #include "qi/common/expected.h"
 #include "qi/etw/classic_events.h"
@@ -61,9 +63,7 @@ class CaptureFileTest : public test::CaptureServiceFixture {
  public:
   // A stopped recording of kRows rows whose file, `name`, was made at the start.
   // Each row's path has `path_length` characters in a CSV file.
-  void Record(const std::wstring& name, std::function<std::uint32_t(ReplacingStep)> file_step,
-              std::size_t path_length = kLongPath,
-              std::function<native::VolumeSpace()> file_space = {}) {
+  void Record(const std::wstring& name, std::function<std::uint32_t(ReplacingStep)> file_step) {
     std::unique_ptr<FakeBackend> backend = Backend();
     backend->kernel_source->DeliverAtStop([](native::EtwEventSink& sink) {
       constexpr std::uint64_t kAddress = 0x10000;
@@ -80,8 +80,8 @@ class CaptureFileTest : public test::CaptureServiceFixture {
       }
     });
     Make(std::move(backend),
-         [path_length](std::wstring_view /*nt_path*/) { return std::wstring(path_length, L'x'); },
-         {.file_step = std::move(file_step), .file_space = std::move(file_space)});
+         [](std::wstring_view /*nt_path*/) { return std::wstring(kLongPath, L'x'); },
+         {.file_step = std::move(file_step)});
     path_ = (folder_.path() / name).wstring();
     static_cast<void>(Start({.file = path_}));
     ASSERT_TRUE(Done(started_));
@@ -195,31 +195,45 @@ TEST_F(CaptureFileTest, AnErrorOfTheRowsIsNotTriedAgain) {
   EXPECT_EQ(FilesIn(folder_), 0);
 }
 
-// 1,500 rows of 600,000 characters for a disk with 1 GB free: nothing is written, once.
-TEST_F(CaptureFileTest, ACsvFileTheDiskHasNoRoomForIsNotBegunNorTriedAgain) {
-  constexpr std::size_t kHugePath = 600'000;
-  constexpr native::VolumeSpace kSmall{.free = std::uint64_t{1} << 30,
-                                       .total = std::uint64_t{1} << 40};
-  std::atomic<int> calls = 0;
-  std::atomic<int> asked = 0;
-  ASSERT_NO_FATAL_FAILURE(Record(
-      L"mock.csv",
-      [&calls](ReplacingStep /*step*/) {
-        ++calls;
-        return std::uint32_t{0};
-      },
-      kHugePath,
-      [&asked, kSmall] {
-        ++asked;
-        return kSmall;
-      }));
-  const std::shared_ptr<Outcome<ExportedFile>> exported = Export();
-  ASSERT_FALSE(exported->result.has_value());
-  EXPECT_EQ(exported->result.error().code(), kErrorFileTooLarge)
-      << exported->result.error().ToString();
-  EXPECT_EQ(calls, 0);
-  EXPECT_EQ(asked, 1);
-  EXPECT_EQ(FilesIn(folder_), 0);
+// Rows with paths of 2,000,000 characters for a disk without free space. A loaded capture's file is
+// not begun, once; a recording's is written until the disk says it is full.
+TEST_F(CaptureFileTest, OnlyALoadedCapturesCsvFileIsRefusedForWantOfSpace) {
+  constexpr std::size_t kHugePath = 2'000'000;
+  constexpr std::uint32_t kMockRows = 3000;
+  constexpr std::uint64_t kVolume = std::uint64_t{1} << 40;
+  capture::EventStore store(capture::test::SmallSegments());
+  capture::test::MockRows().Append(store, 0, kMockRows);
+  for (const bool loaded : {true, false}) {
+    SCOPED_TRACE(loaded);
+    int calls = 0;
+    int asked = 0;
+    const native::ReplacingOptions options{.before_step =
+                                               [&calls](ReplacingStep /*step*/) {
+                                                 ++calls;
+                                                 return kErrorFullDisk;
+                                               },
+                                           .space =
+                                               [&asked] {
+                                                 ++asked;
+                                                 return native::VolumeSpace{.free = 0,
+                                                                            .total = kVolume};
+                                               }};
+    const std::wstring path = (folder_.path() / L"mock.csv").wstring();
+    Result<native::ReplacingFile> reserved = native::ReplacingFile::Create(path, options);
+    ASSERT_TRUE(reserved.has_value());
+    const Result<ExportedFile> saved = detail::SaveCapture(
+        {.rows = store.View(),
+         .facts = capture::test::MockFacts(),
+         .path_text = [](std::wstring_view) { return std::wstring(kHugePath, L'x'); },
+         .loaded = loaded},
+        path, *std::move(reserved), options, {}, [](std::uint64_t, std::uint64_t) {});
+    ASSERT_FALSE(saved.has_value());
+    EXPECT_EQ(saved.error().code(), loaded ? kErrorFileTooLarge : kErrorFullDisk)
+        << saved.error().ToString();
+    EXPECT_EQ(calls, loaded ? 0 : 1);
+    EXPECT_EQ(asked, loaded ? 1 : 0);
+    EXPECT_EQ(FilesIn(folder_), 0);
+  }
 }
 
 }  // namespace

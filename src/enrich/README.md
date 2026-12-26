@@ -30,9 +30,10 @@ read leaves the marks of a damaged signature.
 | `kChanged` | The identity of the file differs after the check. The content can be the same: a rename, a new link or an attribute change also moves the change time. For a process, also an image path that changed during the check |
 | `kNotChecked` | A lazy request for a file on a share, or a path a process states in another form than a local drive's |
 | `kImageDiffers` | A process's image in memory differs from its file ([Image in memory](#image-in-memory)); above every other verdict. Never for a process known to be secure, whose memory is not read |
+| `kPartlyCompared` | In place of `kVerified` and `kRevocationUnknown` when a process has more mappings of its file than are compared and none compared differs. `Signature::revocation_known` tells the two apart |
 
 `kRevocationUnknown` must never be shown as plain "verified". The signer's name is proof of nothing
-under another verdict than the first two.
+under another verdict than the first two and `kPartlyCompared` (`SignerKnown`).
 
 ## Version facts
 
@@ -133,9 +134,10 @@ with the file the lock bound (`detail::CompareImage` through `SourceFile::Compar
 are each `MEM_IMAGE` region of the file's name whose mapped file has the checked file's identity
 (`detail::MappingsOf`), and, when none is at it, the base `PEB.ImageBaseAddress` names
 (`FileSource::ProcessImage`, `PROCESS_VM_READ`). A region whose path `paths::OnShare` holds is never
-opened: a process can map a file from a server of its choice. At most 16 mappings of the file are
-compared (`detail::kMostMappings`). When a process has more and none compared differs, the verdict
-stays and `Signature::image` says that only 16 were compared. The check's `stop_token` ends the region
+opened: a process can map a file from a server of its choice. The mappings are taken in address order
+up to 1 GiB together (`detail::kMostMappedBytes`), each counted as 1 MiB at least, and the first
+whatever its size. When some are left out and none compared differs, a verdict that trusts the file
+becomes `kPartlyCompared`. The check's `stop_token` ends the region
 walk, the opens of the mapped files and the comparison, which looks at it before each mapping and each
 1 MiB. Each image is compared in this order:
 
@@ -381,8 +383,8 @@ lookup. The online checks are
 | `EnricherShutdownTest` | A check held at the shutdown is left behind with no WARN, and its late return touches nothing; an answer refused as the shutdown begins is destroyed with no lock held; idle threads end |
 | `SystemFilesTest` | Cache only: a system program signed in a catalog, the shipped `dbghelp.dll`, copies of it whose certificate table does not decode or is cut short, a copy of the program with a table that does not decode, an unsigned image; a running copy of `cmd.exe` renamed, with an unsigned file put at its path, checked as the process's image; a DLL this process maps checked at its base, then `kChanged` once renamed; a program that swaps its file with a signed copy in a loop while 40 checks run never gets the copy's verdict, swaps having happened; a file held by the lock cannot be renamed; this process's image matches its file, and a byte written into a suspended copy of `cmd.exe` is found; a suspended copy maps its image, and once terminated with its handle held, `ProcessImage` gives `memory: not read, the process has exited`; this process is not secure; more mappings of its file than are compared end with the entry that says so |
 | `CompareImageTest` | Over a made-up image: a match at its own base and relocated, the import address table and `ImageBase` left out, a patched byte and an unrelocated pointer found, an image without relocations, the headers before a relocation directory past the file, the function override rule on and off, an IL-only image run as 64-bit under `il_only_as_loaded` compared without its headers, unrelocated and with its import address table; memory that cannot be read, a difference in a mapping of the file still there and an error at the PEB's base, after the process exited, for a mapping unmapped before the read, or when the region query fails; a read given up is an error, not a difference; a stop inside a section |
-| `ProcessFileCheckTest` | Over fake files: the lock tried once more after a sharing violation and not after another error, the bound file by identity, name and path, a mapping that cannot be compared keeping the reason, an unmapped mapping alone and beside one that matches, the PEB base alone, a patched image, a process that cannot be opened, mappings gone and a region query failing as the process ends or while it lives, and the finding given to a waiter; a stop between two mappings, and mappings left out as the reason |
-| `MappingsOfTest` | Over made-up regions: a mapping of the file kept by identity, another name or file left out, no region on a share or a pipe opened, the mappings past the limit named as left out, nothing opened after a stop |
+| `ProcessFileCheckTest` | Over fake files: the lock tried once more after a sharing violation and not after another error, the bound file by identity, name and path, a mapping that cannot be compared keeping the reason, an unmapped mapping alone and beside one that matches, the PEB base alone, a patched image, a process that cannot be opened, mappings gone and a region query failing as the process ends or while it lives, and the finding given to a waiter; a stop between two mappings, and mappings left out as a verdict in place of a trusting one only |
+| `MappingsOfTest` | Over made-up regions: a mapping of the file kept by identity, another name or file left out, no region on a share or a pipe opened, the mappings past the limit on their bytes named as left out, nothing opened after a stop |
 | `TheDllsLoadFromTheProgramFolder` | The folder, the versions and, after a lookup, one loaded copy of each DLL |
 | `ASessionAndALookupNeedNoSymSrv` | The program's folder holds no `symsrv.dll`, a lookup reads the PDB, and no `symsrv.dll` is loaded |
 | `AMissingDllMakesItUnavailable`, `AChangedDllMakesItUnavailable` | Each DLL in turn: the reason names it, and no copy from elsewhere loads |

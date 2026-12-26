@@ -1,7 +1,7 @@
 #include "image_regions.h"
 
+#include <algorithm>
 #include <cstdint>
-#include <format>
 #include <map>
 #include <span>
 #include <stop_token>
@@ -22,6 +22,7 @@ FileMappings MappingsOf(std::span<const ImageRegion> regions, const std::wstring
   constexpr std::uint32_t kErrorCancelled = 1223;       // ERROR_CANCELLED
   constexpr std::uint32_t kErrorNotEnoughQuota = 1816;  // ERROR_NOT_ENOUGH_QUOTA
   FileMappings mappings;
+  std::uint64_t bytes = 0;
   std::map<std::wstring_view, bool> of_file;  // By path.
   for (const ImageRegion& region : regions) {
     const std::wstring_view mapped = region.nt_name;
@@ -43,10 +44,10 @@ FileMappings MappingsOf(std::span<const ImageRegion> regions, const std::wstring
     if (!known->second) {
       continue;
     }
-    if (mappings.bases.size() == kMostMappings) {
-      mappings.left_out = Error::Win32(
-          kErrorNotEnoughQuota,
-          std::format(L"image: only {} of the file's mappings were compared", kMostMappings));
+    bytes += std::max(region.size, kLeastMappedBytes);
+    if (!mappings.bases.empty() && bytes > kMostMappedBytes) {
+      mappings.left_out =
+          Error::Win32(kErrorNotEnoughQuota, L"image: not every mapping of the file was compared");
       return mappings;
     }
     mappings.bases.push_back(region.base);
