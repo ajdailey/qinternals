@@ -58,7 +58,7 @@ does not start sends `kCountersUnavailable`.
 | Filter edit, Clear, TCP, UDP, Listening | `NetworkController::SetFilter`; the edit matches the process name, both addresses and the ports |
 | Refresh Now (F5), while the tab is selected | One snapshot, busy |
 | Pause Updates (Space), Update Interval | The Processes tab's, forwarded (`NetworkController::SetUpdates`, `SetInterval`) |
-| Options > Resolve Addresses | On at first: a DNS reverse lookup for each remote address on screen that the resolver has not cached, never a loopback or unspecified one; saved (`network.resolve`); off shows numbers and cancels the lookups |
+| Options > Resolve Addresses | On at first: a name lookup (`enrich` `AddressNames`) for each remote address on screen, never a loopback or unspecified one. The name shows in parentheses after the address, which the Remote column sorts by. Saved (`network.resolve`); off shows numbers and cancels the lookups |
 | View > Column Sets | Disabled while the tab is selected: the sets hold Processes layouts (`NetworkCommand::kColumnSets`) |
 | Copy (context menu) | The row as its columns show it, tab-separated |
 | Copy Address (context menu) | The remote address and port as numbers; the local ones for a listener and UDP |

@@ -43,12 +43,12 @@ PE image or has no version resource has empty facts.
 The three strings come from one string table, so they never mix languages. `pe::LanguageRank` gives
 the order: US English, another English, no language, then the file's own order. It chooses the
 version resource among one per language, then the first string table in it that holds one of the
-strings; the user's language plays no part. Spaces around a string are left out, and a string of
-spaces is none. The file version is the fixed `a.b.c.d`; without it, the `FileVersion` string of
+strings; the user's language plays no part. Spaces, tabs and line breaks around a string are left
+out, and a string of them is none. The file version is the fixed `a.b.c.d`; without it, the `FileVersion` string of
 that table.
 
-Signer names and version strings are their author's choice, so each control character becomes a
-space.
+Signer names and version strings are their author's choice and stay exact here, hidden characters
+included. The code that shows one marks those (`VisibleText`, `common`).
 
 ## Packer sign
 
@@ -253,7 +253,7 @@ has an `AddressName`. No other entry point exists.
 | Outcome | When |
 |---|---|
 | `kNotLookedUp` | `snapshot::IsLookedUp` refuses the address: unspecified or loopback. No request |
-| `kNamed`, `kNoName` | A lookup answered, now or in an earlier call. `kNoName` also for a failed lookup |
+| `kNamed`, `kNoName` | A lookup answered, now or in an earlier call. `kNoName` also for a failed lookup, and for an answer that is no host name (`IsHostName`): an address, or other characters than letters, digits, `-`, `_` and `.` |
 | `kAbandoned` | No answer within `kNameWaitBound` (5 s) of the call; at once when an earlier call abandoned the address and its lookup still runs. Its queued lookup is dropped when no other call waits for it; a running one goes on, and its answer is kept |
 
 - Answers are kept for the object's life, at most 8,192 addresses, the first kept leaving first.
@@ -269,8 +269,9 @@ has an `AddressName`. No other entry point exists.
 
 Every lookup runs `NameLookup::HostName` (`SystemNameLookup`: `native::LookUpHostName` with Winsock
 started for its life) on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`), at most 4, which
-take the queued addresses in order. `GetNameInfoW` cannot be canceled, and a DNS server that does
-not answer can hold it past the join bound.
+take the queued addresses in order. `GetNameInfoW` asks the hosts file, DNS and then the address
+itself over NetBIOS. It cannot be canceled, and a server that does not answer can hold it past the
+join bound.
 
 - Shutdown step 2 drops every queued lookup and ends the idle threads. A lookup still running is
   left to end with the process: INFO, no join-expiry WARN, exit code unchanged ([workers

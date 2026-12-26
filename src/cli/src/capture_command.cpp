@@ -78,6 +78,9 @@ class CaptureCommand::Output final : public controllers::CaptureView {
     }
   }
 
+  // Before the load.
+  void SayNoRightsNeeded() const { Print(texts_.load_elevated); }
+
   void SetController(controllers::CaptureController& controller, std::function<void()> finished) {
     controller_ = &controller;
     finished_ = std::move(finished);
@@ -228,8 +231,10 @@ class CaptureCommand::Output final : public controllers::CaptureView {
   bool complete_ = false;
 };
 
-CaptureCommand::CaptureCommand(log::CaptureArguments arguments, CaptureTexts texts, LineWriter err)
+CaptureCommand::CaptureCommand(log::CaptureArguments arguments, CaptureTexts texts, LineWriter err,
+                               bool elevated)
     : arguments_(std::move(arguments)),
+      elevated_(elevated),
       output_(std::make_unique<Output>(std::move(texts), std::move(err), arguments_)) {}
 
 CaptureCommand::~CaptureCommand() { Finish(); }
@@ -239,6 +244,9 @@ void CaptureCommand::Start(services::CaptureService& service, std::function<void
   output_->SetController(*controller_, std::move(finished));
   controller_->Start();
   if (!arguments_.load.empty()) {
+    if (elevated_) {
+      output_->SayNoRightsNeeded();
+    }
     controller_->LoadCapture({.file = arguments_.load, .output = arguments_.output});
     return;
   }

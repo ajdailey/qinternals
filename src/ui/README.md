@@ -207,6 +207,19 @@ shows, so both freeze while paused. An unknown or failed figure shows its label 
 with the reason in the part's tooltip. The notice has its whole text as its tooltip and is a live
 region, which a screen reader reads as it changes: the result of Verify Signature can show nowhere else.
 
+### Text of other programs
+
+A name, path or description can hold characters that do not show or that turn the text around them.
+The views mark those (U+FFFD, `common` `visible_text.h`) where they give the text to Windows:
+
+| Text | Marked by |
+|---|---|
+| A cell of a list | `SetItemText`, in the list's own buffer, so a row that is painted costs no copy |
+| A string with fields: notices, tooltips, captions, questions | `Format`, for its text arguments |
+| Row descriptions, filter choices, menu items, About | `VisibleText` at the call |
+
+Copy commands put the exact text on the clipboard.
+
 ## Processes tab
 
 `ProcessesPage` is the first tab's page: the filter row over an `LVS_OWNERDATA` list view, which
@@ -329,8 +342,7 @@ DPI change starts an empty list, and a result for the old size is destroyed unus
 The loader is `PrivateExtractIconsW`: it takes the exact size, needs no COM and loads no shell
 extension. These keep the generic icon:
 
-- a path of `MAX_PATH` characters or more, the call's limit, and an image without a readable icon,
-  which is not read again;
+- an image without a readable icon, which is not read again;
 - a program run from a share (a UNC path or a `DRIVE_REMOTE` root). `native::OnLocalDrive` refuses it
   before any file access: the call does not read the stop token, and a server that does not answer would
   hold the shutdown join past its 5 s bound.
@@ -615,12 +627,13 @@ is assumed, not measured.
 | `ProcessesPaintTest` | Every scroll step and update of 2,000 rows paints within 100 ms; an update sends `LVM_SETITEMCOUNT` only for a new row count; GDI and USER counts over 50 theme switches |
 | `ProcessesChoicesTest` | Highlight colors, heatmap, columns and their sets, the update interval, CPU and Commit |
 | `ProcessesHeaderTest` | Each header's total (the mock disk at 50% on Disk), none on I/O or a hidden column, the totals frozen while paused, the default widths fitting "CPU 100%" and the other widest totals at 100% to 200% scale (each failure prints the needed and available pixels), and a theme switch in both directions with GDI and USER counts flat |
+| `ItemTextTest` (default lane, `qi_ui_test`) | A cell's hidden characters as marks, a NUL among them, a long text cut, an item without a buffer |
 | `HeaderTextTest` (default lane, `qi_ui_test`) | Each total's text over planted figures, the title alone while unknown or failed, "CPU 100%", "Network 0 Mbps" and the change to whole Mbps at 100 |
 | `ProcessesTrafficTest`, `TrafficCellTextTest` | Memory %, Network and Disk in the default layout and the Columns dialog; a rate from each session in its cell; "(administrator)" from an unelevated source; the disk session ending with its column; one network and one disk session over 50 switches between the Processes and Network tabs, GDI and USER counts flat; the cells of every counter status and of Memory %; the shade of Disk in both themes |
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
 | `ListThemeTest` | No unfilled column edge under Light after Dark, checked on the columns that end inside the list (at least the first eight, through Disk, or all); the column lines under Dark |
 | `ListColumnsTest`, `RedrawPauseTest` | A layout change sends only the messages it needs and paints once |
-| `ImageIconCacheTest`, `LoadImageIconTest` | The load limit, the bound, a DPI change or destruction during a load; shares and mapped drives refused |
+| `ImageIconCacheTest`, `LoadImageIconTest` | The load limit, the bound, a DPI change or destruction during a load; a program under a path longer than `MAX_PATH`; shares and mapped drives refused |
 | `RowColorsTest`, `CellTextTest` | Dimmed text's contrast on every fill; a failed query's reason, with `ERROR_INVALID_PARAMETER` read as an exited process only where the open gave it; Start Time in the current zone, a time before 1970 included, blank for 0 |
 | `GuiResourcesTest` | The counts equal `GetGuiResources`; another session's process is refused before the call |
 | `ThemeTest` | The main window, About and Show Log follow a switch, also the owner a modal disabled; the app-mode read; GDI and USER counts and the icon cache over 50 switches |

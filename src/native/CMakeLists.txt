@@ -50,6 +50,7 @@ qi_add_core_library(
   src/scoped_privilege.cpp
   src/services.cpp
   src/sha256.cpp
+  src/signature_chain.cpp
   src/signatures.cpp
   src/stack_capture.cpp
   src/string_table.cpp
@@ -89,6 +90,7 @@ qi_add_test(
   native
   test/catalog_search_test.cpp
   test/compression_test.cpp
+  test/console_output_test.cpp
   test/disk_counters_test.cpp
   test/elevation_test.cpp
   test/endpoint_decoders_test.cpp
@@ -114,6 +116,7 @@ qi_add_test(
   test/restart_event_test.cpp
   test/scoped_state_test.cpp
   test/services_test.cpp
+  test/signature_chain_test.cpp
   test/signatures_test.cpp
   test/string_table_test.cpp
   test/string_table_test.rc

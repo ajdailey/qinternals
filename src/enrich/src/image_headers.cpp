@@ -9,7 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include "qi/common/one_line.h"
 #include "qi/pe/packed_image.h"
 
 namespace qi::enrich::detail {
@@ -50,7 +49,7 @@ std::optional<PackedSign> PackedSignOf(const pe::ImageHeaders& headers) {
     }
     name.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
   }
-  sign.section = OneLine(std::move(name));
+  sign.section = std::move(name);
   return sign;
 }
 

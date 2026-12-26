@@ -165,6 +165,41 @@ class Pending {
   return {.outcome = NameOutcome::kNamed, .name = NameOf(address)};
 }
 
+TEST(HostNameTest, AnAddressAndOtherCharactersAreNoHostName) {
+  for (const std::wstring_view name :
+       {L"mock.test", L"host-7.mock.test.", L"_mock._tcp.test", L"MOCKPC", L"7.mock.test",
+        L"192.0.2.1.test", L"xn--mock-abc.test"}) {
+    EXPECT_TRUE(IsHostName(name)) << std::wstring(name);
+  }
+  for (const std::wstring_view name :
+       {L"", L".", L"192.0.2.1", L"192.0.2.1.", L"192.0.2", L"3221225985", L"0xC0000201",
+        L"mock.0x1", L"2001:db8::1", L"[2001:db8::1]", L"mock test", L"mock.test:443",
+        L"mock.test (x)", L"mock\x202E.test", L"m\x00FC.test"}) {
+    EXPECT_FALSE(IsHostName(name)) << std::wstring(name);
+  }
+  EXPECT_TRUE(IsHostName(std::wstring(253, L'm')));
+  EXPECT_FALSE(IsHostName(std::wstring(254, L'm')));
+}
+
+// The owner of the address's reverse zone answers with another address.
+class AddressAsName final : public NameLookup {
+ public:
+  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& /*address*/) override {
+    return std::wstring(L"192.0.2.1");
+  }
+};
+
+TEST(AddressNamesTest, AnAnswerThatIsNoHostNameIsNoName) {
+  test_support::RecordingLogSink log;
+  workers::Workers workers({}, log);
+  AddressNames names(workers, std::make_shared<AddressAsName>());
+  Pending pending;
+  static_cast<void>(pending.Start(workers, names, {TestNet(kLaterHost)}));
+  EXPECT_EQ(pending.Wait(),
+            (AddressAnswers{{TestNet(kLaterHost), AddressName{.outcome = NameOutcome::kNoName}}}));
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
 TEST(AddressNamesTest, AnswersAreKeptForTheRun) {
   test_support::RecordingLogSink log;
   workers::Workers workers({}, log);

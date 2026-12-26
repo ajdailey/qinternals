@@ -15,6 +15,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -43,7 +44,40 @@ struct Entry {
   return {.ipv6 = address.ipv6, .address = address.bytes, .scope_id = address.scope_id, .port = 0};
 }
 
+[[nodiscard]] constexpr bool IsDigit(wchar_t c) noexcept { return c >= L'0' && c <= L'9'; }
+
+[[nodiscard]] constexpr bool IsHexLetter(wchar_t c) noexcept {
+  return (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F');
+}
+
+[[nodiscard]] constexpr bool IsLetter(wchar_t c) noexcept {
+  return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
+}
+
+// Decimal, or hexadecimal after 0x.
+[[nodiscard]] bool IsNumber(std::wstring_view label) noexcept {
+  if (label.starts_with(L"0x") || label.starts_with(L"0X")) {
+    return std::ranges::all_of(label.substr(2),
+                               [](wchar_t c) { return IsDigit(c) || IsHexLetter(c); });
+  }
+  return std::ranges::all_of(label, IsDigit);
+}
+
 }  // namespace
+
+bool IsHostName(std::wstring_view name) noexcept {
+  constexpr std::size_t kMostCharacters = 253;
+  constexpr std::wstring_view kPunctuation = L"-_.";
+  if (name.ends_with(L'.')) {
+    name.remove_suffix(1);  // The root of a full name.
+  }
+  const std::size_t dot = name.rfind(L'.');
+  const std::wstring_view last = dot == std::wstring_view::npos ? name : name.substr(dot + 1);
+  return !last.empty() && name.size() <= kMostCharacters && !IsNumber(last) &&
+         std::ranges::all_of(name, [kPunctuation](wchar_t c) {
+           return IsLetter(c) || IsDigit(c) || kPunctuation.contains(c);
+         });
+}
 
 SystemNameLookup::SystemNameLookup() : winsock_(native::Winsock::Start()) {}
 
@@ -158,7 +192,7 @@ class AddressNames::State {
         AddressName answer{.outcome = NameOutcome::kNoName};
         try {
           const Result<std::wstring> name = lookup_->HostName(*address);
-          if (name) {
+          if (name && IsHostName(*name)) {
             answer = AddressName{.outcome = NameOutcome::kNamed, .name = *name};
           }
         } catch (...) {

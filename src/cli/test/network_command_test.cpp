@@ -201,8 +201,8 @@ TEST(NetworkCommandTest, PrintsCsvRowsWithNamesOfOneProcessAndExitsZero) {
   EXPECT_EQ(command->exit_code(), kHandlesOk);
   EXPECT_EQ(printed->out,
             (std::vector<std::wstring>{test::MockNetworkTexts().csv_header,
-                                       L"mockapp.exe,7710,TCP,0.0.0.0,50312,mock.test,443,"
-                                       L"ESTABLISHED,,"}));
+                                       L"mockapp.exe,7710,TCP,0.0.0.0,50312,198.51.100.7,443,"
+                                       L"ESTABLISHED,,,mock.test"}));
   EXPECT_TRUE(printed->err.empty());
 }
 
@@ -237,7 +237,7 @@ TEST(NetworkCommandTest, AnAbandonedLookupPrintsTheAddress) {
   EXPECT_EQ(service.resolves(), 1);
   ASSERT_EQ(printed->out.size(), 2U);
   EXPECT_EQ(printed->out.back(),
-            L"other.exe,7712,TCP,0.0.0.0,50312,198.51.100.7,443,ESTABLISHED,,");
+            L"other.exe,7712,TCP,0.0.0.0,50312,198.51.100.7,443,ESTABLISHED,,,");
 }
 
 TEST(NetworkCommandTest, AFailedSnapshotExitsOne) {

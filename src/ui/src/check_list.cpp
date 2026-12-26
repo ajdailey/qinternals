@@ -7,6 +7,8 @@
 
 #include <string>
 
+#include "qi/common/visible_text.h"
+
 namespace qi::ui {
 
 void PrepareChoiceList(HWND list, bool checks) {
@@ -23,7 +25,7 @@ void AddChoiceColumn(HWND list, int width) {
 }
 
 void AddChoice(HWND list, const std::wstring& text) {
-  std::wstring copy = text;
+  std::wstring copy = VisibleText(text);
   LVITEMW item{};
   item.mask = LVIF_TEXT;
   item.iItem = ListView_GetItemCount(list);

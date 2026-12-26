@@ -50,6 +50,8 @@ using qi::app::kComponent;
 using qi::app::kExitFailure;
 using qi::app::kExitOk;
 using qi::app::kStringMissing;
+using qi::app::MessageWriter;
+using qi::app::RowWriter;
 using qi::app::WriteLine;
 using qi::native::StandardStream;
 
@@ -163,11 +165,8 @@ struct HandlesRun {
             L"handles start", [&command_line, &dispatcher, &run, service = std::move(service),
                                words = *std::move(texts)]() mutable {
               run.service = std::move(service);
-              const auto write = [](StandardStream stream) {
-                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
-              };
               run.command.emplace(*command_line.handles, std::move(words),
-                                  write(StandardStream::kOutput), write(StandardStream::kError));
+                                  RowWriter(command_line.handles->csv), MessageWriter());
               run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
             });
         started = true;
@@ -230,11 +229,8 @@ struct ModulesRun {
             L"modules start", [&command_line, &dispatcher, &run, service = std::move(service),
                                words = *std::move(texts)]() mutable {
               run.service = std::move(service);
-              const auto write = [](StandardStream stream) {
-                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
-              };
               run.command.emplace(*command_line.modules, std::move(words),
-                                  write(StandardStream::kOutput), write(StandardStream::kError));
+                                  RowWriter(command_line.modules->csv), MessageWriter());
               run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
             });
         started = true;
@@ -290,11 +286,8 @@ struct NetworkRun {
             L"network start", [&command_line, &dispatcher, &run, service = std::move(service),
                                words = *std::move(texts)]() mutable {
               run.service = std::move(service);
-              const auto write = [](StandardStream stream) {
-                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
-              };
               run.command.emplace(*command_line.network, std::move(words),
-                                  write(StandardStream::kOutput), write(StandardStream::kError));
+                                  RowWriter(command_line.network->csv), MessageWriter());
               run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
             });
         started = true;

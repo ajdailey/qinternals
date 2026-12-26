@@ -95,8 +95,9 @@ class Winsock {
 inline constexpr std::uint32_t kHostNotFound = 11001;  // WSAHOST_NOT_FOUND
 
 // The host name of `address` (GetNameInfoW with NI_NAMEREQD), which sends a DNS reverse lookup
-// unless the hosts file or a cache answers. The port plays no part. Needs a started Winsock. Blocks
-// until the resolver answers and cannot be canceled. Fails with the resolver's error,
+// unless the hosts file or a cache answers, and without a DNS name a NetBIOS query to the address.
+// The name is the choice of whoever answers. The port plays no part. Needs a started Winsock.
+// Blocks until the resolver answers and cannot be canceled. Fails with the resolver's error,
 // kHostNotFound when there is no name.
 [[nodiscard]] Result<std::wstring> LookUpHostName(const IpEndpoint& address);
 

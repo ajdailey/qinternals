@@ -154,6 +154,7 @@
 #define IDS_CAPTURE_LOAD_NO_FILE 515
 #define IDS_CAPTURE_LOAD_IN_USE 516
 #define IDS_CAPTURE_LOAD_ACCESS_DENIED 517
+#define IDS_CAPTURE_LOAD_ELEVATED 518
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

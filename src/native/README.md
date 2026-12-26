@@ -30,7 +30,7 @@ zeros.
 | `threads.h` | Thread names, listing, start modules, priority, waits and termination, kernel events. Only `src/workers` starts threads |
 | `stack_capture.h` | Another thread's stack ([below](#stack-capture)) |
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
-| `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
+| `console_output.h` | Text to a console, or UTF-8 to a file or pipe ([below](#standard-streams)) |
 | `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, ordinal comparison without case, and the invariant upper-case table of every UTF-16 code unit |
 | `processes.h` | Process list, system counters, `ProcessHandle` and `QueryNtImagePath`, the NT path of the file the kernel created a process from. `AccountNameOfSid` can block on a domain controller |
 | `process_command_line.h` | A running process's command line, through a `ProcessHandle` |
@@ -272,6 +272,18 @@ identity is on a volume `OpenFile::EntryPlaceIds` marks.
 DOS name against a volume GUID name. Final paths compare in one form: `\\?\` dropped, `\\?\UNC\` as
 `\\`, `\\?\Volume{guid}\` kept for a volume without a drive letter.
 
+## Standard streams
+
+`WriteStandardLine` writes a line that can hold text QInternals did not choose:
+
+| `LineKind` | Console | File or pipe |
+|---|---|---|
+| `kText` | Hidden characters as marks (`VisibleText`, `common`) | The same |
+| `kCsv` | The same | Exact |
+
+`WriteStandard` writes its text as given, for a line that is already clean. An unpaired surrogate
+becomes U+FFFD in a file or pipe: a file name can hold one, and it must not end the output.
+
 ## Signatures
 
 `ReadSignature` runs `WinVerifyTrust` on an `OpenFile`: the signature in the file first, then, when
@@ -294,6 +306,11 @@ an MD2 or MD4 hash is refused (`WTD_DISABLE_MD2_MD4`).
   older driver packages use. A search that finds no catalog therefore hashes the
   file twice.
 - Of several catalogs the first that verifies decides, else the first whose signature names a signer.
+- A certificate chain must end in a root the machine trusts. Windows also accepts the roots of the
+  current user, a store any program of the user can write, so `AddChain` (`signature_chain.h`) asks
+  the machine's chain engine (`HCCE_LOCAL_MACHINE`) for the root of each chain, the time stamp's too. A
+  root it does not trust sets `kChainUntrustedRoot`, and `kTrustUntrustedRoot` in place of code 0. The
+  roots of a domain's policy and of an enterprise are in the machine's stores and stay trusted.
 - For a file without a signature, a catalog search that does not reach its end fails the call, unless
   it has found a signer.
 
@@ -310,7 +327,7 @@ The mode decides what goes to the network:
 
 | `RevocationMode` | Network |
 |---|---|
-| `kOnline` | Windows asks the servers the certificates name for revocation data, and downloads an issuer certificate the signature lacks |
+| `kOnline` | Windows asks the servers the certificates name for revocation data, and downloads an issuer certificate the signature lacks. It can also download an update of the trusted roots from Microsoft |
 | `kCacheOnly` | No request (`WTD_CACHE_ONLY_URL_RETRIEVAL`; measured on 26300) |
 
 The call cannot be interrupted. Online it can wait 40 s or more for servers that do not answer, so
@@ -635,6 +652,8 @@ The executable is `qi_native_test` where the area names no other.
 | `FileIdentityTest` | With `FileIdInfo` failing as on FAT32, a FAT32 volume's ID is the volume serial and file index; an NTFS volume, a failed file system read, a failed `GetFileInformationByHandle` and another `FileIdInfo` error give an error |
 | `OpenFileTest` | Opened with read sharing alone, a file cannot be renamed and another reader still opens it; a replaced file is read as it was opened; a write by another program shows in a second identity, one of the same size with its last write time set back too; a pipe server can only identify the reader |
 | `CatalogSearchTest`, `DecidingSignatureTest` | Over fake searches: SHA-1 after SHA-256, the catalog that decides among several, a search that fails part way; which of the file's own results are searched for, and that only a catalog that verifies replaces one |
+| `SignatureChainTest` | A chain whose root the machine does not trust, made by a chain engine with that root alone: the code of an untrusted root in place of 0, any other code kept |
+| `ConsoleOutputTest` | Into a file as stdout: a lone surrogate replaced and the output going on, exact CSV, marked text; marks in every line for a console |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
 | Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, and leaves nothing without one or after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
