@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cwchar>
 #include <memory>
 #include <optional>
 #include <string>
@@ -199,17 +198,14 @@ void ProcessesPage::OnDisplayInfo(LVITEMW& item) const {
     return;  // A row of a longer list, asked for while the count changes.
   }
   const std::optional<ProcessColumn> column = columns_.At(item.iSubItem);
-  if ((item.mask & LVIF_TEXT) != 0 && item.pszText != nullptr && item.cchTextMax > 0 && column) {
-    const std::wstring text =
-        CellText(*process, *column, words_,
-                 {.file = FactsOf(*process),
-                  .physical_bytes = rows_->physical_bytes,
-                  .traffic_status = state_.traffic.status,
-                  .traffic = state_.traffic_in_rows ? rows_->traffic.get() : nullptr,
-                  .disk_status = state_.disk_counters.status,
-                  .disk = state_.disk_in_rows ? rows_->disk.get() : nullptr});
-    static_cast<void>(wcsncpy_s(item.pszText, static_cast<std::size_t>(item.cchTextMax),
-                                text.c_str(), _TRUNCATE));
+  if ((item.mask & LVIF_TEXT) != 0 && column) {
+    SetItemText(item, CellText(*process, *column, words_,
+                               {.file = FactsOf(*process),
+                                .physical_bytes = rows_->physical_bytes,
+                                .traffic_status = state_.traffic.status,
+                                .traffic = state_.traffic_in_rows ? rows_->traffic.get() : nullptr,
+                                .disk_status = state_.disk_counters.status,
+                                .disk = state_.disk_in_rows ? rows_->disk.get() : nullptr}));
   }
   if ((item.mask & LVIF_IMAGE) != 0) {
     item.iImage =

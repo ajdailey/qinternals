@@ -182,18 +182,12 @@ TEST(JudgeTest, RevokedAndUnreadable) {
   EXPECT_EQ(unreadable.error, L"WinVerifyTrust: HRESULT 0x80092003");
 }
 
-TEST(JudgeTest, TheSignersNameIsOneLine) {
+TEST(JudgeTest, TheSignersNameIsExact) {
   SignatureFacts facts = GoodFacts();
-  facts.signer = L"Mock\r\n\x1B[31mSigner";
+  facts.signer = L"Mock\r\n\x1B[31m Signer\x202E";
   facts.catalog = true;
   const Signature signature = Judge(facts, RevocationMode::kOnline);
-  EXPECT_EQ(signature.signer, L"Mock   [31mSigner");
-  for (const wchar_t control : {L'\x7F', L'\x80', L'\x9B', L'\x9F'}) {
-    facts.signer = std::wstring(1, control) + L"31mMock";
-    EXPECT_EQ(Judge(facts, RevocationMode::kOnline).signer, L" 31mMock");
-  }
-  facts.signer = L"Mock\xA0Signer";
-  EXPECT_EQ(Judge(facts, RevocationMode::kOnline).signer, facts.signer);
+  EXPECT_EQ(signature.signer, facts.signer);
   EXPECT_TRUE(signature.catalog);
   EXPECT_EQ(signature.mode, RevocationMode::kOnline);
 }

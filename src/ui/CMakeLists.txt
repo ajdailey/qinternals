@@ -74,8 +74,8 @@ target_link_libraries(
   PRIVATE qi::ui_native qi::native comctl32 comdlg32 dwmapi gdi32 ole32 oleaut32 shell32 user32
           uxtheme)
 
-# Default lane: the header totals' text, without a window.
-qi_add_test(ui test/header_text_test.cpp)
+# Default lane: the header totals' text and a list cell's, without a window.
+qi_add_test(ui test/header_text_test.cpp test/item_text_test.cpp)
 
 # ui_test.rc gives the executable the GUI's strings, icons, the About strings and the program's
 # manifest (Common Controls 6, per-monitor DPI), so the linker writes none.

@@ -269,16 +269,16 @@ TEST_F(QicWriterTest, ACaptureWithoutRowsKeepsItsPlace) {
   EXPECT_EQ(loaded.events, kReleased);
 }
 
-// Both reasons go to a console: a file must not control it or write lines of its own there.
-TEST_F(QicWriterTest, AReasonIsReadWithoutControlCharacters) {
+// A loaded reason is exact; the output that shows it marks what does not show.
+TEST_F(QicWriterTest, AReasonIsReadAsItWasSaved) {
   CaptureFacts facts = test::MockFacts();
   facts.reason = L"a\x1b[2J\r\nqi: b\x7f\x9b";
   facts.filter_reason = L"c\t\x0085";
   ASSERT_TRUE(QicWriter(facts).Write(StoreView(), Path(), {}, &NoProgress).has_value());
   const Result<LoadedCapture> loaded = QicReader().Load(Path(), {});
   ASSERT_TRUE(loaded.has_value()) << loaded.error().ToString();
-  EXPECT_EQ(loaded->facts.reason, L"a [2J  qi: b  ");
-  EXPECT_EQ(loaded->facts.filter_reason, L"c  ");
+  EXPECT_EQ(loaded->facts.reason, facts.reason);
+  EXPECT_EQ(loaded->facts.filter_reason, facts.filter_reason);
 }
 
 // The names a PC gives paths: only those the strings use, and a drive that came later.

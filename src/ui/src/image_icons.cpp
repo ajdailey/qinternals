@@ -8,7 +8,6 @@
 #include <wil/resource.h>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -34,15 +33,20 @@ constexpr int kGrow = 64;  // Images the list makes room for at a time.
 }  // namespace
 
 wil::unique_hicon LoadImageIcon(const std::wstring& path, int side) {
-  // The declaration reads MAX_PATH characters.
-  std::array<wchar_t, MAX_PATH> name{};
-  if (path.empty() || path.size() >= name.size() || !native::OnLocalDrive(path)) {
+  if (path.empty() || !native::OnLocalDrive(path)) {
     return {};
   }
-  std::ranges::copy(path, name.begin());
+  // The prefix opens a long path whatever the system's setting for long paths.
+  constexpr std::wstring_view kLongPath = LR"(\\?\)";
+  std::wstring name = path;
+  if (name.size() >= MAX_PATH && !name.starts_with(kLongPath)) {
+    name.insert(0, kLongPath);
+  }
+  // The declaration reads MAX_PATH characters: a shorter path has NULs after it.
+  name.resize(std::max<std::size_t>(name.size(), MAX_PATH));
   HICON icon = nullptr;
   UINT id = 0;
-  const UINT found = PrivateExtractIconsW(name.data(), 0, side, side, &icon, &id, 1, 0);
+  const UINT found = PrivateExtractIconsW(name.c_str(), 0, side, side, &icon, &id, 1, 0);
   // Of 0 icons, or 0xFFFFFFFF for a file not found, none is returned.
   return wil::unique_hicon(found == 1 ? icon : nullptr);
 }

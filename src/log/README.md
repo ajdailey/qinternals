@@ -20,9 +20,9 @@ Until `AttachFile` or `DiscardPending` runs, the writer keeps the lines at the f
 1,048,576 characters; the attach writes them first.
 
 Each line is `<ISO 8601 local time with offset> <LEVEL> [<thread>] <component> - <message>`, with
-the thread's id when it has no name. The C0 controls (CR, LF, TAB, ESC among them), DEL, NEL, U+2028
-and U+2029 become `_`, so a message cannot forge a second line or send an escape sequence to a
-console.
+the thread's id when it has no name. Its hidden characters, controls and line breaks among them, are
+U+FFFD (`MarkHidden`, `common` `visible_text.h`), so a message cannot forge a second line or send an
+escape sequence to a console.
 
 `WarningCount` counts the WARN and ERROR lines an output takes, since `ResetWarnings` (Show Log),
 for the status-bar marker. Under `-d error` with no debug log file attached, no output takes WARN
@@ -119,7 +119,7 @@ entries only, stored without compression:
 | Entry | Content |
 |---|---|
 | `log.txt` | The debug log file's last 16 MiB, or the recent lines when no file is attached |
-| `qinternals.conf` | The settings file, the values of `DiagnosticsInput::withheld_keys` replaced by `<set>` and an empty one left out (`symbols.server`, from `settings::kWithheldFromDiagnostics`); left out when missing |
+| `qinternals.conf` | The settings file; left out when missing. A line that has one of `DiagnosticsInput::withheld_keys` (`symbols.server`, from `settings::kWithheldFromDiagnostics`) anywhere, in any letter case, reads `<key>=<set>`, or is left out without a value. Any other line with `://`, and a file with a NUL, reads `<withheld>` |
 | `windows.txt` | The [About facts](../startup/README.md#about-facts) |
 | `probes.txt` | `native::FormatProbeReport` |
 | `capture-statistics.txt` | `CaptureStatistics::Text`: counts, never captured event data; `no capture` in this version |
@@ -133,7 +133,7 @@ A part that cannot be read becomes an entry holding the error.
 
 | Test | Guards |
 |---|---|
-| `LogTest` | Ring, levels, control characters and the WARN count; stderr in a child process |
+| `LogTest` | Ring, levels, hidden characters and the WARN count; stderr in a child process |
 | `LogFileTest` | Attach, roll, detach and pruning, with no handle leaked; the folder's hold is tested with fake files, so that no open file refuses the rename instead |
 | `WriterTest` | A stuck writer blocks no logging thread, and ends the shutdown with exit code 70 within 6 s, also after a join expiry; in child processes |
 | `LineFormatTest`, `CommandLineTest` | Line layout, level names and every refusal; replays the `cmdline` fuzz seeds |

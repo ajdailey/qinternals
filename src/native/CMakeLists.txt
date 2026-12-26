@@ -7,6 +7,7 @@ qi_add_core_library(
   src/console_output.cpp
   src/devices.cpp
   src/disk_counters.cpp
+  src/dns_names.cpp
   src/elevation.cpp
   src/endpoint_decoders.cpp
   src/endpoints.cpp
@@ -50,10 +51,12 @@ qi_add_core_library(
   src/replacing_file.cpp
   src/restart_event.cpp
   src/restricted_descriptor.cpp
+  src/reverse_name.cpp
   src/scoped_impersonation.cpp
   src/scoped_privilege.cpp
   src/services.cpp
   src/sha256.cpp
+  src/signature_chain.cpp
   src/signatures.cpp
   src/stack_capture.cpp
   src/string_table.cpp
@@ -75,8 +78,8 @@ set_source_files_properties(src/threads.cpp PROPERTIES COMPILE_OPTIONS /wd6258)
 target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcrypt crypt32 tdh
                                          winhttp wintrust)
 # The Compression API (cabinet), the disk interfaces (cfgmgr32), the endpoint tables, owner lookups
-# and interface counters (iphlpapi) and the name lookups (ws2_32).
-target_link_libraries(qi_native PRIVATE cabinet cfgmgr32 iphlpapi ws2_32)
+# and interface counters (iphlpapi) and the name lookups (dnsapi, ws2_32).
+target_link_libraries(qi_native PRIVATE cabinet cfgmgr32 dnsapi iphlpapi ws2_32)
 
 # Test fixtures (testing/include): loads, the unlink routine and a cycle in a child's loader list
 # for the module tests; loopback sockets for the endpoint tests; this process's working set and a
@@ -93,6 +96,7 @@ qi_add_test(
   native
   test/catalog_search_test.cpp
   test/compression_test.cpp
+  test/console_output_test.cpp
   test/disk_counters_test.cpp
   test/elevation_test.cpp
   test/endpoint_decoders_test.cpp
@@ -117,8 +121,10 @@ qi_add_test(
   test/replace_tries_test.cpp
   test/replacing_file_test.cpp
   test/restart_event_test.cpp
+  test/reverse_name_test.cpp
   test/scoped_state_test.cpp
   test/services_test.cpp
+  test/signature_chain_test.cpp
   test/signatures_test.cpp
   test/string_table_test.cpp
   test/string_table_test.rc
@@ -148,8 +154,8 @@ qi_add_test(
   test/wow64_check_test.cpp)
 # Elevated: SeDebugPrivilege, ETW sessions, a FAT32 VHD.
 qi_add_test(native LANE admin test/admin_test.cpp test/fat_volume_test.cpp)
-# The Internet: revocation data from the certificates' servers.
-qi_add_test(native LANE online test/signatures_online_test.cpp)
+# The Internet: revocation data from the certificates' servers, and DNS.
+qi_add_test(native LANE online test/dns_names_online_test.cpp test/signatures_online_test.cpp)
 # The signature tests read the signed dbghelp.dll beside the executable and build unsigned images.
 qi_use_symbol_dlls(qi_native_test qi_native_online_test)
 target_include_directories(qi_native_test PRIVATE "${PROJECT_SOURCE_DIR}/src/pe/test")

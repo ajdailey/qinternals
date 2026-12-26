@@ -141,8 +141,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
   if (!command_line) {
     // A GUI program has a stderr only when its parent redirected one.
     for (std::wstring& line : qi::startup::UsageLines(command_line.error())) {
-      line.append(L"\r\n");
-      static_cast<void>(qi::native::WriteStandard(qi::native::StandardStream::kError, line));
+      static_cast<void>(qi::native::WriteStandardLine(
+          qi::native::StandardStream::kError, std::move(line), qi::native::LineKind::kText));
     }
     return qi::log::kUsageExitCode;
   }
@@ -319,7 +319,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
   }
   // The task wrapper logged the start-up's failure; the shutdown has joined its thread.
   const std::wstring reason = startup.failure().value_or(open_failure);
-  static_cast<void>(qi::native::WriteStandard(
-      qi::native::StandardStream::kError, L"qinternals: no window opened: " + reason + L"\r\n"));
+  static_cast<void>(qi::native::WriteStandardLine(qi::native::StandardStream::kError,
+                                                  L"qinternals: no window opened: " + reason,
+                                                  qi::native::LineKind::kText));
   return kExitNoWindow;
 }

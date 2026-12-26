@@ -4,7 +4,6 @@
 #include <cstdint>
 
 #include "qi/common/error.h"
-#include "qi/common/one_line.h"
 
 namespace qi::enrich {
 namespace {
@@ -102,7 +101,7 @@ void JudgeChains(const SignatureFacts& facts, Signature& signature) noexcept {
 
 Signature Judge(const SignatureFacts& facts, RevocationMode mode) {
   Signature signature{
-      .mode = mode, .code = facts.code, .signer = OneLine(facts.signer), .catalog = facts.catalog};
+      .mode = mode, .code = facts.code, .signer = facts.signer, .catalog = facts.catalog};
   // A failed read first: what it left out looks like a damaged signature.
   if (const std::uint32_t failure = ReadFailure(facts); failure != 0) {
     SetUnreadable(signature, failure);

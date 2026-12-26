@@ -84,7 +84,7 @@ The test presets named like a build preset leave out three lanes, which have x64
 |---|---|---|
 | `admin` | `x64-debug-admin`, `x64-release-admin` | An elevated prompt |
 | `gui` | `x64-debug-gui`, `x64-release-gui` | An interactive desktop |
-| `online` | `x64-debug-online`, `x64-release-online` | The Internet: one signature check that asks the certificates' servers |
+| `online` | `x64-debug-online`, `x64-release-online` | The Internet: one signature check that asks the certificates' servers, host names from DNS, and a symbol file from Microsoft's symbol server |
 
 Neither the gate nor CI runs the `online` lane, so no test depends on the network. The gate runs the
 GUI lane elevated. For the standard-user pass, run `x64-release-gui` from a prompt

@@ -46,8 +46,8 @@ These features use the network:
 
 | Feature | Network use | How to turn it off |
 |---|---|---|
-| Address names on the Network tab and in `qi network` | A DNS reverse lookup for each remote address that Windows has not cached; the tab looks up only the rows on screen | Clear **Options > Resolve Addresses** (on by default); add `-n` to `qi network` |
-| Signature checks | Revocation data, and any issuer certificate a signature lacks, from the servers named in the certificates | Clear **Options > Check Revocation Online** (on by default); add `-c` to `qi modules` |
+| Address names on the Network tab and in `qi network` | Windows looks up the name of each remote address. For a public address it asks only DNS; for an address of your own network it can also ask that computer. The tab looks up only the rows on screen | Clear **Options > Resolve Addresses** (on by default); add `-n` to `qi network` |
+| Signature checks | Revocation data, and any issuer certificate a signature lacks, from the servers named in the certificates. Windows can also download an update of its trusted root certificates from Microsoft | Clear **Options > Check Revocation Online** (on by default); add `-c` to `qi modules` |
 | Symbol server | Downloads of symbol files from the server set in **Options > Symbols** | No server is set by default ([Symbol server](#symbol-server)) |
 
 ## Signature checks
@@ -84,7 +84,7 @@ which stays while the same file is mapped there.
 | `verified, revocation unknown: ...` | As `verified`, checked online, with no answer from the servers |
 | `unsigned` | No signature in the file or in a catalog |
 | `damaged signature` | The file, or a catalog that lists it, has a signature that cannot be read in full |
-| `not trusted: ...` | The reason, such as a file changed after it was signed, with the Windows error code, or `chain` and the certificate chain's error bits where the chain is the reason |
+| `not trusted: ...` | The reason, such as a file changed after it was signed or a root certificate that this computer does not trust, with the Windows error code, or `chain` and the certificate chain's error bits where the chain is the reason |
 | `revoked` | A certificate of the signature was revoked |
 | `(could not be read: ...)` | The error |
 | `(changed during the check)` | The file's content, name, links or attributes changed during the check |
@@ -93,6 +93,11 @@ which stays while the same file is mapped there.
 | `(no file)` | The row has no path |
 
 The signer name of a file that is not `verified` proves nothing.
+
+A root certificate that only the current user trusts does not count: any program the user runs could
+have added it. Such a file reads `not trusted: untrusted root certificate (0x800B0109)`. Root
+certificates that a domain, an organization's policy or an administrator installed for the computer
+count.
 
 ### What a verdict covers
 
@@ -227,7 +232,7 @@ These options add the signature and version of each row's file:
 
 | Option | Effect |
 |---|---|
-| `-s` | After each row: the file's verdict, signer, company, description and file version, separated by `\|`. With `-v`, six more CSV columns; the last is the mapped file where the row's path names a different file. A version that cannot be read prints as empty columns, as for a file without one. The rows print once every file is checked |
+| `-s` | After each row: the file's verdict, signer, company, description and file version, separated by `\|`. A `\|` in a path or in one of these texts prints as `U+FFFD`. With `-v`, six more CSV columns; the last is the mapped file where the row's path names a different file. A version that cannot be read prints as empty columns, as for a file without one. The rows print once every file is checked |
 | `-u` | As `-s`, but lists only the rows that are not plain `verified`. Rows with an unknown revocation status and rows without a file stay; a `verified` row with `(image not compared: ...)` does not |
 | `-c` | With `-s` or `-u`: uses only the revocation data in the Windows cache and contacts no certificate server. Without `-s` or `-u`, it has no effect |
 
@@ -254,8 +259,10 @@ network share are checked too. The verdicts are listed in [Signature checks](#si
 | `-v` | CSV with a header line |
 
 A text row shows the process, PID, protocol (`TCP`, `TCP6`, `UDP`, `UDP6`), local and remote end,
-state and service. An IPv6 address shows in brackets. The CSV puts each port in its own column, in
-decimal, and adds the socket's creation time in UTC.
+state and service. An IPv6 address shows in brackets. The host name of a remote address follows it in
+parentheses, for example `198.51.100.7:https (mock.test)`. The CSV puts each port in its own column,
+in decimal, and adds the socket's creation time in UTC. Its last column, **Remote name**, has the
+host name.
 
 - The process column reads `(no process)` for PID 0, which a connection in `TIME_WAIT` has, and
   `(exited)` for a socket whose process has ended.
@@ -263,12 +270,26 @@ decimal, and adds the socket's creation time in UTC.
   service in a shared `svchost.exe`, and the file name for any other process.
 - `qi network` reads the endpoint tables once and does not count bytes.
 
-Without `-n`, `qi network` resolves each remote address to a host name. This sends a DNS reverse
-lookup for each address the Windows resolver has not cached; unspecified and loopback addresses are
-never looked up. Local addresses always print as numbers. A port shows its name from the local
-services file where one is listed, which sends nothing, and otherwise its number. The rows print
-once every lookup has answered, or 5 s after the lookups start; an address without an answer by
-then prints as numbers. Four lookups run at once.
+Without `-n`, `qi network` asks Windows for the host name of each remote address. Who is asked
+depends on the address:
+
+| Remote address | Who is asked |
+|---|---|
+| Your own network: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10 | The hosts file, then your DNS server. According to Microsoft, Windows then sends a NetBIOS request to the computer at that address |
+| Public: every other address | The hosts file, then your DNS server. The remote computer is not asked |
+| Unspecified or loopback | Nobody |
+
+- An address is judged by its range. A computer on your network with a public address, such as a
+  global IPv6 address, shows a name only if DNS or the hosts file has one. So does an address in
+  100.64.0.0/10, which Internet providers share among customers.
+- A port shows its name from the local services file where one is listed, which sends nothing, and
+  otherwise its number.
+- The rows print once every lookup has answered, or 5 s after the lookups start. An address without
+  an answer by then prints without a name. Four lookups run at once.
+
+Whoever controls an address's reverse DNS zone, or a computer of your network that answers for
+itself, chooses the host name, so the name proves nothing. An answer that is an address, or has
+characters a host name cannot have, is not shown.
 
 | Exit code | Meaning |
 |---|---|
@@ -357,7 +378,7 @@ QInternals that saved it: a later version may not open it. To keep a recording, 
 
 1. Run `qi capture --load <file.qic> -o <file.csv>`, for example
    `qi capture --load C:\Captures\mock.qic -o C:\Captures\mock.csv`. Administrator rights are not
-   needed.
+   needed. In a terminal that has them, `qi` prints a line that says so.
 2. Wait until `qi` prints the number of rows written.
 
 Without `-o`, `qi` prints only the counts of the recording.
@@ -383,8 +404,26 @@ Without `-o`, `qi` prints only the counts of the recording.
 
 ### CSV output
 
-A CSV field that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a
-leading `'`, so a spreadsheet does not run it as a formula.
+The names, paths and command lines in a CSV file are exact. Only a `'` is added where a spreadsheet
+could otherwise run a text as a formula:
+
+- before `=`, `+`, `-` or `@`, also in their full-width forms, at the start of a field and after a
+  semicolon, tab or line break in it;
+- before a tab or line break at the start of a field.
+
+This protects a spreadsheet that splits the file at commas, semicolons or tabs. One set to split at
+another character can still read part of a field as a formula: import the columns as text there.
+
+### Characters that do not show
+
+The window, the terminal and the log show each character that has no sign of its own, or that changes
+the direction of the text around it, as `U+FFFD` (a question mark in a diamond in most fonts). A
+program can use such characters to make its name look like another one. Text in every language, emoji
+and combining characters are shown as they are.
+
+- A CSV file or a capture file keeps the characters, and so does CSV that you send to a file or
+  another program. CSV printed in a terminal has the marks.
+- Text copied from the window keeps the characters.
 
 ## Symbol server
 
@@ -445,7 +484,7 @@ each architecture:
 | Path | Contents |
 |---|---|
 | `apps/` | Entry points, manifests and resources of `qinternals.exe` and `qi.exe` |
-| `src/common/` | Error codes, result type, the `LogSink` interface, process identity, CSV fields, text on one line and version |
+| `src/common/` | Error codes, result type, the `LogSink` interface, process identity, CSV fields, text without hidden characters and version |
 | [`src/native/`](src/native/README.md) | Native-access library: owner types, scoped token state, undocumented-interface probes and layout tables |
 | [`src/workers/`](src/workers/README.md) | Thread pools, dedicated and terminable threads, the task wrapper, dispatchers and the ordered shutdown |
 | [`src/log/`](src/log/README.md) | App log and debug log file |

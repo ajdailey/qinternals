@@ -136,16 +136,16 @@ TEST(CsvExporterTest, TheFileHasTheseBytes) {
       "Command Line,Stack\r\n"
       "2026-12-22 11:00:00.0000001,\"a,b.exe\",4000,8,WriteFile,"
       "\"\\Device\\Mock\\line\nbreak \xE4\xB8\xAD.txt\",SUCCESS,"
-      "Offset: 16; Length: 5; Transferred: 4,1.2345678,,,"
+      "\"Offset: 16; Length: 5; Transferred: 4\",1.2345678,,,"
       "\"m,1.dll+0xA2B; 0xFFFFF80000000010\"\r\n"
       "2026-12-22 11:00:00.0000002,,,,,,,3 events dropped (buffer full),,,,\r\n"
       "2026-12-22 11:00:01.0000000,\"a,b.exe\",4000,8,RegQueryValue,"
       "\"(not captured)\\Flag \"\"word\"\"\",(not captured),"
-      "Class: 2; Query result: (not captured),,,,\r\n"
+      "\"Class: 2; Query result: (not captured)\",,,,\r\n"
       "2026-12-22 11:00:01.0000000,\"a,b.exe\",4000,0,ReadFile,(not captured),(no completion),"
-      "Offset: 0; Length: 0,,,,\r\n"
+      "\"Offset: 0; Length: 0\",,,,\r\n"
       "2026-12-22 11:00:02.0000000,'=mock.exe,4000,9,Process Start,\\Device\\Mock\\=mock.exe,"
-      "(not captured),Parent PID: 4000; Command line: mock \xC3\xA9 (cut short),,4,"
+      "(not captured),\"Parent PID: 4000; Command line: mock \xC3\xA9 (cut short)\",,4,"
       "mock \xC3\xA9 (cut short),\r\n");
 }
 

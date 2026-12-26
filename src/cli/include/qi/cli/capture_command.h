@@ -19,7 +19,9 @@ namespace qi::cli {
 // also runs Finish once the dispatcher has stopped.
 class CaptureCommand {
  public:
-  CaptureCommand(log::CaptureArguments arguments, CaptureTexts texts, LineWriter err);
+  // `elevated`: the process has administrator rights. A load then says that it needs none.
+  CaptureCommand(log::CaptureArguments arguments, CaptureTexts texts, LineWriter err,
+                 bool elevated);
   CaptureCommand(const CaptureCommand&) = delete;
   CaptureCommand& operator=(const CaptureCommand&) = delete;
   CaptureCommand(CaptureCommand&&) = delete;
@@ -47,6 +49,7 @@ class CaptureCommand {
   class Output;
 
   log::CaptureArguments arguments_;
+  bool elevated_;
   std::unique_ptr<Output> output_;
   std::unique_ptr<controllers::CaptureController> controller_;
   int exit_code_ = kHandlesFailed;

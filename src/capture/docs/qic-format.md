@@ -72,8 +72,8 @@ Stored as it is, never compressed, at offset 0.
 | Text | Why the capture ended by itself or is incomplete | 4,096 units |
 | Text | Why volume queries and device control are not available | 4,096 units |
 
-The writer cuts a longer reason. The reader gives both with each control character as a space, since
-`qi` prints them. A file without rows has the number that the next row would have had.
+The writer cuts a longer reason. The reader gives both as saved: the output that shows one marks its
+hidden characters. A file without rows has the number that the next row would have had.
 
 ## Tables
 
