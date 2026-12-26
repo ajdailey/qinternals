@@ -95,6 +95,28 @@ class ReadOnlyFolder {
   fs::path folder_;
 };
 
+// A file at the limit on keys: each change is saved and read back, with one WARN.
+TEST(StoreTest, AChangeIsSavedInAFileAtTheLimitOnKeys) {
+  const ScopedTempDir dir;
+  std::string text;
+  for (std::size_t i = 0; i < kMostSettingsKeys; ++i) {
+    text += std::format("mock.{}=\n", i);
+  }
+  WriteAll(dir.path() / L"qinternals.conf", text);
+  const PortableLocation location(dir.path().wstring());
+  RecordingLogSink log;
+  SettingsStore store(location, log);
+  const Settings changed = store.Load().WithTheme(ThemeSetting::kDark);
+  ASSERT_TRUE(store.Save(changed));
+  ASSERT_TRUE(store.Save(changed.WithLogFile(true)));
+  EXPECT_EQ(log.Count(L"WARN"), 1U);
+  SettingsStore again(location, log);
+  const Settings read = again.Load();
+  EXPECT_EQ(read.theme(), ThemeSetting::kDark);
+  EXPECT_TRUE(read.log_file());
+  EXPECT_EQ(read.values().size(), kMostSettingsKeys);
+}
+
 TEST(StoreTest, AMissingFileLoadsDefaultsAndASaveReadsBack) {
   const ScopedTempDir dir;
   const PortableLocation location(dir.path().wstring());

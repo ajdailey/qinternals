@@ -53,7 +53,11 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 
 `SerializeSettings` refuses what `ParseSettings` would not read back and anything over 1 MiB or
 1,000 keys.
-`Settings` keeps keys this version does not read, so a save preserves them.
+`Settings` keeps keys this version does not read, so a save preserves them. When a change would make
+the file too large or give it too many keys, `SettingsStore::Save` leaves keys out until it fits
+(`detail::MakeRoom`), with one WARN for the run: first keys this version does not read, then column
+sets and highlight choices. Every other key it reads stays, so another program cannot stop the
+saves by filling the file.
 
 | Key | Values | Default |
 |---|---|---|
@@ -123,7 +127,8 @@ would replace them.
 |---|---|
 | `SettingsFileTest` | The format and each refusal, the cap, the limit on keys, and `view.theme`; replays the `settings` fuzz seeds |
 | `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes; `%LOCALAPPDATA%` changes nothing |
-| `StoreTest` | The file is never lost, and a folder or file that cannot be used logs one WARN or ERROR, not one per save; the executable's folder is never written in installed mode |
+| `MakeRoomTest` | The keys a save leaves out over the limits on keys and bytes, and those it keeps |
+| `StoreTest` | The file is never lost, a change is saved in a file at the limit on keys, and a folder or file that cannot be used logs one WARN or ERROR, not one per save; the executable's folder is never written in installed mode |
 
 The `settings` fuzz target (`fuzz/settings`) checks that what parses serializes and parses back to
 the same values.
