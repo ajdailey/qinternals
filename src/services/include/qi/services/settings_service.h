@@ -105,7 +105,8 @@ class SettingsService : public NetworkChoices {
                                      Completion<void> done) = 0;
   // Continuous: the first of several failed saves, a failure that turns out to last for the run,
   // and the save that ends them, coalesced, until StopWatchingSaves or a later WatchSaves, which
-  // replaces `updates`. Nothing while every save succeeds.
+  // replaces `updates`. A load that left saving disabled for the run is delivered at once. Nothing
+  // while every save succeeds.
   virtual void WatchSaves(std::uint64_t generation, Updates<SaveState> updates) = 0;
   virtual void StopWatchingSaves() = 0;
   // Continuous: whether Windows' app mode is dark, read on the I/O pool. `background` must not

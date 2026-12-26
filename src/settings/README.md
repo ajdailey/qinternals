@@ -90,7 +90,7 @@ the file:
 |---|---|---|
 | Malformed or over 1 MiB | One WARN | The first copies the file to `qinternals.conf.invalid`; for a copy that fails, see the next table |
 | `version` above 1 (a later QInternals) | One WARN | Disabled: the file is never overwritten |
-| Not readable (sharing, access) | One WARN | Disabled for the run, no quarantine |
+| Not readable (access, a link), or still open in another program after about 250 ms | One WARN | Disabled for the run, no quarantine |
 
 `Save` writes a temporary file in the same folder and renames it to the file
 (`native::WriteFileReplacing`, tried 10 times 25 ms apart on a sharing violation or access denied).
@@ -110,8 +110,9 @@ A failed save disables saving for the run only when trying again would fail alik
 While saving stays enabled, the first failure is one WARN and the next ones are DEBUG until a save
 succeeds, which is one INFO line. The caller saves again
 ([services README](../services/README.md#settings-flush)). Once disabled, `Save` fails without
-logging. A file that `Load` could not read disables saving also when another program only had it open: its
-choices are unknown, and a save would replace them.
+logging. `Load` reads a file in use again every 25 ms until 250 ms have passed, on the worker
+of the start-up. A file it still cannot read disables saving: its choices are unknown, and a save
+would replace them.
 
 ## Testing
 

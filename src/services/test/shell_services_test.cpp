@@ -221,6 +221,34 @@ TEST(ShellServicesTest, AppModeReads) {
   EXPECT_TRUE(*mode.result);
 }
 
+// A file of a later version leaves saving disabled at the load, before any choice.
+TEST(ShellServicesTest, ALoadThatDisabledSavingIsDeliveredToTheWatchOnce) {
+  Harness harness;
+  std::ofstream(harness.folder() / settings::kSettingsFileName) << "version=2\n";
+  const settings::PortableLocation location(harness.folder().wstring());
+  settings::SettingsStore store(location, harness.log());
+  static_cast<void>(store.Load());
+  workers::Workers workers({}, harness.log());
+  const ShellServices services = MakeShellServices({.workers = &workers,
+                                                    .dispatcher = &harness.dispatcher(),
+                                                    .log = &harness.log(),
+                                                    .location = &location,
+                                                    .store = &store,
+                                                    .program = L"mock",
+                                                    .probe_report = {}},
+                                                   settings::Settings());
+  std::vector<bool> for_the_run;
+  services.settings->WatchSaves(kGeneration, [&for_the_run](std::uint64_t, const SaveState& state) {
+    for_the_run.push_back(state.error.has_value() && state.for_the_run);
+  });
+  static_cast<void>(harness.dispatcher().Drain());
+  EXPECT_EQ(for_the_run, std::vector<bool>{true});
+  services.settings->SaveTheme(ThemeChoice::kDark);
+  workers.Shutdown(workers::Trigger::kRunEnd);
+  static_cast<void>(harness.dispatcher().Drain());
+  EXPECT_EQ(for_the_run, std::vector<bool>{true}) << "the choice's save tells nothing new";
+}
+
 // The flush's completion finds the newest choice in the file, whatever save was queued before it.
 TEST(ShellServicesTest, FlushCompletesWithTheNewestSettingsWritten) {
   Harness harness;

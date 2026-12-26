@@ -31,6 +31,7 @@
 #include "qi/services/operation.h"
 #include "qi/settings/location.h"
 #include "qi/settings/settings.h"
+#include "qi/settings/store.h"
 #include "qi/startup/about.h"
 #include "qi/workers/dispatcher.h"
 #include "qi/workers/operation.h"
@@ -125,6 +126,9 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
       : ServiceBase(std::move(shell)),
         shared_(std::move(shared)),
         saves_(*context().dispatcher, L"saves watch") {
+    if (context().store != nullptr && context().store->disabled()) {
+      unsavable_ = {.error = context().store->disabled(), .for_the_run = true};
+    }
     shared_->SetSaveListener([watch = saves_](const SaveState& state) { watch.Offer(state); });
   }
 
@@ -194,6 +198,9 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
 
   void WatchSaves(std::uint64_t generation, Updates<SaveState> updates) override {
     saves_.Watch(generation, std::move(updates));
+    if (unsavable_.error) {
+      saves_.Offer(unsavable_);
+    }
   }
   void StopWatchingSaves() override { saves_.Stop(); }
 
@@ -218,6 +225,7 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
  private:
   std::shared_ptr<SharedSettings> shared_;
   detail::CoalescedWatch<SaveState> saves_;
+  SaveState unsavable_;  // Without an error, unless the load left saving disabled.
 };
 
 // The About lines as text, one fact per line.

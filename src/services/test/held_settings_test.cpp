@@ -130,14 +130,15 @@ class HeldSettingsTest : public ::testing::Test {
   log::Log context_log_{{}};
   settings::PortableLocation location_{folder_.path().wstring()};
   std::atomic<int> writes_{0};
-  settings::SettingsStore store_{location_, log_,
-                                 [this](const native::HeldDirectory& folder, std::wstring_view name,
-                                        std::span<const std::byte> bytes) {
-                                   Result<void> written =
-                                       native::WriteFileReplacing(folder, name, bytes);
-                                   ++writes_;
-                                   return written;
-                                 }};
+  settings::SettingsStore store_{
+      location_,
+      log_,
+      {.write = [this](const native::HeldDirectory& folder, std::wstring_view name,
+                       std::span<const std::byte> bytes) {
+        Result<void> written = native::WriteFileReplacing(folder, name, bytes);
+        ++writes_;
+        return written;
+      }}};
   std::mutex mutex_;
   std::vector<std::optional<bool>> reports_;
   wil::unique_hfile held_;

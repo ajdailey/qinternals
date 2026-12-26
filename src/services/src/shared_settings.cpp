@@ -30,7 +30,11 @@ constexpr std::chrono::milliseconds kSavePoll{10};
 
 SharedSettings::SharedSettings(ShellContext context, settings::Settings initial,
                                SaveRetries retries)
-    : context_(std::move(context)), retries_(retries), current_(std::move(initial)) {}
+    : context_(std::move(context)), retries_(retries), current_(std::move(initial)) {
+  if (context_.store != nullptr && context_.store->saving_disabled()) {
+    reported_ = true;  // SettingsService::WatchSaves delivers it at once.
+  }
+}
 
 void SharedSettings::SetSaveListener(std::function<void(const SaveState&)> listener) {
   listener_ = std::move(listener);

@@ -98,13 +98,14 @@ class SharedSettingsTest : public ::testing::TestWithParam<First> {
   log::Log log_{{}};
   settings::PortableLocation location_{folder_.path().wstring()};
   settings::SettingsStore store_{
-      location_, log_,
-      [this](const native::HeldDirectory& folder, std::wstring_view name,
-             std::span<const std::byte> bytes) {
+      location_,
+      log_,
+      {.write = [this](const native::HeldDirectory& folder, std::wstring_view name,
+                       std::span<const std::byte> bytes) {
         constexpr std::uint32_t kErrorDiskFull = 112;
         return disk_full_ ? std::unexpected(Error::Win32(kErrorDiskFull, L"mock write"))
                           : native::WriteFileReplacing(folder, name, bytes);
-      }};
+      }}};
   std::counting_semaphore<> pool_{0};  // Ends the task that holds the pool's one thread.
   workers::Workers workers_{{.io_threads = 1}, log_};
   std::shared_ptr<SharedSettings> shared_ =

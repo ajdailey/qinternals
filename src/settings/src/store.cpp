@@ -1,8 +1,10 @@
 #include "qi/settings/store.h"
 
+#include <chrono>
 #include <expected>
 #include <format>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,9 @@ constexpr std::uint32_t kFileTooLarge = 223;  // ERROR_FILE_TOO_LARGE
 constexpr std::uint32_t kInvalidData = 13;    // ERROR_INVALID_DATA
 // The largest file the quarantine copies; a larger one disables saving instead.
 constexpr std::uint64_t kQuarantineCap = 64ULL * 1024 * 1024;
+// How long Load tries to read a file in use, and the pause between two tries.
+constexpr std::chrono::milliseconds kReadBound{250};
+constexpr std::chrono::milliseconds kReadPause{25};
 
 [[nodiscard]] std::wstring_view ProblemText(SettingsProblem problem) noexcept {
   switch (problem) {
@@ -43,8 +48,10 @@ constexpr std::uint64_t kQuarantineCap = 64ULL * 1024 * 1024;
 
 }  // namespace
 
-SettingsStore::SettingsStore(const SettingsLocation& location, LogSink& log, Writer write) noexcept
-    : location_(&location), log_(&log), write_(std::move(write)) {}
+void Pause(std::chrono::milliseconds time) { std::this_thread::sleep_for(time); }
+
+SettingsStore::SettingsStore(const SettingsLocation& location, LogSink& log, StoreParts parts)
+    : location_(&location), log_(&log), parts_(std::move(parts)) {}
 
 void SettingsStore::Log(LogLevel level, const std::wstring& message) const noexcept {
   if (log_->Enabled(level)) {
@@ -64,6 +71,23 @@ Result<void> SettingsStore::NotSaved(const Error& error) {
   return std::unexpected(error);
 }
 
+Result<std::vector<std::byte>> SettingsStore::ReadFile(const native::HeldDirectory& folder) const {
+  const std::chrono::steady_clock::time_point until = parts_.now() + kReadBound;
+  for (;;) {
+    Result<std::vector<std::byte>> bytes =
+        native::ReadFileCapped(folder, kSettingsFileName, kSettingsFileCap);
+    if (bytes || bytes.error().code() != kSharing) {
+      return bytes;
+    }
+    // The bound is on the time: a read of a file with an opportunistic lock waits by itself.
+    if (parts_.now() >= until) {
+      return std::unexpected(Error::Win32(
+          kSharing, bytes.error().operation() + L": another program has the file open"));
+    }
+    parts_.pause(kReadPause);
+  }
+}
+
 Settings SettingsStore::Load() {
   const Result<native::HeldDirectory> folder = location_->Hold(Create::kNo);
   if (!folder) {
@@ -78,8 +102,7 @@ Settings SettingsStore::Load() {
     return {};
   }
   const std::wstring path = folder->Child(kSettingsFileName);
-  const Result<std::vector<std::byte>> bytes =
-      native::ReadFileCapped(*folder, kSettingsFileName, kSettingsFileCap);
+  const Result<std::vector<std::byte>> bytes = ReadFile(*folder);
   if (!bytes) {
     const std::uint32_t code = bytes.error().code();
     if (code == kFileNotFound || code == kPathNotFound) {
@@ -141,7 +164,7 @@ Result<void> SettingsStore::Save(const Settings& settings) {
     // A capped read and a replace: never written through a link at either name.
     const Result<std::vector<std::byte>> original =
         native::ReadFileCapped(*folder, kSettingsFileName, kQuarantineCap);
-    const Result<void> copied = original ? write_(*folder, invalid, *original)
+    const Result<void> copied = original ? parts_.write(*folder, invalid, *original)
                                          : Result<void>(std::unexpected(original.error()));
     if (!copied) {
       const std::uint32_t code = copied.error().code();
@@ -160,7 +183,7 @@ Result<void> SettingsStore::Save(const Settings& settings) {
     }
     quarantine_ = false;
   }
-  if (const Result<void> written = write_(*folder, kSettingsFileName, *bytes); !written) {
+  if (const Result<void> written = parts_.write(*folder, kSettingsFileName, *bytes); !written) {
     const std::uint32_t code = written.error().code();
     if (code == kAccessDenied || code == kWriteProtect) {
       Disable(written.error(),

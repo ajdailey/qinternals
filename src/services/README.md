@@ -339,7 +339,7 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `SettingsService::SaveTheme` | I/O | Continuous | Nothing: saves `view.theme` |
 | `SettingsService::SaveSignatureOptions` | I/O | Continuous | Nothing: saves the `signatures.` keys |
 | `SettingsService::SaveProcessesView` | I/O | Continuous | Nothing: saves the `processes.` keys ([settings README](../settings/README.md)) |
-| `SettingsService::WatchSaves` | The saving thread | Continuous | The first of several failed saves, a failure that turns out to last for the run, and the save that ends them, coalesced |
+| `SettingsService::WatchSaves` | The saving thread | Continuous | The first of several failed saves, a failure that turns out to last for the run, and the save that ends them, coalesced; at once a load that left saving disabled |
 | `SettingsService::Flush` | I/O | Busy | Whether the choices are in the file ([Settings flush](#settings-flush)) |
 | `RestartService::Restart` | I/O | Busy | Success once the elevated instance's window shows ([Elevated restart](#elevated-restart)) |
 | `SymbolService::Test` | I/O | Busy | The name of `NtClose` in this system's `ntdll.dll`, from its PDB found in the cache or downloaded ([Symbols](#symbols)) |
