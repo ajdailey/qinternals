@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -82,9 +83,14 @@ class Merger {
   void SetKeyBlocks(KeyBlockNames names) { block_names_ = std::move(names); }
   // Records of `channel` up to `now` can be missing without a marker so far.
   void MissingUpTo(Channel channel, std::int64_t now) { key_blocks_.Restart(channel, now); }
-  [[nodiscard]] const KeyBlockCounts& key_block_counts() const noexcept {
-    return key_blocks_.counts();
+  // The sessions counted a loss by `now` that has no marker: a key's name from before it can be
+  // another key's.
+  void LostUpTo(std::int64_t now) {
+    MissingUpTo(Channel::kKernel, now);
+    MissingUpTo(Channel::kManifest, now);
+    keys_lost_ = std::max(keys_lost_, now);
   }
+  [[nodiscard]] KeyBlockCounts key_block_counts() const noexcept;
   [[nodiscard]] bool AwaitsOpenKeys() const noexcept { return open_keys_.awaited(); }
   // Whether every record from before the read of the open keys can be here at `now`.
   [[nodiscard]] bool OpenKeysDue(std::int64_t now) const noexcept {
@@ -167,7 +173,9 @@ class Merger {
   KeyBlocks key_blocks_;
   KeyBlockNames block_names_;  // Until they are settled.
   std::int64_t last_time_ = std::numeric_limits<std::int64_t>::min();
-  std::int64_t gap_ = kBeforeCapture;  // The latest gap in either channel.
+  std::int64_t gap_ = kBeforeCapture;        // The latest gap in either channel.
+  std::int64_t keys_lost_ = kBeforeCapture;  // LostUpTo's latest.
+  std::uint64_t keys_differing_ = 0;         // KeyBlockCounts::differing.
   MergeCounters counters_;
   FilterPasses filter_passes_;
   std::deque<std::uint32_t> cut_;  // Held records whose command line ReadCommandLines has to read.

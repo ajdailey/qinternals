@@ -28,6 +28,9 @@ struct KeyBlockCounts {
   std::size_t rundown = 0;       // Names taken from the start's rundown.
   std::uint64_t two_blocks = 0;  // Key objects without a name: their operations had two blocks.
   std::uint64_t dropped = 0;     // Names refused, and times everything was dropped, at a bound.
+  // Keys whose whole name is another than their certain block's, and stays.
+  std::uint64_t differing = 0;
+  std::size_t containers = 0;  // Processes marked as a Windows container's.
 };
 
 // Names key objects by their control blocks. The kernel session names each block and gives the
@@ -61,6 +64,8 @@ class KeyBlocks {
 
   // Records of `channel` up to `time` can be missing.
   void Restart(Channel channel, std::int64_t time);
+  // A name given before this time can be another key's: since then every key's evidence went.
+  [[nodiscard]] std::int64_t names_from() const noexcept { return names_from_; }
   // The start's rundown. `certain`: no record from before it is missing.
   void SetRundown(const KeyBlockNames& read, bool certain);
 
@@ -113,7 +118,11 @@ class KeyBlocks {
     bool paired = false;
     bool taken = false;
   };
-  using Epochs = std::vector<Epoch>;  // The current one first.
+  using Epochs = std::vector<Epoch>;  // In time order.
+  struct Change {
+    std::uint64_t object = 0;
+    std::int64_t time = 0;
+  };
 
   void Changed(const HeldRecord& held);
   void Pair(Use& use, ContainerProcesses& containers);
@@ -123,6 +132,8 @@ class KeyBlocks {
   [[nodiscard]] static Epoch* At(Epochs& epochs, const MergeOrder& order);
   // Gives `epoch` the name of its block, once that is certain.
   void Resolve(Epoch& epoch) const;
+  // Whether nothing is known of the object's key but since when it has it.
+  [[nodiscard]] static bool IsIdle(const Epochs& epochs) noexcept;
   // At a bound: drops everything known.
   void StartOver();
 
@@ -131,12 +142,14 @@ class KeyBlocks {
   OperationPairs pairs_;
   BlockNames blocks_;
   std::unordered_map<std::uint64_t, Epochs> objects_;
+  std::deque<Change> idle_;      // Objects to drop from objects_ if they stay idle.
   std::deque<Use> uses_;         // In arrival order.
   std::uint64_t first_use_ = 1;  // The number of its first one.
   std::uint64_t ahead_ = 1;      // The first one LookAhead has not seen.
   std::int64_t newest_ = std::numeric_limits<std::int64_t>::min();  // Of all records.
   std::int64_t from_ =
       std::numeric_limits<std::int64_t>::min();  // No earlier use is paired or named.
+  std::int64_t names_from_ = std::numeric_limits<std::int64_t>::min();
   KeyBlockCounts counts_;
 };
 

@@ -24,10 +24,13 @@ class ContainerProcesses {
   // Whether the process with this id, or one it descends from, is marked. Once one is, true also
   // for an evicted id. An expected mark counts for every instance of its PID.
   [[nodiscard]] bool Has(const ProcessTracker& processes, std::uint32_t id) const;
+  // The processes Mark marked.
+  [[nodiscard]] std::size_t marked() const noexcept { return marked_; }
   [[nodiscard]] std::size_t RetainedBytes() const noexcept;
 
  private:
   bool any_ = false;  // Whether a mark ever came.
+  std::size_t marked_ = 0;
   // Expect's calls not Passed, by PID.
   std::unordered_map<std::uint32_t, std::uint32_t> waiting_;
 };

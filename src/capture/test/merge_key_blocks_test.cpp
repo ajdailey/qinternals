@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "block_names.h"
+#include "container_processes.h"
 #include "key_blocks.h"
 #include "merge_rig.h"
 #include "operation_pairs.h"
@@ -131,11 +132,101 @@ TEST_F(MergeKeyBlocksTest, AnOpenByAWholeNameTellsNothingOfItsBase) {
   EXPECT_EQ(rig_.merger().key_block_counts().two_blocks, 0U);
 }
 
+// The relative opens have no event of their own near.
+TEST_F(MergeKeyBlocksTest, AnOpenByAWholeNameSharesItsEventWithNoneOfItsBase) {
+  rig_.Add(Created(1, kBlock, kName));
+  for (const std::int64_t time : {kT, kT + kApart}) {
+    rig_.Add(Open(time, L"Sub"));
+    rig_.AddAll(On(kBlock, {Open(time + 1, kOther)}));
+  }
+  rig_.Add(Query(kT + (2 * kApart)));
+  EXPECT_EQ(Paths().back(), L"");
+}
+
 TEST_F(MergeKeyBlocksTest, TwoCandidatesNameNothing) {
   rig_.Add(Created(1, kBlock, kName));
   const Rec open = Open(kT, L"Sub");
   rig_.AddAll({open, KernelOf(open, kBlock), KernelOf(open, kOtherBlock, 3)});
   EXPECT_EQ(Paths(), Texts{L"Sub"});
+}
+
+constexpr int kBurst = 100;
+// `count` queries on `object`, kNear from each other, each with its kernel event of `block`.
+struct Burst {
+  std::int64_t from = kT;
+  std::uint64_t block = kBlock;
+  int count = kBurst;
+  std::uint64_t object = kKeyObject;
+};
+constexpr std::int64_t kNear = 5;
+[[nodiscard]] std::vector<Rec> Queries(const Burst& burst) {
+  std::vector<Rec> recs;
+  recs.reserve(static_cast<std::size_t>(burst.count));
+  for (int i = 0; i < burst.count; ++i) {
+    recs.push_back(Query(burst.from + (i * kNear), burst.object));
+  }
+  return On(burst.block, recs);
+}
+
+TEST_F(MergeKeyBlocksTest, ABurstNamesItsKeyOnceItIsLongEnoughForTwoAnswers) {
+  constexpr std::int64_t kSpan = 100;  // OperationPairs::span
+  constexpr int kEnough = (2 * kSpan / kNear) + 2;
+  for (const int count : {kEnough - 1, kEnough}) {
+    MergeRig rig(Microseconds());
+    rig.Add(Created(1, kBlock, kName));
+    rig.AddAll(Queries({.count = count}));
+    const std::vector<Row> rows = rig.Finish();
+    EXPECT_EQ(rows.front().path, count == kEnough ? kName : L"");
+    EXPECT_EQ(rows.back().path, count == kEnough ? kName : L"");
+  }
+}
+
+TEST_F(MergeKeyBlocksTest, TwoBurstsInARowHaveEachTheirKeysName) {
+  constexpr int kCount = 100;
+  rig_.AddAll({Created(1, kBlock, kName), Created(1, kOtherBlock, kOther)});
+  rig_.AddAll(Queries({.count = kCount}));
+  rig_.AddAll(Queries(
+      {.from = kT + (kCount * kNear), .block = kOtherBlock, .count = kCount, .object = kBelow}));
+  const std::vector<std::wstring> paths = Paths();
+  ASSERT_EQ(paths.size(), 2U * kCount);
+  for (int i = 0; i < 2 * kCount; ++i) {
+    EXPECT_EQ(paths.at(static_cast<std::size_t>(i)), i < kCount ? kName : kOther) << i;
+  }
+  EXPECT_EQ(rig_.merger().key_block_counts().two_blocks, 0U);
+}
+
+// One address, two keys within a burst. The first key's last operation lost its kernel event, so
+// all near it are the second key's.
+TEST_F(MergeKeyBlocksTest, NextToAChangeOfTheKeyABurstTellsNothing) {
+  for (const bool behind : {false, true}) {
+    MergeRig rig(Microseconds());
+    rig.AddAll({Created(1, kBlock, kName), Created(1, kOtherBlock, kOther)});
+    rig.AddAll(On(kBlock, {Query(kT - kApart)}));  // One of the two answers it needs.
+    rig.Add(Query(kT));
+    const Rec close = Close(kT + 1);
+    if (!behind) {
+      rig.Add(close);
+    }
+    rig.AddAll(Queries({.from = kT + 2, .block = kOtherBlock}));
+    if (behind) {
+      rig.merger().Advance(kT + kSecond);  // The operations count already.
+      rig.Add(close);
+    }
+    const std::vector<Row> rows = rig.Finish();
+    EXPECT_EQ(rows.at(0).path, L"") << behind;
+    EXPECT_EQ(rows.at(1).path, L"") << behind;
+    EXPECT_EQ(rows.back().path, behind ? L"" : kOther);
+    EXPECT_EQ(rig.merger().key_block_counts().two_blocks, behind ? 1U : 0U);
+  }
+}
+
+// The close's row is stored before the operation behind it is looked at.
+TEST_F(MergeKeyBlocksTest, AChangeStaysKnownForTheOperationsNearIt) {
+  rig_.AddAll({Created(1, kBlock, kName), Close(kT), Query(kT + 1)});
+  rig_.merger().Advance(kT + kWindow);
+  rig_.AddAll(On(kBlock, {Query(kT + 2), Query(kT + 3), Query(kT + kApart)}));
+  rig_.Add(KernelOf(Query(kT + 1), kBlock));
+  EXPECT_EQ(Paths().back(), L"") << "one answer of its own";
 }
 
 TEST_F(MergeKeyBlocksTest, AKeyWithTwoBlocksLosesItsNameAndIsCountedOnce) {
@@ -200,7 +291,7 @@ TEST_F(MergeKeyBlocksTest, AReusedBlocksNameCountsFromItsCreate) {
 }
 
 TEST_F(MergeKeyBlocksTest, AWholeNameStaysUnlessTheKeyIsAContainers) {
-  for (const wchar_t* block_name : {kOther, kCopy}) {
+  for (const wchar_t* block_name : {kOther, kCopy, L"\\Registry\\Machine\\Mock"}) {
     MergeRig rig(Microseconds());
     rig.Add(Created(1, kBlock, block_name));
     rig.Add(Open(kT, kName, {.object = kKeyObject, .base = 0}));
@@ -209,7 +300,46 @@ TEST_F(MergeKeyBlocksTest, AWholeNameStaysUnlessTheKeyIsAContainers) {
     EXPECT_EQ(rows.at(0).path, kName) << "the name asked for";
     EXPECT_EQ(rows.at(1).path, block_name == kCopy ? kCopy : kName);
     EXPECT_EQ(rows.at(2).path, block_name == kCopy ? kCopy : kName);
+    EXPECT_EQ(rig.merger().key_block_counts().differing, block_name == kOther ? 1U : 0U)
+        << "once a key, case aside";
   }
+}
+
+// The object's close and its next open are among the lost.
+TEST_F(MergeKeyBlocksTest, TheNextKeysBlockReplacesAWholeNameFromBeforeMissingRecords) {
+  for (const bool marked : {false, true}) {
+    const std::int64_t gap = kT + kSecond;
+    const std::int64_t after = gap + kWindow;
+    MergeRig rig(Microseconds());
+    rig.Add(Created(1, kBlock, kName));
+    rig.AddAll(On(kBlock, {Query(kT), Query(kT + kApart)}));
+    EXPECT_EQ(rig.Finish().back().path, kName);
+    if (marked) {
+      rig.Add(RegistryOp(Operation::kRegQueryKey, gap, {.object = kBelow}), 1);
+    } else {
+      rig.merger().LostUpTo(gap);
+    }
+    rig.Add(Created(after, kOtherBlock, kOther));
+    rig.Add(Query(after));
+    const Row stale = rig.Finish().back();
+    EXPECT_EQ(stale.path, kName) << "until its block is certain";
+    EXPECT_TRUE(stale.Has(event_flag::kNameBeforeGap)) << marked;
+    rig.AddAll(On(kOtherBlock, {Query(after + kApart), Query(after + (2 * kApart))}));
+    const Row named = rig.Finish().back();
+    EXPECT_EQ(named.path, kOther) << marked;
+    EXPECT_EQ(named.Has(event_flag::kNameBeforeGap), marked) << "for its process's name";
+    EXPECT_EQ(rig.merger().key_block_counts().differing, 0U);
+  }
+}
+
+// No open or close of a key is among those: the name an open gave is still its key's.
+TEST_F(MergeKeyBlocksTest, AGapOfTheKernelSessionLeavesAWholeName) {
+  const std::int64_t after = kT + kSecond + kWindow;
+  rig_.Add(Open(kT, kName, {.object = kKeyObject, .base = 0}));
+  rig_.Add(Created(kT + kSecond, kBlock, kName), 1);
+  rig_.Add(Created(after, kOtherBlock, kOther));
+  rig_.AddAll(On(kOtherBlock, {Query(after), Query(after + kApart)}));
+  EXPECT_EQ(Paths().back(), kName);
 }
 
 TEST_F(MergeKeyBlocksTest, AnOperationInTheWindowsLastQuarterIsNotUsedYet) {
@@ -325,6 +455,27 @@ TEST(KeyBlocksTest, PastTheBoundOfObjectsEverythingStartsOver) {
     }));
   }
   EXPECT_EQ(blocks.dropped(), 1U);
+}
+
+TEST(KeyBlocksTest, AnObjectOfWhichNothingIsKnownDoesNotStay) {
+  constexpr std::size_t kBytes = 4096;
+  detail::ReorderWindow window;
+  detail::ContainerProcesses containers;
+  detail::KeyBlocks blocks({.frequency = kSecond, .window = kWindow, .most_objects = 1});
+  RecordChannel channel({.records = 4, .bytes = kBytes, .max_record_bytes = kBytes / 2});
+  std::int64_t time = kT;
+  for (const std::uint64_t object : {kKeyObject, kBelow}) {
+    for (const Rec& rec : {Close(time, object), Query(time + kApart, object)}) {
+      test::Push(channel, rec);
+      static_cast<void>(channel.TryPop([&](const RawRecord& record, const PartReader& parts) {
+        detail::HeldRecord& held = window.At(window.Add(Channel::kManifest, record, parts));
+        blocks.Arrived(Channel::kManifest, held);
+        blocks.Taken(held, containers);
+      }));
+    }
+    time += kSecond;
+  }
+  EXPECT_EQ(blocks.dropped(), 0U);
 }
 
 }  // namespace

@@ -24,6 +24,7 @@ namespace {
 using test::CaptureOpenKeysTest;
 using test::Eventually;
 using test::FakeBackend;
+using test::kBacklogEvents;
 using test::KeyEvent;
 using test::kKeyName;
 using test::kRead;
@@ -119,6 +120,8 @@ TEST_F(CaptureOpenKeysTest, TheWaitEndsByTheClockUnderABacklog) {
   EXPECT_FALSE(SettledUnderABacklog(kRead + (3 * kWindowMs) - 1));
   EXPECT_TRUE(SettledUnderABacklog(kRead + (3 * kWindowMs)));
   EXPECT_EQ(log_.Count(L"none named, the events waiting were not all read in time"), 1U);
+  // A Stop has a bound for the rows still to store.
+  EXPECT_TRUE(Eventually([&] { return capture->view()->events == (2 * kBacklogEvents) + 1; }));
   EXPECT_TRUE(capture->Stop());
 }
 

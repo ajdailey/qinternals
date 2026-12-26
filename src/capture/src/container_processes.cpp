@@ -28,7 +28,7 @@ void ContainerProcesses::Passed(std::uint32_t pid) {
 
 void ContainerProcesses::Mark(ProcessTracker& processes, std::uint32_t id) {
   any_ = true;
-  processes.MarkInContainer(id);
+  marked_ += processes.MarkInContainer(id) ? 1U : 0U;
 }
 
 bool ContainerProcesses::Has(const ProcessTracker& processes, std::uint32_t id) const {

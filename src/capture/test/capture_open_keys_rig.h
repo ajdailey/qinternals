@@ -91,6 +91,7 @@ inline void DeliverEvent(native::EtwEventSink& sink, const KeyEvent& one) {
 
 // Full turns of the merge that wait in the manifest channel.
 inline constexpr int kBacklogTurns = 4;
+inline constexpr std::size_t kBacklogEvents = kBacklogTurns * detail::MergePump::kChannelRecords;
 
 // Once armed, holds the merge at its next look at the clock, and tells while a backlog still waits
 // whether the names are settled.
@@ -195,7 +196,7 @@ class CaptureOpenKeysTest : public CaptureFixture {
   [[nodiscard]] bool SettledUnderABacklog(std::int64_t now,
                                           const std::function<void()>& meanwhile = {}) {
     gate_->Hold();
-    Deliver(std::vector<KeyEvent>(kBacklogTurns * detail::MergePump::kChannelRecords));
+    Deliver(std::vector<KeyEvent>(kBacklogEvents));
     if (meanwhile) {
       meanwhile();
     }

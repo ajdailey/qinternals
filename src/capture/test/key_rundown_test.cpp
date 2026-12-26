@@ -45,6 +45,7 @@ struct KernelEvent {
   std::uint8_t opcode = etw::registry_op::kKcbRundownEnd;
   std::int64_t time = kRead - kWindowMs;
   bool cut = false;
+  std::uint64_t block = kBlock;
 };
 
 void DeliverKernel(native::EtwEventSink& sink, const KernelEvent& one) {
@@ -52,7 +53,7 @@ void DeliverKernel(native::EtwEventSink& sink, const KernelEvent& one) {
   built.U64(L"InitialTime", 0)
       .U32(L"Status", 0)
       .U32(L"Index", 0)
-      .Pointer(L"KeyHandle", kBlock)
+      .Pointer(L"KeyHandle", one.block)
       .Utf16(L"KeyName", u"\\REGISTRY\\MACHINE\\BLOCK");
   native::EtwEvent event = built.Classic(etw::kRegistryClass, one.opcode);
   if (one.cut) {
@@ -146,7 +147,11 @@ TEST_F(KeyRundownTest, AKeyIsNamedByItsBlockInTheCapturesRows) {
     EXPECT_EQ(Paths(*capture, 2), (std::vector<std::wstring>{name, name}));
     EXPECT_EQ(log_.Count(L"WARN registry key rundown"), lost ? 1U : 0U);
   }
-  EXPECT_EQ(log_.Count(L"INFO registry keys: 1 names from the start's rundown, 0 keys"), 1U);
+  EXPECT_EQ(log_.Count(L"INFO registry keys: 1 names from the start's rundown, 0 keys without a "
+                       L"name for their two control blocks, 0 with another whole name than their "
+                       L"control block's, 0 processes marked as a Windows container's, 0 names "
+                       L"refused or restarts at a bound"),
+            1U);
 }
 
 // The sessions count a loss with no marker: a control block's create or delete can be among it.
@@ -177,6 +182,40 @@ TEST_F(KeyRundownTest, ALossWithoutAMarkerEndsTheNames) {
   query_twice(kLater + kWindowMs + 1);
   EXPECT_TRUE(capture->Stop());
   EXPECT_EQ(Paths(*capture, 5).back(), L"");
+}
+
+// The object's close and its next open can be among it too: what was known of its key's block goes.
+TEST_F(KeyRundownTest, AfterALossWithoutAMarkerAnotherBlockTellsTheObjectsKey) {
+  constexpr std::uint64_t kNextBlock = kBlock + 1;
+  constexpr std::int64_t kAfter = kRead + (4 * kWindowMs);
+  const auto lost = std::make_shared<std::atomic<std::uint32_t>>(0);
+  std::unique_ptr<FakeBackend> backend = KeyBackend();
+  backend->read_keys = [] { return OpenKeys{.time = kRead, .end = kRead, .keys = {}}; };
+  backend->keys_source->DeliverAtStop(Events({{}}));
+  backend->faults.lost_now = [lost] { return lost->load(); };
+  const std::shared_ptr<test::FakeSource> kernel = backend->kernel_source;
+  const std::unique_ptr<Capture> capture = Make(std::move(backend));
+  ASSERT_TRUE(capture->Start(test::SmallOptions(), StoreLimits{}, {}).has_value());
+  const auto query_twice = [&](std::int64_t time, std::uint64_t block) {
+    EXPECT_TRUE(kernel->Deliver(
+        Events({{.opcode = etw::registry_op::kQuery, .time = time, .block = block},
+                {.opcode = etw::registry_op::kQuery, .time = time + 1, .block = block}})));
+    Deliver({{.time = time}, {.time = time + 1}});
+  };
+  query_twice(kRead + 1, kBlock);
+  now_->store(kRead + (2 * kWindowMs));
+  EXPECT_EQ(Paths(*capture, 2).size(), 2U);
+  lost->store(1);
+  ASSERT_TRUE(test::Eventually([&] { return capture->view()->losses.events_lost != 0; }));
+  LetTheMergeTurn();
+  now_->store(kAfter + kWindowMs);
+  EXPECT_TRUE(kernel->Deliver(
+      Events({{.opcode = etw::registry_op::kKcbCreate, .time = kAfter, .block = kNextBlock}})));
+  query_twice(kAfter + 1, kNextBlock);
+  EXPECT_TRUE(capture->Stop());
+  EXPECT_EQ(Paths(*capture, 4).back(), kBlockName);
+  EXPECT_EQ(log_.Count(L"INFO registry keys: 1 names from the start's rundown, 0 keys without"),
+            1U);
 }
 
 TEST_F(KeyRundownTest, AStopDuringTheRundownEndsItsSessionAndTheStart) {

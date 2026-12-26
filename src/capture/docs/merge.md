@@ -15,8 +15,8 @@ session first, then the order their channel delivered, whichever channel arrived
 - `dropped_before` and a trailing gap become a `kDropped` row at their place: `value` is the count,
   `info` the `Channel`.
 - Events and buffers a session itself lost have no place in time. They stay counters, and no join
-  sees a gap there: after a lost close and a lost create, rows have the earlier object's name,
-  without `kNameBeforeGap`.
+  sees a gap there: after a lost close and a lost create, rows have the earlier object's name. Only
+  a registry key's name from before the merge saw the count rise carries `kNameBeforeGap` then.
 
 ## Joins
 
@@ -94,8 +94,9 @@ its last open or close before that time on.
    once that record is stored, or at once without one. Rows before it, of whatever key had the
    address, show no whole path.
 3. The read's name replaces the one an earlier open gave: a partial one at that place, a whole one
-   that differs from the read's time on. An open or a close after the read has its usual effect. An open with a relative name just after the read replaces a whole
-   name by a partial one, also when it is of the object the read had named.
+   that differs from the read's time on. An open or a close after the read has its usual effect. An
+   open with a relative name just after the read replaces a whole name by a partial one, also when
+   it is of the object the read had named.
 
 With a gap of the manifest channel before the read, the names wait until its marker is stored. No
 open key is named when:
@@ -126,19 +127,28 @@ operations go to `KeyBlocks` as they arrive and are not held.
    One from before the capture has its name from the rundown that Windows gives when a registry
    session stops: `KeyRundown` starts and stops one at the capture's start, before the open keys are
    read. A block that an event names before the rundown takes nothing from it.
-2. **Pairs** (`OperationPairs`). A manifest record and a kernel event are one operation when both
-   have the same thread and operation, lie within 50 us (`kReachMicroseconds`), and neither has
-   another one in that reach. An open by a whole name is never paired: its event has another key's
-   block.
+2. **Pairs** (`OperationPairs`). A manifest record and a kernel event can be one operation when both
+   have the same thread and operation and lie within 50 us (`kReachMicroseconds`). The record takes
+   the block when all kernel events in its reach have that block, and all records in reach of those
+   are on its key object: whichever belong together, the block is the same. So a program that reads
+   one key in a loop has pairs, and the edge between two keys has none. Beside several kernel events
+   a single record takes none, and past 256 events no record does. An open by a whole name is never
+   paired: its event has another key's block.
 3. **Evidence** (`KeyEvidence`), for each key object from one open or close to the next. The base key
    of one paired open below it is enough. Of other operations two (`kAgreeing`) must have the same
    block and none another one; beside an open they do not count. A key with two blocks has no name
-   and is counted.
+   and is counted. Where a record or its event was one of several, the answers of a loop rest on the
+   same events. Such an answer:
+   - Counts as an other operation's, also for an open.
+   - Counts beside another such one only when no event is shared: 200 us apart.
+   - Does not count within 100 us of the key object's open or close: the address had another key.
 4. The operations still held count too, but for those of the last 500 ms, whose event in the other
    session can still come. A row can so take its name from an operation up to 1.5 s after it.
 
 The block's name replaces a missing or partial one. A whole name stays, unless the block's is below
-`\REGISTRY\WC`. When the evidence turns, the name goes from the rows after it.
+`\REGISTRY\WC` or records of the manifest session were missing since the name was given: the key's
+close and the next open can be among them. When the evidence turns, the name goes from the rows after
+it.
 
 | Missing | Effect |
 |---|---|
@@ -149,13 +159,22 @@ The block's name replaces a missing or partial one. A whole name stays, unless t
 | A bound (1,048,576 operations, 524,288 keys) | Everything goes, counted in `names_evicted` |
 | A bound of the names (262,144 blocks, 64 MiB of text) | The name is refused, counted in `names_evicted` |
 
-After missing records no operation of the next 2 s is paired or named. A name given before stays in
-use, as every other does, and its rows carry `kNameBeforeGap`. One INFO line at the merge's end has
-the rundown's names, the keys with two blocks and the restarts at a bound.
+After missing records no operation of the next 2 s is paired or named; without a marker, none from
+before the merge saw the count rise. A name given before stays in use until the key's block is
+certain again, and its rows carry `kNameBeforeGap`.
+
+One INFO line at the merge's end has the rundown's names, the keys with two blocks, the processes
+marked as a [container's](#keys-opened-in-a-container), the names refused and restarts at a bound,
+and the keys whose whole name is not their certain block's, case aside. Such a name stays: the pairs
+can be wrong, or the key was opened through a link or renamed. The two are compared once a key, when
+its block first is certain.
 
 - A key that is opened below another before that one has a name keeps its partial path until its own
   control block is certain.
-- A key's rows stay partial when its operations have no kernel event near, or several.
+- A key's rows stay partial when its operations have no kernel event near, or those of several keys,
+  or when a loop on it is shorter than about 200 us and no other operation tells.
+- A block keeps the name of its create. A key renamed since then has its old name from its block,
+  whole, and so do the keys opened below it.
 
 ## Keys opened in a container
 
@@ -171,7 +190,8 @@ that asked for the copy itself is not marked: services of the host do.
   opens stay, also for the keys that a marked process opens below them.
 - The mark ends with the process: the next one with its PID has none. Once a process is marked, an
   evicted one counts as marked, and so do the processes it started and the later records of one
-  evicted while it runs.
+  evicted while it runs. A mark stays when the evidence for it turns: names are missing then, none
+  is wrong.
 
 These rows can still have the host's name, whole:
 

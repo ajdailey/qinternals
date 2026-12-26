@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -80,9 +81,6 @@ void KeyBlocks::Arrived(Channel channel, HeldRecord& held) {
     return;
   }
   const std::uint8_t opcode = ClassicOpcode(record.operation);
-  if (opcode != 0) {
-    pairs_.AddManifest(OperationOf(record, opcode));
-  }
   if (ChangesKey(record)) {
     Changed(held);
   }
@@ -90,6 +88,9 @@ void KeyBlocks::Arrived(Channel channel, HeldRecord& held) {
   const bool open = Opens(record);
   const std::uint64_t object = open ? record.key : record.object;
   const bool whole = open && IsWholeKey(Utf16Text(held.Bytes(Part::kName)));
+  if (opcode != 0) {
+    pairs_.AddManifest(OperationOf(record, opcode), whole ? 0 : object);
+  }
   if (opcode != 0 && object != 0 && !held.late && !whole) {
     uses_.push_back({.order = held.Order(),
                      .object = object,
@@ -163,16 +164,26 @@ void KeyBlocks::Pair(Use& use, ContainerProcesses& containers) {
   if (use.paired || use.order.time < from_) {
     return;
   }
-  const std::optional<std::uint64_t> block = pairs_.BlockOf(use.operation);
-  if (!block) {
+  const std::optional<OperationPairs::Answer> answer = pairs_.BlockOf(use.operation);
+  if (!answer) {
     return;
   }
   use.paired = true;
-  Epoch* epoch = At(objects_.try_emplace(use.object, Epochs(1)).first->second, use.order);
+  Epochs& epochs = objects_.try_emplace(use.object, Epochs(1)).first->second;
+  Epoch* epoch = At(epochs, use.order);
   if (epoch == nullptr) {
     return;
   }
-  epoch->evidence.Add(use.open, {.address = *block, .time = use.order.time});
+  const std::int64_t span = answer->several ? pairs_.span() : 0;
+  if (span != 0) {
+    // One of the operations alike can be on another key that had the address.
+    const Epoch* next = epoch == &epochs.back() ? nullptr : std::next(epoch);
+    if (epoch->from.time >= use.order.time - span ||
+        (next != nullptr && next->from.time <= use.order.time + span)) {
+      return;
+    }
+  }
+  epoch->evidence.Add(use.open, {.address = answer->block, .time = use.order.time}, span);
   if (epoch->evidence.TwoBlocks()) {
     counts_.two_blocks += epoch->counted ? 0U : 1U;
     epoch->counted = true;
@@ -209,6 +220,7 @@ void KeyBlocks::Restart(Channel channel, std::int64_t time) {
     blocks_.Restart(time);
   } else {
     objects_ = {};
+    names_from_ = std::max(names_from_, time);
   }
 }
 
@@ -278,19 +290,31 @@ void KeyBlocks::Taken(const HeldRecord& held, ContainerProcesses& containers) {
       if (begun != epochs.end()) {
         epochs.erase(epochs.begin(), begun);
       }
-      const Epoch& now = epochs.front();
-      if (epochs.size() == 1 && now.opener.id == 0 && now.evidence.empty()) {
-        objects_.erase(known);
+      if (IsIdle(epochs)) {
+        idle_.push_back({.object = held.record.object, .time = held.record.time});
       }
+    }
+  }
+  // Until then Pair needs the time of the change.
+  for (; !idle_.empty() && idle_.front().time < held.record.time - pairs_.span();
+       idle_.pop_front()) {
+    if (const auto known = objects_.find(idle_.front().object);
+        known != objects_.end() && IsIdle(known->second)) {
+      objects_.erase(known);
     }
   }
   pairs_.Prune(held.record.time);
   blocks_.Prune(held.record.time);
 }
 
+bool KeyBlocks::IsIdle(const Epochs& epochs) noexcept {
+  return epochs.size() == 1 && epochs.front().opener.id == 0 && epochs.front().evidence.empty();
+}
+
 std::size_t KeyBlocks::RetainedBytes() const noexcept {
   constexpr std::size_t kNode = 48;
   return pairs_.RetainedBytes() + blocks_.RetainedBytes() + (uses_.size() * sizeof(Use)) +
+         (idle_.size() * sizeof(Change)) +
          (objects_.size() * (kNode + sizeof(Epochs) + sizeof(Epoch)));
 }
 

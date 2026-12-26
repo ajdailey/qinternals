@@ -27,11 +27,15 @@ namespace qi::etw {
 // shutdown step 4 stops a run's session.
 class RundownSession {
  public:
+  static constexpr std::chrono::seconds kDefaultCallBound{1};
+
   struct Options {
     std::wstring what;   // Starts every error and WARN: "map-file rundown".
     SessionSpec spec{};  // Its kind also names the consumer's thread.
-    // How long a run waits for the first event before it stops the session. A session stopped
-    // before ProcessTrace has attached delivers nothing.
+    // A session stopped before ProcessTrace has attached delivers nothing. A run waits for the
+    // consumer's thread to call it, and fails past this bound;
+    std::chrono::milliseconds call_bound{kDefaultCallBound};
+    // from the call it waits this long for the first event before it stops the session.
     std::chrono::milliseconds attach_bound{};
     // Without an event by then the run fails; else it stops the session all the same.
     bool needs_event = true;

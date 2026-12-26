@@ -232,9 +232,7 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
       merger.SettleOpenKeys(missing);
     }
     if (lost) {
-      const std::int64_t now = environment.now();
-      merger.MissingUpTo(Channel::kKernel, now);
-      merger.MissingUpTo(Channel::kManifest, now);
+      merger.LostUpTo(environment.now());
     }
     const detail::MergePump::Turn turn = pump.Run();
     if (merger.AwaitsOpenKeys()) {

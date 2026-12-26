@@ -59,10 +59,9 @@ ProcessTracker::ProcessTracker(const TrackerLimits& limits, std::int64_t join_wi
   }
 }
 
-void ProcessTracker::MarkInContainer(std::uint32_t id) {
-  if (ProcessInstance* process = Find(id)) {
-    process->in_container = true;
-  }
+bool ProcessTracker::MarkInContainer(std::uint32_t id) {
+  ProcessInstance* process = Find(id);
+  return process != nullptr && !std::exchange(process->in_container, true);
 }
 
 const ProcessInstance* ProcessTracker::Instance(std::uint32_t id) const {

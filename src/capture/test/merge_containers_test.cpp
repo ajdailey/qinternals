@@ -109,6 +109,14 @@ TEST(MergeContainersTest, AKeyThatAProcessInAContainerOpenedHasNoNameAfterItsOpe
   }
 }
 
+TEST(MergeContainersTest, AMarkedProcessCountsOnceHoweverManyItsKeys) {
+  MergeRig rig;
+  EXPECT_EQ(rig.merger().key_block_counts().containers, 0U);
+  rig.AddAll(Then(Serve(kT), Serve(kLater)));
+  static_cast<void>(rig.Finish());
+  EXPECT_EQ(rig.merger().key_block_counts().containers, 1U);
+}
+
 // A joined name rests on the base's: a control block gave this one, another process that one.
 TEST(MergeContainersTest, AKeyOpenedBelowACertainNameHasOne) {
   std::vector<Row> rows =

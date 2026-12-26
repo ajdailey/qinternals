@@ -229,13 +229,15 @@ names. Windows lists them when a session with the `REGISTRY` flag stops, and the
 kernel session stops at its end. `Start` runs it before `ReadKeys`:
 
 1. `etw::RundownSession` ([etw](../etw/README.md#rundown-session)) starts the session, with 32 to
-   128 buffers of 256 KiB, waits up to 20 ms for an event and stops it.
+   128 buffers of 256 KiB, waits up to 1 s for its consumer's thread to call `ProcessTrace`, then up
+   to 20 ms for an event, and stops it.
 2. The events with opcodes 24 and 25 give block, time and name, on the consumer's thread.
 3. A failed run, a loss (events, buffers, an `RT_LostEvent` event or one that does not decode) or a
    stop without its losses gives no name and one WARN. The capture goes on.
 
-Measured on 26300: 5,074 to 5,475 names and no loss in six runs. It makes a start 0.25 to 0.53 s
-longer, 1.3 s once under load.
+Measured on 26300: 4,747 to 5,219 names in five runs, and a start about 0.35 s longer at a light
+load. The waits add at most 3.02 s, without names then: 1 s for the thread, 20 ms, and 2 s for the
+consumer to drain.
 
 ## CSV export
 
@@ -366,7 +368,7 @@ No line is logged per event.
 | Records, manifest channel | 262,144 (32 MiB): 2.6 s at 100,000 a second, provisional | Dropped, with a gap marker |
 | Parts, manifest channel | 64 MiB: 4.0 s at 100,000 a second and 165 bytes a record, provisional | Dropped, with a gap marker |
 | Parts per record | 128 KiB | Counted oversized, not stored |
-| Key rundown at a start | 2 s for its consumer to drain | No names from it, one WARN |
+| Key rundown at a start | 1 s for its consumer's thread to run, 2 s for it to drain | No names from it, one WARN |
 | Open files, and open keys | 262,144 objects and 10 s for each of the two; 50 ms a file name query | The rest unnamed; `incomplete` says why, or `given_up` counts the queries |
 | Consumer wait at stop | 7.5 s for both consumers (`stop_bound` less the merge's 2.5 s), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
 | Reorder window | 2 s, at a start until up to 6 s after the read of the open keys; 1,048,576 records, 256 MiB of parts and joined texts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
@@ -416,6 +418,13 @@ table. `CaptureView::merge_bytes` has what is in use:
 | `channels` | 256 MiB: 160 MiB kernel, 96 MiB manifest, allocated at the start, freed with the merge |
 | `open_objects` | 262,144 names, freed with the merge |
 
+Two parts of `names` come on top of its 620 MiB:
+
+- About 640 bytes for each thread, operation and session with a registry event in the window. The
+  bound of the operations is the only one: 640 MiB if each had a thread or operation of its own.
+- 144 bytes for each open and close of a key in the window, at most 144 MiB. `MergeBytes` leaves
+  them out.
+
 A name that several entries share counts once for each. The window's slots, 1,024 to a block, are
 freed as blocks empty, but for 32 blocks (6 MiB), while records stay held; its indexes shrink with
 their entries.
@@ -455,10 +464,10 @@ one into `fuzz-seeds/qic_load`.
 | `CaptureTest` | `Capture` over the same backend: both threads per start and none after a stop, the destructor and the shutdown; a start right after a stop; the sessions' losses in the view; the flushes; the costly option on, or unavailable after one probe; a stop during the snapshot, during a full queue (the queue's rows and the trailing gap), past its bound and beside another stop; a session that ends by itself; a merge that throws; `Clear` running and stopped |
 | `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeImagesTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; the images of the start's rundown in stacks and process names; an image load or unload both sessions report, or the kernel's alone; a listed image for rows before its record, and for the new process of a reused PID |
 | `CaptureOpenKeysTest` | The open keys read after the providers are enabled; a stop during the read, a `Clear` during it, a merge and a read that fail; a key named in its row once the window passed and at a stop, and not after a loss, an ended session, a stop that did not drain or without a newer record; a close and an open that come 3 s late with the read's own events, or after the bound; both bounds of the wait under a full queue, and with the losses not readable; events dropped just before a stop; rows stored while a stop drains; the log line; the read's own operations without a row |
-| `MergeContainersTest` | A process whose key by a host's name has a control block below `\REGISTRY\WC`, and those it started, as either session or the start's list tells: its keys have no name after their open, also in rows still held; keys below a certain name keep it, keys below one of its own have none whoever opens them; a copy asked for by its name, another process's key, the next process of its PID; a name read from the key; an evicted process, running or not |
-| `MergeKeyBlocksTest`, `KeyBlocksTest` | Names from control blocks: rows before the operation that tells; one open or two agreeing operations; an open by a whole name, two candidates, two blocks; a reused object and a reused block; an open that comes late; a whole name kept but for a container's; the last quarter of the window; a gap in each channel and records missing without a marker; the rundown with and without missing records; the bound of objects |
-| `OperationPairsTest`, `KeyEvidenceTest`, `BlockNamesTest` | The reach of a pair on both sides, two candidates either way, other threads and operations; what is enough and what conflicts; a block's names over time, the rundown against events, a restart, the bounds |
-| `KeyRundownTest` | The rundown over the fake backend: its names and its calls; each loss and a failure give none; a key named in the capture's rows; a stop and a shutdown during it |
+| `MergeContainersTest` | A process whose key by a host's name has a control block below `\REGISTRY\WC`, and those it started, as either session or the start's list tells: its keys have no name after their open, also in rows still held; keys below a certain name keep it, keys below one of its own have none whoever opens them; a copy asked for by its name, another process's key, the next process of its PID; a name read from the key; an evicted process, running or not; the count of marked processes |
+| `MergeKeyBlocksTest`, `KeyBlocksTest` | Names from control blocks: rows before the operation that tells; one open or two agreeing operations; an open by a whole name, two candidates, two blocks; loops on one key and on two, and beside a change of the key; a reused object and a reused block; an open that comes late; a whole name kept, and counted when its block has another, but for a container's and one from before missing records of the manifest session; the last quarter of the window; a gap in each channel and records missing without a marker; the rundown with and without missing records; the bound of objects |
+| `OperationPairsTest`, `KeyEvidenceTest`, `BlockNamesTest` | The reach of a pair on both sides, two candidates either way, other threads and operations; a loop on one key, the edge of two, an event out of reach, the most events looked at; answers that share events; what is enough and what conflicts; a block's names over time, the rundown against events, a restart, the bounds |
+| `KeyRundownTest` | The rundown over the fake backend: its names and its calls; each loss and a failure give none; a key named in the capture's rows; a loss without a marker, and the next key's block after it; the log's counts; a stop and a shutdown during it |
 | `MergeOpenKeysTest` | The names of the open keys: none stored before they are settled; the read's name over an earlier open's, a whole one from the read's time on; a key closed or opened before the read; an open and a close after it winning, also when stored before the names came; no name before a gap ends, with a gap after the read, with records missing, from a read before the provider ran, from a failed read, or for a late record; the read's own records without a row |
 | `OwnHandlesTest` | A name goes to the object of its own handle, not of the listed one; handles without a row or an address; the keys without a name that are still open |
 | `MergeStacksTest` | A user part next to its operation, inside and past the window, before a late operation, across a gap, of a completion, and of two operations of one thread; one without its operation is counted and makes no row |

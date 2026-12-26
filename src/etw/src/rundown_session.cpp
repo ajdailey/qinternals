@@ -41,7 +41,7 @@ constexpr std::uint32_t kErrorCancelled = 1223;        // ERROR_CANCELLED
 constexpr std::uint32_t kErrorTimeout = 1460;          // ERROR_TIMEOUT
 constexpr milliseconds kStopPoll{100};
 
-// Hands the events on, on the consumer's thread.
+// Hands the events on, on the consumer's thread, and tells how far that thread is.
 class HandingSink final : public native::EtwEventSink {
  public:
   explicit HandingSink(std::function<void(const native::EtwEvent&)> on_event)
@@ -59,6 +59,19 @@ class HandingSink final : public native::EtwEventSink {
     }
   }
 
+  // The consumer's thread is about to call ProcessTrace.
+  void Calling() noexcept {
+    {
+      const std::scoped_lock lock(mutex_);
+      calling_ = true;
+    }
+    changed_.notify_all();
+  }
+  // Whether it is, after at most `bound`.
+  [[nodiscard]] bool WaitCalling(milliseconds bound) {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, bound, [this] { return calling_; });
+  }
   // Whether an event has arrived, after at most `bound`.
   [[nodiscard]] bool WaitDelivering(milliseconds bound) {
     std::unique_lock lock(mutex_);
@@ -87,8 +100,9 @@ class HandingSink final : public native::EtwEventSink {
   std::function<void(const native::EtwEvent&)> on_event_;
   std::atomic<bool> delivering_{false};
   bool failed_ = false;
-  std::mutex mutex_;  // Guards ended_; held for no call.
+  std::mutex mutex_;  // Guards calling_ and ended_; held for no call.
   std::condition_variable changed_;
+  bool calling_ = false;
   std::optional<Error> ended_;
 };
 
@@ -195,18 +209,29 @@ Result<RundownSession::End> RundownSession::Run(
   const auto session_started = steady_clock::now();
   // The session's stop ends ProcessTrace once the last buffer is delivered: that end is expected.
   // The consumer closes its trace when it goes.
-  const Result<Consumer> consumer =
-      Consumer::Start(*shared->workers, options.spec.kind, *std::move(source),
-                      [sink](const Error& error) { sink->Ended(error); });
+  const Result<Consumer> consumer = Consumer::Start(
+      *shared->workers, options.spec.kind, *std::move(source),
+      [sink](const Error& error) { sink->Ended(error); }, [sink]() noexcept { sink->Calling(); });
   if (!consumer) {
     return std::unexpected(consumer.error());
   }
+  // Whether the thread is done, which ends each wait below.
   bool ended = false;
+  const auto thread_ended = [&] {
+    ended = consumer->WaitEnded(milliseconds{0});
+    return ended;
+  };
+  const Result<bool> called =
+      shared->WaitFor([&](milliseconds most) { return thread_ended() || sink->WaitCalling(most); },
+                      options.call_bound, stop);
+  if (!called) {
+    return std::unexpected(called.error());
+  }
+  if (!*called) {
+    return std::unexpected(shared->Failed(kErrorTimeout, L": its thread did not run in time"));
+  }
   const Result<bool> attached = shared->WaitFor(
-      [&](milliseconds most) {
-        ended = consumer->WaitEnded(milliseconds{0});
-        return ended || sink->WaitDelivering(most);
-      },
+      [&](milliseconds most) { return thread_ended() || sink->WaitDelivering(most); },
       options.attach_bound, stop);
   if (!attached) {
     return std::unexpected(attached.error());

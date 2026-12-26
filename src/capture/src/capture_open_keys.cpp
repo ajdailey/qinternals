@@ -81,11 +81,15 @@ void Capture::Shared::LogOpenKeys(detail::Merger& merger) const {
 
 void Capture::Shared::LogKeyBlocks(const detail::Merger& merger) const {
   if (log->Enabled(LogLevel::kInfo)) {
-    const detail::KeyBlockCounts& counts = merger.key_block_counts();
-    log->Write(LogLevel::kInfo, L"capture",
-               std::format(L"registry keys: {} names from the start's rundown, {} keys without a "
-                           L"name for their two control blocks, {} restarts at a bound",
-                           counts.rundown, counts.two_blocks, counts.dropped));
+    const detail::KeyBlockCounts counts = merger.key_block_counts();
+    log->Write(
+        LogLevel::kInfo, L"capture",
+        std::format(L"registry keys: {} names from the start's rundown, {} keys without a "
+                    L"name for their two control blocks, {} with another whole name than their "
+                    L"control block's, {} processes marked as a Windows container's, {} "
+                    L"names refused or restarts at a bound",
+                    counts.rundown, counts.two_blocks, counts.differing, counts.containers,
+                    counts.dropped));
   }
 }
 

@@ -79,8 +79,8 @@ class ProcessTracker {
   [[nodiscard]] ProcessInstance& At(std::uint32_t pid, std::int64_t time);
   // The instance with ProcessInfo::id `id`; null once it was evicted.
   [[nodiscard]] const ProcessInstance* Instance(std::uint32_t id) const;
-  // Sets the instance's in_container, if it is still there.
-  void MarkInContainer(std::uint32_t id);
+  // Sets the instance's in_container, if it is still there; whether it was not set before.
+  bool MarkInContainer(std::uint32_t id);
   // Kernel-Process's start; `image` is the NT path.
   ProcessInstance& Started(const ProcessKey& key, std::uint32_t parent_pid, std::wstring image,
                            std::int64_t time);

@@ -184,9 +184,11 @@ A rundown's name events carry the file key where `FileIo_Name` names the file ob
 `RundownSession` is one named session that runs only for the events Windows logs as a session starts
 and stops. `Run`, on a worker, hands every event to the caller on the consumer's thread:
 
-1. Starts the session and its consumer, and waits up to `attach_bound` for the first event. With
-   `needs_event` a run without one fails; without, it goes on: a quiet system may have none.
-2. Stops the session and waits up to `drain_bound` for the consumer. The result has the stop call's
+1. Starts the session and its consumer, and waits up to `call_bound` (1 s) for the consumer's thread
+   to call `ProcessTrace`: a session stopped before that has attached delivers nothing.
+2. Waits up to `attach_bound` from then for the first event. With `needs_event` a run without one
+   fails; without, it goes on: a quiet system may have none.
+3. Stops the session and waits up to `drain_bound` for the consumer. The result has the stop call's
    losses, or none when the stop did not return them.
 
 A stop request, the shutdown, a consumer that ends by itself, a passed bound or an exception from
@@ -205,9 +207,8 @@ a `RundownSession`:
    `FILE_IO_INIT`. Microsoft documents `DISK_FILE_IO` as needing `DISK_IO`, which changes nothing
    measured there. The start logs a `MapFileDCStart` (opcode 39) event per view and an Image start
    event (opcode 3), with the file's path, per loaded image.
-2. Opens its consumer on `qi-etw-rundown` and waits, within 10 s, for the first event. A session
-   stopped before `ProcessTrace` runs is assumed to deliver nothing (not measured). A consumer
-   that ends first ends the run with its error.
+2. Opens its consumer on `qi-etw-rundown`, waits for its thread as above and then, within 10 s, for the
+   first event. A consumer that ends first ends the run with its error.
 3. Stops the session, which logs a `MapFileDCEnd` (opcode 40) event per view still mapped, then the
    file names (`FileRundown`, opcode 36; observed on 26300, where all of them come after the stop
    call and a longer session names no more views), and waits, within 10 s, for the consumer to drain
@@ -328,7 +329,7 @@ not verified on other builds or on ARM64.
 | `ClassicEventsTest` | Each map event form for both pointer sizes, any other size refused; a name read to its terminator or, without one, to the payload's end, and a payload without a name refused; an Image event for both pointer sizes, every cut before the name refused |
 | `SessionLockTest` | A free lock stops under it; a call held past the bound stops by name with one WARN; two steps share one bound; the step stops only while its owner exists |
 | `RundownCollectorTest`, `RundownCountsTest`, `MapFileRundownTest` | Views named only with an end event of their process, base and key, by an image event or their file key's name event, nameless views kept, every count; without a name event, a System view named by another process's image event, an image without its own view or of another size naming nothing; a key with two image names left unnamed and counted; an image's name kept over a name event that differs, which is counted, the first 8 of them listed, and printed without user names; a deleted name dropped, a renamed file's new one kept; key 0 never named; a `FileRundown` name before its view not kept, a `Name` or `FileCreate` one kept; other Image opcodes left out; each loss alone incomplete, as no map event or no image start event is; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a complete result reused within the caller's period and discarded past it or the cap, an incomplete one not reused |
-| `RundownSessionTest` | Over a fake backend: every event and the stop's losses; a run without an event, with and without the need of one; a drain past its bound; a stop request, a failed start, an exception from the caller |
+| `RundownSessionTest` | Over a fake backend: every event and the stop's losses; a run without an event, with and without the need of one; a drain past its bound; a consumer's thread that runs late, or not by its bound, a stop request or the shutdown; a trace that does not attach; a stop request, a failed start, an exception from the caller |
 | `RundownRunTest` | Over a fake backend: the run names the views delivered and stops its session; a view named by its image event with no `FileRundown` event is a complete run; losses from the stop, and views without an image start event, returned with the views and one WARN, as a run without a map event is; a failed stop made by name; a trace closed during the drain cancels the run; a consumer that fails before the first event ends the run at once with its error, and one that fails after it fails the run with no views kept; an exception after the start stops the session |
 | `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a stop after a stop by name reads as not running; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; a close after the session's stop drops what is queued; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (`System32\ntdll.dll` on every build; on 26300 also `vertdll.dll` under `System32` and `ntdll.dll` under `SysWOW64`), leaves no session, and prints the Windows build, every count, the keys with two names and System's views with their file keys, without user names (`test_support::RundownReport`); two callers share one rundown |
 

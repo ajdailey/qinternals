@@ -24,45 +24,53 @@ std::uint64_t OperationPairs::LineOf(const Operation& operation, bool kernel) no
          (std::uint64_t{operation.opcode} << kOpcodeShift) | (kernel ? 1U : 0U);
 }
 
-void OperationPairs::Add(const Operation& operation, std::uint64_t block) {
-  const std::uint64_t line = LineOf(operation, block != kNoBlock);
+void OperationPairs::Add(std::uint64_t line, const Event& event) {
   std::deque<Event>& events = lines_[line];
   auto at = events.end();
-  while (at != events.begin() && std::prev(at)->time > operation.time) {
+  while (at != events.begin() && std::prev(at)->time > event.time) {
     --at;
   }
-  events.insert(at, {.time = operation.time, .block = block});
-  arrived_.push_back({.time = operation.time, .line = line});
+  events.insert(at, event);
+  arrived_.push_back({.time = event.time, .line = line});
 }
 
-const OperationPairs::Event* OperationPairs::OnlyOne(const Operation& operation,
-                                                     bool kernel) const {
-  const auto line = lines_.find(LineOf(operation, kernel));
-  if (line == lines_.end()) {
-    return nullptr;
-  }
-  const std::deque<Event>& events = line->second;
-  const auto near = [&](const std::deque<Event>::const_iterator& at) {
-    return at != events.end() && at->time <= operation.time + reach_;
-  };
-  const auto first = std::ranges::lower_bound(events, operation.time - reach_, {}, &Event::time);
-  return near(first) && !near(std::next(first)) ? &*first : nullptr;
-}
-
-std::optional<std::uint64_t> OperationPairs::BlockOf(const Operation& operation) const {
-  const Event* kernel = OnlyOne(operation, true);
-  if (kernel == nullptr) {
+std::optional<OperationPairs::Alike> OperationPairs::AllAlike(std::uint64_t line,
+                                                              const Range& range) const {
+  const auto known = lines_.find(line);
+  if (known == lines_.end()) {
     return std::nullopt;
   }
-  Operation back = operation;
-  back.time = kernel->time;
-  return OnlyOne(back, false) != nullptr ? std::optional<std::uint64_t>(kernel->block)
-                                         : std::nullopt;
+  const std::deque<Event>& events = known->second;
+  Alike alike;
+  for (auto at = std::ranges::lower_bound(events, range.from, {}, &Event::time);
+       at != events.end() && at->time <= range.to; ++at) {
+    alike.first = alike.first == nullptr ? &*at : alike.first;
+    alike.last = &*at;
+    if (at->key != alike.first->key || ++alike.count > kMostInReach) {
+      return std::nullopt;
+    }
+  }
+  return alike.count != 0 ? std::optional(alike) : std::nullopt;
+}
+
+std::optional<OperationPairs::Answer> OperationPairs::BlockOf(const Operation& operation) const {
+  const std::optional<Alike> kernel = AllAlike(
+      LineOf(operation, true), {.from = operation.time - reach_, .to = operation.time + reach_});
+  if (!kernel) {
+    return std::nullopt;
+  }
+  const std::optional<Alike> manifest =
+      AllAlike(LineOf(operation, false),
+               {.from = kernel->first->time - reach_, .to = kernel->last->time + reach_});
+  if (!manifest || (kernel->count > 1 && manifest->count == 1)) {
+    return std::nullopt;
+  }
+  return Answer{.block = kernel->first->key, .several = manifest->count > 1};
 }
 
 void OperationPairs::Prune(std::int64_t time) {
   // An operation asked for reaches its kernel event, and that one an operation again.
-  const std::int64_t keep = time - (2 * reach_);
+  const std::int64_t keep = time - span();
   for (; !arrived_.empty() && arrived_.front().time < keep; arrived_.pop_front()) {
     const auto line = lines_.find(arrived_.front().line);
     if (line == lines_.end()) {
