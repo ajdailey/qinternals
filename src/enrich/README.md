@@ -261,20 +261,23 @@ has an `AddressName`. No other entry point exists.
 - One lookup per address: a call joins the queued or running lookup of an address another call
   asked for.
 - `kNameWaitBound` is set in that one place. On the test host, a lookup of an address with no
-  name takes 4.50 to 4.57 s (`WSAHOST_NOT_FOUND`), of which DNS answers in about 2 ms (Observed;
-  the rest's cause unverified).
+  name through `GetNameInfoW` takes 4.50 to 4.57 s (`WSAHOST_NOT_FOUND`), of which DNS answers in
+  about 2 ms (Observed; the rest's cause unverified).
 - `stop` ends the wait as the bound does: a canceled call drops the lookups queued for it alone.
 
 ### Lookup threads and shutdown
 
-Every lookup runs `NameLookup::HostName` (`SystemNameLookup`: `native::LookUpHostName` with Winsock
-started for its life) on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`), at most 4, which
-take the queued addresses in order. `GetNameInfoW` asks the hosts file, DNS and then the address
-itself over NetBIOS. It cannot be canceled, and a server that does not answer can hold it past the
-join bound.
+Every lookup runs `NameLookup::HostName` on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`),
+at most 4, which take the queued addresses in order. `NameLookupByNetwork` chooses the lookup by
+`snapshot::IsOwnNetwork`:
 
-- Shutdown step 2 drops every queued lookup and ends the idle threads. A lookup still running is
-  left to end with the process: INFO, no join-expiry WARN, exit code unchanged ([workers
+| Address | Lookup | Who is asked | Ends |
+|---|---|---|---|
+| Own network | `OwnNetworkLookup`: `native::LookUpHostName` (`GetNameInfoW`), Winsock started for its life | The hosts file, DNS, then the address itself over NetBIOS (Documented by Microsoft's Windows SDK team) | Cannot be canceled; a server that does not answer can hold it past the join bound |
+| Public | `DnsLookup`: `native::QueryDnsHostName` (`DnsQueryEx`) | The hosts file and DNS; never the address | Canceled after `kDnsQueryBound` (15 s) and by the thread's stop. A canceled query is a failed lookup, kept as `kNoName` |
+
+- Shutdown step 2 drops every queued lookup and ends the idle threads. A `GetNameInfoW` still running
+  is left to end with the process: INFO, no join-expiry WARN, exit code unchanged ([workers
   README](../workers/README.md#abandonable-threads)).
 - A thread uses only what it shares: the queue, the cache and the waiting calls' answers, all by
   `shared_ptr`. It never uses `Workers` or the `LogSink`.
@@ -389,5 +392,6 @@ lookup. The online checks are
 | `SymbolServerTest` | Each URL and cache folder problem, the key text, the file names refused, reserved device names, the host, the request URL |
 | `SymbolDownloaderTest` | Over a fake transport: the checked PDB kept owner-only and read from the cache after; no request without a server; another PDB, no PDB, a 404 and a failure leave nothing; Cancel and the shutdown during a transfer that never ends; a joined request and one transfer at a time; another PDB in the cache replaced; while the hold of a download, a cache hit or `Cached()` lives, the PDB refuses a rename and a delete and its folders a rename, and once it is released each renames; leftovers, a foreign `.partial` file kept, and Clear Cache. Through WinHTTP, to a listener that never answers: Cancel and the shutdown end the wait; an `http://` URL is refused. The engine fetches the PDB of a copy of the test program and reads the cache on the next lookup; a request made while failures are answered waits (`ARequestMadeWhileFailuresAreAnsweredWaits`) |
 | `SymbolServerOnlineTest` (`online`) | `ntdll.pdb` of this system's `ntdll.dll` from Microsoft's server, checked, kept, and named in a lookup |
-| `AddressNamesTest` | Over a fake lookup: answers kept for the run, a failed lookup and a loopback address, at most 4 lookups at once, the bound abandoning an address whose answer is kept when it comes, a canceled call dropping its queued lookups (a later address takes the freed thread), and a shutdown with a blocked lookup leaving `qi-dns-1` behind with no WARN |
+| `AddressNamesTest` | Over a fake lookup: answers kept for the run, a failed lookup and a loopback address, at most 4 lookups at once, the bound abandoning an address whose answer is kept when it comes, a canceled call dropping its queued lookups (a later address takes the freed thread), and a shutdown with a blocked lookup leaving `qi-dns-1` behind with no WARN, and one that can be canceled leaving no thread |
+| `NameLookupByNetworkTest` | Own-network addresses go to one lookup; public ones, 100.64.0.0/10 included, to the other |
 | `HandlesAndModulesReturnToTheirStart` | After the engine is destroyed: no symbol DLL loaded without a lookup, `msdia140.dll` alone after one; after two engines with a lookup, the handle count is unchanged after each of four more and the module count after all |

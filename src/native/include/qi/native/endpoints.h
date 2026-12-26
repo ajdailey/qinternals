@@ -1,8 +1,10 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -94,12 +96,22 @@ class Winsock {
 
 inline constexpr std::uint32_t kHostNotFound = 11001;  // WSAHOST_NOT_FOUND
 
-// The host name of `address` (GetNameInfoW with NI_NAMEREQD), which sends a DNS reverse lookup
-// unless the hosts file or a cache answers, and without a DNS name a NetBIOS query to the address.
-// The name is the choice of whoever answers. The port plays no part. Needs a started Winsock.
+// The host name of `address` (GetNameInfoW with NI_NAMEREQD). Microsoft's Windows SDK team gives
+// the order: the hosts file, DNS, then a NetBIOS request to the address itself. Use it only for an
+// address of the own network. The name is the choice of whoever answers. The port plays no part.
+// Needs a started Winsock.
 // Blocks until the resolver answers and cannot be canceled. Fails with the resolver's error,
 // kHostNotFound when there is no name.
 [[nodiscard]] Result<std::wstring> LookUpHostName(const IpEndpoint& address);
+
+// The host name of `address` from the hosts file, the DNS cache or a DNS server (DnsQueryEx for its
+// PTR record, with DNS_QUERY_NO_NETBT and DNS_QUERY_NO_MULTICAST): the address itself is sent
+// nothing. The name is the choice of whoever answers. Blocks until the answer, `bound` or `stop`;
+// the last two cancel the query and fail with WAIT_TIMEOUT and ERROR_CANCELLED. Fails with the DNS
+// error when there is no name. Needs no Winsock.
+[[nodiscard]] Result<std::wstring> QueryDnsHostName(const IpEndpoint& address,
+                                                    std::chrono::milliseconds bound,
+                                                    const std::stop_token& stop);
 
 // The service name of `port` in the local services database (GetNameInfoW with no host buffer,
 // NI_DGRAM for UDP): empty when the database has none. Needs a started Winsock. Sends no request.

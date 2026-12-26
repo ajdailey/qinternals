@@ -338,7 +338,7 @@ context of its own, which takes about 0.1 ms.
 
 `ReadEndpointTable` reads one of four tables: `GetExtendedTcpTable` with `TCP_TABLE_OWNER_MODULE_ALL`
 or `GetExtendedUdpTable` with `UDP_TABLE_OWNER_MODULE`, for IPv4 or IPv6. These calls, the owner
-lookups and `GetNameInfoW` are documented: static imports, no probe.
+lookups, `GetNameInfoW` and `DnsQueryEx` are documented: static imports, no probe.
 
 - The buffer is a `std::vector<std::byte>`, whose allocation meets the rows' alignment
   (`static_assert`). On `ERROR_INSUFFICIENT_BUFFER` it grows to the size the call reports plus an
@@ -348,9 +348,20 @@ lookups and `GetNameInfoW` are documented: static imports, no probe.
   header, or whose row count passes its end, fails with `ERROR_INVALID_DATA`.
 - `ReadOwnerModule` rebuilds the row with its `OwningModuleInfo` and calls `GetOwnerModuleFrom*Entry`
   (`TCPIP_OWNER_MODULE_INFO_BASIC`). The two names must end inside the buffer.
-- `LookUpHostName` (`NI_NAMEREQD`) can send a DNS request and cannot be canceled; `PortServiceName`
-  passes no host buffer, so it reads the local services database only (assumed: not measured). Both
-  need a started `Winsock`.
+- `LookUpHostName` (`NI_NAMEREQD`) cannot be canceled and can send a NetBIOS request to the address
+  itself, so callers use it for own-network addresses only. `PortServiceName` passes no host buffer,
+  so it reads the local services database only (assumed: not measured). Both need a started
+  `Winsock`.
+- `QueryDnsHostName` sends one PTR query through `DnsQueryEx` and waits for its callback, a bound or a
+  stop token. After `DnsCancelQuery` it still waits for the callback, since the query writes to the
+  caller's frame until then. Its options:
+
+| Option | Effect |
+|---|---|
+| `DNS_QUERY_NO_NETBT` | No NetBIOS (Documented) |
+| `DNS_QUERY_NO_MULTICAST` | No LLMNR or mDNS (assumed from the name: Microsoft lists the value without a description) |
+| `DNS_QUERY_TREAT_AS_FQDN` | No DNS suffix of this computer is added (Documented) |
+| `DNS_QUERY_NO_HOSTS_FILE` not set | The hosts file is read (Documented); that its entries answer a PTR query is not measured |
 
 ## System totals
 
@@ -667,6 +678,8 @@ The executable is `qi_native_test` where the area names no other.
 | `EndpointDecodersTest` | Each family's row, no rows, a reply shorter than its header, a row count past the reply, bytes past the last row |
 | `EtwCallsTest` | What `OpenRealTimeTrace` asks of `OpenTraceW`: raw event times, and the caller's sink |
 | `EtwStackTest` | The match id and the addresses of a 64-bit and a 32-bit item, of a cut one and of one past the bound; no item, and an item of another type; the bytes of the stack filter |
+| `ReverseNameTest`, `DnsNameTest` | The PTR name of an IPv4, IPv4-mapped and IPv6 address; a lookup already stopped sends no query |
+| `DnsNamesOnlineTest` (`online`) | A name over IPv4 and IPv6; an address without one ends before the bound; queries canceled at a bound of 0 |
 | `EndpointsTest` | 1,000 loopback listeners of this process in one IPv4 TCP table read from a 64-byte first buffer; the owner module of a listener; a UDP socket; the service names of ports 80/TCP and 53/UDP |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `DiskCountersTest` | Over scripted disks: a disk failing every read left out without a listing, the listing again after `kDiskRelist`, a failed listing returned and retried on the next read |

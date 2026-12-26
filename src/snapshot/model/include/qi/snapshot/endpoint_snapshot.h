@@ -227,6 +227,24 @@ inline constexpr unsigned kByteBits = 8;
   return unspecified || address.bytes.at(offset) == kLoopbackNet;
 }
 
+// The IPv4 address at `offset` of `address`'s bytes: 10/8, 172.16/12, 192.168/16 or 169.254/16.
+[[nodiscard]] inline bool IsOwnNetworkV4(const IpAddress& address, std::size_t offset) {
+  constexpr std::uint8_t kPrivate10 = 10;
+  constexpr std::uint8_t kPrivate172 = 172;
+  constexpr unsigned kPrivate172Mask = 0xF0;
+  constexpr unsigned kPrivate172Second = 16;
+  constexpr std::uint8_t kPrivate192 = 192;
+  constexpr std::uint8_t kPrivate192Second = 168;
+  constexpr std::uint8_t kLinkLocal = 169;
+  constexpr std::uint8_t kLinkLocalSecond = 254;
+  const std::uint8_t first = address.bytes.at(offset);
+  const std::uint8_t second = address.bytes.at(offset + 1);
+  return first == kPrivate10 ||
+         (first == kPrivate172 && (second & kPrivate172Mask) == kPrivate172Second) ||
+         (first == kPrivate192 && second == kPrivate192Second) ||
+         (first == kLinkLocal && second == kLinkLocalSecond);
+}
+
 [[nodiscard]] inline std::wstring V4Text(const IpAddress& address, std::size_t offset) {
   return std::format(L"{}.{}.{}.{}", address.bytes.at(offset), address.bytes.at(offset + 1),
                      address.bytes.at(offset + 2), address.bytes.at(offset + 3));
@@ -247,6 +265,28 @@ inline constexpr unsigned kByteBits = 8;
   const bool zero_head = std::ranges::all_of(std::span(words).first(detail::kIpv6Words - 1),
                                              [](std::uint16_t word) { return word == 0; });
   return !(zero_head && words.back() <= 1);  // :: and ::1.
+}
+
+// Whether `address` is by its range one of the user's own network: private or link-local IPv4,
+// unique local (fc00::/7) or link-local (fe80::/10) IPv6, and an IPv4-mapped address by its IPv4
+// part. Every other address counts as public:
+// - Shared address space (100.64.0.0/10, RFC 6598) is the Internet provider's: its hosts can be
+//   other customers.
+// - A global address of a computer on the same subnet: no adapter's prefix is read.
+[[nodiscard]] inline bool IsOwnNetwork(const IpAddress& address) {
+  constexpr unsigned kUniqueLocalMask = 0xFE00;
+  constexpr unsigned kUniqueLocal = 0xFC00;
+  constexpr unsigned kLinkLocalMask = 0xFFC0;
+  constexpr unsigned kLinkLocal = 0xFE80;
+  if (!address.ipv6) {
+    return detail::IsOwnNetworkV4(address, 0);
+  }
+  const std::array<std::uint16_t, detail::kIpv6Words> words = detail::WordsOf(address);
+  if (detail::IsMapped(words)) {
+    return detail::IsOwnNetworkV4(address, detail::kMappedV4Offset);
+  }
+  return (words.front() & kUniqueLocalMask) == kUniqueLocal ||
+         (words.front() & kLinkLocalMask) == kLinkLocal;
 }
 
 // Whether `address` is loopback: 127.0.0.0/8, ::1, or IPv4-mapped 127.0.0.0/8.

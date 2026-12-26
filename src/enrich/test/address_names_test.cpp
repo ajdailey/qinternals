@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -76,7 +77,8 @@ class FakeLookup final : public NameLookup {
  public:
   explicit FakeLookup(bool open = true) : open_(open) {}
 
-  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& address) override {
+  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& address,
+                                              const std::stop_token& /*stop*/) override {
     std::unique_lock lock(mutex_);
     ++calls_;
     ++running_;
@@ -184,7 +186,8 @@ TEST(HostNameTest, AnAddressAndOtherCharactersAreNoHostName) {
 // The owner of the address's reverse zone answers with another address.
 class AddressAsName final : public NameLookup {
  public:
-  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& /*address*/) override {
+  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& /*address*/,
+                                              const std::stop_token& /*stop*/) override {
     return std::wstring(L"192.0.2.1");
   }
 };
@@ -198,6 +201,61 @@ TEST(AddressNamesTest, AnAnswerThatIsNoHostNameIsNoName) {
   EXPECT_EQ(pending.Wait(),
             (AddressAnswers{{TestNet(kLaterHost), AddressName{.outcome = NameOutcome::kNoName}}}));
   workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
+// Answers every address with `name`.
+class OneName final : public NameLookup {
+ public:
+  explicit OneName(std::wstring name) : name_(std::move(name)) {}
+  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& /*address*/,
+                                              const std::stop_token& /*stop*/) override {
+    return name_;
+  }
+
+ private:
+  std::wstring name_;
+};
+
+TEST(NameLookupByNetworkTest, OnlyAnOwnNetworkAddressGoesToTheLookupThatCanAskIt) {
+  NameLookupByNetwork lookup(std::make_unique<OneName>(L"own.test"),
+                             std::make_unique<OneName>(L"dns.test"));
+  const auto name_of = [&lookup](const IpAddress& address) {
+    return lookup.HostName(address, std::stop_token()).value_or(std::wstring());
+  };
+  EXPECT_EQ(name_of({.ipv6 = false, .bytes = {192, 168, 0, 7}}), L"own.test");
+  EXPECT_EQ(name_of({.ipv6 = true, .bytes = {0xFE, 0x80}}), L"own.test");
+  EXPECT_EQ(name_of(TestNet(1)), L"dns.test");
+  EXPECT_EQ(name_of({.ipv6 = false, .bytes = {100, 64, 0, 1}}), L"dns.test");
+  EXPECT_EQ(name_of({.ipv6 = true, .bytes = {0x20, 0x01, 0x0D, 0xB8}}), L"dns.test");
+}
+
+// Runs until its stop is requested.
+class UntilStopped final : public NameLookup {
+ public:
+  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& /*address*/,
+                                              const std::stop_token& stop) override {
+    running_ = true;
+    static_cast<void>(WaitUntil([&stop] { return stop.stop_requested(); }));
+    return std::unexpected(Error::Win32(kHostNotFound, L"mock lookup"));
+  }
+  [[nodiscard]] bool running() const { return running_; }
+
+ private:
+  std::atomic<bool> running_ = false;
+};
+
+TEST(AddressNamesTest, TheShutdownStopsALookupThatCanBeCanceled) {
+  test_support::RecordingLogSink log;
+  const auto lookup = std::make_shared<UntilStopped>();
+  {
+    workers::Workers workers({}, log);
+    AddressNames names(workers, lookup, kBound);
+    Pending pending;
+    static_cast<void>(pending.Start(workers, names, {TestNet(1)}));
+    ASSERT_TRUE(WaitUntil([&lookup] { return lookup->running(); }));
+    workers.Shutdown(workers::Trigger::kCtrlC);
+  }
+  EXPECT_EQ(log.Count(L"still running"), 0U);
 }
 
 TEST(AddressNamesTest, AnswersAreKeptForTheRun) {

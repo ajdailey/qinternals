@@ -46,7 +46,7 @@ These features use the network:
 
 | Feature | Network use | How to turn it off |
 |---|---|---|
-| Address names on the Network tab and in `qi network` | Windows looks up the name of each remote address: in the hosts file, with a DNS reverse lookup, and then with a NetBIOS query to the address itself. The tab looks up only the rows on screen | Clear **Options > Resolve Addresses** (on by default); add `-n` to `qi network` |
+| Address names on the Network tab and in `qi network` | Windows looks up the name of each remote address. For a public address it asks only DNS; for an address of your own network it can also ask that computer. The tab looks up only the rows on screen | Clear **Options > Resolve Addresses** (on by default); add `-n` to `qi network` |
 | Signature checks | Revocation data, and any issuer certificate a signature lacks, from the servers named in the certificates. Windows can also download an update of its trusted root certificates from Microsoft | Clear **Options > Check Revocation Online** (on by default); add `-c` to `qi modules` |
 | Symbol server | Downloads of symbol files from the server set in **Options > Symbols** | No server is set by default ([Symbol server](#symbol-server)) |
 
@@ -270,15 +270,26 @@ host name.
   service in a shared `svchost.exe`, and the file name for any other process.
 - `qi network` reads the endpoint tables once and does not count bytes.
 
-Without `-n`, `qi network` asks Windows for the host name of each remote address. Windows looks in the
-hosts file, sends a DNS reverse lookup for an address it has not cached, and then a NetBIOS query to
-the address itself. Unspecified, loopback and local addresses are not looked up. A port shows its name
-from the local services file where one is listed, which sends nothing, and otherwise its number. The
-rows print once every lookup has answered, or 5 s after the lookups start; an address without an
-answer by then prints without a name. Four lookups run at once.
+Without `-n`, `qi network` asks Windows for the host name of each remote address. Who is asked
+depends on the address:
 
-Whoever controls an address's reverse DNS zone chooses its host name, so the name proves nothing. An
-answer that is an address, or has characters a host name cannot have, is not shown.
+| Remote address | Who is asked |
+|---|---|
+| Your own network: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10 | The hosts file, then your DNS server. According to Microsoft, Windows then sends a NetBIOS request to the computer at that address |
+| Public: every other address | The hosts file, then your DNS server. The remote computer is not asked |
+| Unspecified or loopback | Nobody |
+
+- An address is judged by its range. A computer on your network with a public address, such as a
+  global IPv6 address, shows a name only if DNS or the hosts file has one. So does an address in
+  100.64.0.0/10, which Internet providers share among customers.
+- A port shows its name from the local services file where one is listed, which sends nothing, and
+  otherwise its number.
+- The rows print once every lookup has answered, or 5 s after the lookups start. An address without
+  an answer by then prints without a name. Four lookups run at once.
+
+Whoever controls an address's reverse DNS zone, or a computer of your network that answers for
+itself, chooses the host name, so the name proves nothing. An answer that is an address, or has
+characters a host name cannot have, is not shown.
 
 | Exit code | Meaning |
 |---|---|

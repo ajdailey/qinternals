@@ -79,13 +79,32 @@ bool IsHostName(std::wstring_view name) noexcept {
          });
 }
 
-SystemNameLookup::SystemNameLookup() : winsock_(native::Winsock::Start()) {}
+OwnNetworkLookup::OwnNetworkLookup() : winsock_(native::Winsock::Start()) {}
 
-Result<std::wstring> SystemNameLookup::HostName(const IpAddress& address) {
+Result<std::wstring> OwnNetworkLookup::HostName(const IpAddress& address,
+                                                const std::stop_token& /*stop*/) {
   if (!winsock_) {
     return std::unexpected(winsock_.error());
   }
   return native::LookUpHostName(EndpointOf(address));
+}
+
+Result<std::wstring> DnsLookup::HostName(const IpAddress& address, const std::stop_token& stop) {
+  return native::QueryDnsHostName(EndpointOf(address), kDnsQueryBound, stop);
+}
+
+NameLookupByNetwork::NameLookupByNetwork(std::unique_ptr<NameLookup> own_network,
+                                         std::unique_ptr<NameLookup> other)
+    : own_network_(std::move(own_network)), other_(std::move(other)) {}
+
+Result<std::wstring> NameLookupByNetwork::HostName(const IpAddress& address,
+                                                   const std::stop_token& stop) {
+  return (snapshot::IsOwnNetwork(address) ? own_network_ : other_)->HostName(address, stop);
+}
+
+std::shared_ptr<NameLookup> SystemNameLookups() {
+  return std::make_shared<NameLookupByNetwork>(std::make_unique<OwnNetworkLookup>(),
+                                               std::make_unique<DnsLookup>());
 }
 
 // What the threads share. Lock order: mutex_, then a Wait's mutex. Neither is held across a lookup.
@@ -191,7 +210,7 @@ class AddressNames::State {
       while (const std::optional<IpAddress> address = Next(stop)) {
         AddressName answer{.outcome = NameOutcome::kNoName};
         try {
-          const Result<std::wstring> name = lookup_->HostName(*address);
+          const Result<std::wstring> name = lookup_->HostName(*address, stop);
           if (name && IsHostName(*name)) {
             answer = AddressName{.outcome = NameOutcome::kNamed, .name = *name};
           }
