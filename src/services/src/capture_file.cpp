@@ -78,8 +78,9 @@ template <typename File>
 [[nodiscard]] bool IsLost(const Error& error) noexcept {
   constexpr std::uint32_t kHandleDiskFull = 39;  // ERROR_HANDLE_DISK_FULL
   constexpr std::uint32_t kDiskFull = 112;       // ERROR_DISK_FULL
+  // kErrorFileTooLarge: the space CsvExporter leaves free.
   return error.code() != kErrorCancelled && error.code() != kHandleDiskFull &&
-         error.code() != kDiskFull;
+         error.code() != kDiskFull && error.code() != kErrorFileTooLarge;
 }
 
 // How a file is written: the rows, where to, and who asks.

@@ -61,7 +61,7 @@ class SystemFile final : public SourceFile {
   [[nodiscard]] Result<bool> EntryPlaceIds() override { return file_.EntryPlaceIds(); }
 
   [[nodiscard]] Result<std::optional<std::wstring>> CompareImage(
-      const ImageMemory& memory) override {
+      const ImageMemory& memory, const std::stop_token& stop) override {
     const Result<paths::FileIdentity> identity = Identity();
     if (!identity) {
       return std::unexpected(identity.error());
@@ -75,7 +75,7 @@ class SystemFile final : public SourceFile {
           Error::Win32(pe::kErrorBadExeFormat, L"the file has no program headers"));
     }
     return detail::DescribeDifference(
-        detail::CompareImage(**headers, identity->size, Reader(), memory.read, memory.base),
+        detail::CompareImage(**headers, identity->size, Reader(), memory.read, memory.base, stop),
         memory);
   }
 
@@ -229,8 +229,9 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
       images_only.push_back({.base = region.base, .nt_name = region.nt_name});
     }
   }
-  const std::vector<std::uint64_t> mapped = detail::MappingsOf(
-      images_only, name, file, [](const std::wstring& path) { return paths::Identify(path); });
+  const detail::FileMappings mapped = detail::MappingsOf(
+      images_only, name, file, [](const std::wstring& path) { return paths::Identify(path); },
+      stop);
   auto owned = std::make_shared<native::ProcessHandle>(*std::move(handle));
   const auto image_at = [&owned, &process, &stop, this](std::uint64_t base, bool of_file) {
     return ImageMemory{
@@ -250,8 +251,8 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
                       std::uint32_t rva) { return native::QueryRegion(owned->get(), base + rva); }};
   };
   std::vector<ImageMemory> images;
-  images.reserve(mapped.size() + 1);
-  for (const std::uint64_t base : mapped) {
+  images.reserve(mapped.bases.size() + 2);
+  for (const std::uint64_t base : mapped.bases) {
     images.push_back(image_at(base, true));
   }
   // The base the PEB names, which the process writes, when no mapping of the file is there.
@@ -259,10 +260,13 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
       *reads_, process, stop, [&owned](const native::SystemCalls& calls) {
         return native::QueryImageBase(owned->get(), calls);
       });
-  if (peb_base && !std::ranges::contains(mapped, *peb_base)) {
+  if (peb_base && !std::ranges::contains(mapped.bases, *peb_base)) {
     images.push_back(image_at(*peb_base, false));
   } else if (!peb_base && workers::WasGivenUp(peb_base.error())) {
     images.push_back({.read = {}, .mapped = false, .not_read = peb_base.error()});
+  }
+  if (mapped.left_out) {
+    images.push_back({.read = {}, .not_read = mapped.left_out});
   }
   if (images.empty() && Ending(*owned)) {
     return std::unexpected(detail::ExitedError(L"memory"));

@@ -13,6 +13,7 @@
 #include <string_view>
 #include <utility>
 
+#include "clock_ticks.h"
 #include "qi/capture/event.h"
 #include "qi/capture/event_text.h"
 #include "qi/common/csv.h"
@@ -22,16 +23,8 @@
 namespace qi::capture::detail {
 namespace {
 
-constexpr std::int64_t kTicksPerSecond = 10'000'000;  // FILETIME units.
 constexpr std::int64_t kSecondsFrom1601To1970 =
     11'644'473'600;  // FILETIME's epoch to the system's.
-
-// `counts` of a clock with `frequency` counts a second, in 100 ns; no step overflows for a capture
-// of any length.
-[[nodiscard]] std::int64_t TicksOf(std::int64_t counts, std::int64_t frequency) {
-  return ((counts / frequency) * kTicksPerSecond) +
-         ((counts % frequency) * kTicksPerSecond / frequency);
-}
 
 [[nodiscard]] std::wstring_view FileNameOf(std::wstring_view path) {
   const std::size_t slash = path.find_last_of(L'\\');

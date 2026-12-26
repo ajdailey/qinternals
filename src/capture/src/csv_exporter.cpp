@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "csv_rows.h"
+#include "csv_space.h"
 #include "qi/capture/event_store.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
@@ -28,13 +29,32 @@ constexpr std::uint64_t kRowsPerLook = 1024;
 constexpr std::size_t kPartBytes = std::size_t{1} << 20;
 constexpr std::string_view kLineEnd = "\r\n";
 
-[[nodiscard]] Result<void> WriteText(native::ReplacingFile& file, std::string_view text) {
-  return file.Write(std::as_bytes(std::span(text)));
-}
+// The file's text in parts, each written while the volume keeps the space of `limits`.
+class CsvParts {
+ public:
+  CsvParts(native::ReplacingFile& file, const CsvSpaceLimits& limits)
+      : file_(&file), limits_(limits) {}
+
+  [[nodiscard]] Result<void> Write(std::string_view text) {
+    const Result<native::VolumeSpace> space = file_->Space();
+    if (const std::optional<Error> refused =
+            space ? detail::RefusedPart(written_, text.size(), *space, limits_) : std::nullopt) {
+      return std::unexpected(*refused);
+    }
+    written_ += text.size();
+    return file_->Write(std::as_bytes(std::span(text)));
+  }
+
+ private:
+  native::ReplacingFile* file_;
+  CsvSpaceLimits limits_;
+  std::uint64_t written_ = 0;
+};
 
 }  // namespace
 
-CsvExporter::CsvExporter(CsvFormat format, LogSink* log) : format_(std::move(format)), log_(log) {}
+CsvExporter::CsvExporter(CsvFormat format, LogSink* log, CsvSpaceLimits limits)
+    : format_(std::move(format)), log_(log), limits_(limits) {}
 
 std::wstring CsvExporter::Header() const {
   constexpr std::int32_t kMinutesPerHour = 60;
@@ -67,6 +87,14 @@ Result<CsvFile> CsvExporter::Write(const StoreView& rows, native::ReplacingFile 
   if (!header) {
     return std::unexpected(header.error());
   }
+  if (const Result<native::VolumeSpace> space = file.Space()) {
+    const std::optional<Error> refused =
+        detail::RefusedAtStart(detail::EstimatedCsvBytes(rows, format_, stop), *space, limits_);
+    if (refused && !stop.stop_requested()) {
+      return std::unexpected(*refused);
+    }
+  }
+  CsvParts parts(file, limits_);
   detail::CsvRows lines(format_);
   std::string part = *header;
   part += kLineEnd;
@@ -86,14 +114,14 @@ Result<CsvFile> CsvExporter::Write(const StoreView& rows, native::ReplacingFile 
       if (stop.stop_requested()) {
         return canceled();
       }
-      if (const Result<void> done = WriteText(file, part); !done) {
+      if (const Result<void> done = parts.Write(part); !done) {
         return std::unexpected(done.error());
       }
       part.clear();
       progress(written + 1, total);
     }
   }
-  if (const Result<void> done = WriteText(file, part); !done) {
+  if (const Result<void> done = parts.Write(part); !done) {
     return std::unexpected(done.error());
   }
   progress(total, total);

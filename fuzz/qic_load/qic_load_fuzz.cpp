@@ -78,6 +78,16 @@ class FileNames final : public paths::DeviceSource {
   });
 }
 
+// Whether `line` starts with a time from 1601 on, as "2026-12-22 10:00:00.0000001".
+[[nodiscard]] bool StartsWithATime(std::string_view line) {
+  constexpr std::string_view kForm = "0000-00-00 00:00:00.0000000";
+  constexpr std::string_view kFirst = "1601-01-01";
+  return line.size() >= kForm.size() && line.substr(0, kFirst.size()) >= kFirst &&
+         std::ranges::equal(line.substr(0, kForm.size()), kForm, [](char c, char form) {
+           return form == '0' ? c >= '0' && c <= '9' : c == form;
+         });
+}
+
 // Puts the hash of `bytes` at `to`.
 void Seal(std::span<const std::byte> bytes, std::span<std::byte> to) {
   if (const Result<native::Sha256Digest> digest = native::DigestOf(bytes)) {
@@ -110,6 +120,9 @@ void LoadOnce(std::span<const std::byte> file) {
       line.clear();
       lines.Append(*row, line);
       written += line.size();
+      if (!StartsWithATime(line)) {
+        std::abort();
+      }
     }
   }
   if (events != loaded->events) {

@@ -15,6 +15,7 @@ qi_add_core_library(
   src/container_processes.cpp
   src/csv_exporter.cpp
   src/csv_rows.cpp
+  src/csv_space.cpp
   src/decode_support.cpp
   src/event_chunk.cpp
   src/event_names.cpp
@@ -85,6 +86,7 @@ qi_add_test(
   test/command_line_reads_test.cpp
   test/csv_exporter_test.cpp
   test/csv_rows_test.cpp
+  test/csv_space_test.cpp
   test/event_store_test.cpp
   test/event_text_test.cpp
   test/front_list_test.cpp

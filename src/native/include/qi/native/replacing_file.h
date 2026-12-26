@@ -34,6 +34,14 @@ enum class Readers : std::uint8_t {
   kUserAndAdministrators,
 };
 
+// The bytes of a volume. `free` is what this user may still use of it, by a quota too.
+struct VolumeSpace {
+  std::uint64_t free = 0;
+  std::uint64_t total = 0;
+
+  friend bool operator==(const VolumeSpace&, const VolumeSpace&) = default;
+};
+
 // The calls of a ReplacingFile that can fail once it is made.
 enum class ReplacingStep : std::uint8_t { kWrite, kRename };
 
@@ -44,6 +52,8 @@ struct ReplacingOptions {
   // Called before each WriteFile and each rename; an error other than ERROR_SUCCESS is that call's,
   // which is not made. Set by tests only.
   std::function<std::uint32_t(ReplacingStep step)> before_step{};
+  // What Space gives. Set by tests only.
+  std::function<VolumeSpace()> space{};
 };
 
 // A file written in parts and moved into place whole. Create holds the folder and makes a new file
@@ -77,6 +87,8 @@ class ReplacingFile {
   // when nothing is there. A program that opens the file later, or has it open or mapped without
   // such access now, still makes the Commit fail.
   [[nodiscard]] Result<void> CheckTarget() const;
+  // The space of the file's volume now (GetDiskFreeSpaceExW).
+  [[nodiscard]] Result<VolumeSpace> Space() const;
 
   // One WriteFile call. ERROR_FILE_TOO_LARGE for 4 GiB or more; ERROR_WRITE_FAULT when fewer bytes
   // were written. Flushes the file after each 16 MiB, so that Commit has little left to flush.

@@ -82,12 +82,12 @@ ProcessFileCheck::ImageFinding ProcessFileCheck::CompareImages(const OpenedFile&
   ImageFinding finding;
   bool compared = false;
   for (const ImageMemory& image : *images) {
-    if (stop.stop_requested()) {  // A process can map its file many times, each compared whole.
+    if (stop.stop_requested()) {
       return {.differs = std::nullopt,
               .reason = Error::Win32(kErrorCancelled, L"image comparison canceled").ToString()};
     }
     const Result<std::optional<std::wstring>> difference =
-        image.not_read ? std::unexpected(*image.not_read) : opened.file->CompareImage(image);
+        image.not_read ? std::unexpected(*image.not_read) : opened.file->CompareImage(image, stop);
     if (!difference && finding.reason.empty()) {
       finding.reason = difference.error().ToString();
     } else if (difference && *difference) {

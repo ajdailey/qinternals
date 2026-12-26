@@ -50,3 +50,9 @@ target_link_libraries(qi_fuzz_etw_payload PRIVATE qi::etw qi::capture)
 qi_add_fuzz_target(qic_load qic_load/qic_load_fuzz.cpp)
 target_include_directories(qi_fuzz_qic_load PRIVATE "${PROJECT_SOURCE_DIR}/src/capture/src")
 target_link_libraries(qi_fuzz_qic_load PRIVATE qi::capture qi::paths)
+
+# The Processes and Network tabs' choices in qinternals.conf (ViewSettingsCorpusTest in src/services
+# replays the corpus). It reads the services library's private headers.
+qi_add_fuzz_target(view_settings view_settings/view_settings_fuzz.cpp)
+target_include_directories(qi_fuzz_view_settings PRIVATE "${PROJECT_SOURCE_DIR}/src/services/src")
+target_link_libraries(qi_fuzz_view_settings PRIVATE qi::services qi::settings qi::snapshot)

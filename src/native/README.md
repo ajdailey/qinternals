@@ -259,6 +259,8 @@ verified on a OneDrive folder).
 | `ERROR_ALREADY_EXISTS`: the temporary file is free, the target stands | The replace again, then the free names |
 | `ERROR_ACCESS_DENIED` | The free names |
 
+- `ReplacingFile::Space` gives the free and total bytes of the target's volume, within the user's
+  quota.
 - `ReplacingFile::CheckTarget` finds a target that is read-only or that another program has open to
   read, write or delete it, with the same tries as the rename. It opens the target without sharing: `MoveFileExW` fails with
   `ERROR_ACCESS_DENIED` beside a reader that shares delete access too (measured on 26300, NTFS). A

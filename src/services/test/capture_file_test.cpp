@@ -56,7 +56,10 @@ struct Failing {
 class CaptureFileTest : public test::CaptureServiceFixture {
  public:
   // A stopped recording of kRows rows whose file, `name`, was made at the start.
-  void Record(const std::wstring& name, std::function<std::uint32_t(ReplacingStep)> file_step) {
+  // Each row's path has `path_length` characters in a CSV file.
+  void Record(const std::wstring& name, std::function<std::uint32_t(ReplacingStep)> file_step,
+              std::size_t path_length = kLongPath,
+              std::function<native::VolumeSpace()> file_space = {}) {
     std::unique_ptr<FakeBackend> backend = Backend();
     backend->kernel_source->DeliverAtStop([](native::EtwEventSink& sink) {
       constexpr std::uint64_t kAddress = 0x10000;
@@ -73,8 +76,8 @@ class CaptureFileTest : public test::CaptureServiceFixture {
       }
     });
     Make(std::move(backend),
-         [](std::wstring_view /*nt_path*/) { return std::wstring(kLongPath, L'x'); },
-         {.file_step = std::move(file_step)});
+         [path_length](std::wstring_view /*nt_path*/) { return std::wstring(path_length, L'x'); },
+         {.file_step = std::move(file_step), .file_space = std::move(file_space)});
     path_ = (folder_.path() / name).wstring();
     static_cast<void>(Start({.file = path_}));
     ASSERT_TRUE(Done(started_));
@@ -165,6 +168,33 @@ TEST_F(CaptureFileTest, AFullDiskIsNotTriedAgain) {
   ASSERT_FALSE(exported->result.has_value());
   EXPECT_EQ(exported->result.error().code(), kErrorFullDisk);
   EXPECT_EQ(calls, 1);
+}
+
+// 1,500 rows of 600,000 characters for a disk with 1 GB free: nothing is written, once.
+TEST_F(CaptureFileTest, ACsvFileTheDiskHasNoRoomForIsNotBegunNorTriedAgain) {
+  constexpr std::size_t kHugePath = 600'000;
+  constexpr native::VolumeSpace kSmall{.free = std::uint64_t{1} << 30,
+                                       .total = std::uint64_t{1} << 40};
+  std::atomic<int> calls = 0;
+  std::atomic<int> asked = 0;
+  ASSERT_NO_FATAL_FAILURE(Record(
+      L"mock.csv",
+      [&calls](ReplacingStep /*step*/) {
+        ++calls;
+        return std::uint32_t{0};
+      },
+      kHugePath,
+      [&asked, kSmall] {
+        ++asked;
+        return kSmall;
+      }));
+  const std::shared_ptr<Outcome<ExportedFile>> exported = Export();
+  ASSERT_FALSE(exported->result.has_value());
+  EXPECT_EQ(exported->result.error().code(), kErrorFileTooLarge)
+      << exported->result.error().ToString();
+  EXPECT_EQ(calls, 0);
+  EXPECT_EQ(asked, 1);
+  EXPECT_EQ(FilesIn(folder_), 0);
 }
 
 }  // namespace

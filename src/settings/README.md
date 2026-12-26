@@ -47,10 +47,12 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 - `version=1`; a missing `version` reads as 1, so an empty portable marker is a valid file. A
   number above 1 is a later version's file (`kNewerVersion`); anything else is malformed.
 - A list is indexed keys, `<prefix>.0`, `<prefix>.1` and so on, read up to the first missing index.
-- Refused: over 1 MiB, invalid UTF-8, a line without `=` or with a bad key, a CR inside a line, a
+- Refused: over 1 MiB, over 1,000 keys (each change of a setting copies them all, some on the UI
+  thread), invalid UTF-8, a line without `=` or with a bad key, a CR inside a line, a
   duplicate key, a `version` other than 1.
 
-`SerializeSettings` refuses what `ParseSettings` would not read back and anything over 1 MiB.
+`SerializeSettings` refuses what `ParseSettings` would not read back and anything over 1 MiB or
+1,000 keys.
 `Settings` keeps keys this version does not read, so a save preserves them.
 
 | Key | Values | Default |
@@ -88,7 +90,7 @@ the file:
 
 | File | Load | Saves |
 |---|---|---|
-| Malformed or over 1 MiB | One WARN | The first copies the file to `qinternals.conf.invalid`; for a copy that fails, see the next table |
+| Malformed, over 1 MiB or over 1,000 keys | One WARN | The first copies the file to `qinternals.conf.invalid`; for a copy that fails, see the next table |
 | `version` above 1 (a later QInternals) | One WARN | Disabled: the file is never overwritten |
 | Not readable (access, a link), or still open in another program after about 250 ms | One WARN | Disabled for the run, no quarantine |
 
@@ -119,7 +121,7 @@ would replace them.
 
 | Test | Guards |
 |---|---|
-| `SettingsFileTest` | The format and each refusal, the cap, and `view.theme`; replays the `settings` fuzz seeds |
+| `SettingsFileTest` | The format and each refusal, the cap, the limit on keys, and `view.theme`; replays the `settings` fuzz seeds |
 | `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes; `%LOCALAPPDATA%` changes nothing |
 | `StoreTest` | The file is never lost, and a folder or file that cannot be used logs one WARN or ERROR, not one per save; the executable's folder is never written in installed mode |
 

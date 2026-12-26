@@ -128,7 +128,8 @@ Result<CaptureTexts> LoadCaptureTexts() {
           .and_then([&] { return load(IDS_CAPTURE_LOAD_NO_FILE, texts.no_file); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_IN_USE, texts.load_in_use); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_ACCESS_DENIED, texts.load_denied); })
-          .and_then([&] { return load(IDS_CAPTURE_LOAD_ELEVATED, texts.load_elevated); });
+          .and_then([&] { return load(IDS_CAPTURE_LOAD_ELEVATED, texts.load_elevated); })
+          .and_then([&] { return load(IDS_CAPTURE_NO_SPACE, texts.no_space); });
   if (!loaded) {
     return std::unexpected(loaded.error());
   }
@@ -208,6 +209,9 @@ std::wstring CaptureExportFailure(const controllers::CaptureFailure& failure,
                                   std::wstring_view path, const CaptureTexts& texts) {
   if (failure.code == services::kErrorDirectoryNotSupported) {
     return CaptureLine(texts.folder, path);
+  }
+  if (failure.code == services::kErrorFileTooLarge) {
+    return CaptureLine(texts.export_failed, path, FormatText(texts.no_space, failure.text));
   }
   const std::wstring* problem = FileProblem(failure.code, texts);
   return CaptureLine(texts.export_failed, path,

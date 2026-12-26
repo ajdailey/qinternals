@@ -375,6 +375,9 @@ std::vector<Change> RecordChanges() {
          Field(kChunk, InRowOne(field::row::kTime),
                std::uint64_t{kMockFrequency} * detail::kMostSeconds * 2),
          L"the time of row 1");
+  to.Add("time before 1601",
+         Field(SectionKind::kHeader, field::header::kSystemTime, detail::kLeastRowTicks - 1),
+         L"the time of row 0");
   to.Add("duration",
          Field(kChunk, InRowOne(field::row::kDuration),
                std::uint64_t{kMockFrequency} * detail::kMostSeconds * 2),

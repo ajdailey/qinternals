@@ -188,6 +188,21 @@ TEST_F(ProcessFileCheckTest, AReadGivenUpIsNoDifference) {
   }
 }
 
+// Mappings left out are never a match: matching ones keep the verdict with that reason, and a
+// difference in one compared decides.
+TEST_F(ProcessFileCheckTest, MappingsLeftOutAreTheReason) {
+  constexpr std::uint32_t kErrorNotEnoughQuota = 1816;
+  const ProcessFileCheck::OpenedFile opened = Opened();
+  const ImageMemory left_out{
+      .read = {}, .not_read = Error::Win32(kErrorNotEnoughQuota, L"mock: not all compared")};
+  files().SetImages(kProcess, {{.base = 0, .read = {}}, left_out});
+  const ProcessFileCheck::ImageFinding found = check().CompareImages(opened, kProcess, kPath, {});
+  EXPECT_EQ(found.differs, std::nullopt);
+  EXPECT_TRUE(found.reason.contains(L"not all compared")) << found.reason;
+  files().SetImages(kProcess, {{.base = test::kPatchedImage, .read = {}}, left_out});
+  EXPECT_EQ(check().CompareImages(opened, kProcess, kPath, {}).differs, L"mock patch");
+}
+
 // A process's mappings vanish when it exits. Asked after the walk, an ending process is not read; a
 // live one that unmapped its image runs no image of its file.
 TEST_F(ProcessFileCheckTest, MappingsGoneFromAnEndingProcessAreNotADifference) {

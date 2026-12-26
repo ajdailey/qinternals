@@ -95,7 +95,7 @@ were stored: a row's time can be before that of the row above it, with or withou
 
 | Offset | Type | Field | Limit |
 |---|---|---|---|
-| 0 | `i64` | Time, counter | 0 to 2^62, within 10^10 seconds of the start |
+| 0 | `i64` | Time, counter | 0 to 2^62, within 10^10 seconds of the start, and by the header's clock not before 1601-01-02 UTC, so that no local time is before 1601 |
 | 8 | `i64` | Duration, counts; -1 for none | -1 to 10^10 seconds |
 | 16 | 2 `u64` | `value`, `value2` ([merge.md](merge.md)) | Any |
 | 32 | `u32` | Process | Process ordinal; 0 for a gap marker |
@@ -248,7 +248,8 @@ The hashes find damage. They do not prove who wrote the file: a file made by han
 the reader relies on its other checks alone.
 
 A small file can name long texts many times, so its CSV can be far larger than the file.
-`CsvExporter` looks at its stop after each part it writes.
+`CsvExporter` looks at its stop before each part it writes and keeps space free on the volume
+([CSV export](../README.md#csv-export)).
 
 ## Classes
 
