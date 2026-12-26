@@ -1,0 +1,14 @@
+rules:
+  - id: no-ignored-certificate-errors
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      No certificate error is ignored: a server with a wrong, expired or untrusted certificate
+      fails the request.
+    patterns:
+      - pattern-regex: '\b(WINHTTP_OPTION_SECURITY_FLAGS|INTERNET_OPTION_SECURITY_FLAGS|SECURITY_FLAG_IGNORE_\w+|INTERNET_FLAG_IGNORE_CERT_\w+)\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

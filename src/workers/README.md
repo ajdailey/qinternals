@@ -166,7 +166,7 @@ The shutdown stops the tokens of the two remaining groups in this order, and wai
 A `DedicatedAbandonable` thread left running is blocked in a call that cannot be canceled or safely
 terminated: `LookupAccountSidW` waiting on a domain controller holds LSA RPC state, and
 `ShellExecuteExW` waits for the answer to the administrator prompt, and the shell, `WinVerifyTrust`
-and `GetNameInfoW` can wait on a server that does not answer. `main` returns and the process
+and `GetNameInfoW` can wait on a computer that does not answer. `main` returns and the process
 exit ends the thread.
 
 The task must hold what it uses by `shared_ptr`. The thread holds the thread registry and a

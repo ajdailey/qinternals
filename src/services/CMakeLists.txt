@@ -75,6 +75,7 @@ qi_add_test(
   test/file_facts_service_test.cpp
   test/found_bytes_test.cpp
   test/handle_service_test.cpp
+  test/held_settings_test.cpp
   test/mapped_name_test.cpp
   test/module_checks_test.cpp
   test/module_search_test.cpp

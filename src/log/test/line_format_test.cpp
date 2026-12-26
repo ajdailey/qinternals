@@ -27,10 +27,13 @@ TEST(LineFormatTest, FormatsTimeLevelThreadComponentAndMessage) {
             L"2026-12-07T14:03:05.023+05:30 ERROR [7] log - x");
 }
 
-TEST(LineFormatTest, NeutralizesEveryLineBreak) {
+TEST(LineFormatTest, AHiddenCharacterIsAMark) {
   const std::wstring line =
-      FormatLine(kTime, LogLevel::kInfo, L"t\n", L"c", L"a\r\nb\u0085c\u2028d\u2029e");
-  EXPECT_TRUE(line.ends_with(L"[t_] c - a__b_c_d_e")) << line;
+      FormatLine(kTime, LogLevel::kInfo, L"t\n", L"c", L"a\r\nb\x85 c\x2028 d\x9B[8m\x202E");
+  EXPECT_TRUE(
+      line.ends_with(L"[t\xFFFD] c - a\xFFFD\xFFFD"
+                     L"b\xFFFD c\xFFFD d\xFFFD[8m\xFFFD"))
+      << line;
 }
 
 TEST(LineFormatTest, ParsesLevelNames) {

@@ -263,7 +263,9 @@ fixed data, as `event_text.h`'s are.
 - The rows go to a `native::ReplacingFile` in the target's folder, which replaces the target last. A
   target that cannot be replaced stays, and the file takes a free name beside it (`CsvFile::path`,
   [native](../native/README.md#files-and-folders)). When another program holds the finished file for
-  5 s, it keeps its temporary name (`CsvFile::held`). A stop request, looked at every 1,024 rows,
+  5 s, it keeps its temporary name (`CsvFile::held`). `Write` takes the file from its caller, or makes
+  it at a path for this user, administrators and SYSTEM alone
+  (`native::Readers::kUserAndAdministrators`). A stop request, looked at every 1,024 rows,
   before each MiB and before each try of a move, or a failed write leaves the target as it was and
   deletes the new file.
 

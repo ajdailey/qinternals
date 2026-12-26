@@ -11,6 +11,10 @@
 #include "qi/common/log_sink.h"
 #include "qi/native/performance_clock.h"
 
+namespace qi::native {
+class ReplacingFile;
+}  // namespace qi::native
+
 namespace qi::capture {
 
 // How a capture's rows read as CSV.
@@ -44,16 +48,20 @@ class CsvExporter {
   // Rows written so far, and of how many; called after each chunk written to the file.
   using Progress = std::function<void(std::uint64_t written, std::uint64_t total)>;
 
-  // `log`, if not null, is ReplacingFile::Create's.
+  // `log`, if not null, is ReplacingOptions::log of the files Write creates.
   explicit CsvExporter(CsvFormat format, LogSink* log = nullptr);
 
   [[nodiscard]] std::wstring Header() const;
 
-  // Writes `rows` to a native::ReplacingFile and puts it at `path` last, or where
-  // ReplacingFile::CommitOrKeep leaves it when that fails. Fails with ERROR_CANCELLED once `stop`
+  // Writes `rows` to `file` and puts it at its path last, or where ReplacingFile::CommitOrKeep
+  // leaves it when that fails. Fails with ERROR_CANCELLED once `stop`
   // is requested, looked at every 1,024 rows, before each part of 1 MiB and by CommitOrKeep, or
-  // with the file's error; `path` is then as it was, and the temporary file is deleted. Blocks:
+  // with the file's error; its path is then as it was, and the temporary file is deleted. Blocks:
   // call it from a worker.
+  [[nodiscard]] Result<CsvFile> Write(const StoreView& rows, native::ReplacingFile file,
+                                      const std::stop_token& stop, const Progress& progress) const;
+  // Write to a new file at `path`, which this user, administrators and SYSTEM may open
+  // (native::Readers::kUserAndAdministrators).
   [[nodiscard]] Result<CsvFile> Write(const StoreView& rows, const std::wstring& path,
                                       const std::stop_token& stop, const Progress& progress) const;
 

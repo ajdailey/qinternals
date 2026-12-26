@@ -31,6 +31,7 @@
 #include "qi/services/operation.h"
 #include "qi/settings/location.h"
 #include "qi/settings/settings.h"
+#include "qi/settings/store.h"
 #include "qi/startup/about.h"
 #include "qi/workers/dispatcher.h"
 #include "qi/workers/operation.h"
@@ -122,7 +123,14 @@ class ServiceBase {
 class ShellSettingsService final : public SettingsService, ServiceBase {
  public:
   ShellSettingsService(ShellContext shell, std::shared_ptr<SharedSettings> shared)
-      : ServiceBase(std::move(shell)), shared_(std::move(shared)) {}
+      : ServiceBase(std::move(shell)),
+        shared_(std::move(shared)),
+        saves_(*context().dispatcher, L"saves watch") {
+    if (context().store != nullptr && context().store->disabled()) {
+      unsavable_ = {.error = context().store->disabled(), .for_the_run = true};
+    }
+    shared_->SetSaveListener([watch = saves_](const SaveState& state) { watch.Offer(state); });
+  }
 
   [[nodiscard]] ThemeChoice theme() const override { return ChoiceOf(shared_->current().theme()); }
 
@@ -188,6 +196,14 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
             [shared = shared_](const std::stop_token& stop) { return shared->Flush(stop); })));
   }
 
+  void WatchSaves(std::uint64_t generation, Updates<SaveState> updates) override {
+    saves_.Watch(generation, std::move(updates));
+    if (unsavable_.error) {
+      saves_.Offer(unsavable_);
+    }
+  }
+  void StopWatchingSaves() override { saves_.Stop(); }
+
   Ticket ReadAppMode(std::uint64_t generation, BusyGuard background,
                      Completion<bool> done) override {
     return TicketOf(context().workers->Submit(
@@ -208,6 +224,8 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
 
  private:
   std::shared_ptr<SharedSettings> shared_;
+  detail::CoalescedWatch<SaveState> saves_;
+  SaveState unsavable_;  // Without an error, unless the load left saving disabled.
 };
 
 // The About lines as text, one fact per line.
@@ -462,6 +480,12 @@ class ShellFileService final : public FileService, ServiceBase {
 
 ShellServices MakeShellServices(const ShellContext& context, const settings::Settings& initial) {
   const auto shared = std::make_shared<SharedSettings>(context, initial);
+  context.workers->AddShutdownStep(workers::Phase::kRelease, L"settings",
+                                   [weak = std::weak_ptr(shared)] {
+                                     if (const auto settings = weak.lock()) {
+                                       settings->SaveAtExit();
+                                     }
+                                   });
   return {.settings = std::make_unique<ShellSettingsService>(context, shared),
           .log = std::make_unique<ShellLogService>(context, shared),
           .about = std::make_unique<ShellAboutService>(context),

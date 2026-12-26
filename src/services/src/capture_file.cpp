@@ -6,6 +6,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -18,9 +19,12 @@
 #include "qi/capture/event_store.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/qic_writer.h"
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/file_extension.h"
 #include "qi/common/version.h"
+#include "qi/native/files.h"
+#include "qi/native/replacing_file.h"
 #include "qi/native/system_info.h"
 #include "qi/native/windows_build.h"
 #include "qi/paths/path_map.h"
@@ -66,6 +70,17 @@ template <typename File>
     return std::unexpected(file.error());
   }
   return ExportedFile{.rows = file->rows, .path = std::move(file->path), .held = file->held};
+}
+
+// Writes with `writer`, a CsvExporter or a QicWriter, to `reserved` or else to a new file.
+template <typename Writer>
+[[nodiscard]] Result<ExportedFile> WriteWith(const Writer& writer, const capture::StoreView& rows,
+                                             const std::wstring& path,
+                                             std::optional<native::ReplacingFile> reserved,
+                                             const std::stop_token& stop,
+                                             const typename Writer::Progress& progress) {
+  return Exported(reserved ? writer.Write(rows, *std::move(reserved), stop, progress)
+                           : writer.Write(rows, path, stop, progress));
 }
 
 }  // namespace
@@ -121,8 +136,29 @@ PathText PathTextOf(const capture::PathNames& names) {
   return [map](std::wstring_view nt_path) { return map->ToDisplay(nt_path); };
 }
 
+Result<std::optional<ReservedFile>> ReserveFile(const std::wstring& path, LogSink* log) {
+  if (path.empty()) {
+    return std::nullopt;
+  }
+  // Before the create, which takes the folder of the path: a folder can end in a separator.
+  const Result<native::PathKind> kind = native::QueryPathKind(path);
+  if (kind && *kind == native::PathKind::kDirectory) {
+    return std::unexpected(Error::Win32(kErrorDirectoryNotSupported, path));
+  }
+  Result<native::ReplacingFile> file = native::ReplacingFile::Create(
+      path, {.readers = native::Readers::kUserAndAdministrators, .log = log});
+  if (!file) {
+    return std::unexpected(file.error());
+  }
+  if (const Result<void> replaceable = file->CheckTarget(); !replaceable) {
+    return std::unexpected(replaceable.error());
+  }
+  return ReservedFile{.path = path, .file = *std::move(file)};
+}
+
 Result<ExportedFile> SaveCapture(
-    const SavedCapture& saved, const std::wstring& path, LogSink* log, const std::stop_token& stop,
+    const SavedCapture& saved, const std::wstring& path,
+    std::optional<native::ReplacingFile> reserved, LogSink* log, const std::stop_token& stop,
     const std::function<void(std::uint64_t written, std::uint64_t total)>& progress) {
   capture::CaptureFacts facts = saved.facts;
   if (!saved.loaded) {
@@ -132,15 +168,15 @@ Result<ExportedFile> SaveCapture(
   }
   if (HasExtension(path, L".qic")) {
     facts.writer = kVersionParts;
-    return Exported(capture::QicWriter(std::move(facts), saved.names, log)
-                        .Write(saved.rows, path, stop, progress));
+    return WriteWith(capture::QicWriter(std::move(facts), saved.names, log), saved.rows, path,
+                     std::move(reserved), stop, progress);
   }
-  return Exported(capture::CsvExporter({.clock = facts.clock,
-                                        .offset_minutes = facts.offset_minutes,
-                                        .stacks = facts.stacks,
-                                        .path_text = saved.path_text},
-                                       log)
-                      .Write(saved.rows, path, stop, progress));
+  return WriteWith(capture::CsvExporter({.clock = facts.clock,
+                                         .offset_minutes = facts.offset_minutes,
+                                         .stacks = facts.stacks,
+                                         .path_text = saved.path_text},
+                                        log),
+                   saved.rows, path, std::move(reserved), stop, progress);
 }
 
 }  // namespace qi::services::detail

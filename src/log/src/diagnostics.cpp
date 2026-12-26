@@ -5,6 +5,7 @@
 #include <cstring>
 #include <expected>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -33,8 +34,36 @@ constexpr std::uint32_t kPathNotFound = 3;  // ERROR_PATH_NOT_FOUND
   return {view.begin(), view.end()};
 }
 
-// `settings` with each line of a withheld key replaced by <key>=<set>, or left out when its value
-// is empty. Keys are ASCII ([A-Za-z0-9._-]), so a line is compared byte for byte.
+[[nodiscard]] std::string LowerAscii(std::string_view text) {
+  std::string lower(text);
+  std::ranges::transform(lower, lower.begin(), [](char c) {
+    constexpr char kLower = 'a' - 'A';
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + kLower) : c;
+  });
+  return lower;
+}
+
+// What the bundle says in place of `line`, which has no line end: nullopt for the line itself,
+// empty when it is left out.
+[[nodiscard]] std::optional<std::string> InPlaceOf(std::string_view line,
+                                                   const std::vector<std::string>& keys) {
+  const std::string lower = LowerAscii(line);
+  for (const std::string& key : keys) {
+    const std::size_t found = lower.find(key);
+    if (found != std::string::npos) {
+      const std::string_view after = line.substr(found + key.size());
+      return after.find_first_not_of("= \t") == std::string_view::npos ? std::string()
+                                                                       : key + "=<set>";
+    }
+  }
+  // An address under a key that is no key of QInternals, a mistyped one for example.
+  return lower.contains("://") ? std::optional<std::string>("<withheld>") : std::nullopt;
+}
+
+// `settings` without the values of `keys`, which are ASCII in lower case. A file edited by hand can
+// hold a key in other letter case, with spaces or in a comment: a line that has a key anywhere
+// reads <key>=<set>, or is left out when nothing follows the key. A line with another address reads
+// <withheld>, and so does a file that is no UTF-8 text.
 [[nodiscard]] std::vector<std::byte> Withheld(std::span<const std::byte> settings,
                                               const std::vector<std::wstring>& keys) {
   std::vector<std::string> withheld;
@@ -43,18 +72,22 @@ constexpr std::uint32_t kPathNotFound = 3;  // ERROR_PATH_NOT_FOUND
     for (const wchar_t c : key) {
       narrow.push_back(static_cast<char>(c));
     }
-    withheld.push_back(std::move(narrow));
+    withheld.push_back(LowerAscii(narrow));
   }
   std::string bytes(settings.size(), '\0');
   std::memcpy(bytes.data(), settings.data(), settings.size());
   const std::string_view text(bytes);
   std::string out;
   std::size_t start = 0;
-  // A leading BOM, which the settings reader skips, is copied and not taken as part of a key.
+  // A leading BOM, which the settings reader skips, is copied.
   constexpr std::string_view kBom = "\xEF\xBB\xBF";
   if (text.starts_with(kBom)) {
     out.append(kBom);
     start = kBom.size();
+  }
+  if (text.contains('\0')) {  // UTF-16, where no key would be found.
+    out.append("<withheld>");
+    start = text.size();
   }
   while (start < text.size()) {
     const std::size_t end = text.find('\n', start);
@@ -64,13 +97,11 @@ constexpr std::uint32_t kPathNotFound = 3;  // ERROR_PATH_NOT_FOUND
     while (content.ends_with('\n') || content.ends_with('\r')) {
       content.remove_suffix(1);
     }
-    const std::size_t equals = content.find('=');
-    const bool hidden = equals != std::string_view::npos &&
-                        std::ranges::find(withheld, content.substr(0, equals)) != withheld.end();
-    if (!hidden) {
+    const std::optional<std::string> instead = InPlaceOf(content, withheld);
+    if (!instead) {
       out.append(line);
-    } else if (equals + 1 < content.size()) {
-      out.append(content.substr(0, equals + 1)).append("<set>").append(line.substr(content.size()));
+    } else if (!instead->empty()) {
+      out.append(*instead).append(line.substr(content.size()));
     }
     start = next;
   }
@@ -91,9 +122,9 @@ Result<std::wstring> WriteDiagnostics(const native::HeldDirectory& settings_fold
   if (input.log_file_name) {
     // Held for the read: the writer can detach and release its own hold at any time.
     const Result<native::HeldDirectory> logs =
-        native::HeldDirectory::Open(settings_folder.Child(kLogsFolderName));
+        native::HeldDirectory::OpenIn(settings_folder, kLogsFolderName, native::IfMissing::kFail);
     Result<std::vector<std::byte>> log =
-        logs ? native::ReadFileTail(logs->Child(*input.log_file_name), kBundleLogBytes)
+        logs ? native::ReadFileTail(*logs, *input.log_file_name, kBundleLogBytes)
              : Result<std::vector<std::byte>>(std::unexpected(logs.error()));
     entries.push_back({.name = "log.txt", .data = log ? *std::move(log) : ErrorText(log.error())});
   } else {
@@ -105,7 +136,7 @@ Result<std::wstring> WriteDiagnostics(const native::HeldDirectory& settings_fold
   }
   if (input.settings_file_name) {
     Result<std::vector<std::byte>> settings =
-        native::ReadFileCapped(settings_folder.Child(*input.settings_file_name), kSettingsBytes);
+        native::ReadFileCapped(settings_folder, *input.settings_file_name, kSettingsBytes);
     if (settings) {
       entries.push_back(
           {.name = "qinternals.conf", .data = Withheld(*settings, input.withheld_keys)});
@@ -123,13 +154,14 @@ Result<std::wstring> WriteDiagnostics(const native::HeldDirectory& settings_fold
   if (!zip) {
     return std::unexpected(zip.error());
   }
-  std::wstring path = settings_folder.Child(
+  const std::wstring name =
       std::format(L"qinternals-diagnostics-{:04}{:02}{:02}-{:02}{:02}{:02}.zip", now.year,
-                  now.month, now.day, now.hour, now.minute, now.second));
-  if (const Result<void> written = native::WriteFileReplacing(path, *zip); !written) {
+                  now.month, now.day, now.hour, now.minute, now.second);
+  if (const Result<void> written = native::WriteFileReplacing(settings_folder, name, *zip);
+      !written) {
     return std::unexpected(written.error());
   }
-  return path;
+  return settings_folder.Child(name);
 }
 
 }  // namespace qi::log

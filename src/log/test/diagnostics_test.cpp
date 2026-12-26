@@ -170,6 +170,36 @@ TEST(DiagnosticsTest, TheBundleHoldsTheRecentLinesSettingsAndFacts) {
   EXPECT_EQ(read.at("capture-statistics.txt"), "no capture\r\n");
 }
 
+// The settings file `text`, as the bundle holds it.
+[[nodiscard]] std::string SettingsInBundle(const std::string& text) {
+  const ScopedTempDir dir;
+  std::ofstream(dir.path() / L"qinternals.conf", std::ios::binary) << text;
+  const DiagnosticsInput input{.settings_file_name = L"qinternals.conf",
+                               .withheld_keys = {L"mock.server"}};
+  const Result<native::HeldDirectory> folder = native::HeldDirectory::Open(dir.path().wstring());
+  if (!folder) {
+    return "no folder";
+  }
+  const Result<std::wstring> path = WriteDiagnostics(*folder, input, NoCaptureStatistics());
+  return path ? ReadZip(Reader(ReadFile(*path))).at("qinternals.conf") : "no bundle";
+}
+
+TEST(DiagnosticsTest, TheBundleHasNoWithheldValueHoweverTheLineIsWritten) {
+  for (const std::string line :
+       {"mock.server=https://mock-host/x", "mock.server =https://mock-host/x",
+        "Mock.Server=https://mock-host/x", "#mock.server=https://mock-host/x",
+        "  mock.server\t= mock-host"}) {
+    EXPECT_EQ(SettingsInBundle("version=1\r\n" + line + "\r\nlog.file=true"),
+              "version=1\r\nmock.server=<set>\r\nlog.file=true")
+        << line;
+  }
+  EXPECT_EQ(SettingsInBundle("version=1\nMock.Server = \nlog.file=true\n"),
+            "version=1\nlog.file=true\n");
+  EXPECT_EQ(SettingsInBundle("version=1\nmock.sever=https://mock-host/x\n"),
+            "version=1\n<withheld>\n");
+  EXPECT_EQ(SettingsInBundle(std::string("m\0o\0c\0k\0", 8)), "<withheld>");
+}
+
 TEST(DiagnosticsTest, TheBundleTakesTheLogFileAndLeavesOutAMissingSettingsFile) {
   const ScopedTempDir dir;
   fs::create_directory(dir.path() / L"logs");

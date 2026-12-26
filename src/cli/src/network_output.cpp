@@ -72,15 +72,17 @@ std::wstring FormatNetworkRow(const snapshot::EndpointRow& row, const NetworkNam
 std::wstring NetworkCsvRow(const snapshot::EndpointRow& row, const NetworkNaming& naming,
                            const NetworkTexts& texts) {
   const std::wstring remote_address =
-      IsUdp(row) ? std::wstring() : services::NetworkAddressText(row.remote_address, naming);
+      IsUdp(row) ? std::wstring() : snapshot::AddressText(row.remote_address);
+  const std::wstring remote_name =
+      IsUdp(row) ? std::wstring() : services::NetworkNameText(row.remote_address, naming);
   const std::wstring remote_port = IsUdp(row) ? std::wstring() : std::to_wstring(row.remote_port);
   return std::format(
-      L"{},{},{},{},{},{},{},{},{},{}", CsvField(services::NetworkProcessText(row, texts.process)),
-      row.pid, CsvField(texts.protocols.at(static_cast<std::size_t>(snapshot::FamilyOf(row)))),
-      CsvField(services::NetworkAddressText(row.local_address, services::LocalNaming(naming))),
-      row.local_port, CsvField(remote_address), remote_port,
-      CsvField(texts.states.at(static_cast<std::size_t>(row.state))), CsvField(row.service),
-      services::CreatedText(row.created));
+      L"{},{},{},{},{},{},{},{},{},{},{}",
+      CsvField(services::NetworkProcessText(row, texts.process)), row.pid,
+      CsvField(texts.protocols.at(static_cast<std::size_t>(snapshot::FamilyOf(row)))),
+      CsvField(snapshot::AddressText(row.local_address)), row.local_port, CsvField(remote_address),
+      remote_port, CsvField(texts.states.at(static_cast<std::size_t>(row.state))),
+      CsvField(row.service), services::CreatedText(row.created), CsvField(remote_name));
 }
 
 std::wstring NetworkFailure(std::wstring_view error, const NetworkTexts& texts) {

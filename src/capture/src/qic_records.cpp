@@ -12,7 +12,6 @@
 #include "qi/capture/capture_file.h"
 #include "qi/capture/event.h"
 #include "qi/capture/losses.h"
-#include "qi/common/one_line.h"
 #include "qic_format.h"
 
 namespace qi::capture::detail {
@@ -211,7 +210,6 @@ bool TakeCounts(ByteReader& from, RowCounts& rows, CaptureFacts& facts) {
   fits = TakeFlag(from, facts.ended) && fits;
   for (std::wstring* reason : {&facts.reason, &facts.filter_reason}) {
     from.TakeText(kMostReasonUnits, *reason);
-    *reason = OneLine(std::move(*reason));  // For a console, and the file's author chose it.
   }
   return fits && from.AtEnd();
 }

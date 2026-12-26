@@ -56,6 +56,12 @@ void Bad() {
   auto facts = qi::native::ReadSignature(file, mode);
   // ruleid: ui-thread-no-blocking
   const auto url = L"http://example.invalid"; worker.join();
+  // ruleid: ui-thread-no-blocking
+  Run([ready = latch->wait(lock)] { Use(ready); });
+  // ruleid: ui-thread-no-blocking
+  Run([&] { return worker.joinable() && (worker.join(), true); });
+  // ruleid: ui-thread-no-blocking
+  const Result held(slots.acquire());
 }
 
 void Good(ProcessesService& service) {
@@ -64,9 +70,17 @@ void Good(ProcessesService& service) {
   // ok: ui-thread-no-blocking
   const auto names = Join(parts);
   // ok: ui-thread-no-blocking
+  const auto text = parts.join(L", ");
+  // ok: ui-thread-no-blocking
   const bool acquired = semaphore.try_acquire();
   // ok: ui-thread-no-blocking
   Refresh();  // a trailing comment may name worker.join() and sleep_for(1ms).
   // ok: ui-thread-no-blocking
   // A comment may name std::filesystem and worker.join().
 }
+
+// ruleid: ui-thread-no-blocking
+#define QI_MOCK_JOIN(worker) (worker).join()
+
+// ruleid: ui-thread-no-blocking
+Mock::Mock(State& state) : ready_(state.changed.wait_for(state.lock, kBound)) {}

@@ -59,6 +59,7 @@ struct CaptureTexts {
   std::wstring no_file;
   std::wstring load_in_use;
   std::wstring load_denied;
+  std::wstring load_elevated;
 };
 
 // Every string of CaptureTexts from the running executable; fails with the first that cannot be

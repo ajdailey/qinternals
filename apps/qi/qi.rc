@@ -88,7 +88,7 @@ BEGIN
     IDS_FACTS_LINE "{0} | {1} | {2} | {3} | {4} | {5}"
     IDS_FACTS_CSV_HEADER "Signature,Signer,Company,Description,File version,Mapped file"
     IDS_NETWORK_LINE "{0:<24} pid: {1:<6} {2:<5} {3:<30} {4:<30} {5:<12} {6}"
-    IDS_NETWORK_CSV_HEADER "Process,PID,Protocol,Local address,Local port,Remote address,Remote port,State,Service,Created"
+    IDS_NETWORK_CSV_HEADER "Process,PID,Protocol,Local address,Local port,Remote address,Remote port,State,Service,Created,Remote name"
     IDS_NETWORK_FAILED "qi: endpoint list failed: {}"
     IDS_NETWORK_TABLE_FAILED "qi: {0} endpoints could not be read: {1}"
     IDS_NETWORK_NO_PROCESS "(no process)"
@@ -157,6 +157,7 @@ BEGIN
     IDS_CAPTURE_LOAD_NO_FILE "the file does not exist. Check its name and folder. (Win32 error {})"
     IDS_CAPTURE_LOAD_IN_USE "the file is open in another program. Close it there and run the command again. (Win32 error {})"
     IDS_CAPTURE_LOAD_ACCESS_DENIED "Windows denied access to it. Check that it is a file and that you can open it. (Win32 error {})"
+    IDS_CAPTURE_LOAD_ELEVATED "qi: reading a capture file needs no administrator rights. You can run this command in a terminal without them."
 END
 
 #include "../about_strings.rc"

@@ -26,6 +26,7 @@
 #include <utility>
 
 #include "catalog_search.h"
+#include "signature_chain.h"
 
 namespace qi::native {
 namespace {
@@ -108,33 +109,8 @@ class SystemCatalogs {
   return name;
 }
 
-// Whether the certificate has a revocation answer. A root has none: the check leaves it out.
-[[nodiscard]] bool RevocationKnown(const CERT_CHAIN_ELEMENT& element) noexcept {
-  if ((element.TrustStatus.dwInfoStatus & CERT_TRUST_IS_SELF_SIGNED) != 0) {
-    return true;
-  }
-  const CERT_REVOCATION_INFO* info = element.pRevocationInfo;
-  return info != nullptr &&
-         (info->dwRevocationResult == ERROR_SUCCESS || info->dwRevocationResult == kCryptRevoked);
-}
-
-// Adds a signer's chain to `facts`: the file's signer, or the signer of its time stamp.
-void AddChain(const CRYPT_PROVIDER_SGNR& signer, SignatureFacts& facts) {
-  const CERT_CHAIN_CONTEXT* context = signer.pChainContext;
-  if (context == nullptr) {
-    facts.revocation_known = false;
-    return;
-  }
-  facts.chain_errors |= context->TrustStatus.dwErrorStatus;
-  for (const CERT_SIMPLE_CHAIN* chain : std::span(context->rgpChain, context->cChain)) {
-    for (const CERT_CHAIN_ELEMENT* element : std::span(chain->rgpElement, chain->cElement)) {
-      facts.revocation_known = facts.revocation_known && RevocationKnown(*element);
-    }
-  }
-}
-
 // WinVerifyTrust over `data`, with what its state holds of the signer. Closes the state.
-[[nodiscard]] SignatureFacts Verify(const WINTRUST_DATA& subject) {
+[[nodiscard]] SignatureFacts Verify(const WINTRUST_DATA& subject, RevocationMode mode) {
   wil::unique_wintrust_data data(subject);  // Closes the state, also when nothing was verified.
   GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
   // INVALID_HANDLE_VALUE: no user to ask.
@@ -157,11 +133,11 @@ void AddChain(const CRYPT_PROVIDER_SGNR& signer, SignatureFacts& facts) {
     facts.signer = DisplayName(signer->pasCertChain->pCert);
   }
   facts.revocation_known = true;
-  AddChain(*signer, facts);
+  detail::AddChain(*signer, mode, facts);
   if (signer->pasCounterSigners != nullptr) {
     for (const CRYPT_PROVIDER_SGNR& stamp :
          std::span(signer->pasCounterSigners, signer->csCounterSigners)) {
-      AddChain(stamp, facts);
+      detail::AddChain(stamp, mode, facts);
     }
   }
   return facts;
@@ -224,7 +200,7 @@ void AddChain(const CRYPT_PROVIDER_SGNR& signer, SignatureFacts& facts) {
                              .pcwszFilePath = file.path().c_str(),
                              .hFile = file.handle(),
                              .pgKnownSubject = nullptr};
-  return Verify(CheckOf(subject, mode));
+  return Verify(CheckOf(subject, mode), mode);
 }
 
 Result<void> SystemCatalogs::Start(detail::CatalogHash hash) {
@@ -276,7 +252,7 @@ Result<std::optional<SignatureFacts>> SystemCatalogs::Next() {
                                .cbCalculatedFileHash = hash_size_,
                                .pcCatalogContext = nullptr,
                                .hCatAdmin = admin_.get()};
-  SignatureFacts facts = Verify(CheckOf(member, mode_));
+  SignatureFacts facts = Verify(CheckOf(member, mode_), mode_);
   facts.catalog = true;
   return facts;
 }

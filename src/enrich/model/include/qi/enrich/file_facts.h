@@ -52,7 +52,7 @@ struct Signature {
   // CERT_TRUST_* error bits of the certificate chains, when they are the reason for kNotTrusted
   // although `code` names none; else 0.
   std::uint32_t chain_errors = 0;
-  // The display name of the signer's certificate, on one line; empty without one. It says who
+  // The display name of the signer's certificate, exact; empty without one. It says who
   // signed only under a verified verdict: anybody can put a name in a certificate.
   std::wstring signer{};
   bool catalog = false;  // The signature is in a catalog of this system, not in the file.
@@ -71,8 +71,8 @@ struct Signature {
          signature.verdict == Verdict::kRevocationUnknown;
 }
 
-// What a file's version resource says of it, each on one line. Empty where it says nothing, and all
-// empty for a file that is no program or has no version resource.
+// What a file's version resource says of it, exact but for the blanks around it. Empty where it
+// says nothing, and all empty for a file that is no program or has no version resource.
 struct VersionFacts {
   std::wstring company{};
   std::wstring description{};
@@ -93,7 +93,7 @@ inline constexpr std::size_t kPackedRuleCount = 3;
 // A sign, and no proof, that a program is packed: compressed or encrypted until it runs.
 struct PackedSign {
   PackedRule rule = PackedRule::kSectionName;
-  std::wstring section{};  // The name of the section that matched, on one line.
+  std::wstring section{};  // The name of the section that matched, exact.
 
   friend bool operator==(const PackedSign&, const PackedSign&) = default;
 };

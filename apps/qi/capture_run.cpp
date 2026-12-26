@@ -15,6 +15,7 @@
 #include "qi/log/log.h"
 #include "qi/native/console_control.h"
 #include "qi/native/console_output.h"
+#include "qi/native/elevation.h"
 #include "qi/native/probes.h"
 #include "qi/services/capture_service.h"
 #include "qi/startup/startup.h"
@@ -71,20 +72,20 @@ int Capture(const log::CommandLine& command_line, log::Log& log, workers::Worker
           run.debug_privilege = startup::EnableDebugPrivilege(log, kComponent);
           run.report = native::RunProbes();
         }
+        // Unknown is not elevated: the note is only advice.
+        const bool elevated = native::QueryElevation().value_or(native::Elevation{}).elevated;
         std::unique_ptr<services::CaptureService> service = services::MakeCaptureService(
             {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &run.report});
-        dispatcher.Post(
-            L"capture start", [&command_line, &dispatcher, &run, service = std::move(service),
-                               words = *std::move(texts)]() mutable {
-              run.service = std::move(service);
-              run.command.emplace(*command_line.capture, std::move(words), [](std::wstring line) {
-                return WriteLine(native::StandardStream::kError, std::move(line));
-              });
-              run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
-              if (run.interrupted) {
-                run.command->Interrupt();
-              }
-            });
+        dispatcher.Post(L"capture start", [&command_line, &dispatcher, &run, elevated,
+                                           service = std::move(service),
+                                           words = *std::move(texts)]() mutable {
+          run.service = std::move(service);
+          run.command.emplace(*command_line.capture, std::move(words), MessageWriter(), elevated);
+          run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
+          if (run.interrupted) {
+            run.command->Interrupt();
+          }
+        });
         started = true;
       }));
   dispatcher.Run();

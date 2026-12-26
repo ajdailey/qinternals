@@ -6,7 +6,6 @@
 #include "shared_settings.h"
 
 #include <gtest/gtest.h>
-#include <windows.h>
 
 #include <atomic>
 #include <chrono>
@@ -14,17 +13,19 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <format>
-#include <fstream>
 #include <memory>
 #include <new>
 #include <semaphore>
+#include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/log/log.h"
+#include "qi/native/files.h"
 #include "qi/native/folders.h"
 #include "qi/settings/location.h"
 #include "qi/settings/settings.h"
@@ -54,10 +55,6 @@ class SharedSettingsTest : public ::testing::TestWithParam<First> {
   [[nodiscard]] std::filesystem::path file() const {
     return folder_.path() / settings::kSettingsFileName;
   }
-  // The name WriteFileReplacing writes before it replaces file().
-  [[nodiscard]] std::filesystem::path temporary() const {
-    return std::format(L"{}.{}.tmp", file().wstring(), GetCurrentProcessId());
-  }
   // The theme in the settings file.
   [[nodiscard]] ThemeSetting Saved() {
     return settings::SettingsStore(location_, log_).Load().theme();
@@ -85,6 +82,9 @@ class SharedSettingsTest : public ::testing::TestWithParam<First> {
     return flushed;
   }
 
+  // Whether the store's writes fail.
+  void SetDiskFull(bool full) { disk_full_ = full; }
+
  private:
   void WaitForSaves() {
     const auto idle = std::make_shared<std::binary_semaphore>(0);
@@ -93,10 +93,19 @@ class SharedSettingsTest : public ::testing::TestWithParam<First> {
     EXPECT_TRUE(idle->try_acquire_for(kBound));
   }
 
+  std::atomic_bool disk_full_ = false;
   test_support::ScopedTempDir folder_;
   log::Log log_{{}};
   settings::PortableLocation location_{folder_.path().wstring()};
-  settings::SettingsStore store_{location_, log_};
+  settings::SettingsStore store_{
+      location_,
+      log_,
+      {.write = [this](const native::HeldDirectory& folder, std::wstring_view name,
+                       std::span<const std::byte> bytes) {
+        constexpr std::uint32_t kErrorDiskFull = 112;
+        return disk_full_ ? std::unexpected(Error::Win32(kErrorDiskFull, L"mock write"))
+                          : native::WriteFileReplacing(folder, name, bytes);
+      }}};
   std::counting_semaphore<> pool_{0};  // Ends the task that holds the pool's one thread.
   workers::Workers workers_{{.io_threads = 1}, log_};
   std::shared_ptr<SharedSettings> shared_ =
@@ -128,14 +137,12 @@ TEST_P(SharedSettingsTest, AChoiceThatCannotBeSavedFailsOneFlush) {
   EXPECT_TRUE(Flush());
 }
 
-// A temporary file another program holds fails the write and leaves saving enabled.
+// A full disk fails the write and leaves saving enabled.
 TEST_P(SharedSettingsTest, AFlushSavesAChoiceAnEarlierWriteDidNot) {
-  {
-    const std::ofstream held(temporary());
-    ASSERT_TRUE(held.is_open());
-    EXPECT_FALSE(ChooseAndFlush(ThemeSetting::kDark));
-    EXPECT_FALSE(Flush()) << "still not saved";
-  }
+  SetDiskFull(true);
+  EXPECT_FALSE(ChooseAndFlush(ThemeSetting::kDark));
+  EXPECT_FALSE(Flush()) << "still not saved";
+  SetDiskFull(false);
   EXPECT_TRUE(Flush());
   EXPECT_EQ(Saved(), ThemeSetting::kDark);
 }

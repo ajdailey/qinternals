@@ -47,6 +47,16 @@ QicWriter::QicWriter(CaptureFacts facts, PathNameSource names, LogSink* log)
 
 Result<QicFile> QicWriter::Write(const StoreView& rows, const std::wstring& path,
                                  const std::stop_token& stop, const Progress& progress) const {
+  Result<native::ReplacingFile> file = native::ReplacingFile::Create(
+      path, {.readers = native::Readers::kUserAndAdministrators, .log = log_});
+  if (!file) {
+    return std::unexpected(file.error());
+  }
+  return Write(rows, *std::move(file), stop, progress);
+}
+
+Result<QicFile> QicWriter::Write(const StoreView& rows, native::ReplacingFile file,
+                                 const std::stop_token& stop, const Progress& progress) const {
   if (!detail::ClockFits(facts_.clock, facts_.offset_minutes)) {
     return std::unexpected(Error::Win32(kErrorInvalidData, L"save of the capture: its clock"));
   }
@@ -54,13 +64,9 @@ Result<QicFile> QicWriter::Write(const StoreView& rows, const std::wstring& path
   if (!compressor) {
     return std::unexpected(compressor.error());
   }
-  Result<native::ReplacingFile> file = native::ReplacingFile::Create(path, log_);
-  if (!file) {
-    return std::unexpected(file.error());
-  }
   const std::uint64_t first = rows.first();
   const std::uint64_t total = rows.end() - first;
-  detail::QicSections sections(*file, *std::move(compressor), stop);
+  detail::QicSections sections(file, *std::move(compressor), stop);
   detail::PathNameUse names(names_);
   detail::QicSegmentWriter segments(sections, names);
   Result<void> done =
@@ -95,7 +101,7 @@ Result<QicFile> QicWriter::Write(const StoreView& rows, const std::wstring& path
     return std::unexpected(done.error());
   }
   progress(total, total);
-  Result<native::PlacedFile> put = file->CommitOrKeep(stop);
+  Result<native::PlacedFile> put = file.CommitOrKeep(stop);
   if (!put) {
     return std::unexpected(put.error());
   }

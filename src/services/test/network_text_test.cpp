@@ -1,6 +1,6 @@
-// The endpoint text qi network and the Network tab share: names and port names, numbers with
-// numeric, IPv6 numbers in brackets, the process column's words, the creation time, and what each
-// counter status shows in a row's counter cells.
+// The endpoint text qi network and the Network tab share: an address with its name and port name,
+// numbers with numeric, IPv6 addresses in brackets, the process column's words, the creation time,
+// and what each counter status shows in a row's counter cells.
 
 #include "qi/services/network_text.h"
 
@@ -47,29 +47,48 @@ constexpr IpAddress kRemote = V4({198, 51, 100, 7});
   return address;
 }
 
+// 2001:db8::7, of the documentation prefix.
+[[nodiscard]] IpAddress Remote6() {
+  constexpr std::array<std::uint8_t, 4> kDocumentation{0x20, 0x01, 0x0D, 0xB8};
+  constexpr std::uint8_t kHost = 7;
+  IpAddress address;
+  address.ipv6 = true;
+  std::ranges::copy(kDocumentation, address.bytes.begin());
+  address.bytes.back() = kHost;
+  return address;
+}
+
 [[nodiscard]] NetworkProcessWords Words() {
   return {.no_process = L"(no process)", .exited = L"(exited)"};
 }
 
-TEST(NetworkTextTest, NamesByDefaultNumbersWhenNumericAndIpV6NumbersInBrackets) {
+TEST(NetworkTextTest, TheAddressAlwaysShowsWithItsNameBesideItUnlessNumeric) {
   const AddressNameMap names{
-      {kRemote, {.outcome = enrich::NameOutcome::kNamed, .name = L"mock.test"}}};
+      {kRemote, {.outcome = enrich::NameOutcome::kNamed, .name = L"mock.test"}},
+      {Remote6(), {.outcome = enrich::NameOutcome::kNamed, .name = L"six.test"}}};
   const snapshot::PortNames ports{{.protocol = Protocol::kTcp, .port = kEpmap, .name = L"epmap"},
                                   {.protocol = Protocol::kTcp, .port = kHttps, .name = L"https"}};
   const NetworkNaming named{.names = &names, .ports = &ports, .numeric = false};
-  EXPECT_EQ(NetworkEndpointText(kRemote, kHttps, Protocol::kTcp, named), L"mock.test:https");
-  EXPECT_EQ(NetworkEndpointText(kRemote, kHttps, Protocol::kUdp, named), L"mock.test:443");
+  EXPECT_EQ(NetworkEndpointText(kRemote, kHttps, Protocol::kTcp, named),
+            L"198.51.100.7:https (mock.test)");
+  EXPECT_EQ(NetworkEndpointText(kRemote, kHttps, Protocol::kUdp, named),
+            L"198.51.100.7:443 (mock.test)");
   EXPECT_EQ(NetworkEndpointText(Loopback6(), kEpmap, Protocol::kTcp, named), L"[::1]:epmap");
   EXPECT_EQ(NetworkEndpointText(Loopback6(), kLocalPort, Protocol::kUdp, named), L"[::1]:50312");
+  EXPECT_EQ(NetworkEndpointText(Remote6(), kHttps, Protocol::kTcp, named),
+            L"[2001:db8::7]:https (six.test)");
+  EXPECT_EQ(NetworkNameText(kRemote, named), L"mock.test");
+  EXPECT_EQ(NetworkNameText(Loopback6(), named), L"");
   const NetworkNaming numeric{.names = &names, .ports = &ports, .numeric = true};
   EXPECT_EQ(NetworkEndpointText(kRemote, kHttps, Protocol::kTcp, numeric), L"198.51.100.7:443");
-  // The local end: its address as numbers, its port named.
+  EXPECT_EQ(NetworkNameText(kRemote, numeric), L"");
+  // The local end: its address without a name, its port named.
   EXPECT_EQ(NetworkEndpointText(kRemote, kHttps, Protocol::kTcp, LocalNaming(named)),
             L"198.51.100.7:https");
-  // An abandoned lookup shows the numbers.
+  // An abandoned lookup gives no name.
   const AddressNameMap abandoned{{kRemote, {.outcome = enrich::NameOutcome::kAbandoned}}};
-  EXPECT_EQ(NetworkAddressText(kRemote, {.names = &abandoned, .ports = nullptr, .numeric = false}),
-            L"198.51.100.7");
+  EXPECT_EQ(NetworkNameText(kRemote, {.names = &abandoned, .ports = nullptr, .numeric = false}),
+            L"");
 }
 
 TEST(NetworkTextTest, TheProcessColumnNamesPidZeroAndAnExitedOwner) {

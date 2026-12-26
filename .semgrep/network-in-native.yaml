@@ -1,0 +1,25 @@
+rules:
+  - id: network-in-native
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Network code is only in the native-access library (src/native/src): no WinHTTP, Winsock,
+      WinINet or URLMON header or call elsewhere. Call the native function that serves the use; a
+      new network use is a decision recorded in the plan.
+    paths:
+      exclude:
+        - "src/native/src/**"
+        # Declares the calls to ban them.
+        - "src/ui_thread_bans/include/qi/ui_thread_bans.h"
+        # Tests use a loopback server and Windows' table structures.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      - pattern-either:
+          - pattern-regex: '(?m)^[ \t]*#[ \t]*include[ \t]*[<"](?i:winhttp|winsock2?|ws2tcpip|mswsock|wininet|urlmon)\.h[>"]'
+          - pattern-regex: '\b(WinHttp[A-Z]\w*|WSAStartup|Internet(Open|Connect|ReadFile)\w*|HttpSendRequest\w*|URL(Download|Open)\w*)\s*\('
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

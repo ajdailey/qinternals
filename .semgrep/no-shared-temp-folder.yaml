@@ -1,0 +1,17 @@
+rules:
+  - id: no-shared-temp-folder
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Every program of the user can write the temporary folder. Create a temporary file beside its
+      target (native::ReplacingFile); a test uses ScopedTempDir.
+    paths:
+      exclude:
+        - "test/support/src/scoped_temp_dir.cpp"
+    patterns:
+      - pattern-regex: '\b(GetTempPath2?[AW]?|GetTempFileName[AW]?|temp_directory_path|_?w?tmpnam(_s)?|_w?tempnam|tmpfile(_s)?)\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

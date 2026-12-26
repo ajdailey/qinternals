@@ -38,8 +38,8 @@ struct RetryClock {
 // A finished file at its temporary name.
 struct FinishedFile {
   std::wstring temporary{};
-  // One MoveFileExW of it to `to`, over a file there only with `replace`. Returns ERROR_SUCCESS or
-  // its error.
+  // One rename of it to `to`, over a file there only with `replace`. Returns ERROR_SUCCESS or the
+  // error MoveFileExW has for it.
   std::function<std::uint32_t(const std::wstring& to, bool replace)> move{};
 };
 

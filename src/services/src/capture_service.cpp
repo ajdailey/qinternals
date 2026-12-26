@@ -30,7 +30,6 @@
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
 #include "qi/native/devices.h"
-#include "qi/native/files.h"
 #include "qi/native/probes.h"
 #include "qi/native/processes.h"
 #include "qi/native/replacing_file.h"
@@ -100,9 +99,11 @@ class CaptureCore {
     if (const Result<void> elevated = capture_.CheckElevated(); !elevated) {
       return std::unexpected(elevated.error());
     }
-    if (const Result<void> writable = CheckFile(start.file); !writable) {
+    // Deleted again when the start fails.
+    Result<std::optional<detail::ReservedFile>> file = detail::ReserveFile(start.file, log_);
+    if (!file) {
       file_refused_ = true;
-      return std::unexpected(writable.error());
+      return std::unexpected(file.error());
     }
     const std::uint64_t shown = capture_.view()->generation;
     Recording last;
@@ -129,6 +130,7 @@ class CaptureCore {
       recording_.since = steady_clock::now();
       loaded_.swap(replaced);
     }
+    Keep(*std::move(file));
     return Update();
   }
 
@@ -151,9 +153,10 @@ class CaptureCore {
   // On a worker.
   [[nodiscard]] Result<CaptureUpdate> Load(const CaptureLoad& load, const std::stop_token& stop) {
     file_refused_ = false;
-    if (const Result<void> writable = CheckFile(load.output); !writable) {
+    Result<std::optional<detail::ReservedFile>> file = detail::ReserveFile(load.output, log_);
+    if (!file) {
       file_refused_ = true;
-      return std::unexpected(writable.error());
+      return std::unexpected(file.error());
     }
     Result<capture::LoadedCapture> read = capture::QicReader().Load(load.file, stop);
     if (!read) {
@@ -170,7 +173,24 @@ class CaptureCore {
       loaded_.swap(held);  // The one before is freed here, outside the lock.
     }
     capture_.Clear();
+    Keep(*std::move(file));
     return Update();
+  }
+
+  // Keeps the file of a start or a load for Take, and deletes the one kept before. On a worker.
+  void Keep(std::optional<detail::ReservedFile> file) {
+    const std::scoped_lock lock(mutex_);
+    reserved_.swap(file);  // `file`, a parameter, is deleted after the unlock.
+  }
+  // The file kept for `path`, once. Any thread.
+  [[nodiscard]] std::optional<native::ReplacingFile> Take(const std::wstring& path) {
+    const std::scoped_lock lock(mutex_);
+    if (!reserved_ || reserved_->path != path) {
+      return std::nullopt;
+    }
+    native::ReplacingFile file = std::move(reserved_->file);
+    reserved_.reset();
+    return file;
   }
 
   // As CaptureService::Clear. Controller thread.
@@ -264,22 +284,6 @@ class CaptureCore {
     std::optional<steady_clock::time_point> until;  // to here.
   };
 
-  // Whether a file can be put at `path` now; an empty one is not looked at.
-  [[nodiscard]] Result<void> CheckFile(const std::wstring& path) const {
-    if (path.empty()) {
-      return {};
-    }
-    const Result<native::PathKind> kind = native::QueryPathKind(path);
-    if (kind && *kind == native::PathKind::kDirectory) {
-      return std::unexpected(Error::Win32(kErrorDirectoryNotSupported, path));
-    }
-    if (Result<void> replaceable = native::CheckReplaceable(path); !replaceable) {
-      return replaceable;
-    }
-    const Result<native::ReplacingFile> tried = native::ReplacingFile::Create(path, log_);
-    return tried ? Result<void>() : std::unexpected(tried.error());
-  }
-
   // Whether the loaded capture is the one shown: a recording is from its start on. Under mutex_.
   [[nodiscard]] bool Shows(const capture::CaptureView& view) const {
     return loaded_ != nullptr && view.phase == capture::CapturePhase::kStopped;
@@ -319,16 +323,18 @@ class CaptureCore {
   mutable std::mutex mutex_;               // Guards the members below; held for no call.
   Recording recording_;
   std::shared_ptr<const LoadedFile> loaded_;  // Null before a load and after a start.
+  std::optional<detail::ReservedFile> reserved_;
 };
 
 // Writes the rows of an export and posts its progress.
 [[nodiscard]] Result<ExportedFile> RunExport(
-    const CaptureCore& core, const detail::SavedCapture& rows, const std::wstring& path,
+    CaptureCore& core, const detail::SavedCapture& rows, const std::wstring& path,
     std::uint64_t generation, const std::shared_ptr<Updates<ExportProgress>>& progress,
     const std::stop_token& stop) {
   steady_clock::time_point next = steady_clock::now();
   return detail::SaveCapture(
-      rows, path, core.log(), stop, [&](std::uint64_t written, std::uint64_t total) {
+      rows, path, core.Take(path), core.log(), stop,
+      [&](std::uint64_t written, std::uint64_t total) {
         if (steady_clock::now() < next) {
           return;
         }
@@ -342,7 +348,15 @@ class CaptureCore {
 class SystemCaptureService final : public CaptureService {
  public:
   SystemCaptureService(const CaptureContext& context, detail::CaptureParts parts)
-      : core_(std::make_shared<CaptureCore>(context, std::move(parts))) {}
+      : core_(std::make_shared<CaptureCore>(context, std::move(parts))) {
+    // A console that closes ends the process without destructors.
+    context.workers->AddShutdownStep(workers::Phase::kRelease, L"capture file",
+                                     [core = std::weak_ptr(core_)] {
+                                       if (const auto held = core.lock()) {
+                                         held->Keep(std::nullopt);
+                                       }
+                                     });
+  }
 
   // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket Start(CaptureStart start, std::uint64_t generation, BusyGuard busy,

@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "image_headers.h"
-#include "qi/common/one_line.h"
 
 namespace qi::enrich {
 namespace {
@@ -24,11 +23,14 @@ constexpr std::wstring_view kFileVersion = L"FileVersion";
   if (found == table.strings.end()) {
     return {};
   }
-  // Without the spaces around it: some files fill a string they have no text for with them.
-  const std::wstring text = OneLine(found->value);
-  const std::size_t start = text.find_first_not_of(L' ');
-  return start == std::wstring::npos ? std::wstring()
-                                     : text.substr(start, text.find_last_not_of(L' ') - start + 1);
+  // Without the spaces and line breaks around it: some files fill a string they have no text for
+  // with them.
+  constexpr std::wstring_view kBlank = L" \t\r\n";
+  const std::wstring& text = found->value;
+  const std::size_t start = text.find_first_not_of(kBlank);
+  return start == std::wstring::npos
+             ? std::wstring()
+             : text.substr(start, text.find_last_not_of(kBlank) - start + 1);
 }
 
 [[nodiscard]] VersionFacts StringsOf(const pe::VersionStringTable& table) {

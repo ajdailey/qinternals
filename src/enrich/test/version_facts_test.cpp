@@ -57,7 +57,7 @@ TEST(VersionFactsTest, ATableWithoutTheStringsIsPassedOver) {
       {.language = kEnglishUs, .code_page = 0, .strings = {{.key = L"FileVersion", .value = L"9"}}},
       TableOf(kGerman, L"Mock\r\nFirma")};
   const VersionFacts facts = FactsOf(version);
-  EXPECT_EQ(facts.company, L"Mock  Firma");
+  EXPECT_EQ(facts.company, L"Mock\r\nFirma");
   EXPECT_EQ(facts.file_version, L"") << "the chosen table has none";
   version.tables.pop_back();
   EXPECT_EQ(FactsOf(version).file_version, L"9");
@@ -65,7 +65,7 @@ TEST(VersionFactsTest, ATableWithoutTheStringsIsPassedOver) {
 
 TEST(VersionFactsTest, SpacesAreNoText) {
   pe::VersionInfo version;
-  version.tables = {TableOf(kEnglishUs, L"  "), TableOf(kGerman, L" Mock GmbH ")};
+  version.tables = {TableOf(kEnglishUs, L"  "), TableOf(kGerman, L" Mock GmbH \r\n")};
   EXPECT_EQ(FactsOf(version).company, L"Mock GmbH");
 }
 

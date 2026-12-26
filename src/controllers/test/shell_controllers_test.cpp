@@ -186,6 +186,39 @@ TEST_F(ShellControllersTest, ANoticeIsReplacedAndDismissedBySerial) {
   EXPECT_FALSE(controller.state().notice);
 }
 
+TEST_F(ShellControllersTest, AFailedSaveIsANoticeThatTheNextSaveClears) {
+  FakeSettingsService service(check(), ThemeChoice::kLight);
+  FakeShellView view(check());
+  FakeRestartService restart(check());
+  FakeFileService files(check());
+  // The watch does not depend on the dark-mode interfaces.
+  ShellController controller(service, restart, files, view,
+                             {.dark_available = false, .elevated = true});
+  controller.Start();
+  const auto after = [&](const services::SaveState& state) {
+    service.PostSave(dispatcher(), state);
+    static_cast<void>(dispatcher().Drain());
+    return controller.state().notice;
+  };
+  const Notice unsaved = after({.error = Denied()}).value_or(Notice{});
+  EXPECT_EQ(unsaved.kind, NoticeKind::kSettingsUnsaved);
+  EXPECT_TRUE(unsaved.warning);
+  EXPECT_EQ(unsaved.detail, Denied().ToString());
+  EXPECT_FALSE(after({}).has_value());
+
+  EXPECT_EQ(after({.error = Denied(), .for_the_run = true}).value_or(Notice{}).kind,
+            NoticeKind::kSettingsUnsavable);
+  controller.Notify(NoticeKind::kLogFolderFailed, L"mock error", true);
+  EXPECT_EQ(after({}).value_or(Notice{}).kind, NoticeKind::kLogFolderFailed)
+      << "another notice stays";
+
+  service.PostSave(dispatcher(), {.error = Denied()});
+  controller.Stop();
+  EXPECT_EQ(service.saves_stops(), 1);
+  static_cast<void>(dispatcher().Drain());
+  EXPECT_EQ(controller.state().notice.value_or(Notice{}).kind, NoticeKind::kLogFolderFailed);
+}
+
 TEST_F(ShellControllersTest, ExitClosesTheWindowAndStopDisablesEveryShellCommand) {
   FakeSettingsService service(check(), ThemeChoice::kSystem);
   FakeShellView view(check());

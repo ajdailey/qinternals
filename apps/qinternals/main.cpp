@@ -12,8 +12,9 @@
 int WINAPI wWinMain(_In_ HINSTANCE /*instance*/, _In_opt_ HINSTANCE /*previous*/,
                     _In_ LPWSTR /*command_line*/, _In_ int show) {
   if (const qi::Result<void> rules = qi::native::ApplyLoaderRules(); !rules) {
-    static_cast<void>(qi::native::WriteStandard(
-        qi::native::StandardStream::kError, L"qinternals: " + rules.error().ToString() + L"\r\n"));
+    static_cast<void>(qi::native::WriteStandardLine(qi::native::StandardStream::kError,
+                                                    L"qinternals: " + rules.error().ToString(),
+                                                    qi::native::LineKind::kText));
     return 1;
   }
   // The CRT splits the command line for wWinMain as for wmain.

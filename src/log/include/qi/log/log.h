@@ -80,13 +80,14 @@ class Log final : public LogSink {
   void RunWriter(const std::stop_token& stop);
 
   // Attaches the debug log file in `settings_folder`\logs, created owner-only and held
-  // (native::HeldDirectory::CreateOwnerOnly) until the file detaches, so every name the attach,
-  // the prune and the roll use stays in that folder. The file is <program>.log, or
-  // <program>-<pid>.log while another process holds <program>.log, so no two processes write or
-  // roll one file. Before the open, deletes each <name>-<pid>.log and <name>-<pid>.log.1 older
-  // than kPruneAgeDays whose process has ended. The open runs here; the writer takes the file and
-  // the held folder. Returns the file's path; logs ERROR on failure, such as a `logs` folder
-  // another account owns; ERROR_BUSY while another attach runs. Blocks: call it from a worker.
+  // (native::HeldDirectory::CreateOwnerOnly) until the file detaches. The attach, the
+  // prune and the roll open, rename and delete through that folder's handle, never by path. The
+  // file is <program>.log, or <program>-<pid>.log while another process holds <program>.log, so no
+  // two processes write or roll one file. Before the open, deletes each <name>-<pid>.log and
+  // <name>-<pid>.log.1 older than kPruneAgeDays whose process has ended. The open runs here; the
+  // writer takes the file and the held folder. Returns the file's path; logs ERROR on failure, such
+  // as a `logs` folder another account owns; ERROR_BUSY while another attach runs. Blocks: call it
+  // from a worker.
   [[nodiscard]] Result<std::wstring> AttachFile(const native::HeldDirectory& settings_folder,
                                                 std::wstring_view program);
   // Drops the lines kept for a file that will not attach.
@@ -120,7 +121,8 @@ class Log final : public LogSink {
     enum class Kind : std::uint8_t { kLine, kAttach, kDiscard, kDetach };
     Kind kind = Kind::kLine;
     std::uint64_t attach = 0;  // kAttach: its number, from 1.
-    std::wstring text{};       // kLine: the line. kAttach: the file's path.
+    std::wstring text{};       // kLine: the line. kAttach: the file's name.
+    std::wstring path{};       // kAttach: the file's path.
     std::wstring fallback{};   // kAttach: <program>-<pid>.log, taken when a reopen is refused.
     std::unique_ptr<LogFile> file{};                // kAttach.
     std::optional<native::HeldDirectory> folder{};  // kAttach: the held logs folder.

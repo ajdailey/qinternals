@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "main_window_parts.h"
+#include "qi/common/visible_text.h"
 #include "qi/controllers/processes_controller.h"
 #include "qi/services/settings_service.h"
 #include "qi/ui/main_window.h"
@@ -33,7 +34,7 @@ namespace {
 // A set's name as a menu shows it: an ampersand doubled, so it marks no mnemonic.
 [[nodiscard]] std::wstring MenuTextOf(const std::wstring& name) {
   std::wstring text;
-  for (const wchar_t c : name) {
+  for (const wchar_t c : VisibleText(name)) {
     text.append(c == L'&' ? 2 : 1, c);
   }
   return text;

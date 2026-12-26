@@ -9,6 +9,7 @@
 // aclapi.h needs windows.h first.
 #include <aclapi.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -177,25 +178,60 @@ TEST(StoreTest, AFileFromALaterVersionIsNeverOverwritten) {
   EXPECT_EQ(log.Count(L"WARN"), 1U);
 }
 
-TEST(StoreTest, AFileThatCannotBeReadIsKeptAndSavingDisabled) {
-  const ScopedTempDir dir;
-  const fs::path file = dir.path() / L"qinternals.conf";
-  WriteAll(file, "log.file=true\n");
-  const PortableLocation location(dir.path().wstring());
-  RecordingLogSink log;
-  SettingsStore store(location, log);
-  {
-    // Held with no sharing: the read fails with a sharing violation.
-    const wil::unique_hfile holder(CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr,
-                                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    ASSERT_TRUE(holder);
-    EXPECT_EQ(store.Load(), Settings());
+// Another program has the file open, sharing nothing, when the load starts, and closes it after
+// `held_for`. The test's clock moves by the load's pauses alone.
+struct HeldLoad {
+  explicit HeldLoad(std::chrono::milliseconds held_for) {
+    WriteAll(dir.path() / L"qinternals.conf", "log.file=true\n");
+    wil::unique_hfile holder(CreateFileW((dir.path() / L"qinternals.conf").c_str(), GENERIC_READ, 0,
+                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    EXPECT_TRUE(holder);
+    std::chrono::milliseconds waited{0};
+    SettingsStore store(location, log,
+                        {.now = [&waited] { return std::chrono::steady_clock::time_point(waited); },
+                         .pause =
+                             [&waited, &holder, held_for](std::chrono::milliseconds time) {
+                               waited += time;
+                               if (waited >= held_for) {
+                                 holder.reset();
+                               }
+                             }});
+    loaded = store.Load();
+    holder.reset();
+    total = waited;
+    disabled = store.saving_disabled();
+    saved = store.Save(loaded.WithTheme(ThemeSetting::kDark)).has_value();
   }
-  EXPECT_TRUE(store.saving_disabled());
-  EXPECT_FALSE(store.Save(Settings()));
-  EXPECT_EQ(ReadAll(file), "log.file=true\n");
-  EXPECT_FALSE(fs::exists(dir.path() / L"qinternals.conf.invalid"));
-  EXPECT_EQ(log.Count(L"WARN"), 1U);
+
+  ScopedTempDir dir;
+  PortableLocation location{dir.path().wstring()};
+  RecordingLogSink log;
+  Settings loaded;
+  std::chrono::milliseconds total{0};
+  bool disabled = false;
+  bool saved = false;
+};
+
+TEST(StoreTest, AFileHeldForAMomentIsLoadedOnceItIsFree) {
+  constexpr std::chrono::milliseconds kHeld{100};
+  HeldLoad load(kHeld);
+  EXPECT_TRUE(load.loaded.log_file());
+  EXPECT_EQ(load.total, kHeld);
+  EXPECT_FALSE(load.disabled);
+  EXPECT_TRUE(load.saved);
+  EXPECT_EQ(load.log.Count(L"WARN"), 0U);
+}
+
+TEST(StoreTest, AFileHeldLongerIsKeptAndSavingDisabled) {
+  HeldLoad load(std::chrono::hours(1));
+  EXPECT_EQ(load.loaded, Settings());
+  EXPECT_EQ(load.total, std::chrono::milliseconds(250));
+  EXPECT_TRUE(load.disabled);
+  EXPECT_FALSE(load.saved);
+  EXPECT_EQ(ReadAll(load.dir.path() / L"qinternals.conf"), "log.file=true\n");
+  EXPECT_FALSE(fs::exists(load.dir.path() / L"qinternals.conf.invalid"));
+  EXPECT_EQ(load.log.Count(L"another program has the file open"), 1U);
+  EXPECT_EQ(load.log.Count(L"WARN"), 1U);
 }
 
 TEST(StoreTest, AMalformedFileInAReadOnlyFolderDisablesSavingAfterOneError) {
@@ -238,8 +274,8 @@ TEST(StoreTest, AJunctionAsTheSettingsFolderIsNeitherReadNorWritten) {
   fs::remove(local.path() / L"QInternals");  // The junction, not its target.
 }
 
-// %LOCALAPPDATA% set to the executable's folder, or inside it: nothing is read or written there,
-// and saving is disabled with one WARN, as for a junction.
+// Local application data in the executable's folder, or inside it: nothing is read or written
+// there, and saving is disabled with one WARN, as for a junction.
 TEST(StoreTest, InstalledModeNeverWritesIntoTheExecutablesFolder) {
   for (const bool inside : {false, true}) {
     const ScopedTempDir exe;
@@ -259,8 +295,8 @@ TEST(StoreTest, InstalledModeNeverWritesIntoTheExecutablesFolder) {
   }
 }
 
-// %LOCALAPPDATA% naming the executable's parent (C:\Program Files for C:\Program Files\QInternals):
-// nothing is read or written in the executable's folder, one WARN.
+// Local application data that is the executable's parent (C:\Program Files for C:\Program
+// Files\QInternals): nothing is read or written in the executable's folder, one WARN.
 TEST(StoreTest, InstalledModeNeverUsesTheExecutablesFolderAsTheSettingsFolder) {
   const ScopedTempDir root;
   const fs::path exe = root.path() / L"QInternals";

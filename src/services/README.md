@@ -78,6 +78,7 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `<site> result` | A `Delivery`: the result of the submission site of that name in the [busy coverage table](#busy-coverage), such as `handle search result` |
 | `process watch` | `ProcessService::Watch` |
 | `warnings watch` | `LogService::WatchWarnings` |
+| `saves watch` | `SettingsService::WatchSaves` |
 | `handle batch` | `HandleService::Search`: a batch of rows |
 | `file facts answers` | A `FileFactsFeed`: the answers since the last delivery |
 | `module check progress` | `ModuleService::Search` with a check: the files checked so far |
@@ -280,9 +281,9 @@ can show closed while the other stays unmarked, equal creation times included (e
 failed in either snapshot is neither new nor closed.
 
 `network_text.h` forms what both presentations show of a row without words of their own, which
-each passes in: the process column (`NetworkProcessText`), an address with its name or numbers and
-an endpoint with its port name, IPv6 numbers in brackets (`NetworkEndpointText`), the local end in
-numbers (`LocalNaming`), the creation time in UTC (`CreatedText`, `qi network`) and in local time
+each passes in: the process column (`NetworkProcessText`), an endpoint with its port name and the
+host name in parentheses after it, IPv6 addresses in brackets (`NetworkEndpointText`), the host name
+alone (`NetworkNameText`), the local end without one (`LocalNaming`), the creation time in UTC (`CreatedText`, `qi network`) and in local time
 (`CreatedLocalText`, the Network tab), and what a counter cell shows for a counter status
 (`CounterCellOf`: blank for a TCP listener and before a session; its status-only form for the
 Processes tab's Network and Disk columns). `CreatedLocalText` is blank before 1970 and otherwise
@@ -316,7 +317,7 @@ a read of its headers and exports. Its time is not measured.
 ## Shell services
 
 `MakeShellServices` builds the six shell services over a `ShellContext` (Workers, Dispatcher, Log,
-Launcher, the settings location and store, the symbol downloader and engine, the program name, the
+`Launcher` ([ui](../ui/README.md#launchers)), the settings location and store, the symbol downloader and engine, the program name, the
 probe report, the run's arguments).
 They share one settings value: each change saves on the I/O pool, one save at a time, also when the
 program closes before the save ran, and a change during a save is saved by the running task. Without
@@ -340,6 +341,7 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `SettingsService::SaveTheme` | I/O | Continuous | Nothing: saves `view.theme` |
 | `SettingsService::SaveSignatureOptions` | I/O | Continuous | Nothing: saves the `signatures.` keys |
 | `SettingsService::SaveProcessesView` | I/O | Continuous | Nothing: saves the `processes.` keys ([settings README](../settings/README.md)) |
+| `SettingsService::WatchSaves` | The saving thread | Continuous | The first of several failed saves, a failure that turns out to last for the run, and the save that ends them, coalesced; at once a load that left saving disabled |
 | `SettingsService::Flush` | I/O | Busy | Whether the choices are in the file ([Settings flush](#settings-flush)) |
 | `RestartService::Restart` | I/O | Busy | Success once the elevated instance's window shows ([Elevated restart](#elevated-restart)) |
 | `SymbolService::Test` | I/O | Busy | The name of `NtClose` in this system's `ntdll.dll`, from its PDB found in the cache or downloaded ([Symbols](#symbols)) |
@@ -356,6 +358,11 @@ file yet. Its result does not depend on whether a queued save or the flush meets
 | Every choice saved, or none made since the load; no settings folder | Writes nothing, succeeds |
 | A choice not saved, saving enabled | Writes, and completes with the write's result; a failure leaves the choice for the next flush to write |
 | A choice not saved, saving disabled, by this write or before it ([settings README](../settings/README.md#load-and-save)) | Fails once, then succeeds: a folder that refuses writes stops Restart as Administrator only once per unsaved choice |
+
+A choice whose save fails while saving stays enabled, such as with the file open in another program,
+is kept. `SharedSettings` tries again 3 times, 10 s apart, after each failed save of a choice or
+flush, and then ends its timer. Later the next choice, a `Flush` or the end of the program saves it:
+the shutdown's `settings` step makes one more save once the workers are joined.
 
 ### Open File Location
 
@@ -498,6 +505,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `file-location` | Continuous | The `qi-file-location` thread of `FileService::OpenFileLocation`, held by a server that does not answer |
 | `app mode` | Continuous | `SettingsService::ReadAppMode` |
 | `save settings` | Continuous | The shared settings' one save at a time |
+| `retry settings save` | Continuous | The shared settings' tries after a save that failed |
 | `flush settings` | Busy | `SettingsService::Flush` |
 | `restart elevated` | Busy | `RestartService::Restart` |
 | `elevate` | Continuous | The `qi-elevate` thread of `RestartService::Restart`, held by the administrator prompt |
@@ -530,13 +538,14 @@ states none: a component's own timer or thread holds no busy guard.
 | `SymbolServiceTest` | Each refused choice, a hand-edited value read as its default, the keys `Apply` saves, the bundle's bytes without the URL (after the save is in the file) and without an empty withheld line, Test without an engine, a stopped Test keeping the PDB held until its lookup ends, Open creating the cache owner-only and Clear Cache emptying the layout |
 | `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location is blocked, stays within the join bound; a second file location refused meanwhile |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
+| `HeldSettingsTest` | With the settings file open in another handle: a choice kept and written by the next one, by a flush, by a try of the timer or at the exit; one WARN and one report for all failures; the tries end; an exit with the file still held leaves it whole |
 | `AbandonableCallTest` | The answer, also after the waiting task gave up (its process is closed); no call after a stop; what the call holds released before the answer |
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
 | `FoundBytesTest` | The memory limit of the rows found |
 | `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, one with a check and its progress, a loaded DLL renamed behind its path, the timer; the two `ntdll.dll` files of a 32-bit child |
 | `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks; what is missing of System's mapped files, and nothing for a query that leaves them out |
-| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest`, `CaptureLoadTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file; a loaded capture's state, its CSV and its second save, a failed and a canceled load, a clear and a start after one, the facts in a recording's file |
+| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest`, `CaptureLoadTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; the file made at the start, whose folder keeps its name until the export and which goes when no export writes it; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file; a loaded capture's state, its CSV and its second save, a failed and a canceled load, a clear and a start after one, the facts in a recording's file |
 | `FileFactsServiceTest` | A feed's answers in few deliveries, dropped requests and an ended feed, which answers last, a mapped file on a share by itself and asked for, a loader path there never, a held check with a cancel and the shutdown |
 | `ProcessFileTest` | On this system: a program that renamed its running file after a snapshot read its path is checked by the file it runs |
 | `MappedNamesTest` | When the path of a row names another file than the mapped one; no path that can lead to a server or a pipe is opened; on shares, server, share and path decide |

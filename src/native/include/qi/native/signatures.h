@@ -59,8 +59,9 @@ inline constexpr std::uint32_t kChainExplicitDistrust = 0x04000000;
 // it can be 0 although no revocation data was found, and a damaged signature has the code of no
 // signature.
 struct SignatureFacts {
-  std::uint32_t code =
-      0;  // WinVerifyTrust's return code: 0, or one of the HRESULTs above or another.
+  // WinVerifyTrust's return code: 0, or one of the HRESULTs above or another. kTrustUntrustedRoot
+  // also stands for a 0 that rests on a root of the current user alone.
+  std::uint32_t code = 0;
   // GetLastError after the call. With kTrustNoSignature, a code that neither SaysNoSignature nor
   // SaysUndecodable is a failure to read; 0 says nothing.
   std::uint32_t last_error = 0;
@@ -83,8 +84,9 @@ enum class SignatureData : std::uint8_t { kNone, kPresent };
 // else the first that names a signer. For a file whose signature data does not decode, or whose
 // signature only lacks a trusted root or an issuer certificate, only a catalog that verifies takes
 // the place of the file's own result: the hash leaves the signature data out.
-// WinVerifyTrust under WINTRUST_ACTION_GENERIC_VERIFY_V2, without any window. Fails when the file
-// cannot be read, or has no signature and the catalogs cannot be searched.
+// WinVerifyTrust under WINTRUST_ACTION_GENERIC_VERIFY_V2, without any window. A signature whose
+// root only the current user trusts, not this machine, gets kTrustUntrustedRoot. Fails when the
+// file cannot be read, or has no signature and the catalogs cannot be searched.
 //
 // Reads the whole file and cannot be interrupted. With kOnline Windows also asks the servers the
 // certificates name for revocation data and for a missing issuer certificate, which can take 40 s

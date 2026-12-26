@@ -3,8 +3,9 @@
 #include "qi/startup/startup.h"
 
 #include <gtest/gtest.h>
-#include <windows.h>
 
+#include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -12,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "qi/native/system_info.h"
+#include "qi/common/error.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
 namespace qi::startup {
@@ -20,6 +21,8 @@ namespace {
 
 namespace fs = std::filesystem;
 using test_support::ScopedTempDir;
+
+constexpr std::uint32_t kPathNotFound = 3;  // ERROR_PATH_NOT_FOUND
 
 TEST(StartupTest, DashLAttachesTheFileInTheLocationsLogsFolder) {
   const ScopedTempDir dir;
@@ -70,31 +73,11 @@ TEST(StartupTest, WithoutAFileThePendingLinesAreDropped) {
   EXPECT_NE(log.RecentLines().back().find(L"(portable on)"), std::wstring::npos);
 }
 
-// %LOCALAPPDATA% unset for the life of the object, so no settings folder is chosen.
-class NoLocalAppData {
- public:
-  NoLocalAppData() { static_cast<void>(SetEnvironmentVariableW(kName, nullptr)); }
-  NoLocalAppData(const NoLocalAppData&) = delete;
-  NoLocalAppData& operator=(const NoLocalAppData&) = delete;
-  NoLocalAppData(NoLocalAppData&&) = delete;
-  NoLocalAppData& operator=(NoLocalAppData&&) = delete;
-  ~NoLocalAppData() {
-    static_cast<void>(SetEnvironmentVariableW(kName, value_ ? value_->c_str() : nullptr));
-  }
-
- private:
-  static constexpr const wchar_t* kName = L"LOCALAPPDATA";
-  std::optional<std::wstring> value_ = [] {
-    const Result<std::wstring> value = native::EnvironmentVariable(kName);
-    return value ? std::optional(*value) : std::nullopt;
-  }();
-};
-
 TEST(StartupTest, WithoutASettingsFolderTheLineSaysWhetherDashLIsLost) {
-  const NoLocalAppData unset;
   for (const bool log_file : {true, false}) {
     log::Log log({});
-    const Started started = Start({.log_file = log_file}, log, L"qi", LogFileSetting::kIgnore);
+    const Started started = Start({.log_file = log_file}, log, L"qi", LogFileSetting::kIgnore,
+                                  std::unexpected(Error::Win32(kPathNotFound, L"mock choice")));
     EXPECT_FALSE(started.location);
     EXPECT_FALSE(started.log_file);
     const std::vector<std::wstring> lines = log.RecentLines();

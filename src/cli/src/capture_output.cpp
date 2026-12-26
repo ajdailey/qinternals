@@ -127,7 +127,8 @@ Result<CaptureTexts> LoadCaptureTexts() {
           .and_then([&] { return load(IDS_CAPTURE_LOAD_MEMORY, texts.no_memory); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_NO_FILE, texts.no_file); })
           .and_then([&] { return load(IDS_CAPTURE_LOAD_IN_USE, texts.load_in_use); })
-          .and_then([&] { return load(IDS_CAPTURE_LOAD_ACCESS_DENIED, texts.load_denied); });
+          .and_then([&] { return load(IDS_CAPTURE_LOAD_ACCESS_DENIED, texts.load_denied); })
+          .and_then([&] { return load(IDS_CAPTURE_LOAD_ELEVATED, texts.load_elevated); });
   if (!loaded) {
     return std::unexpected(loaded.error());
   }

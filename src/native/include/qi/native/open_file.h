@@ -24,7 +24,8 @@ class OpenFile {
     kAll,   // Read, write, rename and delete.
     kRead,  // Read alone: fails with ERROR_SHARING_VIOLATION while a handle may write or delete it.
   };
-  // Follows links. A folder fails with ERROR_ACCESS_DENIED.
+  // Follows links. A folder fails with ERROR_ACCESS_DENIED. One that another program's
+  // opportunistic lock holds up fails after about 250 ms with ERROR_SHARING_VIOLATION.
   [[nodiscard]] static Result<OpenFile> Open(const std::wstring& path,
                                              Sharing sharing = Sharing::kAll);
 

@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "qi/common/error.h"
-#include "qi/common/one_line.h"
 #include "qi/native/process_image.h"
 #include "qi/workers/process_reads.h"
 
@@ -34,7 +33,7 @@ constexpr std::uint64_t kMostRelocationBytes = std::uint64_t{16} << 20U;
     }
     name.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
   }
-  return OneLine(std::move(name));
+  return name;
 }
 
 // Sets `bytes`, which start at `start`, to `from` where they overlap [rva, rva + size).

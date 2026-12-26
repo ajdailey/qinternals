@@ -170,6 +170,9 @@ using NtSetInformationFileFn = NTSTATUS(NTAPI*)(HANDLE file, IO_STATUS_BLOCK* io
                                                 ULONG information_class);
 inline constexpr ULONG kFileRenameInformation = 10;  // FILE_INFORMATION_CLASS
 
+// RtlNtStatusToDosError (Documented, winternl.h): the Win32 error of an NTSTATUS.
+using RtlNtStatusToDosErrorFn = ULONG(NTAPI*)(NTSTATUS status);
+
 // NtCreateFile's dispositions and options (wdm.h), and the NTSTATUS values its callers map.
 inline constexpr ULONG kFileOpen = 1;
 inline constexpr ULONG kFileCreate = 2;
@@ -177,7 +180,14 @@ inline constexpr ULONG kFileOpenIf = 3;
 inline constexpr ULONG kFileDirectoryFile = 0x00000001;
 inline constexpr ULONG kFileSynchronousIoNonalert = 0x00000020;
 inline constexpr ULONG kFileNonDirectoryFile = 0x00000040;
+inline constexpr ULONG kFileCompleteIfOplocked = 0x00000100;
+inline constexpr ULONG kFileOpenForBackupIntent = 0x00004000;
 inline constexpr ULONG kFileOpenReparsePoint = 0x00200000;
+// OBJECT_ATTRIBUTES' flag that ends a name at a reparse point (ntdef.h).
+inline constexpr ULONG kObjDontReparse = 0x00001000;
+// IO_STATUS_BLOCK::Information of a sharing violation whose holder was asked to let go (ntifs.h).
+inline constexpr ULONG_PTR kFileOpbatchBreakUnderway = 9;
+inline constexpr NTSTATUS kStatusOplockBreakInProgress = 0x00000108;  // A success code.
 inline constexpr NTSTATUS kStatusObjectNameNotFound = std::bit_cast<NTSTATUS>(0xC0000034U);
 inline constexpr NTSTATUS kStatusObjectNameCollision = std::bit_cast<NTSTATUS>(0xC0000035U);
 inline constexpr NTSTATUS kStatusObjectPathNotFound = std::bit_cast<NTSTATUS>(0xC000003AU);
@@ -194,6 +204,7 @@ struct NtdllExports {
   RtlGetVersionFn get_version = nullptr;
   NtCreateFileFn create_file = nullptr;
   NtSetInformationFileFn set_information_file = nullptr;
+  RtlNtStatusToDosErrorFn status_to_win32 = nullptr;
 };
 
 // The exports, resolved with GetProcAddress on the first call and kept for the process life.

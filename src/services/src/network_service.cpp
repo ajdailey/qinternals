@@ -36,8 +36,8 @@ class SystemNetworkService final : public NetworkService {
       : workers_(context.workers),
         dispatcher_(context.dispatcher),
         snapshotter_(std::move(snapshotter)),
-        names_(std::make_shared<enrich::AddressNames>(
-            *context.workers, std::make_shared<enrich::SystemNameLookup>())),
+        names_(
+            std::make_shared<enrich::AddressNames>(*context.workers, enrich::SystemNameLookups())),
         report_(std::make_shared<detail::TableReport>(*context.log)),
         watch_(*context.dispatcher, L"network watch") {}
   SystemNetworkService(const SystemNetworkService&) = delete;

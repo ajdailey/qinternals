@@ -65,8 +65,9 @@ struct Log::Writer {
   std::unique_ptr<LogFile> file;
   // The file's Item::attach. file_state_ and file_path_ are the newest attach's.
   std::uint64_t attach = 0;
-  std::wstring path;
+  std::wstring name;  // In `folder`.
   std::wstring fallback;
+  std::wstring path;  // Of `name`, for the messages.
   std::uint64_t size = 0;
   std::uint64_t roll_at = 0;
   bool roll_warned = false;
@@ -219,7 +220,8 @@ void Log::Handle(Item& item, Writer& writer, std::vector<std::wstring>& warnings
       writer.folder = std::move(item.folder);
       writer.file = std::move(item.file);
       writer.attach = item.attach;
-      writer.path = std::move(item.text);
+      writer.name = std::move(item.text);
+      writer.path = std::move(item.path);
       writer.fallback = std::move(item.fallback);
       writer.size = writer.file->Size().value_or(0);
       writer.roll_at = config_.roll_bytes;
@@ -280,15 +282,18 @@ void Log::WriteLine(const std::wstring& line, Writer& writer, std::vector<std::w
 void Log::Roll(Writer& writer, std::vector<std::wstring>& warnings,
                std::vector<std::wstring>& errors) {
   writer.file.reset();
+  const native::HeldDirectory& folder = *writer.folder;
   const std::wstring rolled = writer.path + L".1";
-  const Result<void> moved = config_.files->Move(writer.path, rolled);
-  Result<std::unique_ptr<LogFile>> reopened = config_.files->Open(writer.path);
-  if (!reopened && reopened.error().code() == kSharingViolation && writer.path != writer.fallback) {
+  const std::wstring rolled_name = writer.name + L".1";
+  const Result<void> moved = config_.files->Move(folder, {.from = writer.name, .to = rolled_name});
+  Result<std::unique_ptr<LogFile>> reopened = config_.files->Open(folder, writer.name);
+  if (!reopened && reopened.error().code() == kSharingViolation && writer.name != writer.fallback) {
     // Another process took the name while it was closed.
-    warnings.push_back(std::format(L"debug log file {} taken by another process; writing {}",
-                                   writer.path, writer.fallback));
-    writer.path = writer.fallback;
-    reopened = config_.files->Open(writer.path);
+    const std::wstring taken = std::exchange(writer.path, folder.Child(writer.fallback));
+    warnings.push_back(
+        std::format(L"debug log file {} taken by another process; writing {}", taken, writer.path));
+    writer.name = writer.fallback;
+    reopened = config_.files->Open(folder, writer.name);
     const std::scoped_lock lock(mutex_);
     if (file_state_ == FileState::kAttached && writer.attach == attaches_) {
       file_path_ = writer.path;
@@ -351,23 +356,25 @@ Result<std::wstring> Log::AttachFile(const native::HeldDirectory& settings_folde
     Write(LogLevel::kDebug, kComponent, line);
   }
 
-  std::wstring path = logs->Child(std::format(L"{}.log", program));
-  const std::wstring fallback = logs->Child(std::format(L"{}-{}.log", program, self));
-  Result<std::unique_ptr<LogFile>> file = config_.files->Open(path);
+  std::wstring name = std::format(L"{}.log", program);
+  const std::wstring fallback = std::format(L"{}-{}.log", program, self);
+  Result<std::unique_ptr<LogFile>> file = config_.files->Open(*logs, name);
   if (!file && file.error().code() == kSharingViolation) {
-    path = fallback;
-    file = config_.files->Open(path);
+    name = fallback;
+    file = config_.files->Open(*logs, name);
   }
   if (!file) {
     Write(LogLevel::kError, kComponent,
           std::format(L"debug log file not attached: {}", file.error().ToString()));
     return std::unexpected(file.error());
   }
+  std::wstring path = logs->Child(name);
   {
     const std::scoped_lock lock(mutex_);
     Push(Item{.kind = Item::Kind::kAttach,
               .attach = ++attaches_,
-              .text = path,
+              .text = std::move(name),
+              .path = path,
               .fallback = fallback,
               .file = *std::move(file),
               .folder = *std::move(logs)});

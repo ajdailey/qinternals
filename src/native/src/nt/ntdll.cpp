@@ -30,6 +30,7 @@ template <typename Function>
       .get_version = Resolve<RtlGetVersionFn>(ntdll, "RtlGetVersion"),
       .create_file = Resolve<NtCreateFileFn>(ntdll, "NtCreateFile"),
       .set_information_file = Resolve<NtSetInformationFileFn>(ntdll, "NtSetInformationFile"),
+      .status_to_win32 = Resolve<RtlNtStatusToDosErrorFn>(ntdll, "RtlNtStatusToDosError"),
   };
 }
 

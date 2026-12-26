@@ -8,8 +8,9 @@
 namespace qi::ui {
 
 // services::Launcher through the shell: ShellExecuteExW "open" on the target with
-// SEE_MASK_NOASYNC, inside a COM apartment the call initializes and releases. Blocks: the services
-// call it on a worker.
+// SEE_MASK_NOASYNC, inside a COM apartment the call initializes and releases. What opens has this
+// run's rights: an elevated run uses ExplorerLauncher (MakeLauncher). Blocks: the services call it
+// on a worker.
 class Win32Launcher final : public services::Launcher {
  public:
   [[nodiscard]] Result<void> Open(const std::wstring& target) override;

@@ -25,8 +25,12 @@ exports only while neither runs: a start empties the store. `CaptureController` 
 - `CaptureStart::file` is where the capture is to be exported. The start fails before any session
   when the path is a folder (`kErrorDirectoryNotSupported`), when the file there is read-only
   (`kErrorFileReadOnly`) or open in another program, whatever it shares (`kErrorSharingViolation`
-  after about 280 ms of tries, `native::CheckReplaceable`), or when no temporary file can be created
-  in its folder. A program that opens the file later makes the export take another name.
+  after about 280 ms of tries, `native::ReplacingFile::CheckTarget`), or when no temporary file can be
+  created in its folder. A program that opens the file later makes the export take another name.
+- The start keeps that temporary file, empty, with its folder held, and the export to the same path
+  writes it: the folder cannot be renamed meanwhile, and nothing done to the path changes where the
+  capture goes. A start or load that fails, the next one, and the shutdown (step 5) delete a file
+  that no export took.
 - A merge that fails before the start's end fails the start with the merge's error; the capture is
   then stopped.
 - `Ticket::Cancel` reaches the reads of the open files and keys between two names. A cancel that
@@ -61,8 +65,12 @@ file](../../capture/docs/qic-format.md) when the name ends in `.qic`, in any cas
 [CSV](../../capture/README.md#csv-export) otherwise. So a running capture, a clear and a stop leave
 its rows as they were. When the target cannot be replaced, the file is kept beside it as
 `<name> (2).csv` or the next free name, and `ExportedFile::path` has that name. When another program holds
-the finished file for 5 s, it stays under its temporary name, `<file>.<pid>.tmp`, with
+the finished file for 5 s, it stays under its temporary name, `<file>.<8 digits>.tmp`, with
 `ExportedFile::held` set.
+
+This user, the Administrators group and SYSTEM can open the file, whatever its folder allows, since it
+holds the activity of all users. A file that replaces one whose list admits only some of them takes
+over that list. A volume without access lists (FAT, exFAT, some shares) restricts nobody.
 
 A canceled or failed export leaves the target as it was and deletes the temporary file. A process
 that Windows ends first leaves that file; so does another program that keeps it open, which is logged

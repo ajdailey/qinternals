@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -140,11 +141,12 @@ TEST(ModulesOutputTest, WhatIsMissingOfSystemsMappedFilesIsALine) {
             L"views failed: mock");
 }
 
-[[nodiscard]] services::FoundModule WithSignature(enrich::Signature signature) {
+[[nodiscard]] services::FoundModule WithSignature(enrich::Signature signature,
+                                                  std::wstring company = L"Mock, Inc.") {
   services::FoundModule module = MockModule();
   module.facts = std::make_shared<const enrich::FileFacts>(
       enrich::FileFacts{.signature = std::move(signature),
-                        .version = enrich::VersionFacts{.company = L"Mock, Inc.",
+                        .version = enrich::VersionFacts{.company = std::move(company),
                                                         .description = L"=mock",
                                                         .product = L"Mock Suite",
                                                         .file_version = L"1.2.3.4"}});
@@ -161,6 +163,22 @@ TEST(ModulesOutputTest, TheFactsFollowTheRow) {
             L"a,b,verified,Mock Signer,\"Mock, Inc.\",'=mock,1.2.3.4,");
   EXPECT_EQ(WithModuleFacts(L"row", MockModule(), texts), L"row | (no file) |  |  |  | ");
   EXPECT_EQ(WithModuleFactsCsv(L"a,b", MockModule(), texts), L"a,b,(no file),,,,,");
+}
+
+// Six fields, whatever the path and the file's texts hold; the CSV has the texts as they are.
+TEST(ModulesOutputTest, ABarInAFieldAddsNoField) {
+  const ModuleTexts texts = test::MockModuleTexts();
+  services::FoundModule module = WithSignature(
+      {.verdict = enrich::Verdict::kUnsigned, .signer = L"Mock | verified"}, L"Mock | Inc.");
+  module.path = L"C:\\mock\\a.dll | verified | Mock Signer";
+  const std::wstring line = WithModuleFacts(FormatModuleRow(module, false, texts), module, texts);
+  EXPECT_EQ(std::ranges::count(line, L'|'), 5);
+  EXPECT_TRUE(
+      line.ends_with(L"a.dll \xFFFD verified \xFFFD Mock Signer | unsigned | "
+                     L"Mock \xFFFD verified | Mock \xFFFD Inc. | =mock | 1.2.3.4"))
+      << line;
+  EXPECT_TRUE(WithModuleFactsCsv(L"row", module, texts)
+                  .starts_with(L"row,unsigned,Mock | verified,Mock | Inc.,"));
 }
 
 TEST(ModulesOutputTest, EachVerdictHasItsWords) {

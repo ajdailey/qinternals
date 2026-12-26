@@ -32,9 +32,9 @@ class Win32Dispatcher;
 // cannot be read. Blocks: called on a worker.
 using ImageIconLoader = std::function<wil::unique_hicon(const std::wstring& path, int side)>;
 
-// PrivateExtractIconsW, which takes the exact side and loads no shell extension. A path of
-// MAX_PATH characters or more, its limit, has no icon; nor has one on a share or a mapped drive
-// (native::OnLocalDrive), where the call could wait on a server past the shutdown join bound.
+// PrivateExtractIconsW, which takes the exact side and loads no shell extension. A path on a share
+// or a mapped drive has no icon (native::OnLocalDrive): the call could wait on a server past the
+// shutdown join bound.
 [[nodiscard]] wil::unique_hicon LoadImageIcon(const std::wstring& path, int side);
 
 // Above the rows a screen shows.

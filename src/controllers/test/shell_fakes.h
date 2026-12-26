@@ -126,6 +126,23 @@ class FakeSettingsService final : public services::SettingsService {
     flush_.Take(generation, std::move(busy), std::move(done));
     return flush_.Ticket();
   }
+  void WatchSaves(std::uint64_t generation,
+                  services::Updates<services::SaveState> updates) override {
+    check_->Check("WatchSaves");
+    saves_generation_ = generation;
+    saves_ = std::make_shared<services::Updates<services::SaveState>>(std::move(updates));
+  }
+  void StopWatchingSaves() override {
+    check_->Check("StopWatchingSaves");
+    ++saves_stops_;
+  }
+  // Posts `state` to the watch as the service does, one posted before a stop included.
+  void PostSave(test_support::ManualDispatcher& dispatcher, const services::SaveState& state) {
+    dispatcher.Post(L"mock result",
+                    [updates = saves_, posted = std::make_shared<const services::SaveState>(state),
+                     generation = saves_generation_] { (*updates)(generation, *posted); });
+  }
+  [[nodiscard]] int saves_stops() const noexcept { return saves_stops_; }
   services::Ticket ReadAppMode(std::uint64_t generation, services::BusyGuard background,
                                services::Completion<bool> done) override {
     check_->Check("ReadAppMode");
@@ -148,6 +165,9 @@ class FakeSettingsService final : public services::SettingsService {
   bool fail_next_save_ = false;
   Pending<bool> app_mode_;
   Pending<void> flush_;
+  std::shared_ptr<services::Updates<services::SaveState>> saves_;
+  std::uint64_t saves_generation_ = 0;
+  int saves_stops_ = 0;
 };
 
 // Records the paths it was asked to show.

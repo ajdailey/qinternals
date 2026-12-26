@@ -48,13 +48,19 @@ std::wstring CsvExporter::Header() const {
 
 Result<CsvFile> CsvExporter::Write(const StoreView& rows, const std::wstring& path,
                                    const std::stop_token& stop, const Progress& progress) const {
-  const auto canceled = [] {
-    return std::unexpected(Error::Win32(kErrorCancelled, L"export of the capture canceled"));
-  };
-  Result<native::ReplacingFile> file = native::ReplacingFile::Create(path, log_);
+  Result<native::ReplacingFile> file = native::ReplacingFile::Create(
+      path, {.readers = native::Readers::kUserAndAdministrators, .log = log_});
   if (!file) {
     return std::unexpected(file.error());
   }
+  return Write(rows, *std::move(file), stop, progress);
+}
+
+Result<CsvFile> CsvExporter::Write(const StoreView& rows, native::ReplacingFile file,
+                                   const std::stop_token& stop, const Progress& progress) const {
+  const auto canceled = [] {
+    return std::unexpected(Error::Win32(kErrorCancelled, L"export of the capture canceled"));
+  };
   const std::uint64_t first = rows.first();
   const std::uint64_t total = rows.end() - first;
   const Result<std::string> header = native::Utf16ToUtf8(Header(), native::InvalidText::kReplace);
@@ -80,18 +86,18 @@ Result<CsvFile> CsvExporter::Write(const StoreView& rows, const std::wstring& pa
       if (stop.stop_requested()) {
         return canceled();
       }
-      if (const Result<void> done = WriteText(*file, part); !done) {
+      if (const Result<void> done = WriteText(file, part); !done) {
         return std::unexpected(done.error());
       }
       part.clear();
       progress(written + 1, total);
     }
   }
-  if (const Result<void> done = WriteText(*file, part); !done) {
+  if (const Result<void> done = WriteText(file, part); !done) {
     return std::unexpected(done.error());
   }
   progress(total, total);
-  Result<native::PlacedFile> put = file->CommitOrKeep(stop);
+  Result<native::PlacedFile> put = file.CommitOrKeep(stop);
   if (!put) {
     return std::unexpected(put.error());
   }

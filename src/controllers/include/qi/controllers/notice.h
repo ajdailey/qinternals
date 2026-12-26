@@ -16,6 +16,8 @@ enum class NoticeKind : std::uint8_t {
   kProjectPageFailed,   // detail: the error.
   kRefreshFailed,       // detail: the error.
   kFileLocationFailed,  // detail: the error.
+  kSettingsUnsaved,     // A choice was not saved; a later save writes it. detail: the error.
+  kSettingsUnsavable,   // No choice is saved for the rest of the run. detail: the error.
   kRestartUnsaved,      // Not restarted: the settings were not saved. detail: the error.
   kRestartDeclined,     // The administrator prompt was declined.
   kRestartFailed,       // detail: the error.

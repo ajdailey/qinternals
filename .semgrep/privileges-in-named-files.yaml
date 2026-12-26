@@ -1,0 +1,21 @@
+rules:
+  - id: privileges-in-named-files
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Privileges are enabled only through native::ScopedPrivilege, and only at start-up
+      (src/startup/src/startup.cpp). A new privilege or a new place is a decision recorded in the
+      plan.
+    paths:
+      exclude:
+        - "src/native/src/scoped_privilege.cpp"
+        - "src/startup/src/startup.cpp"
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      - pattern-regex: '\b(AdjustTokenPrivileges|RtlAdjustPrivilege|ScopedPrivilege\s*::\s*Enable)\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

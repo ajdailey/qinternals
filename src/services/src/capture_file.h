@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -14,6 +15,7 @@
 #include "qi/capture/losses.h"
 #include "qi/capture/qic_writer.h"
 #include "qi/common/expected.h"
+#include "qi/native/replacing_file.h"
 #include "qi/services/capture_service.h"
 
 namespace qi {
@@ -47,9 +49,23 @@ struct SavedCapture {
 // The path text and the names of the PC that captured, from its file.
 [[nodiscard]] PathText PathTextOf(const capture::PathNames& names);
 
-// Writes the file CaptureService::Export describes. On a worker.
+// The file a start or a load is given, made before the capture for the export that follows it: the
+// recording cannot be lost to what happens to the folder or the name meanwhile.
+struct ReservedFile {
+  std::wstring path;
+  native::ReplacingFile file;  // Deletes what it made unless an export commits it.
+};
+
+// Checks that a file can be put at `path` now and makes the one that will be. Nullopt for an empty
+// path. On a worker.
+[[nodiscard]] Result<std::optional<ReservedFile>> ReserveFile(const std::wstring& path,
+                                                              LogSink* log);
+
+// Writes the file CaptureService::Export describes, through `reserved`, if any, which is for
+// `path`. On a worker.
 [[nodiscard]] Result<ExportedFile> SaveCapture(
-    const SavedCapture& saved, const std::wstring& path, LogSink* log, const std::stop_token& stop,
+    const SavedCapture& saved, const std::wstring& path,
+    std::optional<native::ReplacingFile> reserved, LogSink* log, const std::stop_token& stop,
     const std::function<void(std::uint64_t written, std::uint64_t total)>& progress);
 
 }  // namespace qi::services::detail

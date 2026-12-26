@@ -61,6 +61,10 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
       return IDS_NOTICE_REFRESH_FAILED;
     case NoticeKind::kFileLocationFailed:
       return IDS_NOTICE_FILE_LOCATION_FAILED;
+    case NoticeKind::kSettingsUnsaved:
+      return IDS_NOTICE_SETTINGS_UNSAVED;
+    case NoticeKind::kSettingsUnsavable:
+      return IDS_NOTICE_SETTINGS_UNSAVABLE;
     case NoticeKind::kRestartUnsaved:
       return IDS_NOTICE_RESTART_SETTINGS;
     case NoticeKind::kRestartDeclined:

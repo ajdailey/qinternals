@@ -11,12 +11,12 @@
 | Implementation | Chosen when | Folder |
 |---|---|---|
 | `PortableLocation` | The executable's folder holds `portable.txt` or `qinternals.conf` (a file, not a folder) | The executable's folder |
-| `InstalledLocation` | Otherwise | `%LOCALAPPDATA%\QInternals` |
+| `InstalledLocation` | Otherwise | `QInternals` in the user's local application data folder, normally `%LOCALAPPDATA%\QInternals` |
 
 The folder holds `qinternals.conf`, the `logs` folder and the diagnostics zip. Every read and write
-in it must run under a `Hold`, which refuses rename and delete of the folder and its ancestors while
-names in it are used. The hold protects against other users and lower-integrity processes; a process
-of the same user can still redirect the folder. Only a writer passes `Create::kIfMissing`, so a run
+in it must run under a `Hold` and name a file in the held folder
+([native](../native/README.md#files-and-folders)): it then works in that folder also when a path to it
+leads elsewhere by then. Only a writer passes `Create::kIfMissing`, so a run
 that writes nothing (`qi --version` without `-l`) creates nothing.
 
 `PortableLocation::Hold` follows any junction or symbolic link, the folder itself included, and
@@ -28,12 +28,14 @@ writes nothing outside the executable's folder.
 - a junction or symbolic link at the folder or on the way to it: the handle's final path must name
   the folder;
 - a settings folder that is the executable's folder or inside it, where a `qinternals.conf` would be
-  the portable marker for every user of that copy. A `%LOCALAPPDATA%` at or inside the executable's
+  the portable marker for every user of that copy. A local application data folder at or inside the executable's
   folder is refused before anything is created; one naming the executable's parent, once the folder
   is held. Final paths are compared, the executable's folder followed through any junction; two in
   different forms (a DOS name and a volume GUID name) count as inside.
 
-Without `%LOCALAPPDATA%` in the environment, installed mode fails and both programs run on defaults.
+The folder comes from Windows (`native::LocalAppDataFolder`), not from the environment, which the
+program that starts QInternals sets. When Windows names none, installed mode fails and both programs
+run on defaults.
 
 ## File format
 
@@ -86,21 +88,38 @@ the file:
 
 | File | Load | Saves |
 |---|---|---|
-| Malformed or over 1 MiB | One WARN | The first copies the file to `qinternals.conf.invalid`; a failed copy disables saving with one ERROR |
+| Malformed or over 1 MiB | One WARN | The first copies the file to `qinternals.conf.invalid`; for a copy that fails, see the next table |
 | `version` above 1 (a later QInternals) | One WARN | Disabled: the file is never overwritten |
-| Not readable (sharing, access) | One WARN | Disabled for the run, no quarantine |
+| Not readable (access, a link), or still open in another program after about 250 ms | One WARN | Disabled for the run, no quarantine |
 
-`Save` writes `<file>.<pid>.tmp` in the same folder and moves it over the file
+`Save` writes a temporary file in the same folder and renames it to the file
 (`native::WriteFileReplacing`, tried 10 times 25 ms apart on a sharing violation or access denied).
-Access denied or a write-protected medium disables saving with one WARN; later saves fail without
-logging. The store takes one call at a time.
+The store takes one call at a time.
+
+A failed save disables saving for the run only when trying again would fail alike or lose data:
+
+| Failure | Saving |
+|---|---|
+| The settings folder is refused (a link, the executable's folder in installed mode) or cannot be created | Disabled, one WARN |
+| Access denied: this user may not write the folder or the file, the file is read-only, or a folder has its name | Disabled, one WARN |
+| A write-protected medium | Disabled, one WARN |
+| The copy to `qinternals.conf.invalid` fails, but for a file in use | Disabled, one ERROR |
+| `ERROR_SHARING_VIOLATION`: another program has the file, its copy or the folder open | Enabled |
+| Any other, such as a full disk | Enabled |
+
+While saving stays enabled, the first failure is one WARN and the next ones are DEBUG until a save
+succeeds, which is one INFO line. The caller saves again
+([services README](../services/README.md#settings-flush)). Once disabled, `Save` fails without
+logging. `Load` reads a file in use again every 25 ms until 250 ms have passed, on the worker
+of the start-up. A file it still cannot read disables saving: its choices are unknown, and a save
+would replace them.
 
 ## Testing
 
 | Test | Guards |
 |---|---|
 | `SettingsFileTest` | The format and each refusal, the cap, and `view.theme`; replays the `settings` fuzz seeds |
-| `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes |
+| `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes; `%LOCALAPPDATA%` changes nothing |
 | `StoreTest` | The file is never lost, and a folder or file that cannot be used logs one WARN or ERROR, not one per save; the executable's folder is never written in installed mode |
 
 The `settings` fuzz target (`fuzz/settings`) checks that what parses serializes and parses back to

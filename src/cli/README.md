@@ -36,7 +36,8 @@ System's mapped files (`SystemViewsLine`) follows the failures on stderr and cha
 `-s` and `-u` give the query a `services::ModuleCheck`, `-c` its cache-only mode. Each row then ends
 with the facts of its file (`WithModuleFacts`, `WithModuleFactsCsv`): verdict, signer, company,
 description and file version. A row without a file says so, and a version that could not be read
-prints as none. The words of a verdict are `services::VerdictText`'s, which the GUI uses too. The problem
+prints as none. A `|` separates the fields in text, so one in the row or in a fact is `kHiddenMark`.
+The words of a verdict are `services::VerdictText`'s, which the GUI uses too. The problem
 of an untrusted signature shows Windows' code, or `chain` and the chain's error bits where they are the
 reason (`Signature::chain_errors`). Without `-s` or `-u` the output has no trace of the facts.
 
@@ -49,9 +50,7 @@ A row whose path names another file than the mapped one has the mapped file afte
 never watches and starts no counters session: it sets the filter from `-p` (as for `qi handles`), takes one snapshot (Refresh Now)
 and, unless `-n`, looks up the remote address of every row (`LookupScope::kAllRows`). The rows print
 once the lookup has answered (`NetworkState::resolving` false), at most `enrich::kNameWaitBound`
-(5 s) after it starts; an address without a name prints as its numbers
-(`services::NetworkAddressText`). Then
-each table that could not be read goes to stderr, once.
+(5 s) after it starts. Then each table that could not be read goes to stderr, once.
 
 | Outcome | Exit code | Output |
 |---|---|---|
@@ -59,10 +58,11 @@ each table that could not be read goes to stderr, once.
 | A table could not be read | 1 | The rows, then the table and its error on stderr |
 | The snapshot or its arrangement fails, a write to stdout fails, or Ctrl+C | 1 | The failure on stderr, except after Ctrl+C and a failed write; no rows after Ctrl+C |
 
-A text row (`FormatNetworkRow`) shows each end as `address:port`, an IPv6 address in brackets
-and the local address as numbers (only remote addresses are looked up), and names the ports from
-the snapshot's `port_names` unless `-n`; a UDP row's remote end is `*:*`. The CSV row
-(`NetworkCsvRow`) has the ports in columns of their own, in decimal, and the creation time in UTC.
+A text row (`FormatNetworkRow`) shows each end as `address:port`, an IPv6 address in brackets, the
+remote one with its host name in parentheses after it, and names the ports from the snapshot's
+`port_names` unless `-n`; a UDP row's remote end is `*:*`. The CSV row (`NetworkCsvRow`) has the
+addresses as numbers, the ports in columns of their own, in decimal, the creation time in UTC and the
+remote host name last.
 The endpoint, process and creation-time text is `services` `network_text.h`, which the Network tab
 shares; `network_output.h` holds only the line and CSV forms. Its words are in the string table
 (`LoadNetworkTexts`): the row layout, the CSV header, the failure lines, the process words, the
@@ -77,7 +77,8 @@ the counts, what was discarded, the events lost with each reason that lost any, 
 words are in the string table (`LoadCaptureTexts`).
 
 With `--load` it loads the capture file in place of recording: a line that it reads the file, then
-the same lines from the counts on and the CSV file. `apps/qi/capture_run.cpp` then runs no probe,
+the same lines from the counts on and the CSV file. In an elevated process a line before them says
+that a load needs no administrator rights. `apps/qi/capture_run.cpp` then runs no probe,
 enables no privilege and leaves ETW sessions alone.
 
 | Event | Effect |
@@ -86,10 +87,10 @@ enables no privilege and leaves ETW sessions alone.
 | The load fails | A line with the reason; exit code 1. For another format, another version, damage, size, memory, a missing or open file and denied access it says what to do (`CaptureLoadFailure`); the section and the offset are in the log. The `-o` file is checked first, and its problem is told as for a start |
 | The first one while recording | The recording stops and the file is written |
 | One during the write, the first | A line states that another one cancels the write |
-| A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A. One that comes after the finished file has its name, but before the result is shown, still prints that nothing was written: the `-o` file has been replaced, or a file such as `mock (2).csv` or `mock.csv.<pid>.tmp` stays, which no line names |
+| A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A. One that comes after the finished file has its name, but before the result is shown, still prints that nothing was written: the `-o` file has been replaced, or a file such as `mock (2).csv` or `mock.csv.<8 digits>.tmp` stays, which no line names |
 | Logoff, system shutdown | Windows ends `qi.exe` without an event (Documented, `HandlerRoutine`: only services receive one). The sessions outlive it until the next `etw::CleanStale` |
 | The existing `-o` file cannot be replaced | A line that names the file written beside it; exit code 0 |
-| Another program holds the finished file for 5 s | A line that names it by its temporary name, `<file>.<pid>.tmp`, and says that it is complete; exit code 0 |
+| Another program holds the finished file for 5 s | A line that names it by its temporary name, `<file>.<8 digits>.tmp`, and says that it is complete; exit code 0 |
 | The start or the write fails | A line with the reason; exit code 1. For a missing folder, a file that is read-only or open, denied access and a full disk it says what is wrong with the `-o` file and what to do |
 | The capture ends by itself, or its stop is incomplete | A line with the reason; the file is written; exit code 0 |
 | The stop fails | A line with the error; the file is written; exit code 0 |
@@ -97,20 +98,23 @@ enables no privilege and leaves ETW sessions alone.
 `qi.exe` takes the first Ctrl+C from the console handler (`CaptureRun::TakeEvent`,
 `apps/qi/capture_run.h`) and posts it to the dispatcher; every other event starts the shutdown.
 
-The commands write CSV fields through `CsvField` (`common` `csv.h`), which puts a `'` before a field
-that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, then quotes a field holding a
-comma, quote or line break.
+## Output text
+
+The commands form exact text. `apps/qi/console_lines.h` writes it through `native::WriteStandardLine`
+([native](../native/README.md#standard-streams)): a text row and every message with hidden characters
+as marks, a CSV row exact unless stdout is a console. CSV fields go through `CsvField` (`common`
+`csv.h`), which keeps a spreadsheet from reading one as a formula and quotes it where needed.
 
 ## Testing
 
 | Test | Covers |
 |---|---|
 | `HandlesOutputTest` | Text and CSV rows, an escaped formula name, reasons in the name column, the refusal and failure lines |
-| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, a mapped file of another name, the failure lines, the line of each state of System's mapped files |
+| `ModulesOutputTest` | Text and CSV rows, the loader reasons in the load count and load reason columns, an unknown load reason, the load count of a module never unloaded, the facts and the words of each verdict, a `\|` in a field, a mapped file of another name, the failure lines, the line of each state of System's mapped files |
 | `ModulesCommandTest` | The arguments reaching the query, the signature options among them, rows then process failures then System's missing files, the exit codes |
-| `CaptureOutputTest`, `CaptureCommandTest` | Each line's numbers and singular form, the loss reasons, each file and load problem; over a fake service: `--seconds`, Ctrl+C before, during and after recording, a shutdown during the write, the capture's own end, a failed start, stop and write, the costly option's reason, a load with and without a file, failed and canceled, the exit codes |
+| `CaptureOutputTest`, `CaptureCommandTest` | Each line's numbers and singular form, the loss reasons, each file and load problem; over a fake service: `--seconds`, Ctrl+C before, during and after recording, a shutdown during the write, the capture's own end, a failed start, stop and write, the costly option's reason, a load with and without a file, failed, canceled and elevated, the exit codes |
 | `CaptureProcessTest` (`admin`) | `qi.exe` as a process, elevated: `--seconds` writes this process's file, registry and UDP actions; one Ctrl+C writes the file, a second one and a closed console leave none; no session is left, and the next run stops those of a killed one |
-| `NetworkOutputTest` | Text and CSV rows with names and port names and numeric under `-n`, the local address as numbers though it has a name, IPv6 in brackets, a UDP row, an escaped field, the creation time, the process column for PID 0 and an exited owner, the failure lines |
+| `NetworkOutputTest` | Text and CSV rows with the remote name beside its address and port names, numeric under `-n`, the local address without its name, IPv6 in brackets, a UDP row, an escaped field, the creation time, the process column for PID 0 and an exited owner, the failure lines |
 | `NetworkCommandTest` | Over a fake service: the `-p` filter, no watch, rows printed once every name has its answer, `-n` with no lookup, an abandoned lookup printing the address, a failed snapshot, a failed arrangement, a table that could not be read, a stop before the snapshot; in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 | `HandlesCommandTest` | The arguments reaching the query, the exit codes, a failed write canceling the search, and, in a child process, Ctrl+C through the console handler stopping the controller on the dispatcher thread |
 

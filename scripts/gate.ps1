@@ -37,7 +37,11 @@ Runs these steps in order, each timed; the gate stops at the first failure, prin
   semgrep     the rules' tests, then the scan (Semgrep 1.188.0 under build\tools)
   planted     check-planted.ps1: every planted violation fails its check
   asan        x64 ASan build and tests
-  fuzz        x64 fuzz build; each fuzz target runs for 60 s
+  fuzz        x64 fuzz build; each fuzz target runs for -FuzzSeconds from its committed seeds and
+              those the tests generated in every build directory. Prints each target's seed count
+              and fails when a generated seed is not in the target's corpus. As the CI part fuzz,
+              which has no test build, it first builds qi_capture_test (x64 Debug) and runs the
+              tests that generate the seeds
   binskim     BinSkim on qi.exe and qinternals.exe, x64 and ARM64 Release: no error or warning
 
 Every preset builds from an empty build\<preset> directory. Compiling steps run in the Visual
@@ -59,6 +63,8 @@ clang-format 22.1.8. Default: clang-format on PATH in the developer environment.
 clang-tidy 22.1.8. Default: clang-tidy on PATH in the developer environment.
 .PARAMETER Python
 x64 Python 3.12 or later for Semgrep and gui-stalls. Default: python on PATH.
+.PARAMETER FuzzSeconds
+Seconds each fuzz target runs. Default, and least: 60.
 .PARAMETER Skip
 Steps to leave out, for local iteration only. The gate then ends with INCOMPLETE instead of PASS.
 When every other step but gui is skipped and build\x64-debug and build\x64-release each hold
@@ -77,6 +83,7 @@ param(
     [string] $ClangFormat = 'clang-format',
     [string] $ClangTidy = 'clang-tidy',
     [string] $Python = 'python',
+    [ValidateRange(60, 86400)] [int] $FuzzSeconds = 60,
     [string[]] $Skip = @(),
     [switch] $Ci,
     [string] $Part = '')
@@ -86,6 +93,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'format-common.ps1')
 . (Join-Path $PSScriptRoot 'display-common.ps1')
 . (Join-Path $PSScriptRoot 'vs-common.ps1')
+. (Join-Path $PSScriptRoot 'fuzz-common.ps1')
 
 $repo = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $repo 'build\tools'
@@ -378,9 +386,27 @@ function Get-Semgrep {
     $script:SemgrepExe
 }
 
-# Runs every fuzz target in a fuzz build for 60 s from its seed corpus (fuzz\<name>\corpus and
-# build\<preset>\fuzz-seeds\<name>, when present); a crash, leak or timeout fails the step and
-# leaves the input under artifacts.
+# Builds qi_capture_test alone and runs its tests that generate fuzz seeds. Fails when a target they
+# write seeds for has none.
+function Write-FuzzSeeds([string] $Preset) {
+    Invoke-Configure $Preset
+    Set-Detail "fuzz seeds $Preset"
+    Invoke-QiNative cmake @('--build', '--preset', $Preset, '--target', 'qi_capture_test') | Out-Host
+    Assert-QiExitCode "cmake --build --preset $Preset --target qi_capture_test"
+    $test = Join-Path $repo "build\$Preset\bin\qi_capture_test.exe"
+    Invoke-QiNative $test @('--gtest_filter=FuzzCorpusTest.*:QicFuzzTest.*') | Out-Host
+    Assert-QiExitCode 'the tests that generate fuzz seeds'
+    foreach ($name in 'etw_payload', 'qic_load') {
+        $folder = Join-Path $repo "build\$Preset\fuzz-seeds\$name"
+        if (-not (Test-Path -LiteralPath $folder) -or
+            @(Get-ChildItem -LiteralPath $folder -File -Force).Count -eq 0) {
+            throw "no seeds generated in $folder"
+        }
+    }
+}
+
+# Runs every fuzz target in a fuzz build for $FuzzSeconds from its seed corpus (Copy-QiFuzzSeeds);
+# a crash, leak or timeout fails the step and leaves the input under artifacts.
 function Invoke-FuzzTargets([string] $Preset) {
     $binary = Join-Path $repo "build\$Preset"
     $targets = @(Get-ChildItem -Path (Join-Path $binary 'bin') -Filter 'qi_fuzz_*.exe' -File)
@@ -391,17 +417,14 @@ function Invoke-FuzzTargets([string] $Preset) {
         $corpus = Join-Path $binary "corpus\$name"
         $artifacts = Join-Path $binary "artifacts\$name"
         New-Item -ItemType Directory -Force -Path $corpus, $artifacts | Out-Null
-        $seeds = Join-Path $repo "fuzz\$name\corpus"
-        if (Test-Path -LiteralPath $seeds) { Copy-Item -Path "$seeds\*" -Destination $corpus -Force }
-        # Seeds unit tests generated (FuzzCorpusTest, QicFuzzTest in src\capture) in each test
-        # preset's build directory, when a test run wrote them.
-        $generated = @(Get-ChildItem -Path (Join-Path $repo 'build\*\fuzz-seeds') -Filter $name `
-                -Directory -ErrorAction SilentlyContinue)
-        foreach ($dir in $generated) { Copy-Item -Path "$($dir.FullName)\*" -Destination $corpus -Force }
+        $seeds = Copy-QiFuzzSeeds $repo $name $corpus
+        Assert-QiFuzzSeeds $repo $name $corpus
+        Write-Host ('{0}: {1} committed and {2} generated seed files, {3} in the corpus' -f
+            $name, $seeds.Committed, $seeds.Generated, $seeds.Corpus)
         # Forward slashes: PowerShell 5.1 quotes an argument that has a space, and a trailing
         # backslash would escape the closing quote.
         $prefix = ($artifacts -replace '\\', '/') + '/'
-        Invoke-QiNative $target.FullName @('-max_total_time=60', '-print_final_stats=1',
+        Invoke-QiNative $target.FullName @("-max_total_time=$FuzzSeconds", '-print_final_stats=1',
             "-artifact_prefix=$prefix", $corpus) | Out-Host
         Assert-QiExitCode $target.Name
     }
@@ -625,6 +648,11 @@ try {
     }
 
     Invoke-Step 'fuzz' {
+        # A gate without -Part has the seeds its test step generated.
+        if ($Part) {
+            Set-ProcessEnvironment $envX64
+            Write-FuzzSeeds 'x64-debug'
+        }
         Set-ProcessEnvironment $envX64Standard
         Invoke-Configure 'x64-fuzz'
         Invoke-PresetBuild 'x64-fuzz'

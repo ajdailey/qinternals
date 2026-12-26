@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -48,12 +49,14 @@ class CaptureCommandTest : public ::testing::Test {
  public:
   void TearDown() override { EXPECT_TRUE(check_.TakeViolations().empty()); }
 
-  void Start(log::CaptureArguments arguments) {
-    command_ = std::make_unique<CaptureCommand>(std::move(arguments), test::MockCaptureTexts(),
-                                                [this](std::wstring line) {
-                                                  err_.push_back(std::move(line));
-                                                  return true;
-                                                });
+  void Start(log::CaptureArguments arguments, bool elevated = false) {
+    command_ = std::make_unique<CaptureCommand>(
+        std::move(arguments), test::MockCaptureTexts(),
+        [this](std::wstring line) {
+          err_.push_back(std::move(line));
+          return true;
+        },
+        elevated);
     command_->Start(service_, [this] { ++finished_; });
   }
   void Record(log::CaptureArguments arguments) {
@@ -266,6 +269,22 @@ TEST_F(CaptureCommandTest, ALoadPrintsTheCountsOfTheFileAndWritesTheCsv) {
   EXPECT_EQ(err_, (Lines{L"reading mock.qic", L"no costly rows: mock build", L"ended: mock reason",
                          L"70 events in 12 s", L"9 discarded", L"lost: 1 dropped",
                          L"writing mock.csv", L"70 rows in mock.csv"}));
+}
+
+TEST_F(CaptureCommandTest, AnElevatedLoadSaysThatItNeedsNoRights) {
+  Start({.load = L"mock.qic"}, true);
+  ASSERT_FALSE(err_.empty());
+  EXPECT_EQ(err_.front(), L"no rights needed");
+  service_.Loaded(CaptureUpdate{.status = CaptureStatus::kStopped, .events = kEvents});
+  EXPECT_EQ(std::ranges::count(err_, L"no rights needed"), 1);
+  EXPECT_EQ(Finish(), kHandlesOk);
+}
+
+TEST_F(CaptureCommandTest, OnlyAnElevatedLoadSpeaksOfRights) {
+  Start({.load = L"mock.qic"});
+  service_.Loaded(CaptureUpdate{.status = CaptureStatus::kStopped, .events = kEvents});
+  Start({}, true);
+  EXPECT_EQ(std::ranges::count(err_, L"no rights needed"), 0);
 }
 
 TEST_F(CaptureCommandTest, ALoadWithoutAFileEndsWithTheCounts) {

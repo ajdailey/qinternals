@@ -18,15 +18,23 @@ enum class FinalPath : std::uint8_t {
                // taken as the path (the executable's own folder).
 };
 
+// Whether HeldDirectory::OpenIn creates a missing folder.
+enum class IfMissing : std::uint8_t { kFail, kCreate };
+
+namespace detail {
+struct HeldDirectoryAccess;
+}  // namespace detail
+
 // A folder held open for the life of the object: FILE_LIST_DIRECTORY access, shared for read and
 // write but not delete. While held, the folder refuses rename and delete, and so do the folders
 // above it (NTFS refuses renaming a folder above an open handle). Except under kFollow, the open
-// does not follow a reparse point. This protects against other users and lower-integrity processes;
-// a process of the same user can still redirect the folder (a mount point set on it once emptied).
+// does not follow a reparse point. A process that can write to the folder can still make it a mount
+// point while it is empty, so a name built from path() can lead elsewhere: files in a held folder
+// are opened, created, renamed and deleted through its handle, by the calls that take a
+// HeldDirectory and a name (files.h, replacing_file.h, OpenIn). An open that another program's
+// opportunistic lock holds up ends after about 250 ms with ERROR_SHARING_VIOLATION.
 // path() is the handle's final path (GetFinalPathNameByHandleW, normalized): the DOS form, or the
-// \\?\Volume{guid} form for a volume mounted without a drive letter. Hold the folder for as
-// long as anything under it is opened, created, renamed or deleted by name, and build those names
-// with Child.
+// \\?\Volume{guid} form for a volume mounted without a drive letter.
 class HeldDirectory {
  public:
   // Fails with ERROR_REPARSE_POINT_ENCOUNTERED for a name-surrogate reparse point (a junction,
@@ -36,11 +44,18 @@ class HeldDirectory {
   [[nodiscard]] static Result<HeldDirectory> Open(const std::wstring& path,
                                                   FinalPath check = FinalPath::kMustMatch);
 
+  // The folder `name` in `parent`, created with the security `parent` gives it under kCreate.
+  // Fails as Open for a junction, a link or a file; ERROR_FILE_NOT_FOUND when it is missing under
+  // kFail.
+  [[nodiscard]] static Result<HeldDirectory> OpenIn(const HeldDirectory& parent,
+                                                    std::wstring_view name, IfMissing if_missing);
+
   // Creates `parent`\`name`, or takes an existing one, and holds it with an owner-only DACL:
   // protected from the parent's entries, one entry granting the process token's user full access,
   // inherited by the files and folders created in it. A new folder belongs to that user. An
   // existing folder is checked as Open does and its owner and DACL read, and the DACL set, through
-  // the held handle. Fails with ERROR_INVALID_OWNER, the folder unchanged, when its owner is not
+  // the held handle; what the folder already holds keeps its own security. Fails with
+  // ERROR_INVALID_OWNER, the folder unchanged, when its owner is not
   // the user, SYSTEM or the Administrators group; ERROR_ACCESS_DENIED when it admits neither this
   // user nor a read of its owner, as the folder CreateOwnerOnly made for another account does;
   // ERROR_INVALID_SECURITY_DESCR when the DACL does not read back owner-only.
@@ -56,10 +71,11 @@ class HeldDirectory {
   [[nodiscard]] const std::wstring& path() const noexcept;
   // PathIsAtOrUnder for the two final paths: nullopt when they are in different forms.
   [[nodiscard]] std::optional<bool> IsAtOrUnder(const HeldDirectory& folder) const;
-  // path()\name.
+  // path()\name, for a message or a call that has no form with a HeldDirectory.
   [[nodiscard]] std::wstring Child(std::wstring_view name) const;
 
  private:
+  friend struct detail::HeldDirectoryAccess;
   struct State;
   explicit HeldDirectory(std::unique_ptr<State> state) noexcept;
 

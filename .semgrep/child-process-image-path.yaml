@@ -1,0 +1,19 @@
+rules:
+  - id: child-process-image-path
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      CreateProcess with a null first argument searches folders for the program the command line
+      names. Pass the program's full path as the first argument.
+    paths:
+      exclude:
+        # Tests start a suspended cmd.exe and their own programs.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      - pattern-regex: '\bCreateProcess[AW]?\s*\(\s*(?:nullptr|NULL|0)\s*,'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
