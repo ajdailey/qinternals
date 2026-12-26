@@ -293,13 +293,22 @@ To record activity to a file:
 
 The file is complete when `qi` prints the number of rows written.
 
+The events of a recording are those of every user of the computer. A new CSV or capture file can
+therefore be opened only by you, by administrators and by Windows itself, whatever the folder allows.
+When the file replaces one that already admits fewer of these accounts, it keeps that file's
+permissions. To give the file to another user, copy it or change its permissions. A drive without
+file permissions, such as a FAT32 or exFAT USB stick, does not restrict who can open it.
+
+While `qi` records, the folder holds an empty file such as `mock.csv.1a2b3c4d.tmp`, and the folder
+cannot be renamed. `qi` writes the events to this file at the end and then gives it the name you gave.
+
 If you open the existing file in another program while `qi` records, `qi` cannot replace it. The file
 then stays as it was, and `qi` writes the events to a new file in the same folder and prints its name,
 for example `mock (2).csv`. The exit code is 0.
 
 If another program, for example a virus scanner, has the new file open when `qi` completes it, `qi`
 waits up to 5 seconds. If the file is still open then, it keeps a temporary name such as
-`mock.csv.1234.tmp`, which `qi` prints. The file is complete and the exit code is 0. When the other
+`mock.csv.1a2b3c4d.tmp`, which `qi` prints. The file is complete and the exit code is 0. When the other
 program has closed the file, rename it to the name you gave.
 
 | Option | Effect |
@@ -335,9 +344,9 @@ The CSV file has one row for each event, with these columns:
 - Closing the console window ends the recording without writing the file.
 - Signing out or shutting down Windows ends `qi` without writing the file. After a sign-out, Windows
   can continue to record in the background. To stop it, run `qi --version` as administrator.
-- If Windows ends `qi` while it writes the file, or another program has the new file open when you
-  cancel, a file named `<file>.<number>.tmp` can stay in the same folder. Delete it, unless `qi`
-  reported that it is complete.
+- If Windows ends `qi` while it records or writes the file, or another program has the new file open
+  when you cancel, a file with the name of yours and an ending such as `.1a2b3c4d.tmp` can stay in the
+  same folder. Delete it, unless `qi` reported that it is complete.
 - If you cancel just as `qi` completes the file, `qi` can report that the file was not written although
   it was. Check the folder for the file and for a new one such as `mock (2).csv`.
 

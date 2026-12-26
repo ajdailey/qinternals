@@ -1,10 +1,10 @@
 #include "qi/ui/win32_launcher.h"
 
-#include <objbase.h>
+#include <windows.h>
+// The shell's headers need windows.h first.
 #include <shellapi.h>
 #include <shlobj_core.h>
 #include <wil/resource.h>
-#include <windows.h>
 
 #include <expected>
 #include <format>
@@ -13,21 +13,10 @@
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "shell_apartment.h"
 
 namespace qi::ui {
 namespace {
-
-// A COM apartment for one shell call, released with the object: the shell may run an extension that
-// needs a single-threaded one.
-[[nodiscard]] auto ShellApartment() {
-  const HRESULT initialized =
-      CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-  return wil::scope_exit([initialized]() noexcept {
-    if (SUCCEEDED(initialized)) {
-      CoUninitialize();
-    }
-  });
-}
 
 // ShellExecuteExW in an apartment of its own. The error names `target`.
 [[nodiscard]] Result<void> Execute(SHELLEXECUTEINFOW& info, const std::wstring& target) {

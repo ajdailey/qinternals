@@ -68,7 +68,7 @@ std::vector<std::wstring> PruneEndedProcessFiles(const native::HeldDirectory& lo
       continue;
     }
     const std::wstring path = logs.Child(entry.name);
-    const Result<void> deleted = native::DeleteFileAt(path);
+    const Result<void> deleted = native::RemoveFile(logs, entry.name);
     lines.push_back(deleted ? std::format(L"deleted {}", path) : deleted.error().ToString());
   }
   return lines;

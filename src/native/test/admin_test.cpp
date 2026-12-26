@@ -217,7 +217,9 @@ TEST(AdminTest, AFileSymbolicLinkIsRefused) {
   const Result<std::vector<std::byte>> read = ReadFileCapped(link, kReadCap);
   ASSERT_FALSE(read);
   EXPECT_EQ(read.error().code(), static_cast<std::uint32_t>(ERROR_REPARSE_POINT_ENCOUNTERED));
-  const Result<AppendFile> append = AppendFile::Open(link);
+  const Result<HeldDirectory> folder = HeldDirectory::Open(dir.path().wstring());
+  ASSERT_TRUE(folder) << folder.error().ToString();
+  const Result<AppendFile> append = AppendFile::Open(*folder, L"qi.log");
   ASSERT_FALSE(append);
   EXPECT_EQ(append.error().code(), static_cast<std::uint32_t>(ERROR_REPARSE_POINT_ENCOUNTERED));
   const std::optional<std::vector<std::byte>> kept =

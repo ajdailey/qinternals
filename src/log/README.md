@@ -39,7 +39,7 @@ a writer stuck in `WriteFile` blocks no other thread. A crash loses the lines st
 
 | Event | Writer behavior |
 |---|---|
-| File reaches 10 MiB | Close, move to `<name>.1` replacing it, reopen |
+| File reaches 10 MiB | Close, rename to `<name>.1` replacing it, reopen |
 | Move fails (another program holds the file without delete sharing) | Reopen and keep appending; one WARN until a move succeeds; the next try is 10 MiB later or at the next attach |
 | Reopen refused for sharing (another process took the name) | Reopen as `<program>-<pid>.log`, one WARN |
 | Write or reopen fails | File detached, ERROR logged; the ring and stderr go on |
@@ -69,10 +69,10 @@ same portable copy cannot write a debug log file or open the folder (not verifie
   is refused and left unchanged. So is a folder whose owner is not this user, SYSTEM or the
   Administrators group (`ERROR_INVALID_OWNER`, or `ERROR_ACCESS_DENIED` when this user cannot read
   the owner). The owner of a log file already in the folder is not checked.
-- `logs` stays held until the file detaches, and every file name is built from the held folder's
-  final path. The hold refuses rename and delete of `logs` and its ancestors. It protects against
-  other users and lower-integrity processes; a process of the same user can still redirect the
-  folder.
+- `logs` stays held until the file detaches. The deletes, the open and the roll take the held folder
+  and a name ([native](../native/README.md#files-and-folders)), so they work in it also when a path
+  to it leads elsewhere by then.
+- Setting the DACL changes the folder alone. A file already in it keeps its own list.
 - A log file that is a symbolic link or has a second hard link is refused.
 - The open shares read and delete access but not write, so a second process gets
   `ERROR_SHARING_VIOLATION` and takes `<program>-<pid>.log`. No two processes write or roll one

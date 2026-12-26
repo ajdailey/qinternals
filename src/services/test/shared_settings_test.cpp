@@ -6,7 +6,6 @@
 #include "shared_settings.h"
 
 #include <gtest/gtest.h>
-#include <windows.h>
 
 #include <atomic>
 #include <chrono>
@@ -14,7 +13,6 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <memory>
 #include <new>
@@ -53,10 +51,6 @@ class SharedSettingsTest : public ::testing::TestWithParam<First> {
  protected:
   [[nodiscard]] std::filesystem::path file() const {
     return folder_.path() / settings::kSettingsFileName;
-  }
-  // The name WriteFileReplacing writes before it replaces file().
-  [[nodiscard]] std::filesystem::path temporary() const {
-    return std::format(L"{}.{}.tmp", file().wstring(), GetCurrentProcessId());
   }
   // The theme in the settings file.
   [[nodiscard]] ThemeSetting Saved() {
@@ -128,10 +122,10 @@ TEST_P(SharedSettingsTest, AChoiceThatCannotBeSavedFailsOneFlush) {
   EXPECT_TRUE(Flush());
 }
 
-// A temporary file another program holds fails the write and leaves saving enabled.
+// A settings file another program holds fails the write and leaves saving enabled.
 TEST_P(SharedSettingsTest, AFlushSavesAChoiceAnEarlierWriteDidNot) {
   {
-    const std::ofstream held(temporary());
+    const std::ofstream held(file());
     ASSERT_TRUE(held.is_open());
     EXPECT_FALSE(ChooseAndFlush(ThemeSetting::kDark));
     EXPECT_FALSE(Flush()) << "still not saved";

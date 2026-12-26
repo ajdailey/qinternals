@@ -91,9 +91,9 @@ Result<std::wstring> WriteDiagnostics(const native::HeldDirectory& settings_fold
   if (input.log_file_name) {
     // Held for the read: the writer can detach and release its own hold at any time.
     const Result<native::HeldDirectory> logs =
-        native::HeldDirectory::Open(settings_folder.Child(kLogsFolderName));
+        native::HeldDirectory::OpenIn(settings_folder, kLogsFolderName, native::IfMissing::kFail);
     Result<std::vector<std::byte>> log =
-        logs ? native::ReadFileTail(logs->Child(*input.log_file_name), kBundleLogBytes)
+        logs ? native::ReadFileTail(*logs, *input.log_file_name, kBundleLogBytes)
              : Result<std::vector<std::byte>>(std::unexpected(logs.error()));
     entries.push_back({.name = "log.txt", .data = log ? *std::move(log) : ErrorText(log.error())});
   } else {
@@ -105,7 +105,7 @@ Result<std::wstring> WriteDiagnostics(const native::HeldDirectory& settings_fold
   }
   if (input.settings_file_name) {
     Result<std::vector<std::byte>> settings =
-        native::ReadFileCapped(settings_folder.Child(*input.settings_file_name), kSettingsBytes);
+        native::ReadFileCapped(settings_folder, *input.settings_file_name, kSettingsBytes);
     if (settings) {
       entries.push_back(
           {.name = "qinternals.conf", .data = Withheld(*settings, input.withheld_keys)});
@@ -123,13 +123,14 @@ Result<std::wstring> WriteDiagnostics(const native::HeldDirectory& settings_fold
   if (!zip) {
     return std::unexpected(zip.error());
   }
-  std::wstring path = settings_folder.Child(
+  const std::wstring name =
       std::format(L"qinternals-diagnostics-{:04}{:02}{:02}-{:02}{:02}{:02}.zip", now.year,
-                  now.month, now.day, now.hour, now.minute, now.second));
-  if (const Result<void> written = native::WriteFileReplacing(path, *zip); !written) {
+                  now.month, now.day, now.hour, now.minute, now.second);
+  if (const Result<void> written = native::WriteFileReplacing(settings_folder, name, *zip);
+      !written) {
     return std::unexpected(written.error());
   }
-  return path;
+  return settings_folder.Child(name);
 }
 
 }  // namespace qi::log

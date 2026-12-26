@@ -411,8 +411,7 @@ TEST_F(QicWriterTest, ACanceledSaveLeavesTheTargetAndNoFileOfItsOwn) {
   }
 }
 
-// The second writer takes the temporary name first or is refused it. Whoever ends well has written
-// a whole file.
+// Each writer has a temporary file of its own; the last to end is what the target holds.
 TEST_F(QicWriterTest, TwoWritersOfOneTargetLeaveWholeFilesOnly) {
   EventStore store(test::SmallSegments());
   mock_.Append(store, 0, kSeveralSegments);
@@ -425,13 +424,11 @@ TEST_F(QicWriterTest, TwoWritersOfOneTargetLeaveWholeFilesOnly) {
   Result<QicFile> first = QicWriter(test::MockFacts()).Write(store.View(), Path(), {}, save_second);
   saved.push_back(std::move(first));
   ASSERT_EQ(saved.size(), 2U);
-  EXPECT_TRUE(saved.front().has_value() || saved.back().has_value());
   for (const Result<QicFile>& written : saved) {
-    if (written) {
-      const Result<LoadedCapture> loaded = QicReader().Load(written->path, {});
-      ASSERT_TRUE(loaded.has_value()) << loaded.error().ToString();
-      EXPECT_EQ(loaded->rows.end(), kSeveralSegments);
-    }
+    ASSERT_TRUE(written.has_value()) << written.error().ToString();
+    const Result<LoadedCapture> loaded = QicReader().Load(written->path, {});
+    ASSERT_TRUE(loaded.has_value()) << loaded.error().ToString();
+    EXPECT_EQ(loaded->rows.end(), kSeveralSegments);
   }
   EXPECT_EQ(FilesIn(folder_), 1U);
 }

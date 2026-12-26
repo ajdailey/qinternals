@@ -1,5 +1,5 @@
 // ReplacingFile: the target until the commit, what a commit that fails or is canceled leaves, the
-// name of a file that cannot replace its target, and CheckReplaceable.
+// name of a file that cannot replace its target, and CheckTarget.
 
 #include "qi/native/replacing_file.h"
 
@@ -33,6 +33,12 @@ using test_support::RecordingLogSink;
 using test_support::ScopedTempDir;
 
 constexpr std::optional<std::int64_t> kUnchanged = 0;
+
+// Whether a file written now could replace `path`.
+[[nodiscard]] Result<void> Check(const std::wstring& path) {
+  return ReplacingFile::Create(path).and_then(
+      [](const ReplacingFile& file) { return file.CheckTarget(); });
+}
 
 // The target stays as it was until the commit, and a file that is not committed leaves nothing.
 TEST(ReplacingFileTest, AFileWrittenInPartsReplacesAtItsCommitOnly) {
@@ -199,19 +205,19 @@ TEST(ReplacingFileTest, AFinishedFileInUseTakesItsNameOnceClosedOrStaysWhole) {
   }
 }
 
-// DeleteFileW refuses a read-only file with the error of a file in use.
+// Windows does not delete a read-only file.
 TEST(ReplacingFileTest, ATemporaryFileThatCannotBeDeletedIsLogged) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"rows.csv").wstring();
   RecordingLogSink log;
   {
-    const Result<ReplacingFile> deleted = ReplacingFile::Create(path, &log);
+    const Result<ReplacingFile> deleted = ReplacingFile::Create(path, {.log = &log});
     ASSERT_TRUE(deleted);
   }
   EXPECT_TRUE(log.Lines().empty());
   std::wstring temporary;
   {
-    const Result<ReplacingFile> file = ReplacingFile::Create(path, &log);
+    const Result<ReplacingFile> file = ReplacingFile::Create(path, {.log = &log});
     ASSERT_TRUE(file);
     const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
     ASSERT_TRUE(entries);
@@ -257,7 +263,7 @@ TEST(ReplacingFileTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"rows.csv").wstring();
   const auto code = [&path] {
-    const Result<void> checked = CheckReplaceable(path);
+    const Result<void> checked = Check(path);
     return checked ? DWORD{ERROR_SUCCESS} : checked.error().code();
   };
   const HandleCountGuard guard;
@@ -289,7 +295,7 @@ TEST(ReplacingFileTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
     const wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ, sharing, nullptr,
                                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     ASSERT_TRUE(reader) << sharing;
-    const Result<void> checked = CheckReplaceable(path);
+    const Result<void> checked = Check(path);
     ASSERT_FALSE(checked) << sharing;
     EXPECT_EQ(checked.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
     Result<ReplacingFile> file = ReplacingFile::Create(path);
@@ -297,7 +303,7 @@ TEST(ReplacingFileTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
     EXPECT_TRUE(file->Write(Bytes("new")));
     EXPECT_FALSE(file->Commit()) << sharing;
   }
-  EXPECT_TRUE(CheckReplaceable(path)) << "the readers are closed";
+  EXPECT_TRUE(Check(path)) << "the readers are closed";
   EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
 }
 

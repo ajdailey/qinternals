@@ -1,15 +1,20 @@
 #include "qi/settings/location.h"
 
 #include <gtest/gtest.h>
+#include <windows.h>
 
+#include <cstdint>
 #include <cstdlib>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <memory>
-#include <optional>
 #include <string>
 
+#include "qi/common/error.h"
+#include "qi/common/expected.h"
+#include "qi/native/system_info.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
 namespace qi::settings {
@@ -17,6 +22,32 @@ namespace {
 
 namespace fs = std::filesystem;
 using test_support::ScopedTempDir;
+
+constexpr std::uint32_t kMockError = 2;
+
+[[nodiscard]] Result<std::wstring> NoFolder() {
+  return std::unexpected(Error::Win32(kMockError, L"mock local application data"));
+}
+
+// %LOCALAPPDATA% set to `value` for the life of the object.
+class MockLocalAppData {
+ public:
+  explicit MockLocalAppData(const std::wstring& value) { Set(value); }
+  MockLocalAppData(const MockLocalAppData&) = delete;
+  MockLocalAppData& operator=(const MockLocalAppData&) = delete;
+  MockLocalAppData(MockLocalAppData&&) = delete;
+  MockLocalAppData& operator=(MockLocalAppData&&) = delete;
+  ~MockLocalAppData() { Set(previous_); }
+
+ private:
+  static constexpr const wchar_t* kName = L"LOCALAPPDATA";
+
+  static void Set(const std::wstring& value) {
+    EXPECT_NE(SetEnvironmentVariableW(kName, value.empty() ? nullptr : value.c_str()), FALSE);
+  }
+
+  std::wstring previous_ = native::EnvironmentVariable(kName).value_or(std::wstring());
+};
 
 TEST(LocationTest, NoMarkerChoosesTheInstalledFolder) {
   const ScopedTempDir exe;
@@ -38,7 +69,7 @@ TEST(LocationTest, EitherMarkerChoosesTheExecutableFolder) {
   for (const wchar_t* marker : {L"portable.txt", L"qinternals.conf"}) {
     const ScopedTempDir exe;
     std::ofstream(exe.path() / marker).close();
-    const auto location = ChooseLocation(exe.path().wstring(), std::nullopt);
+    const auto location = ChooseLocation(exe.path().wstring(), NoFolder());
     ASSERT_TRUE(location) << location.error().ToString();
     EXPECT_TRUE((*location)->portable());
     EXPECT_EQ(fs::path((*location)->folder()), exe.path());
@@ -89,8 +120,8 @@ TEST(LocationTest, InstalledModeRefusesTheExecutablesFolderBeforeCreatingAnythin
   EXPECT_TRUE(location.Hold(Create::kIfMissing));
 }
 
-// %LOCALAPPDATA% naming the executable's parent: the settings folder would be the executable's
-// folder itself.
+// Local application data that is the executable's parent: the settings folder would be the
+// executable's folder itself.
 TEST(LocationTest, InstalledModeRefusesASettingsFolderThatIsTheExecutablesFolder) {
   const ScopedTempDir root;
   const fs::path exe = root.path() / L"QInternals";
@@ -105,8 +136,8 @@ TEST(LocationTest, InstalledModeRefusesASettingsFolderThatIsTheExecutablesFolder
 }
 
 // An executable folder reached through a junction (a package manager's current link): installed
-// mode compares against its target and accepts a %LOCALAPPDATA% elsewhere; portable mode holds the
-// target.
+// mode compares against its target and accepts local application data elsewhere; portable mode
+// holds the target.
 TEST(LocationTest, AJunctionedExecutableFolderWorksInBothModes) {
   const ScopedTempDir dir;
   const ScopedTempDir local;
@@ -127,7 +158,7 @@ TEST(LocationTest, AJunctionedExecutableFolderWorksInBothModes) {
   ASSERT_TRUE(portable_held) << portable_held.error().ToString();
   EXPECT_TRUE(fs::equivalent(portable_held->path(), target));
 
-  // The guard compares against the target: %LOCALAPPDATA% inside it is refused.
+  // The guard compares against the target: local application data inside it is refused.
   const InstalledLocation inside(target.wstring(), current.wstring());
   const Result<native::HeldDirectory> refused = inside.Hold(Create::kIfMissing);
   ASSERT_FALSE(refused);
@@ -137,9 +168,9 @@ TEST(LocationTest, AJunctionedExecutableFolderWorksInBothModes) {
 
 TEST(LocationTest, InstalledModeNeedsLocalAppData) {
   const ScopedTempDir exe;
-  const auto location = ChooseLocation(exe.path().wstring(), std::nullopt);
+  const auto location = ChooseLocation(exe.path().wstring(), NoFolder());
   ASSERT_FALSE(location);
-  EXPECT_EQ(location.error().code(), 203U);  // ERROR_ENVVAR_NOT_FOUND
+  EXPECT_EQ(location.error().code(), kMockError);
   EXPECT_FALSE(ChooseLocation(exe.path().wstring(), std::wstring()));
 }
 
@@ -149,6 +180,17 @@ TEST(LocationTest, ThisProcessSelectsALocation) {
   ASSERT_TRUE(location) << location.error().ToString();
   EXPECT_FALSE((*location)->portable());
   EXPECT_TRUE((*location)->folder().ends_with(L"\\QInternals"));
+}
+
+// The user's folder, whatever the program that started this one put in the environment.
+TEST(LocationTest, TheEnvironmentDoesNotChooseTheFolder) {
+  const auto before = SelectLocation();
+  ASSERT_TRUE(before) << before.error().ToString();
+  const ScopedTempDir other;
+  const MockLocalAppData mock(other.path().wstring());
+  const auto location = SelectLocation();
+  ASSERT_TRUE(location) << location.error().ToString();
+  EXPECT_EQ((*location)->folder(), (*before)->folder());
 }
 
 }  // namespace

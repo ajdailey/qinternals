@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 
@@ -42,17 +41,18 @@ class SettingsLocation {
   SettingsLocation() = default;
 };
 
-// %LOCALAPPDATA%\QInternals: created, with the security its parent gives it, at the first write.
+// QInternals in the user's local application data folder (native::LocalAppDataFolder, normally
+// %LOCALAPPDATA%): created, with the security its parent gives it, at the first write.
 // Hold refuses a junction or symbolic link at it or on the way to it
 // (ERROR_REPARSE_POINT_ENCOUNTERED): the handle's final path must name the folder. It refuses
 // (ERROR_BAD_PATHNAME) a settings folder that is the executable's folder or inside it, comparing
-// final paths with the executable's folder followed through any junction: a %LOCALAPPDATA% at or
-// under that folder before anything is created, and a held settings folder that lands there (a
-// %LOCALAPPDATA% naming its parent). Installed mode never writes into the executable's folder,
-// where a qinternals.conf is the portable marker for every user of that copy.
+// final paths with the executable's folder followed through any junction: a local application data
+// folder at or under that folder before anything is created, and a held settings folder that lands
+// there (a data folder that is its parent). Installed mode never writes into the executable's
+// folder, where a qinternals.conf is the portable marker for every user of that copy.
 class InstalledLocation final : public SettingsLocation {
  public:
-  // `local_app_data` is the %LOCALAPPDATA% folder.
+  // `local_app_data` is the user's local application data folder.
   InstalledLocation(std::wstring_view local_app_data, std::wstring executable_folder);
 
   [[nodiscard]] const std::wstring& folder() const noexcept override { return folder_; }
@@ -81,12 +81,13 @@ class PortableLocation final : public SettingsLocation {
 };
 
 // PortableLocation when `executable_folder` holds portable.txt or qinternals.conf, else
-// InstalledLocation under `local_app_data`. Fails with ERROR_ENVVAR_NOT_FOUND when installed mode
-// has no `local_app_data`, or with the error of the marker check.
+// InstalledLocation under `local_app_data`. Fails with the error of `local_app_data`,
+// which portable mode does not use, ERROR_PATH_NOT_FOUND for an empty one, or the error of the
+// marker check.
 [[nodiscard]] Result<std::unique_ptr<SettingsLocation>> ChooseLocation(
-    const std::wstring& executable_folder, const std::optional<std::wstring>& local_app_data);
+    const std::wstring& executable_folder, const Result<std::wstring>& local_app_data);
 
-// ChooseLocation for this process: its executable's folder and %LOCALAPPDATA%.
+// ChooseLocation for this process: its executable's folder and native::LocalAppDataFolder.
 [[nodiscard]] Result<std::unique_ptr<SettingsLocation>> SelectLocation();
 
 }  // namespace qi::settings

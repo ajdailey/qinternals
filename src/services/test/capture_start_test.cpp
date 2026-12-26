@@ -6,9 +6,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include "capture_service_fixture.h"
@@ -18,6 +20,7 @@
 #include "qi/services/capture_service.h"
 #include "qi/services/operation.h"
 #include "qi/test_support/scoped_temp_dir.h"
+#include "qi/workers/workers.h"
 
 namespace qi::services {
 namespace {
@@ -43,9 +46,53 @@ TEST_F(CaptureStartTest, AFileThatCannotBeWrittenFailsTheStartBeforeAnySession) 
   static_cast<void>(Start({.file = (folder.path() / L"mock.csv").wstring()}));
   ASSERT_TRUE(Done(started_));
   EXPECT_TRUE(started_->result.has_value());
-  EXPECT_EQ(FilesIn(folder), 0) << "the check leaves nothing";
+  EXPECT_EQ(FilesIn(folder), 1) << "the file that the export writes";
   Stop();
   EXPECT_TRUE(Done(stopped_));
+}
+
+// The file's folder has a name of its own until the export: what the start checked is where the
+// capture goes.
+TEST_F(CaptureStartTest, TheFolderOfTheFileStaysUntilTheExport) {
+  const test_support::ScopedTempDir dir;
+  const std::filesystem::path folder = dir.path() / L"captures";
+  std::filesystem::create_directory(folder);
+  const std::filesystem::path file = folder / L"mock.csv";
+  Make(Backend());
+  static_cast<void>(Start({.file = file.wstring()}));
+  ASSERT_TRUE(Done(started_));
+  ASSERT_TRUE(started_->result.has_value()) << started_->result.error().ToString();
+  std::error_code moved;
+  std::filesystem::rename(folder, dir.path() / L"moved", moved);
+  EXPECT_TRUE(moved);
+  Stop();
+  ASSERT_TRUE(Done(stopped_));
+  const auto exported = std::make_shared<test::Outcome<ExportedFile>>();
+  static_cast<void>(service_->Export(
+      file.wstring(), ++generation_, Enter(Busy::kBusy),
+      [](std::uint64_t, const ExportProgress&) {}, Into(exported)));
+  ASSERT_TRUE(Done(exported));
+  ASSERT_TRUE(exported->result.has_value()) << exported->result.error().ToString();
+  EXPECT_EQ(exported->result->path, file.wstring());
+  EXPECT_TRUE(std::filesystem::exists(file));
+  EXPECT_EQ(std::distance(std::filesystem::directory_iterator(folder), {}), 1);
+}
+
+// Neither the next start nor the end of the program leaves the file of a capture that was not
+// exported.
+TEST_F(CaptureStartTest, AFileThatNoExportWroteIsDeleted) {
+  const test_support::ScopedTempDir folder;
+  Make(Backend());
+  for (const wchar_t* name : {L"first.csv", L"second.csv"}) {
+    static_cast<void>(Start({.file = (folder.path() / name).wstring()}));
+    ASSERT_TRUE(Done(started_));
+    ASSERT_TRUE(started_->result.has_value()) << started_->result.error().ToString();
+    Stop();
+    ASSERT_TRUE(Done(stopped_));
+    EXPECT_EQ(FilesIn(folder), 1) << name;
+  }
+  workers_.Shutdown(workers::Trigger::kRunEnd);
+  EXPECT_EQ(FilesIn(folder), 0);
 }
 
 TEST_F(CaptureStartTest, AReadOnlyFileFailsTheStartBeforeAnySession) {

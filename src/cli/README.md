@@ -86,10 +86,10 @@ enables no privilege and leaves ETW sessions alone.
 | The load fails | A line with the reason; exit code 1. For another format, another version, damage, size, memory, a missing or open file and denied access it says what to do (`CaptureLoadFailure`); the section and the offset are in the log. The `-o` file is checked first, and its problem is told as for a start |
 | The first one while recording | The recording stops and the file is written |
 | One during the write, the first | A line states that another one cancels the write |
-| A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A. One that comes after the finished file has its name, but before the result is shown, still prints that nothing was written: the `-o` file has been replaced, or a file such as `mock (2).csv` or `mock.csv.<pid>.tmp` stays, which no line names |
+| A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A. One that comes after the finished file has its name, but before the result is shown, still prints that nothing was written: the `-o` file has been replaced, or a file such as `mock (2).csv` or `mock.csv.<8 digits>.tmp` stays, which no line names |
 | Logoff, system shutdown | Windows ends `qi.exe` without an event (Documented, `HandlerRoutine`: only services receive one). The sessions outlive it until the next `etw::CleanStale` |
 | The existing `-o` file cannot be replaced | A line that names the file written beside it; exit code 0 |
-| Another program holds the finished file for 5 s | A line that names it by its temporary name, `<file>.<pid>.tmp`, and says that it is complete; exit code 0 |
+| Another program holds the finished file for 5 s | A line that names it by its temporary name, `<file>.<8 digits>.tmp`, and says that it is complete; exit code 0 |
 | The start or the write fails | A line with the reason; exit code 1. For a missing folder, a file that is read-only or open, denied access and a full disk it says what is wrong with the `-o` file and what to do |
 | The capture ends by itself, or its stop is incomplete | A line with the reason; the file is written; exit code 0 |
 | The stop fails | A line with the error; the file is written; exit code 0 |

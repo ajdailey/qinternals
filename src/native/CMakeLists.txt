@@ -1,5 +1,6 @@
 qi_add_core_library(
   native
+  src/bounded_open.cpp
   src/catalog_search.cpp
   src/compression.cpp
   src/console_control.cpp
@@ -19,6 +20,7 @@ qi_add_core_library(
   src/handles.cpp
   src/https_get.cpp
   src/kits_feedback.cpp
+  src/known_folder.cpp
   src/layouts/layout_check.cpp
   src/layouts/layout_readers.cpp
   src/layouts/peb_loader.cpp
@@ -44,8 +46,10 @@ qi_add_core_library(
   src/process_image.cpp
   src/processes.cpp
   src/remote_memory.cpp
+  src/replace_tries.cpp
   src/replacing_file.cpp
   src/restart_event.cpp
+  src/restricted_descriptor.cpp
   src/scoped_impersonation.cpp
   src/scoped_privilege.cpp
   src/services.cpp
@@ -99,6 +103,7 @@ qi_add_test(
   test/folders_test.cpp
   test/fuzz_corpus_test.cpp
   test/handles_test.cpp
+  test/held_names_test.cpp
   test/kits_feedback_test.cpp
   test/layout_check_test.cpp
   test/layout_table_test.cpp

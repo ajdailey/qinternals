@@ -49,9 +49,9 @@
 #include "qi/startup/usage.h"
 #include "qi/ui/app.h"
 #include "qi/ui/color_chooser.h"
+#include "qi/ui/explorer_launcher.h"
 #include "qi/ui/win32_dispatcher.h"
 #include "qi/ui/win32_gui_resources.h"
-#include "qi/ui/win32_launcher.h"
 #include "qi/workers/dispatch_watchdog.h"
 #include "qi/workers/operation.h"
 #include "qi/workers/workers.h"
@@ -159,7 +159,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
   qi::ui::Win32Dispatcher dispatcher(log);
   workers.AddShutdownStep(qi::workers::Phase::kStopNew, L"dispatcher",
                           [&dispatcher] { dispatcher.Close(); });
-  const auto launcher = std::make_shared<qi::ui::Win32Launcher>();
+  const auto launcher = qi::ui::MakeLauncher(qi::native::QueryElevation().transform(
+      [](const qi::native::Elevation& elevation) { return elevation.elevated; }));
   qi::ui::Win32ColorChooser colors;
   std::shared_ptr<StartedGui> gui;
   std::unique_ptr<qi::ui::App> app;

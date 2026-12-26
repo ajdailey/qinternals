@@ -15,7 +15,9 @@
 #include <utility>
 #include <vector>
 
+#include "bounded_open.h"
 #include "file_handles.h"
+#include "nt/ntdll.h"
 
 namespace qi::native {
 
@@ -25,16 +27,16 @@ struct OpenFile::State {
 };
 
 Result<OpenFile> OpenFile::Open(const std::wstring& path, Sharing sharing) {
-  auto state = std::make_unique<State>();
-  const DWORD share = sharing == Sharing::kAll
-                          ? FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
-                          : FILE_SHARE_READ;
-  state->file.reset(CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING,
-                                FILE_ATTRIBUTE_NORMAL | kIdentifyOnly, nullptr));
-  if (!state->file) {
-    const DWORD error = GetLastError();
-    return std::unexpected(Error::Win32(error, std::format(L"CreateFileW({}, read)", path)));
+  constexpr ULONG kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  Result<wil::unique_hfile> file = detail::OpenByPath(
+      path, {.access = FILE_GENERIC_READ,
+             .share = sharing == Sharing::kAll ? kShareAll : ULONG{FILE_SHARE_READ},
+             .options = nt::kFileNonDirectoryFile});
+  if (!file) {
+    return std::unexpected(file.error());
   }
+  auto state = std::make_unique<State>();
+  state->file = *std::move(file);
   state->path = path;
   return OpenFile(std::move(state));
 }

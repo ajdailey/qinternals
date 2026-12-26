@@ -235,8 +235,8 @@ more. A file of 383 MB took 1.1 to 1.9 s, and a slow disk takes longer. Either c
 - At most 4 checks run at once. `qi modules -s -c` took 13.7 to 17.5 s for about 3,500 files on
   Windows build 26300. The Windows calls alone, measured outside the program on 3,472 files, took 10
   to 12 s on four threads and 31 to 47 s on one.
-- An open waits while another program holds an oplock on the file until that program releases it,
-  holding a thread as a server that does not answer does.
+- An open of a file that another program holds an oplock on fails after about 250 ms with
+  `ERROR_SHARING_VIOLATION` (`native::OpenFile`).
 - At most 3 of the 4 are lazy, so a request the user makes finds a thread while servers that do not
   answer hold the lazy ones. At most 2 of the lazy ones check a signature, so a lazy read of a version
   or of the headers finds one too.

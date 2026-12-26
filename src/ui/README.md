@@ -35,6 +35,7 @@ every source. It is the one target allowed to link [`ui_native`](../ui_native/RE
 | `icons.h`, `metrics.h` | `IconCache` and the window icons; fonts and spacing per DPI |
 | `modal_shells.h`, `busy_cursor.h` | `ModalShells`, `BusyCursor` |
 | `win32_launcher.h` | `Win32Launcher`, the services' `Launcher` through `ShellExecuteExW` and `SHOpenFolderAndSelectItems` |
+| `explorer_launcher.h` | `ExplorerLauncher`, the same for an elevated run; `MakeLauncher`, the choice ([Launchers](#launchers)) |
 | `win32_gui_resources.h` | `Win32GuiResources`, `snapshot`'s `GuiResources`, called on the ambient worker |
 | `strings.h`, `ui_resource_ids.h` | `Text` and `Format` over the string table; the resource ids |
 
@@ -259,9 +260,26 @@ The rows of all three lists have a context menu:
 
 A right click selects the row first. The menus' other items arrive with their commands and are not
 shown before. Open File Location runs on a thread of its own ([services
-README](../services/README.md#open-file-location)): `Win32Launcher` parses the
-path into an item ID list and passes that to `SHOpenFolderAndSelectItems`. Do not pass the path to
-`explorer.exe /select,`: a comma or a quote in a name would be read as part of the command line.
+README](../services/README.md#open-file-location)).
+
+### Launchers
+
+`MakeLauncher` picks the services' `Launcher` once, at the start:
+
+| Run | Launcher | Open | Show in folder |
+|---|---|---|---|
+| Not elevated | `Win32Launcher` | `ShellExecuteExW` | `SHOpenFolderAndSelectItems` on an item ID list |
+| Elevated, or its elevation is unknown | `ExplorerLauncher` | The `ShellExecute` method of the desktop's Explorer | The same method: `explorer.exe /select,"<path>"` |
+
+The program that opens a folder or a URL is the user's choice in the registry, which any program of the
+user can change. Never start it from an elevated run: it would be elevated too. `ExplorerLauncher`
+reaches the running Explorer through `IShellWindows` and fails, with the notice of the command, when
+none answers. It does not fall back to a start of its own.
+
+- Explorer reports no failure to open, so a missing program shows Explorer's own message.
+- A path that holds a quotation mark is refused; in quotation marks a comma stays part of the path.
+- With User Account Control off, Explorer is elevated itself, and so is what it opens.
+- Restart as Administrator starts QInternals' own program and uses `ShellExecuteExW` in both.
 
 ### Columns
 
@@ -603,6 +621,7 @@ is assumed, not measured.
 | `MainWindowMenuTest` | Every menu command has an icon, in pop-ups of the default style, which draws it and a check item's state |
 | `MainWindowLayoutTest` | A DPI change invalidates the strip the page uncovers |
 | `ToolbarTest` | Icon-only buttons of one size in both themes and at 1.5 times the DPI (a synthetic `WM_DPICHANGED`); the tips |
+| `ExplorerLauncherTest` | The launcher by elevation; what an elevated run opens has the desktop's rights, through a mock URL scheme registered for this user and removed; a path that cannot be quoted is refused |
 | `ElevationBannerTest` | The banner by elevation; one whose buttons cannot be made takes no place |
 | `WindowFocusTest` | The focus across activation, tabs and a disabled page |
 | `ProcessesTabTest` | Rows and cell texts, sort, filter, pause, selection, shortcuts and a hidden tab |

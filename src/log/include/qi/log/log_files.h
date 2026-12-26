@@ -4,9 +4,10 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <string>
+#include <string_view>
 
 #include "qi/common/expected.h"
+#include "qi/native/folders.h"
 
 namespace qi::log {
 
@@ -35,22 +36,27 @@ class LogFiles {
   LogFiles& operator=(LogFiles&&) = delete;
   virtual ~LogFiles() = default;
 
-  // Opens `path` for appending; ERROR_SHARING_VIOLATION while another process appends to it.
-  [[nodiscard]] virtual Result<std::unique_ptr<LogFile>> Open(const std::wstring& path) = 0;
-  // Moves `from` over `to`.
-  [[nodiscard]] virtual Result<void> Move(const std::wstring& from, const std::wstring& to) = 0;
+  // Opens `name` in `folder` for appending; ERROR_SHARING_VIOLATION while another process appends
+  // to it.
+  [[nodiscard]] virtual Result<std::unique_ptr<LogFile>> Open(const native::HeldDirectory& folder,
+                                                              std::wstring_view name) = 0;
+  // Renames `from` in `folder` to `to`, over a file there.
+  [[nodiscard]] virtual Result<void> Move(const native::HeldDirectory& folder,
+                                          std::wstring_view from, std::wstring_view to) = 0;
 
  protected:
   LogFiles() = default;
 };
 
-// native::AppendFile and native::MoveFileReplacing.
+// native::AppendFile and native::RenameReplacing.
 class NativeLogFiles final : public LogFiles {
  public:
   NativeLogFiles() = default;
 
-  [[nodiscard]] Result<std::unique_ptr<LogFile>> Open(const std::wstring& path) override;
-  [[nodiscard]] Result<void> Move(const std::wstring& from, const std::wstring& to) override;
+  [[nodiscard]] Result<std::unique_ptr<LogFile>> Open(const native::HeldDirectory& folder,
+                                                      std::wstring_view name) override;
+  [[nodiscard]] Result<void> Move(const native::HeldDirectory& folder, std::wstring_view from,
+                                  std::wstring_view to) override;
 };
 
 }  // namespace qi::log

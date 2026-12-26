@@ -2,8 +2,6 @@
 
 #include <wil/resource.h>
 #include <windows.h>
-// aclapi.h needs windows.h first.
-#include <aclapi.h>
 
 #include <algorithm>
 #include <expected>
@@ -14,7 +12,9 @@
 #include <string_view>
 #include <utility>
 
+#include "bounded_open.h"
 #include "file_handles.h"
+#include "nt/ntdll.h"
 #include "qi/native/folders.h"
 #include "qi/native/open_file.h"
 #include "qi/native/replacing_file.h"
@@ -22,6 +22,8 @@
 
 namespace qi::native {
 namespace {
+
+using detail::HeldDirectoryAccess;
 
 constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 constexpr unsigned kFileTimeHighShift = 32;
@@ -33,20 +35,59 @@ constexpr unsigned kFileTimeHighShift = 32;
 
 constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
 
-// Fails unless `file` is a file with one name and no name-surrogate tag: a planted symbolic link,
-// mount point or hard link would carry a read or write to another file. Another reparse tag (a
-// OneDrive file) is read and written in place, as HeldDirectory treats folders.
+// `opened`, unless it is a link or a file with a second name: a symbolic link, mount point
+// or hard link would carry a read or write to another file. Another reparse tag (a OneDrive file)
+// is read and written in place, as HeldDirectory treats folders.
+[[nodiscard]] Result<wil::unique_hfile> Single(Result<wil::unique_hfile> opened,
+                                               const std::wstring& path) {
+  if (opened) {
+    if (const Result<void> single = CheckSingleFile(opened->get(), path); !single) {
+      return std::unexpected(single.error());
+    }
+  }
+  return opened;
+}
+
+[[nodiscard]] Result<wil::unique_hfile> OpenForRead(const HeldDirectory& folder,
+                                                    std::wstring_view name,
+                                                    const std::wstring& path) {
+  return Single(
+      detail::OpenRelative(
+          HeldDirectoryAccess::HandleOf(folder), name, path,
+          {.access = FILE_GENERIC_READ, .share = kShareAll, .options = nt::kFileNonDirectoryFile}),
+      path);
+}
+
 [[nodiscard]] Result<wil::unique_hfile> OpenForRead(const std::wstring& path) {
-  wil::unique_hfile file(CreateFileW(path.c_str(), GENERIC_READ, kShareAll, nullptr, OPEN_EXISTING,
-                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
-                                     nullptr));
+  return Single(
+      detail::OpenByPath(path, {.access = FILE_GENERIC_READ,
+                                .share = kShareAll,
+                                .options = nt::kFileNonDirectoryFile | nt::kFileOpenReparsePoint}),
+      path);
+}
+
+[[nodiscard]] Result<std::vector<std::byte>> ReadCapped(const Result<wil::unique_hfile>& file,
+                                                        const std::wstring& path,
+                                                        std::uint64_t cap) {
   if (!file) {
-    return std::unexpected(LastError(std::format(L"CreateFileW({}, read)", path)));
+    return std::unexpected(file.error());
   }
-  if (Result<void> single = CheckSingleFile(file.get(), path); !single) {
-    return std::unexpected(single.error());
+  const Result<std::uint64_t> size = SizeOf(file->get(), path);
+  if (!size) {
+    return std::unexpected(size.error());
   }
-  return file;
+  if (*size > cap) {
+    return std::unexpected(Error::Win32(
+        ERROR_FILE_TOO_LARGE, std::format(L"read {}: {} bytes, cap {}", path, *size, cap)));
+  }
+  return ReadBytes(file->get(), *size, path);
+}
+
+[[nodiscard]] Result<void> WriteAll(Result<ReplacingFile> file, std::span<const std::byte> bytes) {
+  if (!file) {
+    return std::unexpected(file.error());
+  }
+  return file->Write(bytes).and_then([&file] { return file->Commit(); });
 }
 
 [[nodiscard]] bool IsDriveLetter(wchar_t letter) noexcept {
@@ -109,18 +150,20 @@ struct AppendFile::State {
   std::wstring path;
 };
 
-Result<AppendFile> AppendFile::Open(const std::wstring& path) {
+Result<AppendFile> AppendFile::Open(const HeldDirectory& folder, std::wstring_view name) {
   auto state = std::make_unique<State>();
-  state->file.reset(CreateFileW(path.c_str(), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-                                FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
-                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  if (!state->file) {
-    return std::unexpected(LastError(std::format(L"CreateFileW({}, append)", path)));
+  state->path = folder.Child(name);
+  Result<wil::unique_hfile> file =
+      Single(detail::OpenRelative(HeldDirectoryAccess::HandleOf(folder), name, state->path,
+                                  {.access = FILE_APPEND_DATA,
+                                   .share = FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                   .disposition = nt::kFileOpenIf,
+                                   .options = nt::kFileNonDirectoryFile}),
+             state->path);
+  if (!file) {
+    return std::unexpected(file.error());
   }
-  if (Result<void> single = CheckSingleFile(state->file.get(), path); !single) {
-    return std::unexpected(single.error());
-  }
-  state->path = path;
+  state->file = *std::move(file);
   return AppendFile(std::move(state));
 }
 
@@ -150,23 +193,19 @@ Result<void> AppendFile::Write(std::span<const std::byte> bytes) const {
 Result<std::uint64_t> AppendFile::Size() const { return SizeOf(state_->file.get(), state_->path); }
 
 Result<std::vector<std::byte>> ReadFileCapped(const std::wstring& path, std::uint64_t cap) {
-  Result<wil::unique_hfile> file = OpenForRead(path);
-  if (!file) {
-    return std::unexpected(file.error());
-  }
-  const Result<std::uint64_t> size = SizeOf(file->get(), path);
-  if (!size) {
-    return std::unexpected(size.error());
-  }
-  if (*size > cap) {
-    return std::unexpected(Error::Win32(
-        ERROR_FILE_TOO_LARGE, std::format(L"read {}: {} bytes, cap {}", path, *size, cap)));
-  }
-  return ReadBytes(file->get(), *size, path);
+  return ReadCapped(OpenForRead(path), path, cap);
 }
 
-Result<std::vector<std::byte>> ReadFileTail(const std::wstring& path, std::uint64_t count) {
-  Result<wil::unique_hfile> file = OpenForRead(path);
+Result<std::vector<std::byte>> ReadFileCapped(const HeldDirectory& folder, std::wstring_view name,
+                                              std::uint64_t cap) {
+  const std::wstring path = folder.Child(name);
+  return ReadCapped(OpenForRead(folder, name, path), path, cap);
+}
+
+Result<std::vector<std::byte>> ReadFileTail(const HeldDirectory& folder, std::wstring_view name,
+                                            std::uint64_t count) {
+  const std::wstring path = folder.Child(name);
+  const Result<wil::unique_hfile> file = OpenForRead(folder, name, path);
   if (!file) {
     return std::unexpected(file.error());
   }
@@ -223,25 +262,34 @@ Result<FileStamp> QueryFileStamp(const std::wstring& path) {
 }
 
 Result<void> WriteFileReplacing(const std::wstring& path, std::span<const std::byte> bytes) {
-  Result<ReplacingFile> file = ReplacingFile::Create(path);
+  return WriteAll(ReplacingFile::Create(path), bytes);
+}
+
+Result<void> WriteFileReplacing(const HeldDirectory& folder, std::wstring_view name,
+                                std::span<const std::byte> bytes) {
+  return WriteAll(ReplacingFile::Create(folder, name), bytes);
+}
+
+Result<void> RenameReplacing(const HeldDirectory& folder, std::wstring_view from,
+                             std::wstring_view to) {
+  const HANDLE held = HeldDirectoryAccess::HandleOf(folder);
+  const std::wstring path = folder.Child(from);
+  const Result<wil::unique_hfile> file =
+      Single(detail::OpenRelative(
+                 held, from, path,
+                 {.access = DELETE, .share = kShareAll, .options = nt::kFileNonDirectoryFile}),
+             path);
   if (!file) {
     return std::unexpected(file.error());
   }
-  return file->Write(bytes).and_then([&file] { return file->Commit(); });
+  const std::uint32_t renamed = detail::RenameWithin(file->get(), held, to, true);
+  return renamed == ERROR_SUCCESS
+             ? Result<void>()
+             : std::unexpected(Error::Win32(renamed, std::format(L"rename {} to {}", path, to)));
 }
 
-Result<void> MoveFileReplacing(const std::wstring& from, const std::wstring& to) {
-  if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING) == 0) {
-    return std::unexpected(LastError(std::format(L"MoveFileExW({}, {})", from, to)));
-  }
-  return {};
-}
-
-Result<void> DeleteFileAt(const std::wstring& path) {
-  if (DeleteFileW(path.c_str()) == 0) {
-    return std::unexpected(LastError(std::format(L"DeleteFileW({})", path)));
-  }
-  return {};
+Result<void> RemoveFile(const HeldDirectory& folder, std::wstring_view name) {
+  return detail::RemoveRelative(HeldDirectoryAccess::HandleOf(folder), name, folder.Child(name));
 }
 
 Result<PathKind> QueryPathKind(const std::wstring& path) {

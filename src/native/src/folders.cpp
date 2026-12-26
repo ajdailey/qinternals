@@ -2,9 +2,6 @@
 
 #include <wil/resource.h>
 #include <windows.h>
-// aclapi.h and sddl.h need windows.h first.
-#include <aclapi.h>
-#include <sddl.h>
 
 #include <cstddef>
 #include <expected>
@@ -12,16 +9,18 @@
 #include <optional>
 #include <string_view>
 #include <utility>
-#include <vector>
 
+#include "bounded_open.h"
 #include "folder_security.h"
+#include "nt/ntdll.h"
 
 namespace qi::native {
 namespace {
 
 using detail::AclIsOwnerOnly;
 using detail::CheckOwner;
-using detail::OwnerOnlyAcl;
+using detail::FileOpening;
+using detail::OwnerOnlyDescriptor;
 using detail::ProcessUser;
 
 constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
@@ -62,19 +61,11 @@ constexpr std::size_t kDriveRootLength = 3;  // A drive root such as C: and its 
 // `path` made absolute and long (GetFullPathNameW, GetLongPathNameW where it exists), in
 // Canonical form.
 [[nodiscard]] Result<std::wstring> Normalize(const std::wstring& path) {
-  std::wstring full(kFirstPathSize, L'\0');
-  for (;;) {
-    const DWORD length =
-        GetFullPathNameW(path.c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr);
-    if (length == 0) {
-      return std::unexpected(LastError(std::format(L"GetFullPathNameW({})", path)));
-    }
-    if (length < full.size()) {
-      full.resize(length);
-      break;
-    }
-    full.resize(length);
+  Result<std::wstring> made = detail::FullPathOf(path);
+  if (!made) {
+    return made;
   }
+  std::wstring full = *std::move(made);
   std::wstring longer(full.size() + kFirstPathSize, L'\0');
   const DWORD length =
       GetLongPathNameW(full.c_str(), longer.data(), static_cast<DWORD>(longer.size()));
@@ -132,32 +123,41 @@ struct HeldDirectory::State {
 
 namespace {
 
-// Opens `path` as HeldDirectory::Open does, with `extra` access; sets `final_path`.
-[[nodiscard]] Result<wil::unique_hfile> OpenHeld(const std::wstring& path, DWORD extra,
-                                                 FinalPath check, std::wstring& final_path) {
-  const DWORD flags = check == FinalPath::kFollow
-                          ? FILE_FLAG_BACKUP_SEMANTICS
-                          : FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
-  wil::unique_hfile handle(CreateFileW(path.c_str(), kHeldAccess | extra, kHeldShare, nullptr,
-                                       OPEN_EXISTING, flags, nullptr));
-  if (!handle) {
-    return std::unexpected(LastError(std::format(L"CreateFileW({}, folder)", path)));
-  }
+// Fails for an open object that is a file or, under `refuse_links`, a junction or link.
+[[nodiscard]] Result<void> CheckFolder(HANDLE handle, const std::wstring& path, bool refuse_links) {
   FILE_ATTRIBUTE_TAG_INFO information{};
-  if (GetFileInformationByHandleEx(handle.get(), FileAttributeTagInfo, &information,
+  if (GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &information,
                                    sizeof(information)) == 0) {
     return std::unexpected(LastError(std::format(L"GetFileInformationByHandleEx({})", path)));
   }
   // A name surrogate (junction, symbolic link, mount point) points elsewhere and is refused. Other
-  // tags (a OneDrive placeholder, a deduplicated folder) are served in place. Under kFollow the
-  // open already resolved every surrogate, so nothing is refused for its tag.
-  if (check != FinalPath::kFollow &&
-      IsLinkReparseTag(information.FileAttributes, information.ReparseTag)) {
+  // tags (a OneDrive placeholder, a deduplicated folder) are served in place.
+  if (refuse_links && IsLinkReparseTag(information.FileAttributes, information.ReparseTag)) {
     return std::unexpected(
         Error::Win32(kReparsePoint, std::format(L"{}: a junction or link, not a folder", path)));
   }
   if ((information.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
     return std::unexpected(Error::Win32(ERROR_DIRECTORY, std::format(L"{}: not a folder", path)));
+  }
+  return {};
+}
+
+// Opens `path` as HeldDirectory::Open does, with `extra` access; sets `final_path`.
+[[nodiscard]] Result<wil::unique_hfile> OpenHeld(const std::wstring& path, DWORD extra,
+                                                 FinalPath check, std::wstring& final_path) {
+  const bool follow = check == FinalPath::kFollow;
+  Result<wil::unique_hfile> opened = detail::OpenByPath(
+      path,
+      {.access = kHeldAccess | extra,
+       .share = kHeldShare,
+       .options = nt::kFileOpenForBackupIntent | (follow ? ULONG{0} : nt::kFileOpenReparsePoint)});
+  if (!opened) {
+    return opened;
+  }
+  wil::unique_hfile handle = *std::move(opened);
+  // Under kFollow the open already resolved every link, so nothing is refused for its tag.
+  if (const Result<void> folder = CheckFolder(handle.get(), path, !follow); !folder) {
+    return std::unexpected(folder.error());
   }
   Result<std::wstring> reached = FinalPathOf(handle.get(), path);
   if (!reached) {
@@ -194,6 +194,69 @@ Result<HeldDirectory> HeldDirectory::Open(const std::wstring& path, FinalPath ch
   return HeldDirectory(std::move(state));
 }
 
+namespace {
+
+// Opens or creates the folder `name` in `parent`, never through a link.
+[[nodiscard]] Result<wil::unique_hfile> OpenFolderIn(HANDLE parent, std::wstring_view name,
+                                                     const std::wstring& path,
+                                                     const FileOpening& opening) {
+  FileOpening folder = opening;
+  folder.access |= kHeldAccess;
+  folder.share = kHeldShare;
+  folder.options = nt::kFileDirectoryFile;
+  Result<wil::unique_hfile> handle = detail::OpenRelative(parent, name, path, folder);
+  if (!handle) {
+    // A file has the name.
+    return handle.error().code() == ERROR_FILE_EXISTS
+               ? std::unexpected(Error::Win32(ERROR_DIRECTORY, handle.error().operation()))
+               : std::unexpected(handle.error());
+  }
+  if (const Result<void> plain = CheckFolder(handle->get(), path, true); !plain) {
+    return std::unexpected(plain.error());
+  }
+  return handle;
+}
+
+// Why `folder` admits no change of its security: its owner, when that can be read.
+[[nodiscard]] Error Refused(HANDLE parent, std::wstring_view name, const std::wstring& folder,
+                            PSID user, const Error& refused) {
+  const Result<wil::unique_hfile> readable =
+      OpenFolderIn(parent, name, folder, {.access = READ_CONTROL});
+  if (readable) {
+    const Result<void> owner = CheckOwner(readable->get(), folder, user);
+    return owner ? refused : owner.error();
+  }
+  if (readable.error().code() != ERROR_ACCESS_DENIED) {
+    return refused;
+  }
+  return Error::Win32(
+      ERROR_ACCESS_DENIED,
+      std::format(
+          L"{}: admits neither this user nor a read of its owner; another account can own it",
+          folder));
+}
+
+}  // namespace
+
+Result<HeldDirectory> HeldDirectory::OpenIn(const HeldDirectory& parent, std::wstring_view name,
+                                            IfMissing if_missing) {
+  const std::wstring folder = parent.Child(name);
+  Result<wil::unique_hfile> handle = OpenFolderIn(
+      parent.state_->handle.get(), name, folder,
+      {.disposition = if_missing == IfMissing::kCreate ? nt::kFileOpenIf : nt::kFileOpen});
+  if (!handle) {
+    return std::unexpected(handle.error());
+  }
+  Result<std::wstring> reached = FinalPathOf(handle->get(), folder);
+  if (!reached) {
+    return std::unexpected(reached.error());
+  }
+  auto state = std::make_unique<State>();
+  state->path = *std::move(reached);
+  state->handle = *std::move(handle);
+  return HeldDirectory(std::move(state));
+}
+
 Result<HeldDirectory> HeldDirectory::CreateOwnerOnly(const HeldDirectory& parent,
                                                      std::wstring_view name) {
   const std::wstring folder = parent.Child(name);
@@ -201,64 +264,32 @@ Result<HeldDirectory> HeldDirectory::CreateOwnerOnly(const HeldDirectory& parent
   if (!user) {
     return std::unexpected(user.error());
   }
-  Result<std::vector<std::byte>> acl = OwnerOnlyAcl(user->sid());
-  if (!acl) {
-    return std::unexpected(acl.error());
+  Result<OwnerOnlyDescriptor> security = OwnerOnlyDescriptor::For(user->sid());
+  if (!security) {
+    return std::unexpected(security.error());
   }
-  auto* dacl = reinterpret_cast<PACL>(acl->data());
-  SECURITY_DESCRIPTOR descriptor{};
-  // The owner too: the token's default owner can be a group CheckOwner refuses.
-  if (InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) == 0 ||
-      SetSecurityDescriptorOwner(&descriptor, user->sid(), FALSE) == 0 ||
-      SetSecurityDescriptorDacl(&descriptor, TRUE, dacl, FALSE) == 0 ||
-      SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED) == 0) {
-    return std::unexpected(LastError(L"owner-only security descriptor"));
-  }
-  SECURITY_ATTRIBUTES attributes{.nLength = sizeof(SECURITY_ATTRIBUTES),
-                                 .lpSecurityDescriptor = &descriptor,
-                                 .bInheritHandle = FALSE};
-  if (CreateDirectoryW(folder.c_str(), &attributes) == 0) {
-    const DWORD error = GetLastError();
-    if (error != ERROR_ALREADY_EXISTS) {
-      return std::unexpected(Error::Win32(error, std::format(L"CreateDirectoryW({})", folder)));
-    }
-  }
-  // An existing name is checked and repaired through the held handle, never by name: a junction
-  // planted as the folder would otherwise send the repair to its target.
-  auto state = std::make_unique<State>();
-  Result<wil::unique_hfile> handle =
-      OpenHeld(folder, READ_CONTROL | WRITE_DAC, FinalPath::kMustMatch, state->path);
+  const HANDLE above = parent.state_->handle.get();
+  Result<wil::unique_hfile> handle = OpenFolderIn(above, name, folder,
+                                                  {.access = READ_CONTROL | WRITE_DAC,
+                                                   .disposition = nt::kFileOpenIf,
+                                                   .security = security->get()});
   if (!handle) {
     // Another account's folder can refuse WRITE_DAC and still let its owner be read: the reason.
-    if (handle.error().code() == ERROR_ACCESS_DENIED) {
-      const Result<wil::unique_hfile> readable =
-          OpenHeld(folder, READ_CONTROL, FinalPath::kMustMatch, state->path);
-      if (readable) {
-        if (const Result<void> owner = CheckOwner(readable->get(), folder, user->sid()); !owner) {
-          return std::unexpected(owner.error());
-        }
-      } else if (readable.error().code() == ERROR_ACCESS_DENIED) {
-        return std::unexpected(Error::Win32(
-            ERROR_ACCESS_DENIED,
-            std::format(
-                L"{}: admits neither this user nor a read of its owner; another account can "
-                L"own it",
-                folder)));
-      }
-    }
-    return std::unexpected(handle.error());
+    return std::unexpected(handle.error().code() == ERROR_ACCESS_DENIED
+                               ? Refused(above, name, folder, user->sid(), handle.error())
+                               : handle.error());
   }
   if (const Result<void> owner = CheckOwner(handle->get(), folder, user->sid()); !owner) {
     return std::unexpected(owner.error());
   }
   Result<bool> owner_only = AclIsOwnerOnly(handle->get(), folder, user->sid());
   if (owner_only && !*owner_only) {
-    const DWORD status =
-        SetSecurityInfo(handle->get(), SE_FILE_OBJECT,
-                        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
-                        nullptr, dacl, nullptr);
-    if (status != ERROR_SUCCESS) {
-      return std::unexpected(Error::Win32(status, std::format(L"SetSecurityInfo({})", folder)));
+    // SetSecurityInfo would carry the entry on to what the folder holds, a link's target included;
+    // this call changes the folder alone.
+    if (SetKernelObjectSecurity(handle->get(),
+                                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                security->get()) == 0) {
+      return std::unexpected(LastError(std::format(L"SetKernelObjectSecurity({})", folder)));
     }
     owner_only = AclIsOwnerOnly(handle->get(), folder, user->sid());
   }
@@ -269,8 +300,18 @@ Result<HeldDirectory> HeldDirectory::CreateOwnerOnly(const HeldDirectory& parent
     return std::unexpected(Error::Win32(ERROR_INVALID_SECURITY_DESCR,
                                         std::format(L"{}: DACL is not owner-only", folder)));
   }
+  Result<std::wstring> reached = FinalPathOf(handle->get(), folder);
+  if (!reached) {
+    return std::unexpected(reached.error());
+  }
+  auto state = std::make_unique<State>();
+  state->path = *std::move(reached);
   state->handle = *std::move(handle);
   return HeldDirectory(std::move(state));
+}
+
+HANDLE detail::HeldDirectoryAccess::HandleOf(const HeldDirectory& folder) noexcept {
+  return folder.state_->handle.get();
 }
 
 HeldDirectory::HeldDirectory(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {}
@@ -285,12 +326,7 @@ std::optional<bool> HeldDirectory::IsAtOrUnder(const HeldDirectory& folder) cons
 }
 
 std::wstring HeldDirectory::Child(std::wstring_view name) const {
-  std::wstring child = state_->path;
-  if (!child.ends_with(L'\\')) {
-    child.push_back(L'\\');
-  }
-  child.append(name);
-  return child;
+  return detail::JoinPath(state_->path, name);
 }
 
 Result<void> CreateDirectoryIfMissing(const std::wstring& folder) {

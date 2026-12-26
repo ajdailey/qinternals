@@ -17,6 +17,7 @@ qi_add_ui_library(
   src/column_dialogs.cpp
   src/dialog.cpp
   src/elevation_banner.cpp
+  src/explorer_launcher.cpp
   src/folder_picker.cpp
   src/handle_cells.cpp
   src/handles_page.cpp
@@ -83,6 +84,7 @@ qi_add_test(
   LANE gui
   test/dialog_test.cpp
   test/elevation_banner_test.cpp
+  test/explorer_launcher_test.cpp
   test/gdi_settle.cpp
   test/gui_fixture.cpp
   test/gui_thread_calibration_test.cpp

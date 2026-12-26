@@ -238,8 +238,8 @@ TEST(StoreTest, AJunctionAsTheSettingsFolderIsNeitherReadNorWritten) {
   fs::remove(local.path() / L"QInternals");  // The junction, not its target.
 }
 
-// %LOCALAPPDATA% set to the executable's folder, or inside it: nothing is read or written there,
-// and saving is disabled with one WARN, as for a junction.
+// Local application data in the executable's folder, or inside it: nothing is read or written
+// there, and saving is disabled with one WARN, as for a junction.
 TEST(StoreTest, InstalledModeNeverWritesIntoTheExecutablesFolder) {
   for (const bool inside : {false, true}) {
     const ScopedTempDir exe;
@@ -259,8 +259,8 @@ TEST(StoreTest, InstalledModeNeverWritesIntoTheExecutablesFolder) {
   }
 }
 
-// %LOCALAPPDATA% naming the executable's parent (C:\Program Files for C:\Program Files\QInternals):
-// nothing is read or written in the executable's folder, one WARN.
+// Local application data that is the executable's parent (C:\Program Files for C:\Program
+// Files\QInternals): nothing is read or written in the executable's folder, one WARN.
 TEST(StoreTest, InstalledModeNeverUsesTheExecutablesFolderAsTheSettingsFolder) {
   const ScopedTempDir root;
   const fs::path exe = root.path() / L"QInternals";

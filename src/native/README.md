@@ -50,6 +50,7 @@ zeros.
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
 | `compression.h` | `Compressor` and `Decompressor`: XPRESS with Huffman coding through the Compression API's buffer mode (a load-time `cabinet` import, documented since Windows 8, no probe). `Decompress` writes into a buffer of the size the caller expects and refuses any other. Damaged input can give other bytes without an error: compare a hash first |
 | `sha256.h` | `DigestOf`: the SHA-256 of bytes in memory |
+| `known_folder.h` | The user's local application data folder ([below](#files-and-folders)) |
 | `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
@@ -209,17 +210,32 @@ Files and folders refuse only name-surrogate reparse tags (junction, symbolic li
 the rule in `IsLinkReparseTag`. Another tag, such as a OneDrive placeholder, is used in place (not
 verified on a OneDrive folder).
 
+- A call that takes a `HeldDirectory` and a name opens, creates, renames or deletes that name relative
+  to the folder's handle (`NtCreateFile`, `NtSetInformationFile`). No path is resolved, so a folder
+  that was renamed, replaced or made a mount point after it was opened leads nowhere else. A name with
+  a separator or a colon is `ERROR_INVALID_NAME`. Use these calls for every file in the settings and
+  log folders; a held folder does not make a path below it safe.
+- An open does not wait for a program that holds an opportunistic lock and does not give it back: it
+  is tried 10 times 25 ms apart (`FILE_COMPLETE_IF_OPLOCKED`), then fails with
+  `ERROR_SHARING_VIOLATION`. A lock taken between the look at a rename's target and the rename can
+  still hold the rename.
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
-- `ReplacingFile` writes a temporary file in parts, flushes it and moves it over the target; the
-  move is tried 10 times 25 ms apart on a sharing violation or access denied. It flushes every
+- `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target; the
+  rename is tried 10 times 25 ms apart on a sharing violation or access denied. It flushes every
   16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
-  before each try. The temporary file, `<path>.<pid>.tmp`, is created new, never written through a
-  link, and deleted when the object goes without a move; a process ended first leaves it. The delete
-  has the move's tries, about 280 ms in all (measured on 26300) and not ended by a stop, which fits
-  the shutdown's 3 s join bound. A file that stays is one WARN with its name in the `LogSink` given to `Create`.
-  `WriteFileReplacing` is one write of it, without a log.
-- `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it moves the file to
+  before each try.
+- `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes
+  the temporary file through handles. The file, `<name>.<8 random hexadecimal digits>.tmp`, is created
+  new and shared with nobody; a name that is taken is left alone and another is drawn. It is deleted
+  when the object goes without a commit; a process ended first leaves it. A file that stays is one
+  WARN with its name in `ReplacingOptions::log`. `WriteFileReplacing` is one write of it, without a log.
+- `Readers::kUserAndAdministrators` gives the file, from its creation, an access list of its own: this
+  user, the Administrators group and SYSTEM. When every allow entry of the file it replaces is for one
+  of these, the file gets that list instead, which admits the same accounts or fewer. A volume without
+  access lists takes the file without one. With a list on a server the entry `OWNER RIGHTS` is added,
+  since the server can know the user under another SID (assumed, not run).
+- `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it renames the file to
   the first free name of `<name> (2)<extension>` to `(999)`, never over an existing file, and returns
   the path. When no name is free or that move fails too, it deletes the file and returns the
   replace's error.
@@ -236,21 +252,23 @@ verified on a OneDrive folder).
 | `ERROR_ALREADY_EXISTS`: the temporary file is free, the target stands | The replace again, then the free names |
 | `ERROR_ACCESS_DENIED` | The free names |
 
-- A file kept under its temporary name is deleted by the next `Create` for the same target in a
-  process with the same PID, the same process included.
-- `CheckReplaceable` finds a target that is read-only or that another program has open, with the
-  same tries as the move. It opens the target without sharing: `MoveFileExW` fails with
+- `ReplacingFile::CheckTarget` finds a target that is read-only or that another program has open, with
+  the same tries as the rename. It opens the target without sharing: `MoveFileExW` fails with
   `ERROR_ACCESS_DENIED` beside a reader that shares delete access too (measured on 26300, NTFS). A
   program that opens the target after the check still makes the replace fail.
 - `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point
   and checks the final path; `FinalPath::kFollow` follows a junction, for the executable's own
   folder. `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL
-  set on the held handle. It refuses an existing folder of another owner than that user, SYSTEM or
+  set on the held handle. The set changes the folder alone, never what it holds or a link in it
+  names. `OpenIn` opens a folder in a held one, creating it if asked. `CreateOwnerOnly` refuses an existing folder of another owner than that user, SYSTEM or
   the Administrators group.
 
-While held, the folder and the folders above it refuse rename and delete. This protects against
-other users and lower-integrity processes; a process of the same user can still redirect the folder
-(a mount point set on it once emptied).
+While held, the folder and the folders above it refuse rename and delete. A process of the same user
+can still make an empty held folder a mount point, so names in it are used through its handle only.
+
+`LocalAppDataFolder` reads the user's local application data folder from Windows
+(`SHGetKnownFolderPath`, loaded from System32 at the call), not from `%LOCALAPPDATA%`. The user's own
+registry can move that folder.
 
 `OnLocalDrive` accepts `X:\...`, with or without `\\?\`, and `\\?\Volume{...}\...`, on a root
 `GetDriveTypeW` calls fixed, removable, CD-ROM or RAM disk. Every other form is refused unread: Windows reaches a
@@ -630,6 +648,7 @@ The executable is `qi_native_test` where the area names no other.
 | Owners, token state | Owner failure values and handle counts; a scope restores the state it found |
 | `KitsFeedbackTest`, `LocalMachineRedirectTest` | The setting in a private hive: absent, 0, 1, other types, the second key alone. The redirect hides both keys and restores `HKLM`, for another thread and after an exception too |
 | `CallHidingFeedbackTest` | With a mock in place of `SymInitializeW`: the redirect is on during the call and off after it, also when the call fails; when the redirect cannot be set, the call never runs |
+| `HeldNamesTest` | A held folder that is made a mount point leads no call outside it; the owner-only repair changes the folder alone; a new file's access list and whose it takes over; an open of a locked file ends |
 | `PinnedFileTest` | Another content and a link to the right content are refused; a held file cannot be written, replaced, renamed or deleted; a file open for writing is refused |
 | `DevicesTest` (`native-access`) | The Windows folder's volume listed, fixed |
 | `FileIdentityTest` | With `FileIdInfo` failing as on FAT32, a FAT32 volume's ID is the volume serial and file index; an NTFS volume, a failed file system read, a failed `GetFileInformationByHandle` and another `FileIdInfo` error give an error |

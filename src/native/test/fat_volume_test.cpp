@@ -23,6 +23,7 @@
 #include "qi/native/devices.h"
 #include "qi/native/files.h"
 #include "qi/native/open_file.h"
+#include "qi/native/replacing_file.h"
 #include "qi/test_support/child_process.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
@@ -149,6 +150,24 @@ TEST(FatVolumeTest, AFileOnFat32HasTheFileIndexAsItsId) {
   std::memcpy(index.data(), &value, sizeof(value));
   EXPECT_EQ(by_path->volume_serial, info.dwVolumeSerialNumber);
   EXPECT_EQ(by_path->file_id, index);
+}
+
+// The volume keeps no access lists: a file asked for with one is written without it.
+TEST(FatVolumeTest, AFileForTheUserAndAdministratorsIsWrittenOnFat32) {
+  const ScopedTempDir folder;
+  const FatVolume volume(folder.path());
+  ASSERT_TRUE(volume.made()) << volume.made().error().ToString();
+  const std::wstring path = (volume.root() / L"mock.csv").wstring();
+  for (const std::string text : {"first", "second"}) {
+    Result<ReplacingFile> file =
+        ReplacingFile::Create(path, {.readers = Readers::kUserAndAdministrators});
+    ASSERT_TRUE(file) << file.error().ToString();
+    EXPECT_TRUE(file->Write(std::as_bytes(std::span(text))));
+    const Result<PlacedFile> placed = file->CommitOrKeep();
+    ASSERT_TRUE(placed) << placed.error().ToString();
+    EXPECT_EQ(placed->path, path);
+    EXPECT_EQ(std::filesystem::file_size(path), text.size());
+  }
 }
 
 }  // namespace
