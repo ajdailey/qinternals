@@ -25,11 +25,16 @@ class ReadBounds {
   // Why the read takes no more names; empty while it does.
   [[nodiscard]] std::wstring Reached() const;
   void Named(const std::wstring& name) noexcept;
-  // The name query of `object` was given up through a handle of the process `pid`. False when it
-  // was before: the resolver then answers without a query.
-  bool GivenUp(std::uint32_t pid, std::uint64_t object) {
-    const bool queried = objects_.insert(object).second;
-    given_up_[pid] += queried ? 1U : 0U;
+  // An object, and the process whose handle to it was used.
+  struct Query {
+    std::uint32_t pid = 0;
+    std::uint64_t object = 0;
+  };
+  // The name query of `query` was given up. False when one of the object was before: the resolver
+  // then answers without a query.
+  bool GivenUp(const Query& query) {
+    const bool queried = objects_.insert(query.object).second;
+    given_up_[query.pid] += queried ? 1U : 0U;
     return queried;
   }
   // Whether no more names of `pid` are queried.
