@@ -38,6 +38,7 @@
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
 #include "qi/test_support/suspended_child.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/terminable.h"
 #include "qi/workers/workers.h"
@@ -109,9 +110,11 @@ class CaptureRowsAdminTest : public ::testing::Test {
   test_support::RecordingLogSink log_{true};
   workers::Workers workers_{{}, log_};
   workers::TerminableWorker& names_ = workers_.Terminable(L"names");
+  workers::TerminableWorker& reads_ = workers_.Terminable(L"capture-reads");
   std::unique_ptr<Capture> capture_ = std::make_unique<Capture>(
       workers_, log_,
-      MakeSystemCaptureBackend(MakeSystemOpenObjects(names_, native::RunProbes(), log_)));
+      MakeSystemCaptureBackend(MakeSystemOpenObjects(names_, native::RunProbes(), log_)),
+      SystemCaptureEnvironment(std::make_shared<workers::BoundedProcessReads>(reads_)));
   std::vector<std::shared_ptr<const StoreView>> found_;
   std::uint32_t self_ = GetCurrentProcessId();
 };
