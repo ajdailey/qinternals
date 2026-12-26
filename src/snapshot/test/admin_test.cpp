@@ -242,7 +242,6 @@ TEST(SnapshotAdminTest, ALocalLinkToAShareGivesNoHeaders) {
   EXPECT_TRUE(reader.Read(local_link.wstring()));
   const Result<pe::ImageHeaders> refused = reader.Read(share_link.wstring());
   ASSERT_FALSE(refused);
-  constexpr std::uint32_t kErrorNotSupported = 50;
   EXPECT_EQ(refused.error().code(), kErrorNotSupported) << refused.error().ToString();
 }
 
