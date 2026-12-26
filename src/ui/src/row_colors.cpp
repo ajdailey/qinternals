@@ -47,6 +47,8 @@ constexpr Rgb kChannel = 0xFF;
       return heat.memory_percent;
     case ProcessColumn::kNetwork:
       return heat.network;
+    case ProcessColumn::kDisk:
+      return heat.disk;
     default:
       return 0;
   }

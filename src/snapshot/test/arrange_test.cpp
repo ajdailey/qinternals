@@ -18,8 +18,8 @@
 #include "qi/common/error.h"
 #include "qi/common/process_key.h"
 #include "qi/snapshot/arranged_rows.h"
+#include "qi/snapshot/process_activity.h"
 #include "qi/snapshot/process_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
 
 namespace qi::snapshot {
 namespace {
@@ -433,20 +433,24 @@ TEST(ProcessArrangementTest, DotNetResultsMarkTheirRows) {
   return traffic;
 }
 
-// Every column a user can show: the smaller value first, then last, and the Interrupts row, which
-// has none, last both times (its name and time aside).
+// Every column a user can show: the smaller value first, then last. The Interrupts row, its name
+// aside, has none and is last both times; by Network and Disk it sorts as a rate of 0, before the
+// counted rows ascending and last descending.
 TEST(ProcessArrangementTest, EveryColumnSortsByItsValue) {
   const std::vector<ProcessRow> rows{FullRow(kServices, 2), FullRow(kOrphan, 1),
                                      Row(kInterrupts, L"")};
   const auto files = std::make_shared<const FileFactsMap>(FileFactsMap{
       {{.process = kServices}, FactsOf(L"mock b")}, {{.process = kOrphan}, FactsOf(L"mock a")}});
   const auto traffic = TrafficOf({{kServices.pid, 2}, {kOrphan.pid, 1}});
+  auto disk = std::make_shared<ProcessDisk>();
+  disk->by_pid = {{kServices.pid, {.read_rate = 2}}, {kOrphan.pid, {.write_rate = 1}}};
   for (std::size_t i = 0; i < kProcessColumnCount; ++i) {
     const auto column = static_cast<ProcessColumn>(i);
-    const auto first = [&rows, &files, &traffic, column](SortDirection direction) {
+    const auto first = [&rows, &files, &traffic, &disk, column](SortDirection direction) {
       ArrangeRequest request = Request(rows, L"", FlatBy(column, direction));
       request.sort_files = files;
       request.traffic = traffic;
+      request.disk = disk;
       const ArrangedRows arranged = Arrange(request);
       std::vector<std::uint32_t> pids;
       pids.reserve(arranged.rows.size());
@@ -459,7 +463,9 @@ TEST(ProcessArrangementTest, EveryColumnSortsByItsValue) {
     EXPECT_EQ(first(SortDirection::kAscending).first, kOrphan.pid) << "column " << i;
     EXPECT_EQ(first(SortDirection::kDescending).first, kServices.pid) << "column " << i;
     if (column != ProcessColumn::kName) {
-      EXPECT_EQ(first(SortDirection::kAscending).second, kInterruptsPid) << "column " << i;
+      const bool rate = column == ProcessColumn::kNetwork || column == ProcessColumn::kDisk;
+      EXPECT_EQ(first(SortDirection::kAscending).second, rate ? kServices.pid : kInterruptsPid)
+          << "column " << i;
       EXPECT_EQ(first(SortDirection::kDescending).second, kInterruptsPid) << "column " << i;
     }
   }

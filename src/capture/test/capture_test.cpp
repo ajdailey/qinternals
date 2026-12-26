@@ -213,7 +213,7 @@ TEST_F(CaptureTest, OpenObjectsWhoseNameWasGivenUpAreCountedAndLoggedOnceAStart)
   ASSERT_TRUE(Start(*capture).has_value());
   EXPECT_EQ(capture->view()->open_names_given_up, kGivenUp);
   EXPECT_TRUE(capture->Stop());
-  EXPECT_EQ(log_.Count(L"INFO open files and keys: 13 name queries given up after 50 ms"), 1U);
+  EXPECT_EQ(log_.Count(L"INFO open files: 13 name queries given up after 50 ms"), 1U);
 }
 
 // The clock is the first call of each turn: a throw there is a merge that failed.

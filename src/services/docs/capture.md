@@ -4,7 +4,7 @@
 [`capture::Capture`](../../capture/README.md#capture): this system's sessions, a store of
 `capture::DefaultStoreLimits` and the path map. It reads the drive letters, which blocks, so a
 program calls it from a worker. It asks `Workers` for the terminable `qi-capture-names` thread,
-which the open-handle snapshot names files on; each start adds the capture's own threads
+which the start names the open files on; each start adds the capture's own threads
 ([capture README](../../capture/README.md)).
 
 | Method | Pool | Busy | Delivers |
@@ -29,8 +29,10 @@ exports only while neither runs: a start empties the store. `CaptureController` 
   in its folder. A program that opens the file later makes the export take another name.
 - A merge that fails before the start's end fails the start with the merge's error; the capture is
   then stopped.
-- `Ticket::Cancel` reaches the open-handle snapshot between two names. A cancel that comes after the
-  snapshot loses: the completion then has a running capture, which the controller stops.
+- `Ticket::Cancel` reaches the reads of the open files and keys between two names. A cancel that
+  comes after both loses: the completion then has a running capture, which the controller stops.
+- The first rows come about 2 s after the start's end, when the names of the open keys are settled,
+  and at most 6 s after it when no newer event comes.
 - A failed or canceled start delivers no update after its completion.
 
 ## State

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -10,13 +11,18 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "container_processes.h"
 #include "event_names.h"
 #include "filter_passes.h"
+#include "key_blocks.h"
+#include "open_key_names.h"
 #include "process_tracker.h"
 #include "qi/capture/event.h"
 #include "qi/capture/event_store.h"
+#include "qi/capture/key_block_names.h"
 #include "qi/capture/known_process.h"
 #include "qi/capture/merge_counters.h"
 #include "qi/capture/open_objects.h"
@@ -44,6 +50,10 @@ struct MergeOptions {
   // The whole command line of a running process, for one the kernel's record cut; nullopt when it
   // cannot be read. Called by ReadCommandLines.
   std::function<std::optional<RunningCommandLine>(std::uint32_t pid)> read_command_line{};
+  // Advance stores nothing until SetOpenKeys' names are settled.
+  bool await_open_keys = false;
+  // Its registry records until that read's end have no row.
+  CaptureThread capture_thread{};
 };
 
 // What one Merger::Advance stores at most.
@@ -68,6 +78,40 @@ class Merger {
   // Stores the rows of the records whose window has passed at `now`, at most `most` records;
   // whether more are due.
   bool Advance(std::int64_t now, MostRows most = {});
+  void SetOpenKeys(OpenKeys keys) { open_keys_.Set(std::move(keys)); }
+  // The start's control blocks, before SetOpenKeys.
+  void SetKeyBlocks(KeyBlockNames names) { block_names_ = std::move(names); }
+  // Records of `channel` up to `now` can be missing without a marker so far.
+  void MissingUpTo(Channel channel, std::int64_t now) { key_blocks_.Restart(channel, now); }
+  // The sessions counted a loss by `now` that has no marker: a key's name from before it can be
+  // another key's.
+  void LostUpTo(std::int64_t now) {
+    MissingUpTo(Channel::kKernel, now);
+    MissingUpTo(Channel::kManifest, now);
+    keys_lost_ = std::max(keys_lost_, now);
+  }
+  [[nodiscard]] KeyBlockCounts key_block_counts() const noexcept;
+  [[nodiscard]] bool AwaitsOpenKeys() const noexcept { return open_keys_.awaited(); }
+  // Whether every record from before the read of the open keys can be here at `now`.
+  [[nodiscard]] bool OpenKeysDue(std::int64_t now) const noexcept {
+    return open_keys_.Due(now, window_);
+  }
+  // Whether the wait for that has to end. `stopping`: since when a stop drains.
+  [[nodiscard]] bool OpenKeysOverdue(std::int64_t now,
+                                     std::optional<std::int64_t> stopping) const noexcept {
+    return open_keys_.Overdue(now, window_, stopping);
+  }
+  // Takes over the names of the open keys and ends the wait for them. `missing`, a static text,
+  // tells why a record from before their read can be missing without a marker: the names are
+  // dropped then.
+  void SettleOpenKeys(std::wstring_view missing) {
+    settled_ = open_keys_.Settle(missing, held_, names_);
+    key_blocks_.SetRundown(std::exchange(block_names_, {}), missing.empty());
+  }
+  // What the wait's end gave, once.
+  [[nodiscard]] std::optional<SettledKeys> TakeSettledKeys() noexcept {
+    return std::exchange(settled_, std::nullopt);
+  }
   // Reads the whole command lines of at most `most` held records that have a cut one; whether more
   // are waiting. A record stored before its turn keeps the cut one. Each read queries the process
   // and can wait on its memory.
@@ -91,6 +135,8 @@ class Merger {
   void OnFile(HeldRecord& held, std::uint32_t slot);
   void OnFileCreate(const HeldRecord& held, StoredEvent row);
   void OnRegistry(const HeldRecord& held);
+  // The key of a registry operation: the name of the key object `object`, or its control block's.
+  [[nodiscard]] EventNames::Found KeyName(const HeldRecord& held, std::uint64_t object);
   void OnProcessStart(HeldRecord& held, std::uint32_t slot);
   void OnKernelProcessStart(const HeldRecord& held);
   // The command line of a kernel start record, whole when it was read from the process that
@@ -120,9 +166,16 @@ class Merger {
   std::int64_t first_time_ = std::numeric_limits<std::int64_t>::min();
   ReorderWindow held_;
   EventNames names_;
+  OpenKeyNames open_keys_;
+  std::optional<SettledKeys> settled_;
   ProcessTracker processes_;
+  ContainerProcesses containers_;
+  KeyBlocks key_blocks_;
+  KeyBlockNames block_names_;  // Until they are settled.
   std::int64_t last_time_ = std::numeric_limits<std::int64_t>::min();
-  std::int64_t gap_ = kBeforeCapture;  // The latest gap in either channel.
+  std::int64_t gap_ = kBeforeCapture;        // The latest gap in either channel.
+  std::int64_t keys_lost_ = kBeforeCapture;  // LostUpTo's latest.
+  std::uint64_t keys_differing_ = 0;         // KeyBlockCounts::differing.
   MergeCounters counters_;
   FilterPasses filter_passes_;
   std::deque<std::uint32_t> cut_;  // Held records whose command line ReadCommandLines has to read.

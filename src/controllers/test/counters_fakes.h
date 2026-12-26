@@ -1,6 +1,6 @@
 #pragma once
 
-// The counters service's fake, shared by the NetworkController and ProcessesController tests: each
+// The counters services' fake, shared by the NetworkController and ProcessesController tests: each
 // subscriber's Count and Stop recorded, its updates posted by the test.
 
 #include <array>
@@ -12,28 +12,31 @@
 #include <vector>
 
 #include "fakes.h"
+#include "qi/services/counters.h"
+#include "qi/services/counters_service.h"
 #include "qi/services/network_counters.h"
-#include "qi/services/network_counters_service.h"
 #include "qi/services/operation.h"
+#include "qi/snapshot/process_activity.h"
 #include "qi/test_support/manual_dispatcher.h"
 
 namespace qi::controllers {
 
-class FakeCountersService final : public services::NetworkCountersService {
+template <typename Table>
+class FakeCounters final : public services::CountersService<Table> {
  public:
+  using Update = services::CounterUpdateOf<Table>;
   using Subscriber = services::CounterSubscriber;
 
-  FakeCountersService(ThreadCheck& check, test_support::ManualDispatcher& dispatcher)
+  FakeCounters(ThreadCheck& check, test_support::ManualDispatcher& dispatcher)
       : check_(&check), dispatcher_(&dispatcher) {}
 
   void Count(Subscriber subscriber, std::chrono::milliseconds interval, std::uint64_t generation,
-             services::Updates<services::CounterUpdate> updates) override {
+             services::Updates<Update> updates) override {
     check_->Check("Count");
     Record& record = RecordOf(subscriber);
     record.intervals.push_back(interval);
     record.generation = generation;
-    record.updates =
-        std::make_shared<services::Updates<services::CounterUpdate>>(std::move(updates));
+    record.updates = std::make_shared<services::Updates<Update>>(std::move(updates));
     record.counting = true;
   }
   void Stop(Subscriber subscriber) override {
@@ -44,8 +47,7 @@ class FakeCountersService final : public services::NetworkCountersService {
   }
 
   // Posts `update` to `subscriber`'s last Count, with its generation, as the coalesced watch does.
-  void DeliverCounters(services::CounterUpdate update,
-                       Subscriber subscriber = Subscriber::kNetworkList) {
+  void DeliverCounters(Update update, Subscriber subscriber = Subscriber::kNetworkList) {
     const Record& record = RecordOf(subscriber);
     dispatcher_->Post(L"mock counters",
                       [updates = record.updates, generation = record.generation,
@@ -65,7 +67,7 @@ class FakeCountersService final : public services::NetworkCountersService {
 
  private:
   struct Record {
-    std::shared_ptr<services::Updates<services::CounterUpdate>> updates;
+    std::shared_ptr<services::Updates<Update>> updates;
     std::uint64_t generation = 0;
     bool counting = false;
     int stops = 0;
@@ -83,5 +85,8 @@ class FakeCountersService final : public services::NetworkCountersService {
   test_support::ManualDispatcher* dispatcher_;
   std::array<Record, services::kCounterSubscriberCount> records_{};
 };
+
+using FakeCountersService = FakeCounters<services::NetworkCounterTable>;
+using FakeDiskCountersService = FakeCounters<snapshot::ProcessDisk>;
 
 }  // namespace qi::controllers

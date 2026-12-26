@@ -12,6 +12,7 @@
 #include <stop_token>
 #include <string>
 
+#include "key_rundown.h"
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/event.h"
@@ -133,7 +134,8 @@ struct CaptureSessions::Shared {
   workers::Workers* workers;
   LogSink* log;
   // Its session calls run under session_lock; Elevated and ReadOpenObjects without it.
-  std::unique_ptr<CaptureBackend> backend;
+  std::shared_ptr<CaptureBackend> backend;
+  detail::KeyRundown key_rundown;  // Has its own lock.
   std::atomic<CaptureState> state{CaptureState::kStopped};
   // Advanced by each start and each stop, so a consumer's end and a start that ran its snapshot
   // without the lock can tell whether their capture is still the current one.

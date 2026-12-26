@@ -14,13 +14,13 @@
 #include "qi/common/expected.h"
 #include "qi/enrich/file_facts.h"
 #include "qi/native/values.h"
-#include "qi/services/network_counters.h"
+#include "qi/services/counters.h"
 #include "qi/services/verdict_text.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/highlight.h"
+#include "qi/snapshot/process_activity.h"
 #include "qi/snapshot/process_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
 #include "qi/ui/ui_resource_ids.h"
 
 namespace qi::ui {
@@ -137,6 +137,7 @@ inline constexpr std::array<ProcessListColumn, snapshot::kProcessColumnCount> kP
     {.column = snapshot::ProcessColumn::kNetwork,
      .title = IDS_COLUMN_NETWORK,
      .format = LVCFMT_RIGHT},
+    {.column = snapshot::ProcessColumn::kDisk, .title = IDS_COLUMN_DISK, .format = LVCFMT_RIGHT},
 }};
 [[nodiscard]] inline const ProcessListColumn& ListColumnOf(snapshot::ProcessColumn column) {
   return kProcessColumns.at(static_cast<std::size_t>(column));
@@ -184,8 +185,10 @@ struct CellWords {
   std::wstring signature_stopped;
   std::wstring file_unread;
   std::array<std::wstring, enrich::kPackedRuleCount> packed_rules;  // {}: the section.
-  // The Network column: a rate in megabits per second ({}: the number), and why it has none.
+  // The Network and Disk columns: a rate in megabits, and in megabytes, per second ({}: the
+  // number), and why there is none.
   std::wstring mbps;
+  std::wstring mb_per_second;
   std::wstring counters_administrator;
   std::wstring counters_unavailable;
 
@@ -198,13 +201,16 @@ struct ProcessCellSource {
   std::uint64_t physical_bytes = 0;         // Memory %'s 100 percent; 0 leaves it blank.
   services::CounterStatus traffic_status = services::CounterStatus::kOff;
   const snapshot::ProcessTraffic* traffic = nullptr;  // Null: no counts yet.
+  services::CounterStatus disk_status = services::CounterStatus::kOff;
+  const snapshot::ProcessDisk* disk = nullptr;  // Likewise.
 };
 
-// The text of `row`'s cell in `column`. A CPU, I/O or network rate of 0, or not known yet (the
-// first snapshot, a new process), is blank, and so is what a pseudo row has no value for; a value
-// whose query failed is the reason. The columns of the file are blank until `source` has its
-// facts. Memory % has one decimal. The Network column is the send plus receive rate in Mbps, or
-// the reason services::CounterCellOf gives, blank while the session is off or starting.
+// The text of `row`'s cell in `column`. A CPU, I/O, network or disk rate of 0, or not known yet
+// (the first snapshot, a new process), is blank, and so is what a pseudo row has no value for; a
+// value whose query failed is the reason. The columns of the file are blank until `source` has its
+// facts. Memory % has one decimal. The Network column is the send plus receive rate in Mbps
+// (10^6 bit/s) and Disk the read plus write rate in MB/s (2^20 bytes), or the reason
+// services::CounterCellOf gives, blank while the session is off or starting.
 [[nodiscard]] std::wstring CellText(const snapshot::ProcessRow& row, snapshot::ProcessColumn column,
                                     const CellWords& words, const ProcessCellSource& source = {});
 

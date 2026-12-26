@@ -1,5 +1,6 @@
 #include "qi/etw/session_lock.h"
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,10 +25,12 @@ std::unique_lock<std::timed_mutex> SessionLock::Lock() {
 
 std::unique_lock<std::timed_mutex> SessionLock::TryLock() { return {mutex_, std::try_to_lock}; }
 
-void SessionLock::StopAll() noexcept {
+void SessionLock::StopAll() noexcept { StopBy(std::chrono::steady_clock::now() + kStopLockBound); }
+
+void SessionLock::StopBy(std::chrono::steady_clock::time_point deadline) noexcept {
   try {
     std::unique_lock lock(mutex_, std::defer_lock);
-    if (lock.try_lock_for(kStopLockBound)) {
+    if (lock.try_lock_until(deadline)) {
       stops_.locked();
       return;
     }
@@ -42,11 +45,12 @@ void SessionLock::StopAll() noexcept {
 
 void SessionLock::StopAtShutdown(workers::Workers& workers, const std::wstring& step,
                                  std::weak_ptr<const void> holder) {
-  workers.AddShutdownStep(workers::Phase::kStopSessions, step, [this, holder = std::move(holder)] {
-    if (const std::shared_ptr<const void> alive = holder.lock()) {
-      StopAll();
-    }
-  });
+  workers.AddShutdownStep(workers::Phase::kStopSessions, step,
+                          [this, &workers, holder = std::move(holder)] {
+                            if (const std::shared_ptr<const void> alive = holder.lock()) {
+                              StopBy(workers.phase_began() + kStopLockBound);
+                            }
+                          });
 }
 
 }  // namespace qi::etw

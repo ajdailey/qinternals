@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <semaphore>
 #include <stdexcept>
 #include <stop_token>
@@ -363,11 +364,20 @@ TEST(SymbolEngineTest, HandlesAndModulesReturnToTheirStart) {
     Harness harness(ProgramFolder().wstring());
     EXPECT_TRUE(ValueOf(harness.Find(TargetQuery())));
   };
-  use();  // System DLLs keep handles from their first use.
+  // The first use leaves handles that system DLLs keep. With the Windows Kits feedback setting on,
+  // the second can end with one fewer: a cached handle of HKEY_LOCAL_MACHINE, the key each Open
+  // redirects and restores.
+  constexpr int kWarmUps = 2;
+  for (int i = 0; i < kWarmUps; ++i) {
+    use();
+  }
   const std::size_t modules = ModuleCount();
   const test_support::HandleCountGuard handles;
-  use();
-  EXPECT_EQ(handles.Delta(), 0);
+  constexpr int kUses = 4;
+  for (int i = 0; i < kUses; ++i) {
+    use();
+    EXPECT_EQ(handles.Delta(), std::optional<std::int64_t>(0)) << "after counted use " << i + 1;
+  }
   EXPECT_EQ(ModuleCount(), modules);
   std::vector<std::wstring> expected = at_start;
   const std::wstring msdia = (ProgramFolder() / native::kMsDiaFile).wstring();

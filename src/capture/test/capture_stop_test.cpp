@@ -183,8 +183,8 @@ TEST_F(CaptureStopTest, TheShutdownStopDuringTheConsumerWaitStopsByNameAtOnce) {
   EXPECT_TRUE(ConsumerThreadsAfter().empty());
 }
 
-// Shutdown step 2 closes both traces, so the last buffers are discarded: a Stop in its consumer
-// wait and one after the shutdown read as not drained.
+// Shutdown step 2 closes both traces, so the events still queued are dropped: a Stop in its
+// consumer wait and one after the shutdown read as not drained.
 TEST_F(CaptureStopTest, AStopWhoseTracesTheShutdownClosedIsNotDrained) {
   CaptureSessions sessions(workers_, log_, OutlivingBackend());
   auto stopped = std::make_shared<StopResult>();

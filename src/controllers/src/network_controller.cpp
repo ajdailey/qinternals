@@ -75,8 +75,8 @@ NetworkController::NetworkController(services::NetworkService& service,
       columns_(choice.columns),
       order_(choice.order),
       scope_(scope),
-      counters_(counters, services::CounterSubscriber::kNetworkList, notices,
-                [this] { OnCounters(); }) {}
+      counters_(counters, services::CounterSubscriber::kNetworkList,
+                NoticeKind::kCountersUnavailable, notices, [this] { OnCounters(); }) {}
 
 NetworkController::~NetworkController() {
   if (!stopped()) {
@@ -204,6 +204,7 @@ void NetworkController::SetVisible(bool visible) {
     StopWatch();
     CancelNames();
     counters_.Hide();
+    OnCounters();
   }
   Publish();
 }

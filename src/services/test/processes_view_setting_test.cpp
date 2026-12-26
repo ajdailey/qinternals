@@ -95,6 +95,24 @@ TEST(ProcessesViewSettingTest, MemoryPercentAndNetworkReadBackByName) {
   EXPECT_EQ(ReadBack(choice), choice);
 }
 
+// A layout saved before the Disk column existed keeps its columns and widths, without Disk; a file
+// without the key reads the default layout, with it.
+TEST(ProcessesViewSettingTest, ALayoutSavedBeforeTheDiskColumnStaysAsSaved) {
+  constexpr int kIoWidth = 115;
+  const Settings before =
+      Settings().WithValue(settings::kProcessesColumnsKey, L"name:260,io:115,network:150");
+  const ColumnLayout read = ProcessesViewOf(before).columns;
+  ASSERT_EQ(read.columns().size(), 3U);
+  EXPECT_EQ(read.columns().at(1), (ShownColumn{.column = ProcessColumn::kIo, .width = kIoWidth}));
+  EXPECT_FALSE(read.Shows(ProcessColumn::kDisk));
+  EXPECT_TRUE(ProcessesViewOf(Settings()).columns.Shows(ProcessColumn::kDisk));
+  ProcessesViewChoice choice;
+  choice.columns = read.WithShown(std::vector{ProcessColumn::kIo, ProcessColumn::kDisk});
+  const Settings with_disk = WithProcessesView(before, choice);
+  EXPECT_NE(with_disk.Value(settings::kProcessesColumnsKey).value_or(L"").find(L"disk:"),
+            std::wstring::npos);
+}
+
 TEST(ProcessesViewSettingTest, TheColumnsAndHighlightsReadBack) {
   constexpr int kWidth = 123;
   constexpr snapshot::Rgb kLight = 0x00AB01;

@@ -1,12 +1,15 @@
 qi_add_core_library(
   capture
+  src/block_names.cpp
   src/byte_ring.cpp
   src/capture.cpp
+  src/capture_open_keys.cpp
   src/capture_sessions.cpp
   src/capture_sink.cpp
   src/capture_specs.cpp
   src/capture_stop.cpp
   src/capture_threads.cpp
+  src/container_processes.cpp
   src/csv_exporter.cpp
   src/csv_rows.cpp
   src/decode_support.cpp
@@ -19,6 +22,8 @@ qi_add_core_library(
   src/filter_passes.cpp
   src/hash_index.cpp
   src/kernel_decoder.cpp
+  src/key_blocks.cpp
+  src/key_rundown.cpp
   src/losses.cpp
   src/lru_slots.cpp
   src/manifest_decoders.cpp
@@ -28,7 +33,10 @@ qi_add_core_library(
   src/merger.cpp
   src/module_list.cpp
   src/name_table.cpp
+  src/open_key_names.cpp
   src/open_objects.cpp
+  src/operation_pairs.cpp
+  src/own_handles.cpp
   src/payload_fields.cpp
   src/path_name_use.cpp
   src/process_tracker.cpp
@@ -41,6 +49,7 @@ qi_add_core_library(
   src/qic_writer.cpp
   src/record_channel.cpp
   src/record_text.cpp
+  src/registry_records.cpp
   src/reorder_window.cpp
   src/stack_index.cpp
   src/string_pool.cpp
@@ -60,6 +69,9 @@ target_link_libraries(
 # wrong.
 qi_add_test(
   capture
+  test/block_names_test.cpp
+  test/capture_key_wait_test.cpp
+  test/capture_open_keys_test.cpp
   test/capture_sessions_test.cpp
   test/capture_sink_test.cpp
   test/capture_stop_test.cpp
@@ -71,14 +83,20 @@ qi_add_test(
   test/event_text_test.cpp
   test/fuzz_corpus_test.cpp
   test/kernel_decoder_test.cpp
+  test/kernel_layouts_test.cpp
+  test/key_evidence_test.cpp
+  test/key_rundown_test.cpp
   test/losses_test.cpp
   test/manifest_decoders_test.cpp
   test/merge_command_line_test.cpp
+  test/merge_containers_test.cpp
   test/merge_files_test.cpp
   test/merge_images_test.cpp
+  test/merge_key_blocks_test.cpp
   test/merge_memory_test.cpp
   test/merge_names_test.cpp
   test/merge_network_test.cpp
+  test/merge_open_keys_test.cpp
   test/merge_order_test.cpp
   test/merge_process_test.cpp
   test/merge_pump_test.cpp
@@ -86,6 +104,8 @@ qi_add_test(
   test/merge_stack_modules_test.cpp
   test/merge_stacks_test.cpp
   test/name_table_test.cpp
+  test/operation_pairs_test.cpp
+  test/own_handles_test.cpp
   test/qic_fuzz_test.cpp
   test/qic_changes.cpp
   test/qic_format_test.cpp
@@ -112,7 +132,8 @@ target_link_libraries(qi_capture_test PRIVATE qi::test_support qi::native_testin
 
 # Elevated: both capture sessions on this system, the open-handle snapshot and every stop path; the
 # whole capture's rows for a fixture's actions.
-qi_add_test(capture LANE admin test/admin_test.cpp test/capture_rows_admin_test.cpp)
+qi_add_test(capture LANE admin test/admin_test.cpp test/capture_rows_admin_test.cpp
+            test/key_names_admin_test.cpp)
 target_include_directories(qi_capture_admin_test PRIVATE test)
 target_link_libraries(qi_capture_admin_test PRIVATE qi::test_support qi::native_testing qi::snapshot
                                                     qi::names qi::wil)

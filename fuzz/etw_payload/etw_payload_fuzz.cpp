@@ -23,6 +23,7 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/etw/classic_events.h"
+#include "qi/etw/kernel_disk.h"
 #include "qi/etw/kernel_network.h"
 #include "qi/etw/payload_reader.h"
 #include "qi/etw/schema_cache.h"
@@ -44,6 +45,8 @@ constexpr std::size_t kCountIndexAt = 7;
 constexpr unsigned kSourceShift = 1;
 constexpr unsigned kSourceMask = 0x7;
 constexpr unsigned kNoSchemaBit = 0x10;
+constexpr unsigned kDiskBit = 0x20;
+constexpr unsigned kVersionShift = 6;
 constexpr std::uint32_t kErrorNotFound = 1168;
 constexpr unsigned kLowByte = 0xFF;
 
@@ -104,6 +107,8 @@ constexpr std::array<std::wstring_view, 6> kKernelProcessNames{L"UniqueProcessKe
       return kProcessClass;
     case PayloadSource::kKernelImage:
       return kImageClass;
+    case PayloadSource::kDisk:
+      return kKernelDiskProvider;
   }
   return {};
 }
@@ -132,6 +137,7 @@ std::span<const std::wstring_view> FieldNames(PayloadSource source) {
     case PayloadSource::kKernelProcess:
       return kKernelProcessNames;
     case PayloadSource::kKernelImage:
+    case PayloadSource::kDisk:  // Read at fixed offsets.
       return {};
   }
   return {};
@@ -148,6 +154,10 @@ std::optional<PayloadInput> ReadPayloadInput(std::span<const std::byte> input) {
   parsed.source =
       static_cast<PayloadSource>(((flags >> kSourceShift) & kSourceMask) % kPayloadSourceCount);
   parsed.no_schema = (flags & kNoSchemaBit) != 0;
+  if ((flags & kDiskBit) != 0) {
+    parsed.source = PayloadSource::kDisk;
+    parsed.version = static_cast<std::uint8_t>(flags >> kVersionShift);
+  }
   const std::size_t fields = static_cast<std::size_t>(At(input, kCountAt)) % (kMaxFields + 1);
   if (input.size() < kHeaderBytes + (fields * kFieldBytes)) {
     return std::nullopt;
@@ -179,6 +189,7 @@ native::EtwEvent EventOf(const PayloadInput& input) {
     event.opcode = static_cast<std::uint8_t>(input.id & kLowByte);
   } else {
     event.id = input.id;
+    event.version = input.version;
   }
   event.pointer_size = input.pointer_size;
   event.payload = input.payload;
@@ -220,6 +231,10 @@ int EtwPayloadOneInput(const std::uint8_t* data, std::size_t size) {
   if (input->source == PayloadSource::kNetwork) {
     [[maybe_unused]] const Result<std::optional<NetworkEvent>> decoded =
         KernelNetworkDecoder::Decode(input->id, input->layout, input->payload, input->pointer_size);
+  }
+  if (input->source == PayloadSource::kDisk) {
+    [[maybe_unused]] const Result<std::optional<DiskEvent>> transfer =
+        DecodeKernelDisk(EventOf(*input));
   }
   [[maybe_unused]] const Result<MapFileFields> map =
       ReadMapFile(input->payload, input->pointer_size);

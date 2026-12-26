@@ -24,7 +24,8 @@ namespace qi::capture::test {
   EXPECT_TRUE(self.has_value() && names.has_value());
   std::vector<std::wstring> own;
   if (self && names) {
-    for (const std::wstring& kind : {std::wstring(L"capture"), std::wstring(L"kernel")}) {
+    for (const std::wstring& kind :
+         {std::wstring(L"capture"), std::wstring(L"kernel"), std::wstring(L"keys")}) {
       if (std::ranges::contains(*names, etw::SessionName(kind, *self))) {
         own.push_back(etw::SessionName(kind, *self));
       }

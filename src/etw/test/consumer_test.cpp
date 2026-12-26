@@ -1,5 +1,6 @@
 // Consumer on Workers over a fake source that blocks in Process until closed: Close ends the
-// thread without `ended`; a source that returns by itself runs `ended` once; WaitEnded returns once
+// thread without `ended`; events queued at a close never reach the sink, those of a source that
+// ends by itself all do; a source that returns by itself runs `ended` once; WaitEnded returns once
 // the thread's task has, or once Workers skipped it; only an end before any close reads as drained;
 // Workers' shutdown closes the source and leaves no qi-etw thread; a start after the shutdown began
 // is refused.
@@ -19,8 +20,10 @@
 #include <string>
 #include <vector>
 
+#include "closable_sink.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/native/etw_calls.h"
 #include "qi/test_support/qi_threads.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/workers/shutdown.h"
@@ -194,7 +197,7 @@ TEST(ConsumerTest, WaitEndedWaitsForTheThreadToReturn) {
   workers.Shutdown(workers::Trigger::kRunEnd);
 }
 
-// A gate a Dedicated thread waits at before its task, opened by shutdown step 2.
+// A gate a thread waits at.
 class Gate {
  public:
   void Wait() {
@@ -212,6 +215,76 @@ class Gate {
   std::condition_variable changed_;
   bool open_ = false;
 };
+
+constexpr int kQueued = 1000;
+
+// Counts its events; the first waits until the gate opens.
+class GatedSink final : public native::EtwEventSink {
+ public:
+  void OnEvent(const native::EtwEvent& /*event*/) noexcept override {
+    if (events_.fetch_add(1) == 0) {
+      reached_.Open();
+      gate_.Wait();
+    }
+  }
+  void WaitReached() { reached_.Wait(); }
+  void Release() { gate_.Open(); }
+  [[nodiscard]] int events() const noexcept { return events_.load(); }
+
+ private:
+  std::atomic<int> events_{0};
+  Gate reached_;
+  Gate gate_;
+};
+
+// Delivers kQueued events whatever is closed meanwhile, as ProcessTrace does with what is queued.
+class QueuedSource final : public TraceSource {
+ public:
+  explicit QueuedSource(std::shared_ptr<native::EtwEventSink> sink) : sink_(std::move(sink)) {}
+
+  Result<void> Process() override {
+    for (int i = 0; i < kQueued; ++i) {
+      sink_.OnEvent({});
+    }
+    return {};
+  }
+  void Close() noexcept override { sink_.Close(); }
+
+ private:
+  detail::ClosableSink sink_;
+};
+
+TEST(ConsumerTest, EventsQueuedAtACloseDoNotReachTheSink) {
+  test_support::RecordingLogSink log;
+  EndedCalls ended;
+  workers::Workers workers({}, log);
+  const auto sink = std::make_shared<GatedSink>();
+  Result<Consumer> consumer =
+      Consumer::Start(workers, L"test", std::make_shared<QueuedSource>(sink), ended.Callback());
+  ASSERT_TRUE(consumer.has_value());
+  sink->WaitReached();
+  consumer->Close();
+  sink->Release();
+  EXPECT_TRUE(consumer->WaitEnded(kBound));
+  EXPECT_EQ(sink->events(), 1);
+  EXPECT_FALSE(consumer->Drained());
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
+TEST(ConsumerTest, WithoutACloseEveryQueuedEventReachesTheSink) {
+  test_support::RecordingLogSink log;
+  EndedCalls ended;
+  workers::Workers workers({}, log);
+  const auto sink = std::make_shared<GatedSink>();
+  sink->Release();
+  Result<Consumer> consumer =
+      Consumer::Start(workers, L"test", std::make_shared<QueuedSource>(sink), ended.Callback());
+  ASSERT_TRUE(consumer.has_value());
+  EXPECT_TRUE(consumer->WaitEnded(kBound));
+  EXPECT_EQ(sink->events(), kQueued);
+  EXPECT_TRUE(consumer->Drained());
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
 
 // Workers skips the task of a thread that first runs past shutdown step 2: the consumer still
 // reads ended, so step 4 waits for nothing.

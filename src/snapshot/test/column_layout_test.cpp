@@ -20,19 +20,21 @@ namespace {
   return columns;
 }
 
-TEST(ColumnLayoutTest, TheDefaultLayoutShowsTwelveColumns) {
+TEST(ColumnLayoutTest, TheDefaultLayoutShowsThirteenColumns) {
   const std::vector<ProcessColumn> expected{
       ProcessColumn::kName,         ProcessColumn::kPid,
       ProcessColumn::kCpu,          ProcessColumn::kMemoryPercent,
       ProcessColumn::kPrivateBytes, ProcessColumn::kWorkingSet,
-      ProcessColumn::kIo,           ProcessColumn::kNetwork,
-      ProcessColumn::kUser,         ProcessColumn::kGdiObjects,
-      ProcessColumn::kUserObjects,  ProcessColumn::kDescription};
+      ProcessColumn::kIo,           ProcessColumn::kDisk,
+      ProcessColumn::kNetwork,      ProcessColumn::kUser,
+      ProcessColumn::kGdiObjects,   ProcessColumn::kUserObjects,
+      ProcessColumn::kDescription};
   EXPECT_EQ(ColumnsOf(ColumnLayout()), expected);
   EXPECT_EQ(expected.size(), kDefaultColumnCount);
-  const std::array<ProcessColumn, 2> added{ProcessColumn::kMemoryPercent, ProcessColumn::kNetwork};
+  const std::array<ProcessColumn, 3> added{ProcessColumn::kMemoryPercent, ProcessColumn::kNetwork,
+                                           ProcessColumn::kDisk};
   EXPECT_TRUE(ColumnLayout().WithShown({}).WithShown(added).Requested().empty())
-      << "the process list and the counters session have them";
+      << "the process list and the counters sessions have them";
 }
 
 TEST(ColumnLayoutTest, HiddenColumnsAreNotRequested) {

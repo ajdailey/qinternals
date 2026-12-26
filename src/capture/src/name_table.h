@@ -27,21 +27,23 @@ struct NameLimits {
   std::size_t bytes = kBytes;  // Of the names' text.
 };
 
-// Names by kernel address (a file object, file key, key object or key control block), with the time
-// each was learned. Bounded by entries and by text: past either, the entry unused longest is
-// evicted and counted. Records come in time order but for late ones: Set replaces an older name
+// Names by kernel address (a file object, file key or key object), with the time each was
+// learned. Bounded by entries and by text: past either, the entry unused longest is evicted and
+// counted. Records come in time order but for late ones: Set replaces an older name
 // only, and Erase keeps a newer one. Not thread-safe.
 class NameTable {
  public:
   struct Found {
     Name name;
     std::int64_t time = kBeforeCapture;
+    std::uint32_t opener = 0;
   };
 
   explicit NameTable(const NameLimits& limits) : limits_(limits) {}
 
-  // An empty name or a zero address sets nothing.
-  void Set(std::uint64_t address, Name name, std::int64_t time);
+  // An empty name or a zero address sets nothing. `opener`: the id of the process whose open by a
+  // whole name the name rests on; 0 for another source.
+  void Set(std::uint64_t address, Name name, std::int64_t time, std::uint32_t opener = 0);
   void Erase(std::uint64_t address, std::int64_t time);
   // The entry counts as used; a null name when there is none.
   [[nodiscard]] Found Find(std::uint64_t address);
@@ -56,6 +58,7 @@ class NameTable {
     std::uint64_t address = 0;
     std::int64_t time = 0;
     Name name;
+    std::uint32_t opener = 0;
   };
 
   [[nodiscard]] static std::size_t TextBytes(const Name& name) noexcept {

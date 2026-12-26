@@ -10,8 +10,10 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "merge_pump.h"
 #include "merger.h"
 #include "qi/capture/capture.h"
 #include "qi/workers/operation.h"
@@ -24,6 +26,8 @@ inline constexpr std::chrono::milliseconds kMergeStopShare{2500};
 // The last part of a stop's bound, in which the merge stores no more and its thread ends: this
 // long, or a tenth of a shorter bound.
 inline constexpr std::chrono::milliseconds kMergeEndShare{500};
+// Why no open key is named, for the log.
+inline constexpr std::wstring_view kEventsLost = L"events were lost or could not be decoded";
 
 // What the capture's callers share with its two threads. `mutex` guards the members under it, for
 // their reads and writes only: never across a session call, a store call or a wait.
@@ -36,12 +40,16 @@ struct Capture::Shared {
     std::shared_ptr<const OpenObjects> open;
     std::shared_ptr<EventStore> store;
     native::PerformanceClock clock;
+    CaptureThread starter;
     std::size_t open_bytes = 0;  // The open objects' memory, which the sessions hold until
                                  // the merge ends.
+    std::optional<std::int64_t> stopping{};  // When the merge saw that a stop drains.
   };
   // What a turn of the merge does besides its records.
   struct Orders {
     std::optional<std::int64_t> clear_from;
+    std::optional<OpenKeys> open_keys;  // The start's read, for the merger,
+    KeyBlockNames key_blocks;           // with its rundown.
     bool finish = false;
     bool drained = false;  // The consumers had: their trailing gaps are known.
     std::chrono::steady_clock::time_point deadline;
@@ -68,11 +76,23 @@ struct Capture::Shared {
 
   [[nodiscard]] Result<void> StartThreads(const std::shared_ptr<Shared>& self,
                                           const std::shared_ptr<Run>& run);
+  // Reads the control blocks' names and the open keys, which the running merge waits for, and
+  // orders it to take them.
+  // ERROR_CANCELLED when `stop` came, but success when the merge's failure requested it: Start has
+  // the merge's error.
+  [[nodiscard]] Result<void> HandOverOpenKeys(const std::stop_token& stop);
   // The two threads' tasks.
   void Merge(Run& run, const std::stop_token& stop) noexcept;
   void MergeUntilStopped(Run& run, detail::Merger& merger, const std::stop_token& stop);
   void FlushUntilStopped(const std::stop_token& stop);
 
+  // After `turn`, settles the names of the open keys that are due, once the losses can be polled,
+  // or drops them when the wait has to end. Also while a stop drains.
+  void SettleKeys(Run& run, detail::Merger& merger, const detail::MergePump::Turn& turn);
+  // Logs, once, how many names of the open keys the merge has, or why none.
+  void LogOpenKeys(detail::Merger& merger) const;
+  // Logs what the control blocks gave, once, at the merge's end.
+  void LogKeyBlocks(const detail::Merger& merger) const;
   // Stores what is held, then the trailing gaps; false when `deadline` or `stop` came first.
   [[nodiscard]] bool FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
                                  const std::stop_token& stop) const;

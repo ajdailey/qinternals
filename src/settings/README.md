@@ -58,7 +58,7 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 | `network.order` | `<column>.asc` or `<column>.desc` (a header click on the Network tab); no key is the tables' key order | None |
 | `network.resolve` | `true`, `false` (Options > Resolve Addresses) | `true` |
 | `processes.column_sets.<n>` | `<columns> <name>`: a value as `processes.columns`, a space, the set's name (View > Column Sets); an unreadable set is left out, and so is a name past the 20th | None |
-| `processes.columns` | `<column>:<width>` in display order, separated by commas, the width at 96 DPI, held between 20 and 4000 (View > Columns); a column that is unknown or has no readable width is left out, and a value with none left reads as the default. The default layout writes no key | Process, PID, CPU, Memory %, Private, Working, I/O, Network, User, GDI Objects, USER Objects, Description |
+| `processes.columns` | `<column>:<width>` in display order, separated by commas, the width at 96 DPI, held between 20 and 4000 (View > Columns); a column that is unknown or has no readable width is left out, and a value with none left reads as the default. The default layout writes no key | Process, PID, CPU, Memory %, Private, Working, I/O, Disk, Network, User, GDI Objects, USER Objects, Description |
 | `processes.heatmap` | `true`, `false` (View > Heatmap Shading) | `false` |
 | `processes.highlight.<category>` | `true`, `false`, with a category of `exiting`, `new`, `suspended`, `protected`, `packed`, `packaged`, `job`, `service`, `dotnet`, `own` (View > Highlight Colors) | `true` |
 | `processes.highlight.<category>.<theme>` | `#rrggbb`, with a theme of `light` or `dark` | The category's color for the theme |
@@ -76,7 +76,7 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 Outside the two column keys and the `symbols.` keys, a value the table does not list reads as the
 default. A highlight switch or color at its default has no key, so a changed default reaches a user
 who did not choose.
-The column names (Memory % is `memory_percent`, Network `network`) are in
+The column names (Memory % is `memory_percent`, Network `network`, Disk `disk`) are in
 `services/src/processes_view_setting.cpp`, which reads every `processes.` value.
 
 ## Load and save

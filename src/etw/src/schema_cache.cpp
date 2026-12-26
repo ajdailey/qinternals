@@ -3,9 +3,11 @@
 #include <expected>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 #include "qi/common/expected.h"
+#include "qi/etw/classic_layouts.h"
 #include "qi/native/etw_calls.h"
 
 namespace qi::etw {
@@ -21,7 +23,9 @@ Result<std::shared_ptr<const native::EtwLayout>> SchemaCache::Find(const native:
       return found->second;
     }
   }
-  Result<native::EtwLayout> layout = lookup_(event);
+  std::optional<native::EtwLayout> built_in = ClassicLayout(event);
+  Result<native::EtwLayout> layout =
+      built_in ? Result<native::EtwLayout>(*std::move(built_in)) : lookup_(event);
   Result<std::shared_ptr<const native::EtwLayout>> entry =
       layout ? Result<std::shared_ptr<const native::EtwLayout>>(
                    std::make_shared<const native::EtwLayout>(*std::move(layout)))

@@ -16,6 +16,7 @@ struct HeatFractions {
   float io = 0;              // Of the largest rate shown.
   float memory_percent = 0;  // Private working set of physical memory.
   float network = 0;         // Of the largest network rate shown.
+  float disk = 0;            // Of the largest disk rate shown.
 
   friend bool operator==(const HeatFractions&, const HeatFractions&) = default;
 };
@@ -25,11 +26,16 @@ struct HeatScale {
   std::uint64_t physical_bytes = 0;
   std::uint64_t io_bytes_per_second = 0;
   std::uint64_t network_bytes_per_second = 0;
+  std::uint64_t disk_bytes_per_second = 0;
 };
 
-// `network_rate` is the row's send plus receive rate (ProcessTraffic::RateOf); nullopt when
-// uncounted.
+// A row's rates from the counters sessions (ProcessActivity::RateOf); nullopt when uncounted.
+struct CountedRates {
+  std::optional<std::uint64_t> network{};  // Send plus receive.
+  std::optional<std::uint64_t> disk{};     // Read plus write.
+};
+
 [[nodiscard]] HeatFractions Heat(const ProcessRow& row, const HeatScale& scale,
-                                 std::optional<std::uint64_t> network_rate);
+                                 const CountedRates& rates);
 
 }  // namespace qi::snapshot

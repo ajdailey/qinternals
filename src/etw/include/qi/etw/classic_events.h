@@ -74,12 +74,32 @@ inline constexpr std::uint8_t kEvent = 32;
 inline constexpr std::uint8_t kFile = 34;
 }  // namespace lost_event
 
-// Registry opcodes: key control block create, delete and rundown.
+// Registry opcodes: the operations on a key, and a key control block's create, delete and rundown.
 namespace registry_op {
+inline constexpr std::uint8_t kCreate = 10;
+inline constexpr std::uint8_t kOpen = 11;
+inline constexpr std::uint8_t kDelete = 12;
+inline constexpr std::uint8_t kQuery = 13;
+inline constexpr std::uint8_t kSetValue = 14;
+inline constexpr std::uint8_t kDeleteValue = 15;
+inline constexpr std::uint8_t kQueryValue = 16;
+inline constexpr std::uint8_t kEnumerateKey = 17;
+inline constexpr std::uint8_t kEnumerateValue = 18;
+inline constexpr std::uint8_t kQueryMultipleValue = 19;
+inline constexpr std::uint8_t kSetInformation = 20;
+inline constexpr std::uint8_t kFlush = 21;
 inline constexpr std::uint8_t kKcbCreate = 22;
 inline constexpr std::uint8_t kKcbDelete = 23;
 inline constexpr std::uint8_t kKcbRundownBegin = 24;
 inline constexpr std::uint8_t kKcbRundownEnd = 25;
+inline constexpr std::uint8_t kClose = 27;
+inline constexpr std::uint8_t kSetSecurity = 28;
+inline constexpr std::uint8_t kQuerySecurity = 29;
+
+// Whether `opcode` is an operation on a key, whose event has the key's control block.
+[[nodiscard]] constexpr bool IsKeyOperation(std::uint8_t opcode) noexcept {
+  return (opcode >= kCreate && opcode <= kFlush) || (opcode >= kClose && opcode <= kQuerySecurity);
+}
 }  // namespace registry_op
 
 // Process opcodes.

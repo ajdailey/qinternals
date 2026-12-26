@@ -15,8 +15,8 @@ namespace qi::capture::detail {
 
 // The names of the capture's files and registry keys, kept as the records that set and end them
 // come: a file object has a name from its create to its close, a file key until its name record is
-// deleted, a key object until its close and a key control block until its delete. The open objects
-// of the start come first. NT names throughout.
+// deleted and a key object until its close. The open files of the start come first. NT names
+// throughout.
 class EventNames {
  public:
   using Found = NameTable::Found;
@@ -30,6 +30,7 @@ class EventNames {
   // key's name learned since stands over it when the two end in different file names. With one file
   // name the key's is another link's, or an earlier path of the file.
   [[nodiscard]] Found File(std::uint64_t object, std::uint64_t key, bool learn);
+  // A create. Without a path the object has no name, and its earlier one ends.
   void SetFile(std::uint64_t object, std::uint64_t key, std::wstring path, std::int64_t time);
   // Without its new name, none is better than the old one.
   void RenameFile(const FileRename& rename);
@@ -45,28 +46,27 @@ class EventNames {
   // no name.
   void EraseFileKey(std::uint64_t key, std::wstring_view deleted, std::int64_t time);
 
-  // A key object's name, else that of the key control block at the same address; a whole one of
-  // either before a partial one.
-  [[nodiscard]] Found Key(std::uint64_t object);
-  void SetKey(std::uint64_t object, std::wstring name, std::int64_t time);
+  [[nodiscard]] Found Key(std::uint64_t object) { return keys_.Find(object); }
+  // An empty name ends the earlier one. `opener`: as NameTable::Set.
+  void SetKey(std::uint64_t object, std::wstring name, std::int64_t time, std::uint32_t opener = 0);
+  void SetKey(std::uint64_t object, Name name, std::int64_t time) {
+    keys_.Set(object, std::move(name), time);
+  }
   void EraseKey(std::uint64_t object, std::int64_t time) { keys_.Erase(object, time); }
-  void SetControlBlock(std::uint64_t block, std::wstring name, std::int64_t time);
-  void EraseControlBlock(std::uint64_t block, std::int64_t time) { blocks_.Erase(block, time); }
 
   [[nodiscard]] std::uint64_t evicted() const noexcept {
-    return objects_.evicted() + file_keys_.evicted() + keys_.evicted() + blocks_.evicted() +
-           renames_.evicted() + unconfirmed_.evicted();
+    return objects_.evicted() + file_keys_.evicted() + keys_.evicted() + renames_.evicted() +
+           unconfirmed_.evicted();
   }
   [[nodiscard]] std::size_t RetainedBytes() const noexcept {
     return objects_.RetainedBytes() + file_keys_.RetainedBytes() + keys_.RetainedBytes() +
-           blocks_.RetainedBytes() + renames_.RetainedBytes() + unconfirmed_.RetainedBytes();
+           renames_.RetainedBytes() + unconfirmed_.RetainedBytes();
   }
 
  private:
   NameTable objects_;  // File objects.
   NameTable file_keys_;
-  NameTable keys_;    // Key objects.
-  NameTable blocks_;  // Key control blocks.
+  NameTable keys_;  // Key objects.
   FileRenames renames_{RenameLimits{}};
   UnconfirmedRenames unconfirmed_;
 };

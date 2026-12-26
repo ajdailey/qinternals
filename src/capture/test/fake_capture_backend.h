@@ -98,7 +98,19 @@ class FakeSource final : public etw::TraceSource {
       sink->OnEvent({});  // Of no provider a decoder reads. A real trace's first takes longer.
       lock.lock();
     }
-    changed_.wait(lock, [this] { return closed_ || drained_ || failure_.has_value(); });
+    for (;;) {
+      changed_.wait(lock,
+                    [this] { return closed_ || drained_ || failure_.has_value() || events_; });
+      const std::shared_ptr<native::EtwEventSink> sink = sink_;
+      if (!events_ || !sink) {
+        break;
+      }
+      lock.unlock();
+      events_(*sink);
+      lock.lock();
+      events_ = nullptr;
+      changed_.notify_all();
+    }
     if (failure_) {
       return std::unexpected(*failure_);
     }
@@ -122,6 +134,13 @@ class FakeSource final : public etw::TraceSource {
     closed_ = true;
     sink_.reset();
     changed_.notify_all();
+  }
+  // Has Process deliver `events` while its session runs; whether it has, within kHeld.
+  [[nodiscard]] bool Deliver(std::function<void(native::EtwEventSink&)> events) {
+    std::unique_lock lock(mutex_);
+    events_ = std::move(events);
+    changed_.notify_all();
+    return changed_.wait_for(lock, kHeld, [this] { return !events_; });
   }
   // What Process delivers after the session's stop, before it returns. Set before a start.
   void DeliverAtStop(std::function<void(native::EtwEventSink&)> last_buffers) {
@@ -185,17 +204,19 @@ class FakeSource final : public etw::TraceSource {
   std::optional<Error> failure_;
   std::shared_ptr<native::EtwEventSink> sink_;
   std::function<void(native::EtwEventSink&)> last_buffers_;
+  std::function<void(native::EtwEventSink&)> events_;  // Deliver's, until they are.
 };
 
 // What each fake session loses and which of its calls fail.
 struct SessionFaults {
-  std::uint32_t lost = 0;          // Losses' events_lost,
-  std::uint32_t lost_at_stop = 0;  // and those Stop returns.
-  std::optional<Error> stop{};     // Stop's failure.
-  std::optional<Error> enable{};   // EnableProviders' failure,
-  std::optional<Error> refused{};  // and the refused stack filter it returns.
-  std::optional<Error> filter{};   // EnableFilterEvents' failure,
-  std::optional<Error> flush{};    // and Flush's.
+  std::uint32_t lost = 0;                     // Losses' events_lost,
+  std::uint32_t lost_at_stop = 0;             // and those Stop returns.
+  std::function<std::uint32_t()> lost_now{};  // In place of `lost`, when set.
+  std::optional<Error> stop{};                // Stop's failure.
+  std::optional<Error> enable{};              // EnableProviders' failure,
+  std::optional<Error> refused{};             // and the refused stack filter it returns.
+  std::optional<Error> filter{};              // EnableFilterEvents' failure,
+  std::optional<Error> flush{};               // and Flush's.
 };
 
 class FakeSession final : public etw::TraceSession {
@@ -229,7 +250,8 @@ class FakeSession final : public etw::TraceSession {
     return faults_.filter ? Result<void>(std::unexpected(*faults_.filter)) : Result<void>();
   }
   Result<native::EtwLosses> Losses() override {
-    return native::EtwLosses{.events_lost = faults_.lost, .real_time_buffers_lost = 0};
+    return native::EtwLosses{.events_lost = faults_.lost_now ? faults_.lost_now() : faults_.lost,
+                             .real_time_buffers_lost = 0};
   }
   Result<native::EtwLosses> Stop() override {
     calls_->Add(L"stop " + kind_);
@@ -295,10 +317,16 @@ class FakeBackend final : public CaptureBackend {
   std::size_t names_given_up = 0;        // ReadOpenObjects' given_up.
   bool wait_for_stop = false;            // ReadOpenObjects returns only once its stop is requested.
   std::shared_ptr<SnapshotGate> gate{};  // ReadOpenObjects passes it, when set.
-  std::function<void()> at_kernel_start{};  // Called by the kernel session's start, when set.
+  bool keys_wait_for_stop = false;       // The same for ReadOpenKeys,
+  std::shared_ptr<SnapshotGate> key_gate{};   // and the gate it passes.
+  std::function<OpenKeys()> read_keys{};      // ReadOpenKeys' result, when set; it can throw.
+  std::optional<native::EtwLayout> layout{};  // Of every event; without one none is decoded.
+  std::function<void()> at_kernel_start{};    // Called by the kernel session's start, when set.
   SessionFaults faults{};
   std::shared_ptr<FakeSource> manifest_source = std::make_shared<FakeSource>(L"capture", calls);
   std::shared_ptr<FakeSource> kernel_source = std::make_shared<FakeSource>(L"kernel", calls);
+  SessionFaults keys_faults{};  // The key rundown's.
+  std::shared_ptr<FakeSource> keys_source = std::make_shared<FakeSource>(L"keys", calls);
   std::shared_ptr<std::atomic<bool>> reading = std::make_shared<std::atomic<bool>>(false);
 
   bool Elevated() override { return elevated; }
@@ -309,15 +337,22 @@ class FakeBackend final : public CaptureBackend {
       gate->Pass();
     }
     if (wait_for_stop) {
-      std::mutex mutex;
-      std::condition_variable_any changed;
-      std::unique_lock lock(mutex);
-      changed.wait(lock, stop, [] { return false; });
+      UntilStopped(stop);
     }
     OpenObjects open;
     open.given_up = names_given_up;
     open.files.push_back({.object = 1, .name = L"\\Device\\HarddiskVolume9\\mock\\open.txt"});
     return open;
+  }
+  OpenKeys ReadOpenKeys(const std::stop_token& stop) override {
+    calls->Add(L"open keys");
+    if (key_gate) {
+      key_gate->Pass();
+    }
+    if (keys_wait_for_stop) {
+      UntilStopped(stop);
+    }
+    return read_keys ? read_keys() : OpenKeys{};
   }
   Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
     const bool plain = spec.kind == L"capture" && !spec.stacks;
@@ -328,14 +363,24 @@ class FakeBackend final : public CaptureBackend {
     if (spec.kind == L"kernel" && fail_kernel) {
       return std::unexpected(Error::Win32(kErrorBadLength, L"StartTraceW(kernel)"));
     }
-    return std::make_unique<FakeSession>(
-        spec.kind, calls, spec.kind == L"kernel" ? kernel_source : manifest_source, faults);
+    const bool keys = spec.kind == L"keys";
+    const auto& capture_source = spec.kind == L"kernel" ? kernel_source : manifest_source;
+    return std::make_unique<FakeSession>(spec.kind, calls, keys ? keys_source : capture_source,
+                                         keys ? keys_faults : faults);
   }
   Result<void> StopByName(const etw::SessionSpec& spec) override {
     calls->Add(L"stop by name " + spec.kind);
     return {};
   }
-  etw::LayoutLookup Layouts() override { return LookupOf(std::nullopt); }
+  etw::LayoutLookup Layouts() override { return LookupOf(layout); }
+
+ private:
+  static void UntilStopped(const std::stop_token& stop) {
+    std::mutex mutex;
+    std::condition_variable_any changed;
+    std::unique_lock lock(mutex);
+    changed.wait(lock, stop, [] { return false; });
+  }
 };
 
 // The sorted qi- thread names once they equal `expected`, or when kBound passes: a thread names

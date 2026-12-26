@@ -159,7 +159,7 @@ void ProcessesController::SetMinimized(bool minimized) {
   if (!stopped() && minimized != minimized_) {
     minimized_ = minimized;
     FollowFiles();
-    FollowTraffic();
+    FollowCounters();
     Publish();
   }
 }

@@ -6,8 +6,12 @@ qi_add_core_library(
   src/busy.cpp
   src/capture_file.cpp
   src/capture_service.cpp
+  src/counting.cpp
+  src/disk_counters.cpp
+  src/disk_counters_service.cpp
   src/dotnet_service.cpp
   src/endpoint_table_report.cpp
+  src/event_rates.cpp
   src/file_answers.cpp
   src/file_facts_service.cpp
   src/handle_filter.cpp
@@ -22,7 +26,6 @@ qi_add_core_library(
   src/network_arrange.cpp
   src/network_counters.cpp
   src/network_counters_service.cpp
-  src/network_counting.cpp
   src/network_service.cpp
   src/network_text.cpp
   src/network_view_setting.cpp
@@ -64,8 +67,11 @@ qi_add_test(
   test/capture_service_test.cpp
   test/capture_start_test.cpp
   test/delivery_test.cpp
+  test/disk_counters_test.cpp
+  test/disk_counting_test.cpp
   test/dotnet_service_test.cpp
   test/endpoint_table_report_test.cpp
+  test/event_rates_test.cpp
   test/file_facts_service_test.cpp
   test/handle_service_test.cpp
   test/mapped_name_test.cpp
@@ -101,8 +107,9 @@ target_link_libraries(qi_services_test PRIVATE qi::test_support qi::native_testi
                                                qi::settings qi::startup qi::query qi::names qi::enrich
                                                qi::etw qi::capture qi::wil)
 
-# Elevated: the counters session on this system.
-qi_add_test(services LANE admin test/network_counters_admin_test.cpp)
+# Elevated: the counters sessions on this system.
+qi_add_test(services LANE admin test/disk_counters_admin_test.cpp
+            test/network_counters_admin_test.cpp)
 target_include_directories(qi_services_admin_test PRIVATE src)
 target_link_libraries(qi_services_admin_test PRIVATE qi::test_support qi::native_testing qi::etw
-                                                     qi::native)
+                                                     qi::native qi::wil)

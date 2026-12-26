@@ -41,7 +41,7 @@ HeaderWords HeaderWords::Load() {
                      .cpu = Text(IDS_HEADER_CPU),
                      .memory_title = Text(IDS_COLUMN_MEMORY_PERCENT),
                      .memory = Text(IDS_HEADER_MEMORY),
-                     .disk_title = Text(IDS_COLUMN_IO),
+                     .disk_title = Text(IDS_COLUMN_DISK),
                      .disk = Text(IDS_HEADER_DISK),
                      .network_title = Text(IDS_COLUMN_NETWORK),
                      .network = Text(IDS_HEADER_NETWORK)};
@@ -55,7 +55,7 @@ std::optional<std::wstring> HeaderTotalText(ProcessColumn column,
       return PercentText(state.cpu, words.cpu_title, words.cpu);
     case ProcessColumn::kMemoryPercent:
       return PercentText(state.memory, words.memory_title, words.memory);
-    case ProcessColumn::kIo:
+    case ProcessColumn::kDisk:
       return PercentText(state.disk, words.disk_title, words.disk);
     case ProcessColumn::kNetwork:
       return state.network.bytes_per_second

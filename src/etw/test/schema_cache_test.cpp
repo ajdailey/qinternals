@@ -1,5 +1,5 @@
-// SchemaCache over a counting lookup: one lookup per provider, id, version and opcode, a failure
-// kept like a layout.
+// SchemaCache over a counting lookup: one lookup per provider, id, version and opcode, none for a
+// built-in layout, a failure kept like a layout.
 
 #include "qi/etw/schema_cache.h"
 
@@ -11,6 +11,8 @@
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/etw/classic_events.h"
+#include "qi/etw/classic_layouts.h"
 #include "qi/native/etw_calls.h"
 
 namespace qi::etw {
@@ -49,6 +51,37 @@ TEST(SchemaCacheTest, EachKeyIsLookedUpOnce) {
   event.provider.data1 = 1;
   EXPECT_TRUE(cache.Find(event).has_value());
   EXPECT_EQ(lookups, 5);
+}
+
+TEST(SchemaCacheTest, ABuiltInLayoutNeedsNoLookupAndAnotherVersionNeedsOne) {
+  constexpr std::uint8_t kLaterVersion = 0xEE;
+  int lookups = 0;
+  SchemaCache cache([&lookups](const native::EtwEvent& /*event*/) {
+    ++lookups;
+    native::EtwLayout layout;
+    layout.fields.push_back({.name = L"looked up"});
+    return Result<native::EtwLayout>(layout);
+  });
+  for (const ClassicLayoutKey& key : ClassicLayoutKeys()) {
+    native::EtwEvent event;
+    event.provider = key.provider;
+    event.version = key.version;
+    event.opcode = key.opcode;
+    const auto found = cache.Find(event);
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(**found, ClassicLayout(event));
+  }
+  EXPECT_EQ(lookups, 0);
+  native::EtwEvent later;
+  later.provider = kProcessClass;
+  later.version = kLaterVersion;
+  later.opcode = process_op::kStart;
+  for (int event = 0; event < 2; ++event) {
+    const auto found = cache.Find(later);
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ((*found)->fields.at(0).name, L"looked up");
+  }
+  EXPECT_EQ(lookups, 1);
 }
 
 TEST(SchemaCacheTest, AFailureIsKept) {

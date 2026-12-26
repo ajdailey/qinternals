@@ -102,8 +102,9 @@ static_assert(RulesFollowTheCommands(), "one rule per ProcessCommand, in order")
 ProcessesController::ProcessesController(
     services::ProcessService& service, services::DotNetService& dot_net,
     services::FileFactsService& files, services::NetworkCountersService& counters,
-    services::SettingsService& settings, SignaturesController& signatures, Notices& notices,
-    ProcessesView& view, snapshot::PseudoRowNames names, std::wstring own_sid)
+    services::DiskCountersService& disk_counters, services::SettingsService& settings,
+    SignaturesController& signatures, Notices& notices, ProcessesView& view,
+    snapshot::PseudoRowNames names, std::wstring own_sid)
     : ControllerBase(kOperationCount),
       service_(service),
       settings_(settings),
@@ -115,8 +116,10 @@ ProcessesController::ProcessesController(
       dot_net_(dot_net, [this] { RequestArrangement(services::Busy::kContinuous); }),
       signatures_(signatures),
       files_(files, [this](bool packed_changed) { OnFiles(packed_changed); }),
-      traffic_(counters, services::CounterSubscriber::kProcessList, notices,
-               [this] { OnTraffic(); }) {
+      traffic_(counters, services::CounterSubscriber::kProcessList,
+               NoticeKind::kCountersUnavailable, notices, [this] { OnCounters(); }),
+      disk_(disk_counters, services::CounterSubscriber::kProcessList,
+            NoticeKind::kDiskCountersUnavailable, notices, [this] { OnCounters(); }) {
   FollowDotNet();
   FollowFiles();
 }
@@ -141,7 +144,7 @@ void ProcessesController::Start() {
                  WhileAlive([this](std::uint64_t generation, const history::Latest& latest) {
                    OnAmbient(generation, latest);
                  }));
-  FollowTraffic();
+  FollowCounters();
   Publish();
 }
 
@@ -159,6 +162,7 @@ void ProcessesController::Stop() {
   dot_net_.Stop();
   files_.Stop();
   traffic_.Stop();
+  disk_.Stop();
   if (started_) {
     service_.StopWatching();
   }
@@ -183,8 +187,12 @@ void ProcessesController::TogglePause() {
     return;
   }
   updates_ = updates_ == UpdateMode::kLive ? UpdateMode::kPaused : UpdateMode::kLive;
+  toggling_ = true;
   traffic_.SetPaused(updates_ == UpdateMode::kPaused);
+  disk_.SetPaused(updates_ == UpdateMode::kPaused);
+  toggling_ = false;
   Offer(newest_, false);
+  ArrangeNewRates();
   Publish();
 }
 
@@ -260,7 +268,7 @@ void ProcessesController::SetVisible(bool visible) {
   visible_ = visible;
   FollowDotNet();
   FollowFiles();
-  FollowTraffic();
+  FollowCounters();
   if (visible_ && stale_) {
     // What joined or left while the tab was hidden did so more than one update ago.
     shown_.reset();
@@ -333,6 +341,7 @@ void ProcessesController::RequestArrangement(services::Busy busy) {
 
 void ProcessesController::StartArrangement(services::BusyGuard busy) {
   stale_ = false;
+  arranged_rates_ = RatesShown();
   const std::uint64_t started = NextGeneration(KindOf(Operation::kArrange));
   const bool same_pair =
       pair_.processes == shown_;  // A choice on the rows shown keeps their marks.
@@ -351,7 +360,8 @@ void ProcessesController::StartArrangement(services::BusyGuard busy) {
        .heatmap = choice_.heatmap,
        .physical_bytes =
            pair_.system && pair_.system->memory ? pair_.system->memory->physical_total : 0,
-       .traffic = TrafficShown()},
+       .traffic = TrafficShown(),
+       .disk = disk_.table()},
       started, std::move(busy),
       WhileAlive([this](std::uint64_t generation,
                         Result<std::shared_ptr<const snapshot::ArrangedRows>> result) {
@@ -377,6 +387,7 @@ void ProcessesController::OnArranged(std::uint64_t generation,
     // Before the queued arrangement starts: it marks its rows against these.
     shown_ = (*result)->processes;
     marked_against_ = (*result)->previous;
+    rows_rates_ = arranged_rates_;
   }
   if (std::exchange(queued_, false)) {
     services::BusyGuard busy = std::move(queued_busy_);
@@ -428,6 +439,9 @@ void ProcessesController::Publish() {
     state.network = detail::NetworkOf(*pair_.system);
   }
   state.traffic = traffic_.state();
+  state.disk_counters = disk_.state();
+  state.traffic_in_rows = rows_rates_.traffic != 0 && rows_rates_.traffic == traffic_.session();
+  state.disk_in_rows = rows_rates_.disk != 0 && rows_rates_.disk == disk_.session();
   state.files = files_.facts();
   state.files_left = files_.left();
   state.files_stopped = files_.stopped();

@@ -5,12 +5,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "qi/capture/event.h"
@@ -86,6 +88,30 @@ TEST(EventTextTest, AResultIsTheStatusOrWhyThereIsNone) {
   EXPECT_EQ(ResultText(event), L"NAME NOT FOUND");
   event.status = kUnnamed;
   EXPECT_EQ(ResultText(event), L"0xC0ABCDEF");
+}
+
+// Values of ntstatus.h.
+TEST(EventTextTest, AStatusHasItsOwnName) {
+  constexpr std::array<std::pair<std::uint32_t, const wchar_t*>, 13> kNames{
+      {{0x00000105, L"MORE ENTRIES"},
+       {0x00000216, L"OPLOCK HANDLE CLOSED"},
+       {0x00000368, L"REPARSE GLOBAL"},
+       {0xC0000024, L"OBJECT TYPE MISMATCH"},
+       {0xC000003B, L"PATH SYNTAX BAD"},
+       {0xC0000052, L"NO EAS ON FILE"},
+       {0xC0000061, L"PRIVILEGE NOT HELD"},
+       {0xC000009A, L"INSUFFICIENT RESOURCES"},
+       {0xC00000E2, L"OPLOCK NOT GRANTED"},
+       {0xC0000128, L"FILE CLOSED"},
+       {0xC000014B, L"PIPE BROKEN"},
+       {0xC0000275, L"NOT REPARSE POINT"},
+       {0xC00002F0, L"OBJECTID NOT FOUND"}}};
+  for (const auto& [status, name] : kNames) {
+    EXPECT_EQ(
+        ResultText(
+            {.status = status, .kind = EventKind::kRegOpenKey, .flags = event_flag::kHasStatus}),
+        name);
+  }
 }
 
 TEST(EventTextTest, AFieldNoSourceReportsSaysSo) {

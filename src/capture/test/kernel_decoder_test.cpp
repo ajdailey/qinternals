@@ -1,7 +1,7 @@
 // The system-logger decoder over synthetic classic events, keyed by opcode: FileIo names (by
 // schema and by the fixed layout when the schema is missing), view maps in both forms, create and
-// other initiations, key control block names and process events; cut payloads and missing schemas
-// are decode failures.
+// other initiations, key control block names and operations and process events; cut payloads and
+// missing schemas are decode failures.
 
 #include <gtest/gtest.h>
 
@@ -43,7 +43,7 @@ constexpr std::uint64_t kProcessKey = 0xFFFF'D000'0000'0000;
 constexpr std::uint32_t kChildPid = 5000;
 constexpr std::uint32_t kParentPid = 4000;
 constexpr std::uint32_t kStillActive = 259;
-constexpr std::uint8_t kOtherRegistryOpcode = 11;
+constexpr std::uint8_t kOtherRegistryOpcode = 26;
 constexpr std::string_view kImage = "mock.exe";
 
 [[nodiscard]] Result<std::optional<Draft>> Decode(const EventBuilder& built,
@@ -220,6 +220,23 @@ TEST(KernelDecoderTest, KcbEventsNameAKeyControlBlock) {
       Decode(other, other.Classic(etw::kRegistryClass, kOtherRegistryOpcode));
   ASSERT_TRUE(skipped.has_value());
   EXPECT_FALSE(skipped->has_value());
+}
+
+TEST(KernelDecoderTest, AnOperationOnAKeyCarriesItsControlBlock) {
+  for (const std::uint8_t opcode : {etw::registry_op::kCreate, etw::registry_op::kFlush,
+                                    etw::registry_op::kClose, etw::registry_op::kQuerySecurity}) {
+    EventBuilder built;
+    built.U64(L"InitialTime", 0)
+        .U32(L"Status", 0)
+        .U32(L"Index", 0)
+        .Pointer(L"KeyHandle", kKcb)
+        .Utf16(L"KeyName", u"");
+    const Draft draft = Decoded(built, built.Classic(etw::kRegistryClass, opcode));
+    EXPECT_EQ(draft.record.operation, Operation::kKcbOperation);
+    EXPECT_EQ(draft.record.object, kKcb);
+    EXPECT_EQ(draft.record.info, opcode);
+    EXPECT_FALSE(MakesRow(draft.record.operation));
+  }
 }
 
 TEST(KernelDecoderTest, ProcessEventsCarryTheCommandLineAndAnAnsiImageName) {

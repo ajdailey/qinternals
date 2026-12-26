@@ -54,12 +54,10 @@ constexpr std::wstring_view kCutShort = L"the capture was cut short: the program
 }
 
 [[nodiscard]] std::size_t BytesOf(const OpenObjects& open) noexcept {
-  std::size_t bytes = open.processes.capacity() * sizeof(KnownProcess);
-  for (const std::vector<OpenObject>* objects : {&open.files, &open.keys}) {
-    bytes += objects->capacity() * sizeof(OpenObject);
-    for (const OpenObject& object : *objects) {
-      bytes += object.name.capacity() * sizeof(wchar_t);
-    }
+  std::size_t bytes = (open.processes.capacity() * sizeof(KnownProcess)) +
+                      (open.files.capacity() * sizeof(OpenObject));
+  for (const OpenObject& file : open.files) {
+    bytes += file.name.capacity() * sizeof(wchar_t);
   }
   return bytes;
 }
@@ -183,6 +181,8 @@ void Capture::Shared::Merge(Run& run, const std::stop_token& stop) noexcept {
     detail::MergeOptions options;
     options.frequency = run.clock.frequency;
     options.read_command_line = environment.read_command_line;
+    options.await_open_keys = true;
+    options.capture_thread = run.starter;
     detail::Merger merger(options, *run.open, run.open->processes, *run.store);
     run.open_bytes = BytesOf(*run.open);
     run.open.reset();
@@ -201,20 +201,48 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
   detail::MergePump pump({.kernel = run.kernel.get(), .manifest = run.manifest.get()}, merger,
                          environment.now);
   steady_clock::time_point next_view = steady_clock::now();
+  LossCounts lost_seen;
   while (!stop.stop_requested()) {
     Orders now_ordered;
+    bool lost = false;
+    // With a record from before the read of the open keys missing, no name from it is certain.
+    std::wstring_view missing =
+        sessions->state() == CaptureState::kEnded ? L"a session ended by itself" : L"";
     {
       const std::scoped_lock lock(mutex);
-      now_ordered = orders;
-      orders.clear_from.reset();
+      if (LostWithoutMarker(next.losses)) {
+        missing = missing.empty() ? kEventsLost : missing;
+        lost = std::exchange(lost_seen, next.losses) != next.losses;
+      }
+      now_ordered = std::exchange(orders, {.clear_from = std::nullopt,
+                                           .open_keys = std::nullopt,
+                                           .key_blocks = {},
+                                           .finish = orders.finish,
+                                           .drained = orders.drained,
+                                           .deadline = orders.deadline});
     }
     if (now_ordered.clear_from) {
       ReplaceStore(run, merger, *now_ordered.clear_from);
     }
+    if (now_ordered.open_keys) {
+      merger.SetKeyBlocks(std::move(now_ordered.key_blocks));
+      merger.SetOpenKeys(*std::move(now_ordered.open_keys));
+    }
+    if (!missing.empty() && merger.AwaitsOpenKeys()) {
+      merger.SettleOpenKeys(missing);
+    }
+    if (lost) {
+      merger.LostUpTo(environment.now());
+    }
     const detail::MergePump::Turn turn = pump.Run();
+    if (merger.AwaitsOpenKeys()) {
+      SettleKeys(run, merger, turn);
+    }
+    LogOpenKeys(merger);
     if (now_ordered.finish && (turn.emptied || environment.stop_clock() >= now_ordered.deadline)) {
       const bool complete = turn.emptied && FinishStore(run, merger, now_ordered, stop);
       Measure(run, merger);
+      LogKeyBlocks(merger);
       MergeEnded(run.id, complete, complete ? L"" : L"the stop's bound came before every row");
       return;
     }
@@ -225,16 +253,27 @@ void Capture::Shared::MergeUntilStopped(Run& run, detail::Merger& merger,
     if (turn.idle && !now_ordered.finish) {
       std::unique_lock lock(mutex);
       static_cast<void>(changed.wait_for(lock, stop, kIdleWait, [this] {
-        return orders.finish || orders.clear_from.has_value();
+        return orders.finish || orders.clear_from.has_value() || orders.open_keys.has_value();
       }));
     }
   }
   Measure(run, merger);
+  LogKeyBlocks(merger);
   MergeEnded(run.id, false, std::wstring(kCutShort));
 }
 
 bool Capture::Shared::FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
                                   const std::stop_token& stop) const {
+  if (merger.AwaitsOpenKeys()) {
+    std::wstring_view missing;
+    if (!ordered.drained) {
+      missing = L"the stop did not get every event";
+    } else if (run.manifest->TrailingGap() != 0) {
+      missing = L"events were dropped before the stop";
+    }
+    merger.SettleOpenKeys(missing);
+    LogOpenKeys(merger);
+  }
   while (merger.Flush(kFlushRecords)) {
     if (stop.stop_requested() || environment.stop_clock() >= ordered.deadline) {
       return false;
@@ -374,6 +413,9 @@ void Capture::Shared::MergeFailed(std::uint64_t id) noexcept {
     next.ended = next.ended || phase.load() == CapturePhase::kRunning;
     if (next.reason.empty()) {
       next.reason = std::move(text);
+    }
+    if (phase.load() == CapturePhase::kStarting) {
+      start_stop.request_stop();  // Its read of the open keys is of no use.
     }
     stop_sessions = phase.load() != CapturePhase::kStopping;
     if (stop_sessions) {

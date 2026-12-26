@@ -582,10 +582,14 @@
 #define IDS_ENDPOINT_STATE_TIME_WAIT 2792
 #define IDS_ENDPOINT_STATE_DELETE_TCB 2793
 
-// The Processes tab's Memory % and Network columns; {} is a std::format field.
+// The Processes tab's Memory %, Network and Disk columns and the disk counters' notice; {} is a
+// std::format field.
 #define IDS_COLUMN_MEMORY_PERCENT 2800
 #define IDS_COLUMN_NETWORK 2801
 #define IDS_CELL_MBPS 2802
+#define IDS_COLUMN_DISK 2803
+#define IDS_CELL_MB_PER_SECOND 2804
+#define IDS_NOTICE_DISK_COUNTERS_UNAVAILABLE 2805
 
 // The Processes tab's column headers with a system total; {} is a std::format field.
 #define IDS_HEADER_CPU 2810

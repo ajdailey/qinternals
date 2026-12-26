@@ -31,6 +31,7 @@
 #include "qi/native/restart_event.h"
 #include "qi/native/scoped_privilege.h"
 #include "qi/native/threads.h"
+#include "qi/services/disk_counters_service.h"
 #include "qi/services/dotnet_service.h"
 #include "qi/services/file_facts_service.h"
 #include "qi/services/handle_service.h"
@@ -81,6 +82,7 @@ struct StartedGui {
   std::unique_ptr<qi::services::FileFactsService> files;
   std::unique_ptr<qi::services::NetworkService> network;
   std::unique_ptr<qi::services::NetworkCountersService> counters;
+  std::unique_ptr<qi::services::DiskCountersService> disk_counters;
 
   // Makes `ambient` over the sources `report` allows; the process list chosen goes into it.
   void MakeAmbient(qi::native::ProbeReport& report, qi::workers::Workers& workers,
@@ -202,7 +204,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
                             .dot_net = std::move(gui->dot_net),
                             .files = std::move(gui->files),
                             .network = std::move(gui->network),
-                            .counters = std::move(gui->counters)},
+                            .counters = std::move(gui->counters),
+                            .disk_counters = std::move(gui->disk_counters)},
         colors, std::move(gui->ui), std::move(gui->facts),
         [&workers](qi::workers::Trigger trigger) { workers.Shutdown(trigger); });
     if (!app->Open(show)) {
@@ -280,8 +283,10 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     qi::native::ProbeReport network_report = report;
     started->network = qi::services::MakeNetworkService(
         {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &network_report});
-    started->counters = qi::services::MakeNetworkCountersService(
-        {.workers = &workers, .dispatcher = &dispatcher, .log = &log});
+    const qi::services::CountersContext counters{
+        .workers = &workers, .dispatcher = &dispatcher, .log = &log};
+    started->counters = qi::services::MakeNetworkCountersService(counters);
+    started->disk_counters = qi::services::MakeDiskCountersService(counters);
     started->dot_net = qi::services::MakeDotNetService(qi::snapshot::MakeDotNetDetector(report),
                                                        workers, dispatcher);
     started->MakeAmbient(report, workers, log);

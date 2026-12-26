@@ -106,7 +106,7 @@ class Capture {
   // Starts a capture into a new store. Fails with ERROR_INVALID_STATE unless stopped or failed and
   // the last run's threads end within 1 s, with ERROR_CANCELLED when `stop` or a Stop comes during
   // it, or as CaptureSessions::Start, or when the merge fails meanwhile, with ERROR_OUTOFMEMORY or
-  // ERROR_INTERNAL_ERROR and its reason; it is then stopped. Blocks (the open-handle snapshot):
+  // ERROR_INTERNAL_ERROR and its reason; it is then stopped. Blocks (the open files and keys):
   // call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const StoreLimits& limits,
                                    const std::stop_token& stop);

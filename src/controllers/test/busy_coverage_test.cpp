@@ -95,14 +95,15 @@ const Table& CoverageTable() {
       {"address names", Busy::kContinuous},              // NetworkService::Resolve: rows shown.
       {"dns-{}", Busy::kContinuous},                     // AddressNames' qi-dns-<n> threads.
       {"qi network startup", Busy::kContinuous},         // qi network: Start, probes, the service.
-      {"network counters start", Busy::kContinuous},  // NetworkCountersService::Count: the session.
-      {"network counters join", Busy::kContinuous},   // Count: a list joining a running session.
-      {"network counters", Busy::kContinuous},       // NetworkCountersService::Count: the interval.
-      {"network counters stop", Busy::kContinuous},  // NetworkCountersService::Stop: the last one.
-      {"etw-{}", Busy::kContinuous},                 // etw::Consumer's qi-etw-<kind> thread.
-      {"capture-merge", Busy::kContinuous},          // Capture::Start: the merge.
-      {"capture-flush", Busy::kContinuous},          // Capture::Start: the sessions' flushes.
-      {"capture release", Busy::kContinuous},        // Capture: a replaced store's memory.
+      {"{} start", Busy::kContinuous},       // CountersService::Count: "network counters start" and
+                                             // "disk counters start", as the next three.
+      {"{} join", Busy::kContinuous},        // Count: a list joining a running session.
+      {"{} update", Busy::kContinuous},      // CountersService::Count: the interval.
+      {"{} stop", Busy::kContinuous},        // CountersService::Stop: the last one.
+      {"etw-{}", Busy::kContinuous},         // etw::Consumer's qi-etw-<kind> thread.
+      {"capture-merge", Busy::kContinuous},  // Capture::Start: the merge.
+      {"capture-flush", Busy::kContinuous},  // Capture::Start: the sessions' flushes.
+      {"capture release", Busy::kContinuous},  // Capture: a replaced store's memory.
       {"capture-names", Busy::kContinuous},    // CaptureService's name queries of the open handles.
       {"capture start", Busy::kBusy},          // CaptureService::Start.
       {"capture updates", Busy::kContinuous},  // Start: the running capture's state.

@@ -15,12 +15,14 @@ namespace qi::etw {
 // Looks up the schema of an event during its callback.
 using LayoutLookup = std::function<Result<native::EtwLayout>(const native::EtwEvent& event)>;
 
-// TDH layouts keyed by provider, event id, version and opcode (classic kernel events share id 0).
-// Each key is looked up once; a failure is kept like a layout. Thread-safe; the lookup runs
-// outside the lock, so two threads can look one key up at once and the first answer stays.
+// Event layouts keyed by provider, event id, version and opcode (classic kernel events share id 0).
+// A key's first event is answered by ClassicLayout, else by the lookup; the answer is kept, a
+// failure too. Thread-safe; the lookup runs outside the lock, so two threads can look one key up at
+// once and the first answer stays.
 class SchemaCache {
  public:
-  // `lookup` is native::QueryEventLayout outside tests.
+  // `lookup` is native::QueryEventLayout outside tests. It can block for seconds for a classic
+  // event.
   explicit SchemaCache(LayoutLookup lookup);
 
   // The layout of `event`'s key. Call it during the event's callback.

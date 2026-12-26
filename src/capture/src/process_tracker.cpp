@@ -54,6 +54,32 @@ ProcessTracker::ProcessTracker(const TrackerLimits& limits, std::int64_t join_wi
     instance.info.parent_pid = process.parent_pid;
     SetImage(instance, process.name);
   }
+  for (auto& [id, instance] : instances_) {
+    FindParent(instance);
+  }
+}
+
+bool ProcessTracker::MarkInContainer(std::uint32_t id) {
+  ProcessInstance* process = Find(id);
+  return process != nullptr && !std::exchange(process->in_container, true);
+}
+
+const ProcessInstance* ProcessTracker::Instance(std::uint32_t id) const {
+  const auto found = instances_.find(id);
+  return found != instances_.end() ? &found->second : nullptr;
+}
+
+void ProcessTracker::FindParent(ProcessInstance& process) {
+  if (process.parent != 0) {
+    return;
+  }
+  const ProcessInstance* parent = RanAt(Newest(process.info.parent_pid), process.start);
+  // One created later has the PID of a parent that ended.
+  const std::uint64_t created = process.info.key.create_time;
+  if (parent != nullptr && parent != &process &&
+      (created == 0 || parent->info.key.create_time <= created)) {
+    process.parent = parent->info.id;
+  }
 }
 
 ProcessInstance* ProcessTracker::Find(std::uint32_t id) {
@@ -79,13 +105,17 @@ ProcessInstance& ProcessTracker::At(std::uint32_t pid, std::int64_t time) {
   // Events of a process can follow its exit, but not past a gap that may hide the PID's reuse.
   const bool stale = process != nullptr && process->end < gap_ && gap_ <= time;
   if (process == nullptr || stale) {
+    const auto evicted = evicted_running_.find(pid);
+    const std::uint32_t before = evicted != evicted_running_.end() ? evicted->second : 0;
     process = &Create(pid, time);
     process->unknown = true;
+    process->parent = before;
   }
   return *process;
 }
 
 ProcessInstance& ProcessTracker::Create(std::uint32_t pid, std::int64_t start) {
+  evicted_running_.erase(pid);
   const std::uint32_t id = next_id_++;
   ProcessInstance& created =
       instances_
@@ -135,6 +165,7 @@ ProcessInstance& ProcessTracker::Started(const ProcessKey& key, std::uint32_t pa
   ProcessInstance& process = StartedAt(key, time, Channel::kManifest);
   process.info.key.create_time = key.create_time;
   process.info.parent_pid = parent_pid;
+  FindParent(process);
   SetImage(process, std::move(image));
   return process;
 }
@@ -143,6 +174,7 @@ ProcessInstance& ProcessTracker::KernelStarted(KernelProcess record, std::int64_
   ProcessInstance& process = StartedAt({.pid = record.pid}, time, Channel::kKernel);
   if (!process.from_manifest) {
     process.info.parent_pid = record.parent_pid;
+    FindParent(process);
     SetImage(process, std::move(record.name));
   }
   return process;
@@ -162,6 +194,7 @@ ProcessInstance& ProcessTracker::Running(KernelProcess record, std::int64_t time
                                  : Create(record.pid, time);
   process.unknown = false;
   process.info.parent_pid = record.parent_pid;
+  FindParent(process);
   SetImage(process, std::move(record.name));
   ++process.info.revision;
   if (ProcessInstance* old = exited != 0 ? Find(exited) : nullptr) {
@@ -196,6 +229,8 @@ void ProcessTracker::SetCommandLine(ProcessInstance& process, CommandLine comman
 void ProcessTracker::Exited(std::uint32_t pid, std::int64_t time) {
   if (ProcessInstance* process = RanAt(Newest(pid), time)) {
     End(*process, time);
+  } else {
+    evicted_running_.erase(pid);
   }
 }
 
@@ -307,7 +342,8 @@ std::size_t ProcessTracker::RetainedBytes() const noexcept {
   for (const Unload& unload : unloads_) {
     unloads += unload.path.size() * sizeof(wchar_t);
   }
-  return unloads + (instances_.size() * kInstance) + (newest_.size() * kNewest) +
+  return unloads + (instances_.size() * kInstance) +
+         ((newest_.size() + evicted_running_.size()) * kNewest) +
          (ended_.size() * sizeof(std::uint32_t)) + (modules_ * kModule) + text_bytes_ +
          module_text_bytes_;
 }
@@ -338,6 +374,9 @@ void ProcessTracker::Remove(std::uint32_t id) {
     const auto newest = newest_.find(process.info.key.pid);
     if (newest != newest_.end() && newest->second == id) {
       newest_.erase(newest);
+      if (process.end == kNotEnded) {
+        evicted_running_[process.info.key.pid] = id;
+      }
     }
     ++evicted_;
     instances_.erase(found);

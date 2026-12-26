@@ -5,6 +5,7 @@ qi_add_controller_library(
   src/about_controller.cpp
   src/capture_controller.cpp
   src/controller_base.cpp
+  src/counter_tracker.cpp
   src/dotnet_tracker.cpp
   src/file_facts_tracker.cpp
   src/handles_controller.cpp
@@ -13,13 +14,12 @@ qi_add_controller_library(
   src/modules_controller.cpp
   src/network_choices.cpp
   src/network_controller.cpp
-  src/network_counter_tracker.cpp
   src/process_handles_controller.cpp
   src/process_modules_controller.cpp
   src/processes_choices.cpp
   src/processes_controller.cpp
+  src/processes_counters.cpp
   src/processes_files.cpp
-  src/processes_traffic.cpp
   src/selection_query.cpp
   src/shell_controller.cpp
   src/signatures_controller.cpp
@@ -46,8 +46,9 @@ qi_add_test(
   test/processes_arrangement_test.cpp
   test/processes_choices_test.cpp
   test/processes_controller_test.cpp
+  test/processes_counter_cells_test.cpp
+  test/processes_counters_test.cpp
   test/processes_files_test.cpp
-  test/processes_traffic_test.cpp
   test/shell_controllers_test.cpp
   test/shell_restart_test.cpp
   test/signatures_controller_test.cpp

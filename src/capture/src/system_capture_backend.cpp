@@ -27,7 +27,7 @@ class SystemCaptureBackend final : public CaptureBackend {
     return sessions_->StopByName(spec);
   }
   OpenObjects ReadOpenObjects(const std::stop_token& stop) override {
-    OpenObjects open = open_objects_->Read(stop);
+    OpenObjects open = open_objects_->ReadFiles(stop);
     if (const Result<native::SystemProcessList> running = native::QuerySystemProcesses()) {
       for (const native::SystemProcessRecord& process : running->records) {
         open.processes.push_back({.key = {.pid = process.pid, .create_time = process.create_time},
@@ -36,6 +36,9 @@ class SystemCaptureBackend final : public CaptureBackend {
       }
     }
     return open;
+  }
+  OpenKeys ReadOpenKeys(const std::stop_token& stop) override {
+    return open_objects_->ReadKeys(stop);
   }
   etw::LayoutLookup Layouts() override { return native::QueryEventLayout; }
 

@@ -17,18 +17,24 @@ network endpoints. It has a desktop program, `qinternals.exe`, and a command-lin
 No release exists yet. The current build provides:
 
 - The Processes tab: the process tree with a filter, highlights, columns and live counters, and a
-  lower pane with the selected process's handles or modules. The **Memory %** and **Network**
-  columns show by default: each process's share of memory, and, when QInternals runs as
-  administrator, its network traffic in Mbps, without loopback traffic, which stays inside the
-  computer. The column headers show totals for the whole computer: **CPU**, memory in use on
-  **Memory %**, disk activity on **I/O**, and the network adapters' traffic on **Network**.
+  lower pane with the selected process's handles or modules. The **Memory %** column shows
+  each process's share of memory. Two more columns show activity, about three seconds behind. They
+  need QInternals to run as administrator, and show **(administrator)** otherwise:
+  - **Network**: the process's network traffic in Mbps, without loopback traffic, which stays inside
+    the computer.
+  - **Disk**: what the process reads from and writes to the disks, in MB/s. Windows often reads a
+    file ahead of a program. That reading shows on **System**, not on the program. What a program
+    writes can show on the program or on **System**.
+
+  The column headers show totals for the whole computer: **CPU**, memory in use on **Memory %**, disk
+  activity on **Disk**, and the network adapters' traffic on **Network**.
 - The Handles tab, and `qi handles`: a search of the open handles of every process by name and type.
 - The Modules tab, and `qi modules`: a search of the loaded modules and mapped files of every
   process by path.
 - The Network tab, and `qi network`: every TCP and UDP endpoint. The tab updates while it is open,
   marks new, changed and closed rows and, when QInternals runs as administrator, shows each
-  connection's bytes and rates. The counts run while this tab or the Processes tab's **Network**
-  column shows, and start again from zero after both were hidden.
+  connection's bytes and rates. Rates are about three seconds behind. The counts run while this tab
+  or the Processes tab's **Network** column shows, and start again from zero after both were hidden.
 - `qi capture`: records the file, registry, process and network activity of every process and writes
   it to a CSV file or a capture file. It needs administrator rights. A capture file can be converted
   to CSV later, on any PC and without administrator rights.
@@ -319,7 +325,9 @@ The CSV file has one row for each event, with these columns:
 | Stack | The call stack, the innermost frame first: the module and the offset in it, or an address where the module is not known |
 
 - `(not captured)` stands for a value Windows did not report. A registry path that starts with `(not
-  captured)\` lacks its first part, and a command line that ends in `(cut short)` lacks its end.
+  captured)\` lacks its first part. Some keys that were open before the recording started and some
+  keys of programs in a Windows container have such a path. A command line that ends in `(cut
+  short)` lacks its end.
 - A row with only a time and a **Detail** such as `12 events dropped (buffer full)` marks a gap in
   the recording.
 - When memory use reaches its limit, `qi` discards the oldest events and reports how many.
@@ -437,12 +445,12 @@ each architecture:
 | [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers, and the signs of a packed image |
 | [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
 | [`src/paths/`](src/paths/README.md) | NT path translation, file identity and the paths on a share |
-| [`src/etw/`](src/etw/README.md) | Real-time and system-logger ETW sessions, their consumer threads, the event payload reader, the Kernel-Network decoder, the map-file rundown and the cleanup of stale sessions |
+| [`src/etw/`](src/etw/README.md) | Real-time and system-logger ETW sessions, their consumer threads, the event payload reader, the Kernel-Network and Kernel-Disk decoders, the map-file rundown and the cleanup of stale sessions |
 | [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle, module and endpoint snapshots, with the process handle cache |
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, host names of addresses, and the symbol engine over the shipped `dbghelp.dll` |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
-| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open-handle snapshot, the event decoders, the bounded queues with their loss accounting, the merge, the store, the CSV export and the capture file format |
+| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open files and keys at the start, the event decoders, the bounded queues with their loss accounting, the merge, the store, the CSV export and the capture file format |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |

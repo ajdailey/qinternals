@@ -1,20 +1,17 @@
 #pragma once
 
-#include <chrono>
-#include <cstddef>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <mutex>
 
+#include "event_rates.h"
+#include "keyed_counters.h"
 #include "qi/etw/kernel_network.h"
+#include "qi/native/performance_clock.h"
 #include "qi/services/network_counters.h"
-#include "qi/snapshot/process_traffic.h"
+#include "qi/snapshot/process_activity.h"
 
 namespace qi::services::detail {
-
-// Keys, and PIDs, kept at most; past it, Publish drops those counted least recently.
-inline constexpr std::size_t kMaxCounterKeys = std::size_t{1} << 16U;
 
 // The key an event counts under (CounterKey).
 [[nodiscard]] CounterKey CounterKeyOfEvent(const etw::NetworkEvent& event);
@@ -28,28 +25,24 @@ inline constexpr std::size_t kMaxCounterKeys = std::size_t{1} << 16U;
 // only.
 class NetworkCounters {
  public:
-  explicit NetworkCounters(std::chrono::steady_clock::time_point started) : published_(started) {}
+  // `clock`: the one of the events' time stamps.
+  explicit NetworkCounters(const native::PerformanceClock& clock);
 
-  void Add(const etw::NetworkEvent& event);
-  // The counts so far, by key and by PID, each rate over the time since the previous Publish (since
-  // `started` for the first).
+  // The session runs from `now`, a counter value: the rates start here.
+  void StartRates(std::int64_t now);
+
+  // `timestamp`: the event's (native::EtwEvent::timestamp).
+  void Add(const etw::NetworkEvent& event, std::int64_t timestamp);
+  // The counts of every event so far, by key and by PID, with the rates of the RateInterval that
+  // ends kLateEventWait before `now`.
   [[nodiscard]] std::shared_ptr<const NetworkCounterTable> Publish(
-      std::chrono::steady_clock::time_point now);
+      const native::PerformanceClock& now);
 
  private:
-  template <typename Counts>
-  struct Entry {
-    Counts counts;
-    std::uint64_t sent_before = 0;  // bytes_sent at the previous Publish.
-    std::uint64_t received_before = 0;
-    std::uint64_t last_added = 0;  // The Add sequence of its latest event.
-  };
-
   std::mutex mutex_;  // Guards the members below; held for no call.
-  std::map<CounterKey, Entry<EndpointCounts>> entries_;
-  std::map<std::uint32_t, Entry<snapshot::TrafficCounts>> processes_;
-  std::uint64_t added_ = 0;
-  std::chrono::steady_clock::time_point published_;
+  RateInterval interval_;
+  KeyedCounters<CounterKey, EndpointCounts> endpoints_;
+  KeyedCounters<std::uint32_t, snapshot::TrafficCounts> processes_;
 };
 
 }  // namespace qi::services::detail

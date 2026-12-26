@@ -28,7 +28,7 @@ class ListThemeTest : public ProcessesTabTest {
  protected:
   // The pixels 2 and 1 left of the right edge of each column that ends inside the list's client
   // area, in `name`'s row, in subitem order. Expects that to be at least the first kLeastColumns
-  // columns, through Network in the default layout, or every column when there are fewer.
+  // columns, through Disk in the default layout, or every column when there are fewer.
   [[nodiscard]] std::vector<COLORREF> EdgePixels(const std::wstring& name) {
     constexpr int kLeastColumns = 8;
     const CapturedWindow captured(list());

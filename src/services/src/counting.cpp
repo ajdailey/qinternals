@@ -1,4 +1,4 @@
-#include "network_counting.h"
+#include "counting.h"
 
 #include <algorithm>
 #include <array>
@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -15,15 +16,15 @@
 #include <string>
 #include <utility>
 
-#include "network_counters.h"
+#include "counter_source.h"
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
-#include "qi/etw/kernel_network.h"
 #include "qi/etw/session_lock.h"
-#include "qi/services/network_counters.h"
-#include "qi/services/network_counters_service.h"
+#include "qi/native/performance_clock.h"
+#include "qi/services/counters.h"
+#include "qi/services/counters_service.h"
 #include "qi/workers/dispatcher.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
@@ -59,7 +60,10 @@ class FailureSlot {
 
 }  // namespace
 
-struct NetworkCounting::State {
+template <typename Kind>
+struct Counting<Kind>::State {
+  using Counters = typename Kind::Counters;
+
   // One Count's session, or its reason for having none.
   struct Attempt {
     std::uint64_t token = 0;
@@ -67,12 +71,12 @@ struct NetworkCounting::State {
     std::chrono::system_clock::time_point since{};
     std::optional<Error> error;
     std::uint64_t lost = 0;
-    std::shared_ptr<NetworkCounters> counters;
+    std::shared_ptr<Counters> counters;
     std::shared_ptr<FailureSlot> failure;
-    std::shared_ptr<const NetworkCounterTable> table;
+    std::shared_ptr<const typename Kind::Table> table;
     std::unique_ptr<CounterRun> run;  // Last: destroyed before what its consumer uses.
 
-    [[nodiscard]] CounterUpdate Update() const {
+    [[nodiscard]] Update Now() const {
       return {.status = status,
               .since = since,
               .table = status == CounterStatus::kCounting ? table : nullptr,
@@ -81,15 +85,15 @@ struct NetworkCounting::State {
     }
   };
 
-  State(LogSink& sink, std::unique_ptr<CounterSource> counter_source)
+  State(LogSink& sink, std::unique_ptr<CounterSource<Event>> counter_source)
       : log(&sink),
         source(std::move(counter_source)),
-        session_lock(sink, std::wstring(kComponent), L"network counters",
+        session_lock(sink, std::wstring(kComponent), std::wstring(Kind::kName),
                      {.locked = [this] { attempt.reset(); },
                       .by_name = [this] { return source->StopByName(); }}) {}
 
   // The attempt of `token`, unless a Stop or a later Count came first.
-  std::optional<CounterUpdate> Start(std::uint64_t token) {
+  std::optional<Update> Start(std::uint64_t token) {
     const std::unique_lock lock = session_lock.Lock();
     if (wanted.load() != token || (attempt && attempt->token == token)) {
       return std::nullopt;
@@ -100,7 +104,7 @@ struct NetworkCounting::State {
     if (!source->Elevated()) {
       started.status = CounterStatus::kAdministrator;
     } else {
-      started.counters = std::make_shared<NetworkCounters>(std::chrono::steady_clock::now());
+      started.counters = std::make_shared<Counters>(source->Clock());
       started.failure = std::make_shared<FailureSlot>();
       Result<std::unique_ptr<CounterRun>> run = StartRun(started);
       if (wanted.load() != token) {
@@ -110,17 +114,19 @@ struct NetworkCounting::State {
         started.run = *std::move(run);
         started.status = CounterStatus::kCounting;
         started.since = std::chrono::system_clock::now();
-        started.table = started.counters->Publish(std::chrono::steady_clock::now());
+        const native::PerformanceClock now = source->Clock();
+        started.counters->StartRates(now.counter);
+        started.table = started.counters->Publish(now);
       } else {
         Fail(started, run.error());
       }
     }
     attempt = std::move(started);
-    return attempt->Update();
+    return attempt->Now();
   }
 
   // The current attempt's state: a failed session stopped, the counts published.
-  std::optional<CounterUpdate> Tick() {
+  std::optional<Update> Tick() {
     const std::unique_lock lock = session_lock.Lock();
     if (!attempt || attempt->token != wanted.load()) {
       return std::nullopt;
@@ -133,19 +139,19 @@ struct NetworkCounting::State {
         if (const Result<std::uint64_t> lost = attempt->run->Lost()) {
           attempt->lost = *lost;
         }
-        attempt->table = attempt->counters->Publish(std::chrono::steady_clock::now());
+        attempt->table = attempt->counters->Publish(source->Clock());
       }
     }
-    return attempt->Update();
+    return attempt->Now();
   }
 
   // The current attempt's state as last published, for a subscriber joining it.
-  std::optional<CounterUpdate> Current() {
+  std::optional<Update> Current() {
     const std::unique_lock lock = session_lock.Lock();
     if (!attempt || attempt->token != wanted.load()) {
       return std::nullopt;
     }
-    return attempt->Update();
+    return attempt->Now();
   }
 
   // Stops a session no Count wants any more.
@@ -159,11 +165,13 @@ struct NetworkCounting::State {
   [[nodiscard]] Result<std::unique_ptr<CounterRun>> StartRun(const Attempt& started) const {
     try {
       return source->Start(
-          [counters = started.counters](const etw::NetworkEvent& event) { counters->Add(event); },
+          [counters = started.counters](const Event& event, std::int64_t timestamp) {
+            counters->Add(event, timestamp);
+          },
           [failure = started.failure](const Error& error) { failure->Set(error); });
     } catch (const std::exception&) {
-      return std::unexpected(
-          Error::Win32(kErrorOutOfMemory, L"network counters: " + CurrentExceptionText()));
+      return std::unexpected(Error::Win32(
+          kErrorOutOfMemory, std::wstring(Kind::kName) + L": " + CurrentExceptionText()));
     }
   }
 
@@ -171,18 +179,20 @@ struct NetworkCounting::State {
     failed.status = CounterStatus::kUnavailable;
     failed.error = error;
     failed.table.reset();
-    log->Write(LogLevel::kWarn, kComponent, L"network counters unavailable: " + error.ToString());
+    log->Write(LogLevel::kWarn, kComponent,
+               std::wstring(Kind::kName) + L" unavailable: " + error.ToString());
   }
 
   LogSink* log;
-  std::unique_ptr<CounterSource> source;
+  std::unique_ptr<CounterSource<Event>> source;
   std::atomic<std::uint64_t> wanted{0};  // The token of the session in force; 0 once stopped.
   std::optional<Attempt> attempt;        // Under session_lock; the controller never takes it.
   // Held across the start, the update and the stop: one session call runs at a time.
   etw::SessionLock session_lock;
 };
 
-struct NetworkCounting::Session {
+template <typename Kind>
+struct Counting<Kind>::Session {
   Session(workers::Workers& pool, std::shared_ptr<State> worker_side)
       : workers(&pool), state(std::move(worker_side)) {}
 
@@ -192,7 +202,7 @@ struct NetworkCounting::Session {
     stop_posted = 0;
     state->wanted.store(0);
     static_cast<void>(workers->Submit(
-        workers::Pool::kIo, L"network counters stop",
+        workers::Pool::kIo, std::format(L"{} stop", Kind::kName),
         [worker_side = state](const std::stop_token& /*stop*/) { worker_side->StopUnwanted(); }));
   }
 
@@ -207,8 +217,8 @@ struct NetworkCounting::Session {
 namespace {
 
 // Offers `update` to each watch, unless a Stop of its subscriber came after `epochs` were read.
-template <typename Watches, typename Epochs>
-void OfferToEach(const Watches& watches, const Epochs& epochs, const CounterUpdate& update) {
+template <typename Watches, typename Epochs, typename Update>
+void OfferToEach(const Watches& watches, const Epochs& epochs, const Update& update) {
   for (std::size_t i = 0; i < watches.size(); ++i) {
     watches.at(i).OfferFrom(epochs.at(i), update);
   }
@@ -220,17 +230,19 @@ void OfferToEach(const Watches& watches, const Epochs& epochs, const CounterUpda
 
 }  // namespace
 
-NetworkCounting::NetworkCounting(workers::Workers& workers, workers::Dispatcher& dispatcher,
-                                 LogSink& log, std::unique_ptr<CounterSource> source)
+template <typename Kind>
+Counting<Kind>::Counting(workers::Workers& workers, workers::Dispatcher& dispatcher, LogSink& log,
+                         std::unique_ptr<CounterSource<Event>> source)
     : dispatcher_(&dispatcher),
       state_(std::make_shared<State>(log, std::move(source))),
       session_(std::make_shared<Session>(workers, state_)),
-      watches_{Watch(dispatcher, L"network list counters"),
-               Watch(dispatcher, L"process list counters")} {
-  state_->session_lock.StopAtShutdown(workers, L"network counters", state_);
+      watches_{Watch(dispatcher, Kind::kUpdateTasks.front()),
+               Watch(dispatcher, Kind::kUpdateTasks.back())} {
+  state_->session_lock.StopAtShutdown(workers, std::wstring(Kind::kName), state_);
 }
 
-NetworkCounting::~NetworkCounting() {
+template <typename Kind>
+Counting<Kind>::~Counting() {
   try {
     timer_.Cancel();
     for (const Watch& watch : watches_) {
@@ -243,7 +255,8 @@ NetworkCounting::~NetworkCounting() {
   }
 }
 
-std::array<std::uint64_t, kCounterSubscriberCount> NetworkCounting::Epochs() const {
+template <typename Kind>
+std::array<std::uint64_t, kCounterSubscriberCount> Counting<Kind>::Epochs() const {
   std::array<std::uint64_t, kCounterSubscriberCount> epochs{};
   for (std::size_t i = 0; i < watches_.size(); ++i) {
     epochs.at(i) = watches_.at(i).Epoch();
@@ -251,8 +264,9 @@ std::array<std::uint64_t, kCounterSubscriberCount> NetworkCounting::Epochs() con
   return epochs;
 }
 
-void NetworkCounting::Count(CounterSubscriber subscriber, std::chrono::milliseconds interval,
-                            std::uint64_t generation, Updates<CounterUpdate> updates) {
+template <typename Kind>
+void Counting<Kind>::Count(CounterSubscriber subscriber, std::chrono::milliseconds interval,
+                           std::uint64_t generation, Updates<Update> updates) {
   const std::size_t index = IndexOf(subscriber);
   const bool joins = !counting_.at(index);
   timer_.Cancel();
@@ -268,31 +282,32 @@ void NetworkCounting::Count(CounterSubscriber subscriber, std::chrono::milliseco
     const std::uint64_t token = ++session_->attempts;
     state_->wanted.store(token);
     static_cast<void>(workers.Submit(
-        workers::Pool::kIo, L"network counters start",
+        workers::Pool::kIo, std::format(L"{} start", Kind::kName),
         [state = state_, watches = watches_, token, epochs](const std::stop_token& /*stop*/) {
-          if (std::optional<CounterUpdate> update = state->Start(token)) {
+          if (std::optional<Update> update = state->Start(token)) {
             OfferToEach(watches, epochs, *update);
           }
         }));
   } else if (joins) {
-    static_cast<void>(workers.Submit(workers::Pool::kIo, L"network counters join",
+    static_cast<void>(workers.Submit(workers::Pool::kIo, std::format(L"{} join", Kind::kName),
                                      [state = state_, watch = watches_.at(index),
                                       epoch = epochs.at(index)](const std::stop_token& /*stop*/) {
-                                       if (std::optional<CounterUpdate> update = state->Current()) {
+                                       if (std::optional<Update> update = state->Current()) {
                                          watch.OfferFrom(epoch, *std::move(update));
                                        }
                                      }));
   }
   timer_ =
-      workers.Every(interval, workers::Pool::kIo, L"network counters",
+      workers.Every(interval, workers::Pool::kIo, std::format(L"{} update", Kind::kName),
                     [state = state_, watches = watches_, epochs](const std::stop_token& /*stop*/) {
-                      if (std::optional<CounterUpdate> update = state->Tick()) {
+                      if (std::optional<Update> update = state->Tick()) {
                         OfferToEach(watches, epochs, *update);
                       }
                     });
 }
 
-void NetworkCounting::Stop(CounterSubscriber subscriber) {
+template <typename Kind>
+void Counting<Kind>::Stop(CounterSubscriber subscriber) {
   const std::size_t index = IndexOf(subscriber);
   watches_.at(index).Stop();
   if (!counting_.at(index)) {
@@ -307,16 +322,18 @@ void NetworkCounting::Stop(CounterSubscriber subscriber) {
   const std::uint64_t stop = ++session_->stops;
   session_->stop_posted = stop;
   try {
-    dispatcher_->Post(L"network counters last stop",
-                      [session = std::weak_ptr<Session>(session_), stop] {
-                        const std::shared_ptr<Session> current = session.lock();
-                        if (current && current->stop_posted == stop) {
-                          current->End();
-                        }
-                      });
+    dispatcher_->Post(Kind::kLastStopTask, [session = std::weak_ptr<Session>(session_), stop] {
+      const std::shared_ptr<Session> current = session.lock();
+      if (current && current->stop_posted == stop) {
+        current->End();
+      }
+    });
   } catch (...) {
     session_->End();  // Out of memory posting: the session stops now.
   }
 }
+
+template class Counting<NetworkSessionKind>;
+template class Counting<DiskSessionKind>;
 
 }  // namespace qi::services::detail

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -16,6 +17,8 @@
 #include "qi/capture/losses.h"
 #include "qi/common/error.h"
 #include "qi/common/log_sink.h"
+#include "qi/native/system_info.h"
+#include "qi/native/threads.h"
 #include "qi/workers/workers.h"
 
 namespace qi::capture {
@@ -121,10 +124,14 @@ Result<void> Capture::Start(const CaptureOptions& options, const StoreLimits& li
       run->manifest = shared.sessions->manifest_channel();
       run->kernel = shared.sessions->kernel_channel();
       run->open = shared.sessions->open_objects();
+      run->starter = {.pid = native::CurrentProcessId(), .tid = native::CurrentThreadId()};
       names_given_up = run->open->given_up;
       started = shared.StartThreads(shared_, run);
       if (started && shared.environment.after_threads_start) {
         shared.environment.after_threads_start();
+      }
+      if (started) {
+        started = shared.HandOverOpenKeys(start_stop.get_token());
       }
     }
   } catch (...) {
@@ -196,8 +203,9 @@ bool Capture::Stop() {
   bool drained = false;
   std::optional<LossCounts> losses;
   try {
-    drained = shared.sessions->Stop();
+    const bool stopped = shared.sessions->Stop();
     losses = shared.sessions->PollLosses();  // With those the stop returned.
+    drained = stopped;                       // Not when the losses are not known.
   } catch (...) {
     shared.log->Write(LogLevel::kWarn, L"capture", L"stop of the sessions failed");
   }

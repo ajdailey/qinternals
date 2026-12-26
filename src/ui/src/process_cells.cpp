@@ -14,7 +14,7 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/values.h"
-#include "qi/services/network_counters.h"
+#include "qi/services/counters.h"
 #include "qi/services/network_text.h"
 #include "qi/services/time_text.h"
 #include "qi/snapshot/gui_resources.h"
@@ -196,13 +196,24 @@ template <typename T, typename ToText>
                     words);
 }
 
-[[nodiscard]] std::wstring NetworkText(const ProcessRow& row, const ProcessCellSource& source,
-                                       const CellWords& words) {
-  constexpr double kBytesPerMbps = 1'000'000.0 / 8;  // Bytes per second in 1 Mbps.
+// How a column of a counters session shows a rate: the bytes per second of one unit, and the
+// unit's pattern.
+struct RateUnit {
+  double bytes = 1;
+  std::wstring CellWords::* pattern = nullptr;
+};
+constexpr RateUnit kMbps{.bytes = 1'000'000.0 / 8, .pattern = &CellWords::mbps};
+constexpr RateUnit kMbPerSecond{.bytes = 1'048'576.0, .pattern = &CellWords::mb_per_second};
+
+// `row`'s rate in `counted`, what a counters session with `status` counted, or why it has none.
+template <typename Counts>
+[[nodiscard]] std::wstring CountedRateText(const ProcessRow& row, services::CounterStatus status,
+                                           const snapshot::ProcessActivity<Counts>* counted,
+                                           const RateUnit& unit, const CellWords& words) {
   if (row.kind == RowKind::kIdle || row.kind == RowKind::kInterrupts) {
     return {};
   }
-  switch (services::CounterCellOf(source.traffic_status)) {
+  switch (services::CounterCellOf(status)) {
     case services::CounterCell::kBlank:
       return {};
     case services::CounterCell::kAdministrator:
@@ -213,10 +224,9 @@ template <typename T, typename ToText>
       break;
   }
   const std::optional<std::uint64_t> rate =
-      source.traffic != nullptr ? source.traffic->RateOf(row.key.pid) : std::nullopt;
-  const std::wstring mbps =
-      TenthsText(static_cast<double>(rate.value_or(0)) / kBytesPerMbps, words);
-  return mbps.empty() ? mbps : Filled(words.mbps, mbps);
+      counted != nullptr ? counted->RateOf(row.key) : std::nullopt;
+  const std::wstring number = TenthsText(static_cast<double>(rate.value_or(0)) / unit.bytes, words);
+  return number.empty() ? number : Filled(words.*unit.pattern, number);
 }
 
 [[nodiscard]] std::wstring Joined(const std::vector<std::wstring>& names) {
@@ -289,6 +299,7 @@ CellWords CellWords::Load() {
       .file_unread = Text(IDS_FILE_UNREAD),
       .packed_rules = {},
       .mbps = Text(IDS_CELL_MBPS),
+      .mb_per_second = Text(IDS_CELL_MB_PER_SECOND),
       .counters_administrator = Text(IDS_ENDPOINT_ADMINISTRATOR),
       .counters_unavailable = Text(IDS_ENDPOINT_UNAVAILABLE)};
   for (int id = IDS_STATE_EXITING; std::wstring& word : words.categories) {
@@ -394,7 +405,9 @@ std::wstring CellText(const ProcessRow& row, ProcessColumn column, const CellWor
     case ProcessColumn::kMemoryPercent:
       return MemoryPercentText(row, source.physical_bytes, words);
     case ProcessColumn::kNetwork:
-      return NetworkText(row, source, words);
+      return CountedRateText(row, source.traffic_status, source.traffic, kMbps, words);
+    case ProcessColumn::kDisk:
+      return CountedRateText(row, source.disk_status, source.disk, kMbPerSecond, words);
   }
   return {};
 }

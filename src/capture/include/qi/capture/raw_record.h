@@ -95,6 +95,7 @@ enum class Operation : std::uint8_t {
   kMapFileRundown,
   kKcbName,  // A key control block named (create, rundown).
   kKcbNameDelete,
+  kKcbOperation,  // A registry operation of `info` (etw::registry_op) on the key of a block.
   kKernelProcessStart,
   kKernelProcessRundown,
   kKernelProcessEnd,
@@ -117,6 +118,7 @@ enum class Operation : std::uint8_t {
     case Operation::kFileSetLinkPath:
     case Operation::kRegKeyName:
     case Operation::kUserStack:
+    case Operation::kKcbOperation:
     case Operation::kKernelImageLoad:
     case Operation::kKernelImageUnload:
       return false;

@@ -220,7 +220,8 @@ class Parents {
            .value = SortValueOf(row, request.order.column,
                                 {.names = &request.names,
                                  .file = FindFacts(request.sort_files.get(), {.process = row.key}),
-                                 .traffic = request.traffic.get()})});
+                                 .traffic = request.traffic.get(),
+                                 .disk = request.disk.get()})});
     }
   }
   const bool descending = request.order.direction == SortDirection::kDescending;
@@ -251,17 +252,19 @@ class Parents {
 // Turns each placed row's index into its snapshot's, and fills what marks it.
 void Mark(std::vector<ArrangedRow>& placed, const std::vector<Source>& sources,
           const ArrangeRequest& request) {
-  const ProcessTraffic* traffic = request.traffic.get();
-  const auto network_rate = [traffic](const ProcessRow& row) {
-    return NetworkRateOf(row, traffic);
+  const auto rates = [&request](const ProcessRow& row) {
+    return CountedRates{.network = CountedRateOf(row, request.traffic.get()),
+                        .disk = CountedRateOf(row, request.disk.get())};
   };
   HeatScale scale{.physical_bytes = request.physical_bytes};
   for (const ArrangedRow& row : placed) {
     const ProcessRow& process = *sources.at(row.index).row;
     scale.io_bytes_per_second =
         std::max(scale.io_bytes_per_second, process.io_bytes_per_second.value_or(0));
+    const CountedRates counted = rates(process);
     scale.network_bytes_per_second =
-        std::max(scale.network_bytes_per_second, network_rate(process).value_or(0));
+        std::max(scale.network_bytes_per_second, counted.network.value_or(0));
+    scale.disk_bytes_per_second = std::max(scale.disk_bytes_per_second, counted.disk.value_or(0));
   }
   for (ArrangedRow& row : placed) {
     const Source& source = sources.at(row.index);
@@ -275,7 +278,7 @@ void Mark(std::vector<ArrangedRow>& placed, const std::vector<Source>& sources,
                               .file = FindFacts(request.files.get(), {.process = KeyOf(source)})},
                              request.highlights);
     if (request.heatmap) {
-      row.heat = Heat(*source.row, scale, network_rate(*source.row));
+      row.heat = Heat(*source.row, scale, rates(*source.row));
     }
   }
 }
@@ -311,7 +314,8 @@ ArrangedRows Arrange(const ArrangeRequest& request) {
                         .filter = request.filter,
                         .dot_net = request.dot_net,
                         .physical_bytes = request.physical_bytes,
-                        .traffic = request.traffic};
+                        .traffic = request.traffic,
+                        .disk = request.disk};
   if (!request.processes) {
     return arranged;
   }

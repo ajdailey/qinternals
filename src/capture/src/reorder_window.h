@@ -44,9 +44,10 @@ struct HeldRecord {
   std::uint32_t gap = 0;           // Its channel's gaps before it: a join ends where this changes.
   Channel channel = Channel::kKernel;
   Operation joined_from = Operation::kNone;
-  bool late = false;  // Older than a record already taken when it arrived.
-  bool used = false;  // Joined to an earlier record: it has no row or effect of its own.
-  bool cut = false;   // Its command line is cut, and the whole one not read yet.
+  bool late = false;          // Older than a record already taken when it arrived.
+  bool used = false;          // Joined to an earlier record: it has no row or effect of its own.
+  bool cut = false;           // Its command line is cut, and the whole one not read yet.
+  std::uint64_t key_use = 0;  // KeyBlocks' number of its operation; 0 for none.
   std::uint64_t stack_match = 0;  // The other part of its stack has this id and has not come.
 
   [[nodiscard]] MergeOrder Order() const noexcept {
@@ -71,6 +72,19 @@ class ReorderWindow {
   [[nodiscard]] std::uint32_t First() const;
   // First's record leaves the order and stays in its slot and its chain.
   void TakeFirst();
+  // Visits `channel`'s held records but one that was taken, in no order.
+  template <typename Visit>
+  void ForEach(Channel channel, const Visit& visit) const {
+    for (std::uint32_t slot = runs_.at(static_cast<std::size_t>(channel)).first; slot != kNoSlot;
+         slot = slots_.At(slot).queued) {
+      visit(slots_.At(slot));
+    }
+    for (const Entry& entry : heap_) {
+      if (entry.order.channel == channel) {
+        visit(slots_.At(entry.slot));
+      }
+    }
+  }
   // Frees a taken record's slot.
   void Release(std::uint32_t slot);
   void SetJoined(HeldRecord& held, std::wstring text);

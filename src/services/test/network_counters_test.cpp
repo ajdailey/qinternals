@@ -1,8 +1,9 @@
 // NetworkCounters over Kernel-Network payloads built and decoded as the session's consumer
 // decodes them: per-key sums over more events than the session's buffers hold, packets that
 // leave out zero-size events, one TCP connection's counts under its ESTABLISHED and TIME_WAIT rows,
-// a UDP socket bound to any address, an IPv4-mapped row, rates over the last interval, the key
-// limit, and the per-PID sums of the Processes tab's Network column, loopback left out.
+// a UDP socket bound to any address, an IPv4-mapped row, rates over the last interval of event time
+// and unknown before it, the key limit, and the per-PID sums of the Processes tab's Network column,
+// loopback left out.
 
 #include "network_counters.h"
 
@@ -16,18 +17,22 @@
 #include <optional>
 #include <vector>
 
+#include "event_rates.h"
 #include "kernel_network_payloads.h"
+#include "keyed_counters.h"
 #include "qi/common/expected.h"
 #include "qi/etw/kernel_network.h"
+#include "qi/native/performance_clock.h"
 #include "qi/services/network_counters.h"
 #include "qi/snapshot/endpoint_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
+#include "qi/snapshot/process_activity.h"
 
 namespace qi::services {
 namespace {
 
 namespace payloads = etw::test_payloads;
 using detail::NetworkCounters;
+using std::chrono::milliseconds;
 
 constexpr std::uint32_t kClientPid = 4100;
 constexpr std::uint32_t kServerPid = 4200;
@@ -41,6 +46,29 @@ constexpr std::size_t kZeroEvery = 16;  // Every 16th receive carries 0 bytes.
 constexpr std::array<std::uint8_t, etw::kNetworkAddressBytes> kBroadcast{0xFF, 0xFF, 0xFF, 0xFF};
 constexpr std::uint8_t kMappedMarker = 0xFF;
 constexpr std::uint32_t kZone = 3;
+constexpr native::PerformanceClock kClock{
+    .frequency = 10'000'000, .counter = 5'000'000'000, .system_time = 134'000'000'000'000'000};
+constexpr std::int64_t kStart = kClock.counter;
+constexpr milliseconds kHalfSecond{500};
+
+// The counter value `after` kStart.
+[[nodiscard]] constexpr std::int64_t At(milliseconds after) {
+  constexpr std::int64_t kPerSecond = 1000;
+  return kStart + (after.count() * kClock.frequency / kPerSecond);
+}
+
+// kClock at `counter`; its ticks are FILETIME's.
+[[nodiscard]] native::PerformanceClock ClockAt(std::int64_t counter) {
+  return {.frequency = kClock.frequency,
+          .counter = counter,
+          .system_time = kClock.system_time + static_cast<std::uint64_t>(counter - kStart)};
+}
+
+// The rate of `pid`, whatever process has it.
+[[nodiscard]] std::optional<std::uint64_t> RateOf(const snapshot::ProcessTraffic& traffic,
+                                                  std::uint32_t pid) {
+  return traffic.RateOf({.pid = pid, .create_time = 0});
+}
 
 [[nodiscard]] std::array<std::uint8_t, etw::kNetworkAddressBytes> Loopback(bool ipv6) {
   std::array<std::uint8_t, etw::kNetworkAddressBytes> address{};
@@ -134,26 +162,25 @@ struct UdpSocket {
 }
 
 TEST(NetworkCountersTest, ManyEventsSumPerKeyAndPacketsLeaveOutZeroSizes) {
-  const auto start = std::chrono::steady_clock::now();
-  NetworkCounters counters(start);
+  NetworkCounters counters(kClock);
   std::uint64_t sent = 0;
   std::uint64_t received = 0;
   std::uint64_t received_packets = 0;
   for (std::size_t i = 0; i < kEvents; ++i) {
     const bool ipv6 = i % 2 == 1;
     if (i % 4 < 2) {
-      counters.Add(ClientTcp(ipv6 ? payloads::kTcpSend6 : payloads::kTcpSend4, kChunk));
+      counters.Add(ClientTcp(ipv6 ? payloads::kTcpSend6 : payloads::kTcpSend4, kChunk), kStart);
       sent += ipv6 ? 0 : kChunk;
     } else {
       const std::uint32_t size = i % kZeroEvery == 2 ? 0 : kChunk;
-      counters.Add(ClientTcp(ipv6 ? payloads::kTcpReceive6 : payloads::kTcpReceive4, size));
+      counters.Add(ClientTcp(ipv6 ? payloads::kTcpReceive6 : payloads::kTcpReceive4, size), kStart);
       if (!ipv6) {
         received += size;
         received_packets += size != 0 ? 1 : 0;
       }
     }
   }
-  const auto table = counters.Publish(start + std::chrono::seconds{1});
+  const auto table = counters.Publish(ClockAt(kStart));
   const EndpointCounts v4 =
       CountsOf(*table, TcpRow(false, snapshot::TcpState::kEstablished, kClientPid));
   EXPECT_EQ(v4.bytes_sent, sent);
@@ -168,9 +195,9 @@ TEST(NetworkCountersTest, ManyEventsSumPerKeyAndPacketsLeaveOutZeroSizes) {
 }
 
 TEST(NetworkCountersTest, AConnectionKeepsItsCountsInTimeWait) {
-  NetworkCounters counters(std::chrono::steady_clock::now());
-  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
-  const auto table = counters.Publish(std::chrono::steady_clock::now());
+  NetworkCounters counters(kClock);
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk), kStart);
+  const auto table = counters.Publish(ClockAt(kStart));
   const auto established = table->Find(TcpRow(false, snapshot::TcpState::kEstablished, kClientPid));
   const auto time_wait = table->Find(TcpRow(false, snapshot::TcpState::kTimeWait, 0));
   EXPECT_TRUE(established.has_value());
@@ -180,29 +207,32 @@ TEST(NetworkCountersTest, AConnectionKeepsItsCountsInTimeWait) {
 }
 
 TEST(NetworkCountersTest, AUdpSocketCountsUnderItsPortAndPid) {
-  NetworkCounters counters(std::chrono::steady_clock::now());
+  NetworkCounters counters(kClock);
   // The server receives on 127.0.0.1:50002 from the client: its end is daddr.
   counters.Add(Decoded(payloads::kUdpReceive4, {.pid = kServerPid,
                                                 .size = kChunk,
                                                 .daddr = Loopback(false),
                                                 .saddr = Loopback(false),
                                                 .dport = kServerPort,
-                                                .sport = kClientPort}));
+                                                .sport = kClientPort}),
+               kStart);
   // And on the broadcast address, still its port.
   counters.Add(Decoded(payloads::kUdpReceive4, {.pid = kServerPid,
                                                 .size = kChunk,
                                                 .daddr = kBroadcast,
                                                 .saddr = Loopback(false),
                                                 .dport = kServerPort,
-                                                .sport = kClientPort}));
+                                                .sport = kClientPort}),
+               kStart);
   // It answers from its port.
   counters.Add(Decoded(payloads::kUdpSend4, {.pid = kServerPid,
                                              .size = kChunk,
                                              .daddr = Loopback(false),
                                              .saddr = Loopback(false),
                                              .dport = kClientPort,
-                                             .sport = kServerPort}));
-  const auto table = counters.Publish(std::chrono::steady_clock::now());
+                                             .sport = kServerPort}),
+               kStart);
+  const auto table = counters.Publish(ClockAt(kStart));
   const EndpointCounts server =
       CountsOf(*table, UdpRow({.ipv6 = false, .port = kServerPort, .pid = kServerPid}));
   EXPECT_EQ(server.bytes_received, 2 * kChunk);
@@ -217,9 +247,9 @@ TEST(NetworkCountersTest, AUdpSocketCountsUnderItsPortAndPid) {
 
 TEST(NetworkCountersTest, AnIpv4MappedRowFindsTheIpv4Counts) {
   constexpr std::size_t kMarker = 10;
-  NetworkCounters counters(std::chrono::steady_clock::now());
-  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
-  const auto table = counters.Publish(std::chrono::steady_clock::now());
+  NetworkCounters counters(kClock);
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk), kStart);
+  const auto table = counters.Publish(ClockAt(kStart));
   snapshot::EndpointRow row = TcpRow(true, snapshot::TcpState::kEstablished, kClientPid);
   for (snapshot::IpAddress* address : {&row.local_address, &row.remote_address}) {
     address->bytes = {};
@@ -232,76 +262,109 @@ TEST(NetworkCountersTest, AnIpv4MappedRowFindsTheIpv4Counts) {
   EXPECT_EQ(CountsOf(*table, row).bytes_sent, kChunk);
 }
 
-TEST(NetworkCountersTest, RatesCoverTheLastInterval) {
-  const auto start = std::chrono::steady_clock::now();
-  NetworkCounters counters(start);
-  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk));
-  counters.Add(ClientTcp(payloads::kTcpReceive4, 2 * kChunk));
-  const auto first = counters.Publish(start + std::chrono::milliseconds{500});
+TEST(NetworkCountersTest, RatesCoverTheLastIntervalOfEventTime) {
+  NetworkCounters counters(kClock);
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk), kStart);
+  counters.Add(ClientTcp(payloads::kTcpReceive4, 2 * kChunk), kStart);
+  const auto first = counters.Publish(ClockAt(At(detail::kLateEventWait + kHalfSecond)));
   const auto row = TcpRow(false, snapshot::TcpState::kEstablished, kClientPid);
   EXPECT_EQ(CountsOf(*first, row).send_rate, 2 * kChunk);
   EXPECT_EQ(CountsOf(*first, row).receive_rate, 4 * kChunk);
-  const auto second = counters.Publish(start + std::chrono::milliseconds{1500});
+  const auto second = counters.Publish(ClockAt(At(detail::kLateEventWait + (3 * kHalfSecond))));
   EXPECT_EQ(CountsOf(*second, row).send_rate, 0U);
   EXPECT_EQ(CountsOf(*second, row).bytes_sent, kChunk);
 }
 
+// Until the first interval has ended, the totals are there and the rates are not known.
+TEST(NetworkCountersTest, TotalsAreImmediateAndRatesWaitForLateEvents) {
+  constexpr std::uint64_t kSlicesASecond = 10;
+  NetworkCounters counters(kClock);
+  counters.StartRates(At(2 * detail::kRateSlice));
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false), At(detail::kRateSlice));
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false), At(2 * detail::kRateSlice));
+  const auto early = counters.Publish(ClockAt(At(detail::kLateEventWait)));
+  EXPECT_FALSE(early->rates_known);
+  EXPECT_FALSE(early->traffic->rates_known);
+  EXPECT_EQ(early->traffic->by_pid.at(kClientPid).bytes_sent, 2 * kChunk);
+  EXPECT_EQ(RateOf(*early->traffic, kClientPid), 0U);
+  const auto first =
+      counters.Publish(ClockAt(At(detail::kLateEventWait + (3 * detail::kRateSlice))));
+  EXPECT_TRUE(first->rates_known);
+  EXPECT_TRUE(first->traffic->rates_known);
+  EXPECT_EQ(first->traffic->RateOf({.pid = kClientPid, .create_time = kClock.system_time}),
+            kSlicesASecond * kChunk);
+  EXPECT_EQ(first->traffic->RateOf(
+                {.pid = kClientPid, .create_time = ClockAt(At(kHalfSecond)).system_time}),
+            0U)
+      << "a PID used again since";
+  EXPECT_EQ(RateOf(*first->traffic, kClientPid), kSlicesASecond * kChunk)
+      << "from the session's start on";
+  // Its slice has closed: the event counts in the totals alone.
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false), At(2 * detail::kRateSlice));
+  const auto late =
+      counters.Publish(ClockAt(At(detail::kLateEventWait + (4 * detail::kRateSlice))));
+  EXPECT_EQ(late->traffic->by_pid.at(kClientPid).bytes_sent, 3 * kChunk);
+  EXPECT_EQ(RateOf(*late->traffic, kClientPid), 0U);
+}
+
 TEST(NetworkCountersTest, PastTheKeyLimitTheLeastRecentKeysGo) {
   constexpr std::size_t kExtra = 10;
-  NetworkCounters counters(std::chrono::steady_clock::now());
+  NetworkCounters counters(kClock);
   etw::NetworkEvent event;
   event.protocol = etw::NetworkProtocol::kUdp;
   event.size = 1;
   for (std::size_t i = 0; i < detail::kMaxCounterKeys + kExtra; ++i) {
     event.pid = static_cast<std::uint32_t>(i);
-    counters.Add(event);
+    counters.Add(event, kStart);
   }
-  const auto table = counters.Publish(std::chrono::steady_clock::now());
+  const auto table = counters.Publish(ClockAt(kStart));
   EXPECT_EQ(table->counts.size(), detail::kMaxCounterKeys);
   EXPECT_FALSE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = 0})).has_value());
   EXPECT_FALSE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = kExtra - 1})).has_value());
   EXPECT_TRUE(table->Find(UdpRow({.ipv6 = false, .port = 0, .pid = kExtra})).has_value());
   EXPECT_EQ(table->traffic->by_pid.size(), detail::kMaxCounterKeys) << "the PIDs likewise";
-  EXPECT_FALSE(table->traffic->RateOf(kExtra - 1).has_value());
-  EXPECT_TRUE(table->traffic->RateOf(kExtra).has_value());
+  EXPECT_FALSE(RateOf(*table->traffic, kExtra - 1).has_value());
+  EXPECT_TRUE(RateOf(*table->traffic, kExtra).has_value());
 }
 
 // Each PID sums its TCP connections, which count under PID 0 by key, and its UDP sockets, both
 // families.
 TEST(NetworkCountersTest, EachPidSumsItsTcpAndUdpTrafficWithRates) {
-  const auto start = std::chrono::steady_clock::now();
-  NetworkCounters counters(start);
-  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false));
-  counters.Add(ClientTcp(payloads::kTcpSend6, kChunk, false));
-  counters.Add(ClientTcp(payloads::kTcpReceive4, 2 * kChunk, false));
-  counters.Add(ClientTcp(payloads::kTcpReceive6, 0, false));
+  NetworkCounters counters(kClock);
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false), kStart);
+  counters.Add(ClientTcp(payloads::kTcpSend6, kChunk, false), kStart);
+  counters.Add(ClientTcp(payloads::kTcpReceive4, 2 * kChunk, false), kStart);
+  counters.Add(ClientTcp(payloads::kTcpReceive6, 0, false), kStart);
   counters.Add(Decoded(payloads::kUdpSend6, {.pid = kClientPid,
                                              .size = kChunk,
                                              .daddr = Remote(true),
                                              .saddr = Remote(true),
                                              .dport = kServerPort,
-                                             .sport = kClientPort}));
+                                             .sport = kClientPort}),
+               kStart);
   counters.Add(Decoded(payloads::kUdpReceive6, {.pid = kServerPid,
                                                 .size = kChunk,
                                                 .daddr = Remote(true),
                                                 .saddr = Remote(true),
                                                 .dport = kServerPort,
-                                                .sport = kClientPort}));
-  const auto first = counters.Publish(start + std::chrono::milliseconds{500});
+                                                .sport = kClientPort}),
+               kStart);
+  const auto first = counters.Publish(ClockAt(At(detail::kLateEventWait + kHalfSecond)));
   const snapshot::ProcessTraffic& traffic = *first->traffic;
   EXPECT_EQ(traffic.by_pid.size(), 2U) << "no PID 0";
+  EXPECT_EQ(traffic.published, ClockAt(At(detail::kLateEventWait + kHalfSecond)).system_time);
   const snapshot::TrafficCounts client = traffic.by_pid.at(kClientPid);
   EXPECT_EQ(client.bytes_sent, 3 * kChunk);
   EXPECT_EQ(client.bytes_received, 2 * kChunk);
   EXPECT_EQ(client.send_rate, 6 * kChunk);
   EXPECT_EQ(client.receive_rate, 4 * kChunk);
-  EXPECT_EQ(traffic.RateOf(kClientPid), 10 * kChunk);
+  EXPECT_EQ(RateOf(traffic, kClientPid), 10 * kChunk);
   EXPECT_EQ(traffic.by_pid.at(kServerPid).bytes_received, kChunk);
-  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false));
-  const auto second = counters.Publish(start + std::chrono::milliseconds{1500});
+  counters.Add(ClientTcp(payloads::kTcpSend4, kChunk, false), At(kHalfSecond));
+  const auto second = counters.Publish(ClockAt(At(detail::kLateEventWait + (3 * kHalfSecond))));
   EXPECT_EQ(second->traffic->by_pid.at(kClientPid).send_rate, kChunk) << "the last interval";
-  EXPECT_EQ(second->traffic->RateOf(kServerPid), 0U) << "counted, no traffic since";
-  EXPECT_FALSE(second->traffic->RateOf(kServerPid + 1).has_value());
+  EXPECT_EQ(RateOf(*second->traffic, kServerPid), 0U) << "counted, no traffic since";
+  EXPECT_FALSE(RateOf(*second->traffic, kServerPid + 1).has_value());
   EXPECT_EQ(first->traffic->by_pid.at(kClientPid).bytes_sent, 3 * kChunk) << "immutable";
 }
 
@@ -325,21 +388,21 @@ TEST(NetworkCountersTest, LoopbackCountsByKeyButNotInItsProcess) {
                         .dport = kServerPort,
                         .sport = kClientPort});
   };
-  NetworkCounters counters(std::chrono::steady_clock::now());
+  NetworkCounters counters(kClock);
   for (const etw::NetworkEvent& event : {tcp(payloads::kTcpSend4, kClientPid, Loopback(false)),
                                          tcp(payloads::kTcpSend4, kClientPid, kTop),
                                          tcp(payloads::kTcpSend6, kClientPid, Loopback(true)),
                                          tcp(payloads::kTcpSend6, kClientPid, mapped)}) {
     EXPECT_FALSE(detail::CountsAsProcessTraffic(event));
-    counters.Add(event);
+    counters.Add(event, kStart);
   }
   for (const etw::NetworkEvent& event : {tcp(payloads::kTcpSend4, kServerPid, kPrivate),
                                          tcp(payloads::kTcpSend6, kServerPid, Remote(true))}) {
     EXPECT_TRUE(detail::CountsAsProcessTraffic(event));
-    counters.Add(event);
+    counters.Add(event, kStart);
   }
-  const auto table = counters.Publish(std::chrono::steady_clock::now());
-  EXPECT_FALSE(table->traffic->RateOf(kClientPid).has_value()) << "loopback only";
+  const auto table = counters.Publish(ClockAt(kStart));
+  EXPECT_FALSE(RateOf(*table->traffic, kClientPid).has_value()) << "loopback only";
   EXPECT_EQ(table->traffic->by_pid.at(kServerPid).bytes_sent, 2 * kChunk);
   // 127.0.0.1 and the IPv4-mapped event share a key; 127.255.255.254, ::1 and the two hosts have
   // one each.

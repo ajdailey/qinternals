@@ -117,7 +117,8 @@ the trigger at INFO and runs:
 | 5 Release | - | `Phase::kRelease`; the log, registered first, runs last |
 
 Each step is logged at DEBUG. Registered steps of a phase run in reverse order of registration;
-a step that throws is logged at ERROR and the shutdown continues. A terminable call blocked at
+a step that throws is logged at ERROR and the shutdown continues. `phase_began` lets the steps of a
+phase share one bound, as the session locks of step 4 do. A terminable call blocked at
 shutdown is ended at its own deadline by the task waiting on it, and no replacement starts; the
 join bound includes that deadline.
 
@@ -173,7 +174,7 @@ The bound is the sum: `Config::join_bound` (5 s), the longest terminable deadlin
 each part, not the total.
 
 Where Windows can end the process, `Config::system_end_join_bound` (3 s) leaves 2 s for the stack
-captures and step 4, whose wait for a session call in progress takes up to 1 s:
+captures and step 4, whose wait for session calls in progress takes up to 1 s in all:
 
 | Event | Time Windows gives (Documented, not measured) |
 |---|---|

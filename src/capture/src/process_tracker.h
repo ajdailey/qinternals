@@ -26,9 +26,12 @@ struct ProcessInstance {
   std::int64_t start = kBeforeCapture;
   std::int64_t end = kNotEnded;
   std::uint32_t older = 0;     // The PID's instance before this one; 0 for none.
+  std::uint32_t parent = 0;    // The id of the instance that started it, or that was evicted while
+                               // the process ran; 0 when not known.
   bool from_manifest = false;  // Which start records it has had.
   bool from_kernel = false;
-  bool unknown = false;  // Made for a PID no source has introduced.
+  bool unknown = false;       // Made for a PID no source has introduced.
+  bool in_container = false;  // Set by MarkInContainer.
   ModuleList modules{};
 };
 
@@ -74,6 +77,10 @@ class ProcessTracker {
 
   // The instance of `pid` at `time`, made when there is none.
   [[nodiscard]] ProcessInstance& At(std::uint32_t pid, std::int64_t time);
+  // The instance with ProcessInfo::id `id`; null once it was evicted.
+  [[nodiscard]] const ProcessInstance* Instance(std::uint32_t id) const;
+  // Sets the instance's in_container, if it is still there; whether it was not set before.
+  bool MarkInContainer(std::uint32_t id);
   // Kernel-Process's start; `image` is the NT path.
   ProcessInstance& Started(const ProcessKey& key, std::uint32_t parent_pid, std::wstring image,
                            std::int64_t time);
@@ -142,6 +149,8 @@ class ProcessTracker {
   // The instance a start record at `time` belongs to: one the other session's record, or an earlier
   // record of the PID, made, else a new one.
   ProcessInstance& StartedAt(const ProcessKey& key, std::int64_t time, Channel from);
+  // Finds the instance that started `process`, when it is not known yet.
+  void FindParent(ProcessInstance& process);
   void SetImage(ProcessInstance& process, std::wstring image);
   // Gives the process the image path `path` when it has that image's file name alone.
   void CompleteImage(ProcessInstance& process, std::wstring_view path);
@@ -151,9 +160,10 @@ class ProcessTracker {
 
   TrackerLimits limits_;
   std::int64_t join_window_;
-  std::map<std::uint32_t, ProcessInstance> instances_;       // By id, so the oldest first.
-  std::unordered_map<std::uint32_t, std::uint32_t> newest_;  // PID to id.
-  std::deque<std::uint32_t> ended_;                          // In the order they ended.
+  std::map<std::uint32_t, ProcessInstance> instances_;                // By id, so the oldest first.
+  std::unordered_map<std::uint32_t, std::uint32_t> newest_;           // PID to id.
+  std::unordered_map<std::uint32_t, std::uint32_t> evicted_running_;  // PID to id.
+  std::deque<std::uint32_t> ended_;                                   // In the order they ended.
   ModuleList kernel_modules_;
   std::deque<Unload> unloads_;  // KernelUnloaded's, the newest last.
   std::uint32_t next_id_ = 1;

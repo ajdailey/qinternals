@@ -33,7 +33,8 @@ at construction; a failed read leaves every type unknown, and those handles go t
 3. compares the object's type name (`NtQueryObject(ObjectTypeInformation)`, which takes no
    file-object lock) with the snapshot's, and gives a mismatch `kHandleClosed`: the holder closed
    the handle and an object of another type took the value. The check is the type only, not the
-   object address: a reuse by an object of the same type passes and is named;
+   object address: a reuse by an object of the same type passes and is named. `ResolveHeld` returns
+   the duplicate too, so that a caller can look up the address of the object that was named;
 4. names it by type:
 
 | Type | Name | Duplicate access |
@@ -58,7 +59,7 @@ pipe read, a synchronous directory change wait) blocks until the I/O completes. 
 enters `InCall::Run` around the name query and its device-name fallback, into buffers
 `native::ObjectNameQuery` and `native::DeviceNameQuery` allocated for the longest name, so the
 region allocates nothing and takes no lock. 250 ms (or the shorter deadline given
-to `ChooseNameSources`: 50 ms for the open objects of a capture's start) after the worker
+to `ChooseNameSources`: 50 ms for the open files of a capture's start) after the worker
 signals that it is inside the call, the caller ends the thread with `TerminateThread`, a replacement
 starts, and the handle's reason is `kPendingIo`. A worker that has not signaled is never ended
 ([workers README](../workers/README.md#terminable-worker)). Key names do not block and are read on

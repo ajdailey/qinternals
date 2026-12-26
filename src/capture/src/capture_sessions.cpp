@@ -6,11 +6,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "capture_shared.h"
@@ -18,6 +20,7 @@
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/decoders.h"
 #include "qi/capture/event.h"
+#include "qi/capture/key_block_names.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/record_channel.h"
@@ -25,10 +28,13 @@
 #include "qi/common/exception_text.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
+#include "qi/etw/classic_events.h"
 #include "qi/etw/consumer.h"
+#include "qi/etw/schema_cache.h"
 #include "qi/etw/session.h"
 #include "qi/etw/session_backend.h"
 #include "qi/etw/session_lock.h"
+#include "qi/native/etw_calls.h"
 
 namespace qi::capture {
 namespace {
@@ -45,6 +51,22 @@ constexpr std::uint32_t kErrorInvalidState = 5023;  // ERROR_INVALID_STATE
   return backend.Elevated() ? Result<void>()
                             : std::unexpected(Error::Win32(
                                   kErrorElevation, L"capture: administrator rights needed"));
+}
+
+// `lookup` with a WARN before each call: the schema cache makes one per kernel event kind without a
+// built-in layout, and it can hold the consumer for seconds.
+[[nodiscard]] etw::LayoutLookup Warned(etw::LayoutLookup lookup, LogSink& log) {
+  return [lookup = std::move(lookup), &log](const native::EtwEvent& event) {
+    const std::wstring_view event_class = event.provider == etw::kFileIoClass     ? L"FileIo"
+                                          : event.provider == etw::kRegistryClass ? L"Registry"
+                                          : event.provider == etw::kProcessClass  ? L"Process"
+                                                                                  : L"other";
+    log.Write(LogLevel::kWarn, L"capture",
+              std::format(L"no built-in layout for kernel event {} opcode {} version {}: asking "
+                          L"Windows, which can delay the capture",
+                          event_class, event.opcode, event.version));
+    return lookup(event);
+  };
 }
 
 // The open-handle snapshot of a start, or why there is none. Without session_lock.
@@ -131,9 +153,10 @@ Result<void> CaptureSessions::Shared::StartSessionsLocked(
   if (!manifest_source) {
     return std::unexpected(manifest_source.error());
   }
-  Result<std::shared_ptr<etw::TraceSource>> kernel_source = kernel->Open(
-      std::make_shared<CaptureSink>(KernelDecoders(), backend->Layouts(), kernel_records,
-                                    on_consumer(&Shared::MarkAttached, Channel::kKernel)));
+  Result<std::shared_ptr<etw::TraceSource>> kernel_source =
+      kernel->Open(std::make_shared<CaptureSink>(
+          KernelDecoders(), Warned(backend->Layouts(), *log), kernel_records,
+          on_consumer(&Shared::MarkAttached, Channel::kKernel)));
   if (!kernel_source) {
     return std::unexpected(kernel_source.error());
   }
@@ -223,7 +246,7 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
   }();
   if (open && (*open)->given_up != 0 && shared.log->Enabled(LogLevel::kInfo)) {
     shared.log->Write(LogLevel::kInfo, L"capture",
-                      std::format(L"open files and keys: {} name queries given up after {} ms",
+                      std::format(L"open files: {} name queries given up after {} ms",
                                   (*open)->given_up, kOpenObjectNameWait.count()));
   }
   const std::unique_lock lock = shared.session_lock.Lock();
@@ -325,6 +348,39 @@ std::shared_ptr<RecordChannel> CaptureSessions::kernel_channel() const {
 std::shared_ptr<const OpenObjects> CaptureSessions::open_objects() const {
   const std::scoped_lock lock(shared_->view_mutex);
   return shared_->open;
+}
+
+OpenKeys CaptureSessions::ReadOpenKeys(const std::stop_token& stop) {
+  const std::shared_ptr<Shared> owner = shared_;
+  OpenKeys open;
+  try {
+    open = owner->backend->ReadOpenKeys(stop);
+  } catch (...) {
+    open = {};
+    open.incomplete = CurrentExceptionText();
+  }
+  if (!open.incomplete.empty() && !stop.stop_requested()) {
+    owner->log->Write(
+        LogLevel::kWarn, L"capture",
+        L"open registry keys, rows of the others lack the start of the path: " + open.incomplete);
+  }
+  return open;
+}
+
+KeyBlockNames CaptureSessions::ReadKeyBlocks(const std::stop_token& stop) {
+  const std::shared_ptr<Shared> owner = shared_;
+  KeyBlockNames blocks;
+  try {
+    blocks = owner->key_rundown.Read(stop);
+  } catch (...) {
+    blocks = {.names = {}, .incomplete = CurrentExceptionText()};
+  }
+  if (!blocks.incomplete.empty() && !stop.stop_requested()) {
+    owner->log->Write(LogLevel::kWarn, L"capture",
+                      L"registry key rundown, rows of some keys lack the start of the path: " +
+                          blocks.incomplete);
+  }
+  return blocks;
 }
 
 void CaptureSessions::ReleaseRecords() noexcept {

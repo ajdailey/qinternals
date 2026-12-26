@@ -9,8 +9,8 @@
 #include "qi/enrich/file_facts.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_layout.h"
+#include "qi/snapshot/process_activity.h"
 #include "qi/snapshot/process_snapshot.h"
-#include "qi/snapshot/process_traffic.h"
 
 namespace qi::snapshot {
 
@@ -24,6 +24,7 @@ struct SortInputs {
   const PseudoRowNames* names = nullptr;
   const enrich::FileFacts* file = nullptr;
   const ProcessTraffic* traffic = nullptr;
+  const ProcessDisk* disk = nullptr;
 };
 
 // The Idle and Interrupts rows, which have no process behind them.
@@ -31,15 +32,17 @@ struct SortInputs {
   return row.kind == RowKind::kIdle || row.kind == RowKind::kInterrupts;
 }
 
-// `row`'s send plus receive rate; nullopt for a pseudo row, whose cell is blank, and for a process
+// `row`'s rate, both directions; nullopt for a pseudo row, whose cell is blank, and for a process
 // the session did not count.
-[[nodiscard]] inline std::optional<std::uint64_t> NetworkRateOf(const ProcessRow& row,
-                                                                const ProcessTraffic* traffic) {
-  return traffic != nullptr && !IsPseudo(row) ? traffic->RateOf(row.key.pid) : std::nullopt;
+template <typename Counts>
+[[nodiscard]] std::optional<std::uint64_t> CountedRateOf(const ProcessRow& row,
+                                                         const ProcessActivity<Counts>* counted) {
+  return counted != nullptr && !IsPseudo(row) ? counted->RateOf(row.key) : std::nullopt;
 }
 
-// `row`'s value in `column`. kMemoryPercent sorts as the private working set, kNetwork by send
-// plus receive rate, a process the session did not count without a value.
+// `row`'s value in `column`. kMemoryPercent sorts as the private working set, kNetwork and
+// kDisk by the rate of both directions: 0 for a row the table does not count, pseudo rows
+// included, and no value without a table.
 [[nodiscard]] SortValue SortValueOf(const ProcessRow& row, ProcessColumn column,
                                     const SortInputs& inputs);
 // Two values of one column, both known; texts without case.
