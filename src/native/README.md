@@ -336,6 +336,9 @@ an MD2 or MD4 hash is refused (`WTD_DISABLE_MD2_MD4`).
   the machine's chain engine (`HCCE_LOCAL_MACHINE`) for the root of each chain, the time stamp's too. A
   root it does not trust sets `kChainUntrustedRoot`, and `kTrustUntrustedRoot` in place of code 0. The
   roots of a domain's policy and of an enterprise are in the machine's stores and stay trusted.
+- `RootErrors` judges that root at the time `WinVerifyTrust` checked the signer (`sftVerifyAsOf`).
+  Windows distrusts some expired roots from a date on, and a file stamped before it stays valid. No
+  time makes a root trusted that is not in the machine's stores.
 - For a file without a signature, a catalog search that does not reach its end fails the call, unless
   it has found a signer.
 
@@ -695,7 +698,7 @@ The executable is `qi_native_test` where the area names no other.
 | `FileIdentityTest` | With `FileIdInfo` failing as on FAT32, a FAT32 volume's ID is the volume serial and file index; an NTFS volume, a failed file system read, a failed `GetFileInformationByHandle` and another `FileIdInfo` error give an error |
 | `OpenFileTest` | Opened with read sharing alone, a file cannot be renamed and another reader still opens it; a replaced file is read as it was opened; a write by another program shows in a second identity, one of the same size with its last write time set back too; a pipe server can only identify the reader; the final path as an NT device path |
 | `CatalogSearchTest`, `DecidingSignatureTest` | Over fake searches: SHA-1 after SHA-256, the catalog that decides among several, a search that fails part way; which of the file's own results are searched for, and that only a catalog that verifies replaces one |
-| `SignatureChainTest` | A chain whose root the machine does not trust, made by a chain engine with that root alone: the code of an untrusted root in place of 0, any other code kept |
+| `SignatureChainTest` | A chain whose root the machine does not trust, made by a chain engine with that root alone: the code of an untrusted root in place of 0, at any time, any other code kept; an expired root judged at its signer's time |
 | `ConsoleOutputTest` | Into a file as stdout: a lone surrogate replaced and the output going on, exact CSV, marked text; marks in every line for a console |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
