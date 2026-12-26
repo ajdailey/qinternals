@@ -22,16 +22,17 @@ namespace qi::settings {
 //
 // Load returns defaults when the file is missing or cannot be used:
 // - Malformed or over kSettingsFileCap: one WARN; the first Save copies the file to
-//   qinternals.conf.invalid before writing. A copy that fails disables saving with one ERROR, so
-//   the file is never lost.
+//   qinternals.conf.invalid before writing. A copy that fails, but for a file in use, disables
+//   saving with one ERROR, so the file is never lost.
 // - Written by a later version (`version` above 1), a read error (sharing, access, a link), or a
 //   settings folder Hold refuses (a junction, the executable's folder): one WARN and saving
 //   disabled for the run; the file is never overwritten.
-// A Save whose folder Hold fails (refused, or missing and not creatable) or whose write is refused
-// for access (a read-only folder or medium, a file another program has open) disables saving with
-// one WARN. Another failed write (a full disk) is one ERROR, and the next Save writes again. Once
-// disabled, Save fails without logging. A folder missing at Load leaves saving enabled; the first
-// Save creates it.
+// A Save whose folder Hold refuses, or cannot create, or whose write is refused for access (a
+// folder, file or medium this user cannot write) disables saving with one WARN. Once disabled, Save
+// fails without logging. Any other failure, such as a file another program has open
+// (ERROR_SHARING_VIOLATION) or a full disk, leaves saving enabled: one WARN for the failures up to
+// the next save that succeeds. A folder missing at Load leaves saving enabled; the first Save
+// creates it.
 class SettingsStore {
  public:
   // Writes the file `name` in `folder`, whole or not at all.
@@ -57,11 +58,14 @@ class SettingsStore {
  private:
   void Log(LogLevel level, const std::wstring& message) const noexcept;
   void Disable(const Error& error, const std::wstring& message);
+  // A failed save that leaves saving enabled: one WARN until a save succeeds. Returns the error.
+  [[nodiscard]] Result<void> NotSaved(const Error& error);
 
   const SettingsLocation* location_;
   LogSink* log_;
   Writer write_;
   bool quarantine_ = false;  // Copy the file to .invalid before the first save.
+  bool failing_ = false;     // The last save failed, with saving enabled.
   std::optional<Error> disabled_;
 };
 

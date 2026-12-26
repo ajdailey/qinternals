@@ -301,7 +301,9 @@ TEST(ReplacingFileTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
     Result<ReplacingFile> file = ReplacingFile::Create(path);
     ASSERT_TRUE(file);
     EXPECT_TRUE(file->Write(Bytes("new")));
-    EXPECT_FALSE(file->Commit()) << sharing;
+    const Result<void> replaced = file->Commit();
+    ASSERT_FALSE(replaced) << sharing;
+    EXPECT_EQ(replaced.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
   }
   EXPECT_TRUE(Check(path)) << "the readers are closed";
   EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");

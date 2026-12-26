@@ -75,7 +75,7 @@ class ReplacingFile {
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes);
   // Flushes the file and renames it to the path, over a file there. A rename that fails because
   // another program has that file open, whatever it shares, or holds an opportunistic lock on it
-  // is tried 10 times, about 280 ms in all.
+  // is tried 10 times, about 280 ms in all, and then ERROR_SHARING_VIOLATION.
   // `stop` is looked at after the flush and before each try: ERROR_CANCELLED once requested. The
   // last call: after a failure the path is unchanged and the temporary file is deleted.
   [[nodiscard]] Result<void> Commit(const std::stop_token& stop = {});

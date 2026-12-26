@@ -3,7 +3,9 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
+#include "qi/common/error.h"
 #include "qi/native/values.h"
 #include "qi/services/busy.h"
 #include "qi/services/network_choices.h"
@@ -58,6 +60,14 @@ struct ProcessesViewChoice {
   friend bool operator==(const ProcessesViewChoice&, const ProcessesViewChoice&) = default;
 };
 
+// Whether the choices reach the settings file.
+struct SaveState {
+  std::optional<Error> error{};  // Why the last save failed; none: it succeeded.
+  // The error lasts for the run: no choice is saved. Otherwise the choices are kept and a later
+  // save writes them.
+  bool for_the_run = false;
+};
+
 // The settings the controllers change, and Windows' app mode. Called on the controller thread.
 class SettingsService : public NetworkChoices {
  public:
@@ -71,7 +81,9 @@ class SettingsService : public NetworkChoices {
   // The theme qinternals.conf held at start.
   [[nodiscard]] virtual ThemeChoice theme() const = 0;
   // Continuous: saves `theme` as view.theme on the I/O pool. Saves run one at a time, each
-  // writing the newest settings; a failure is logged at WARN by the store.
+  // writing the newest settings; a failure is logged at WARN by the store. A choice that was not
+  // saved is kept: a few tries follow, then the next choice, Flush and the end of the program write
+  // it.
   virtual void SaveTheme(ThemeChoice theme) = 0;
   // The Processes tab's choices qinternals.conf held at start.
   [[nodiscard]] virtual ProcessesViewChoice processes_view() const = 0;
@@ -91,6 +103,11 @@ class SettingsService : public NetworkChoices {
   // write met it, and only that one: a caller that asks again goes on without the choice.
   [[nodiscard]] virtual Ticket Flush(std::uint64_t generation, BusyGuard busy,
                                      Completion<void> done) = 0;
+  // Continuous: the first of several failed saves, a failure that turns out to last for the run,
+  // and the save that ends them, coalesced, until StopWatchingSaves or a later WatchSaves, which
+  // replaces `updates`. Nothing while every save succeeds.
+  virtual void WatchSaves(std::uint64_t generation, Updates<SaveState> updates) = 0;
+  virtual void StopWatchingSaves() = 0;
   // Continuous: whether Windows' app mode is dark, read on the I/O pool. `background` must not
   // raise the busy count (Busy::kContinuous, or empty); otherwise std::logic_error and nothing
   // runs. It is released on the controller thread before `done` runs.

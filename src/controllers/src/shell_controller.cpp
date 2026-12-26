@@ -19,8 +19,8 @@ namespace {
 using services::ThemeChoice;
 
 // Operation kinds: one generation and in-flight count each.
-enum class Operation : std::uint8_t { kAppMode, kRestart, kFileLocation };
-constexpr std::size_t kOperationCount = 3;
+enum class Operation : std::uint8_t { kAppMode, kRestart, kFileLocation, kSaves };
+constexpr std::size_t kOperationCount = 4;
 
 [[nodiscard]] constexpr std::size_t KindOf(Operation operation) noexcept {
   return static_cast<std::size_t>(operation);
@@ -91,6 +91,9 @@ ShellController::~ShellController() {
     app_mode_.Cancel();
     restart_.Cancel();
     file_location_.Cancel();
+    if (started_) {
+      service_.StopWatchingSaves();
+    }
   }
 }
 
@@ -99,6 +102,11 @@ void ShellController::Start() {
     return;
   }
   started_ = true;
+  service_.WatchSaves(
+      NextGeneration(KindOf(Operation::kSaves)),
+      WhileAlive([this](std::uint64_t generation, const services::SaveState& state) {
+        OnSaves(generation, state);
+      }));
   if (!facts_.dark_available) {
     Notify(NoticeKind::kDarkUnavailable, {}, false);
     return;
@@ -120,7 +128,22 @@ void ShellController::Stop() {
   restart_ = services::Ticket();
   file_location_.Cancel();
   file_location_ = services::Ticket();
+  if (started_) {
+    service_.StopWatchingSaves();
+  }
   Publish();
+}
+
+void ShellController::OnSaves(std::uint64_t generation, const services::SaveState& state) {
+  if (stopped() || !IsCurrent(KindOf(Operation::kSaves), generation)) {
+    return;
+  }
+  if (state.error) {
+    Notify(state.for_the_run ? NoticeKind::kSettingsUnsavable : NoticeKind::kSettingsUnsaved,
+           state.error->ToString(), true);
+  } else if (notice_ && notice_->kind == NoticeKind::kSettingsUnsaved) {
+    DismissNotice(notice_->serial);
+  }
 }
 
 void ShellController::RestartAsAdministrator() {

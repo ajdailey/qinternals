@@ -101,6 +101,15 @@ struct ReplacingFile::State {
     return detail::RenameWithin(
         {.file = file.get(), .folder = folder.get(), .name = to, .replace = replace});
   }
+  // One rename to the file asked for, over a file there. A file that is in use has an error of its
+  // own, which a caller can tell from a folder or file that refuses the user.
+  [[nodiscard]] std::uint32_t Replace() const {
+    return detail::RenameWithin({.file = file.get(),
+                                 .folder = folder.get(),
+                                 .name = name,
+                                 .replace = true,
+                                 .in_use = ERROR_SHARING_VIOLATION});
+  }
   // The file has its last name. The flush writes the rename through; its failure undoes nothing.
   void Placed() noexcept {
     placed = true;
@@ -253,11 +262,12 @@ Result<void> ReplacingFile::Commit(const std::stop_token& stop) {
     return std::unexpected(finished.error());
   }
   State& state = **finished;
-  const std::uint32_t moved =
-      TryWhileInUse(stop, [&state] { return state.Rename(state.name, true); });
+  const std::uint32_t moved = TryWhileInUse(stop, [&state] { return state.Replace(); });
   if (moved != ERROR_SUCCESS) {
-    return std::unexpected(
-        Error::Win32(moved, std::format(L"rename to {}", state.Path(state.name))));
+    return std::unexpected(Error::Win32(
+        moved, std::format(L"rename to {}{}", state.Path(state.name),
+                           moved == ERROR_SHARING_VIOLATION ? L": another program has the file open"
+                                                            : L"")));
   }
   state.Placed();
   return {};

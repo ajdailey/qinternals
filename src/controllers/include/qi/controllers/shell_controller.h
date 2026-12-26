@@ -131,6 +131,8 @@ class ShellController final : public ControllerBase, public Notices {
  private:
   void ReadAppMode();
   void OnAppMode(std::uint64_t generation, Result<bool> dark);
+  // A failed save is a warning notice, one until a save succeeds, which clears it.
+  void OnSaves(std::uint64_t generation, const services::SaveState& state);
   void OnFlushed(std::uint64_t generation, const Result<void>& saved);
   void OnRestarted(std::uint64_t generation, const Result<void>& started);
   [[nodiscard]] bool Enabled(ShellCommand command) const;

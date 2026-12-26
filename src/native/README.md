@@ -222,7 +222,9 @@ verified on a OneDrive folder).
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
 - `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target; the
-  rename is tried 10 times 25 ms apart on a sharing violation or access denied. It flushes every
+  rename is tried 10 times 25 ms apart on a sharing violation or access denied. `Commit` fails with
+  `ERROR_SHARING_VIOLATION` when another program has the target open, and with `ERROR_ACCESS_DENIED`
+  when the user may not replace it. It flushes every
   16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
   before each try.
 - `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes

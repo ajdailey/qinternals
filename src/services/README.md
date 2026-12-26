@@ -78,6 +78,7 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `<site> result` | A `Delivery`: the result of the submission site of that name in the [busy coverage table](#busy-coverage), such as `handle search result` |
 | `process watch` | `ProcessService::Watch` |
 | `warnings watch` | `LogService::WatchWarnings` |
+| `saves watch` | `SettingsService::WatchSaves` |
 | `handle batch` | `HandleService::Search`: a batch of rows |
 | `file facts answers` | A `FileFactsFeed`: the answers since the last delivery |
 | `module check progress` | `ModuleService::Search` with a check: the files checked so far |
@@ -338,6 +339,7 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `SettingsService::SaveTheme` | I/O | Continuous | Nothing: saves `view.theme` |
 | `SettingsService::SaveSignatureOptions` | I/O | Continuous | Nothing: saves the `signatures.` keys |
 | `SettingsService::SaveProcessesView` | I/O | Continuous | Nothing: saves the `processes.` keys ([settings README](../settings/README.md)) |
+| `SettingsService::WatchSaves` | The saving thread | Continuous | The first of several failed saves, a failure that turns out to last for the run, and the save that ends them, coalesced |
 | `SettingsService::Flush` | I/O | Busy | Whether the choices are in the file ([Settings flush](#settings-flush)) |
 | `RestartService::Restart` | I/O | Busy | Success once the elevated instance's window shows ([Elevated restart](#elevated-restart)) |
 | `SymbolService::Test` | I/O | Busy | The name of `NtClose` in this system's `ntdll.dll`, from its PDB found in the cache or downloaded ([Symbols](#symbols)) |
@@ -354,6 +356,11 @@ file yet. Its result does not depend on whether a queued save or the flush meets
 | Every choice saved, or none made since the load; no settings folder | Writes nothing, succeeds |
 | A choice not saved, saving enabled | Writes, and completes with the write's result; a failure leaves the choice for the next flush to write |
 | A choice not saved, saving disabled, by this write or before it ([settings README](../settings/README.md#load-and-save)) | Fails once, then succeeds: a folder that refuses writes stops Restart as Administrator only once per unsaved choice |
+
+A choice whose save fails while saving stays enabled, such as with the file open in another program,
+is kept. `SharedSettings` tries again 3 times, 10 s apart, after each failed save of a choice or
+flush, and then ends its timer. Later the next choice, a `Flush` or the end of the program saves it:
+the shutdown's `settings` step makes one more save once the workers are joined.
 
 ### Open File Location
 
@@ -493,6 +500,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `file-location` | Continuous | The `qi-file-location` thread of `FileService::OpenFileLocation`, held by a server that does not answer |
 | `app mode` | Continuous | `SettingsService::ReadAppMode` |
 | `save settings` | Continuous | The shared settings' one save at a time |
+| `retry settings save` | Continuous | The shared settings' tries after a save that failed |
 | `flush settings` | Busy | `SettingsService::Flush` |
 | `restart elevated` | Busy | `RestartService::Restart` |
 | `elevate` | Continuous | The `qi-elevate` thread of `RestartService::Restart`, held by the administrator prompt |
@@ -525,6 +533,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `SymbolServiceTest` | Each refused choice, a hand-edited value read as its default, the keys `Apply` saves, the bundle's bytes without the URL (after the save is in the file) and without an empty withheld line, Test without an engine, a stopped Test keeping the PDB held until its lookup ends, Open creating the cache owner-only and Clear Cache emptying the layout |
 | `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location is blocked, stays within the join bound; a second file location refused meanwhile |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
+| `HeldSettingsTest` | With the settings file open in another handle: a choice kept and written by the next one, by a flush, by a try of the timer or at the exit; one WARN and one report for all failures; the tries end; an exit with the file still held leaves it whole |
 | `AbandonableCallTest` | The answer, also after the waiting task gave up (its process is closed); no call after a stop; what the call holds released before the answer |
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |

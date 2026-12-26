@@ -17,6 +17,7 @@ constexpr std::uint32_t kFileNotFound = 2;    // ERROR_FILE_NOT_FOUND
 constexpr std::uint32_t kPathNotFound = 3;    // ERROR_PATH_NOT_FOUND
 constexpr std::uint32_t kAccessDenied = 5;    // ERROR_ACCESS_DENIED
 constexpr std::uint32_t kWriteProtect = 19;   // ERROR_WRITE_PROTECT
+constexpr std::uint32_t kSharing = 32;        // ERROR_SHARING_VIOLATION
 constexpr std::uint32_t kFileTooLarge = 223;  // ERROR_FILE_TOO_LARGE
 constexpr std::uint32_t kInvalidData = 13;    // ERROR_INVALID_DATA
 // The largest file the quarantine copies; a larger one disables saving instead.
@@ -54,6 +55,13 @@ void SettingsStore::Log(LogLevel level, const std::wstring& message) const noexc
 void SettingsStore::Disable(const Error& error, const std::wstring& message) {
   disabled_ = error;
   Log(LogLevel::kWarn, message);
+}
+
+Result<void> SettingsStore::NotSaved(const Error& error) {
+  Log(failing_ ? LogLevel::kDebug : LogLevel::kWarn,
+      std::format(L"settings not saved, a later save tries again: {}", error.ToString()));
+  failing_ = true;
+  return std::unexpected(error);
 }
 
 Settings SettingsStore::Load() {
@@ -112,15 +120,16 @@ Result<void> SettingsStore::Save(const Settings& settings) {
   const std::expected<std::vector<std::byte>, SettingsError> bytes =
       SerializeSettings(settings.values());
   if (!bytes) {
-    const Error error = Error::Win32(
+    return NotSaved(Error::Win32(
         bytes.error().problem == SettingsProblem::kTooLarge ? kFileTooLarge : kInvalidData,
-        std::format(L"save {}: {}", kSettingsFileName, ProblemText(bytes.error().problem)));
-    Log(LogLevel::kWarn, error.ToString());
-    return std::unexpected(error);
+        std::format(L"save {}: {}", kSettingsFileName, ProblemText(bytes.error().problem))));
   }
   // Held through the copy and the replace, which work on names in it.
   const Result<native::HeldDirectory> folder = location_->Hold(Create::kIfMissing);
   if (!folder) {
+    if (folder.error().code() == kSharing) {
+      return NotSaved(folder.error());
+    }
     // A refused or unusable folder stays so for the run: one WARN, not one ERROR per save.
     Disable(folder.error(),
             std::format(L"settings saving disabled: {}", folder.error().ToString()));
@@ -136,6 +145,9 @@ Result<void> SettingsStore::Save(const Settings& settings) {
                                          : Result<void>(std::unexpected(original.error()));
     if (!copied) {
       const std::uint32_t code = copied.error().code();
+      if (code == kSharing) {
+        return NotSaved(copied.error());
+      }
       if (code != kFileNotFound && code != kPathNotFound) {
         // The original stays; nothing is saved over it this run.
         disabled_ = copied.error();
@@ -153,10 +165,13 @@ Result<void> SettingsStore::Save(const Settings& settings) {
     if (code == kAccessDenied || code == kWriteProtect) {
       Disable(written.error(),
               std::format(L"settings saving disabled: {}", written.error().ToString()));
-    } else {
-      Log(LogLevel::kError, std::format(L"settings not saved: {}", written.error().ToString()));
+      return std::unexpected(written.error());
     }
-    return std::unexpected(written.error());
+    return NotSaved(written.error());
+  }
+  if (failing_) {
+    failing_ = false;
+    Log(LogLevel::kInfo, L"settings saved again");
   }
   return {};
 }

@@ -4,17 +4,16 @@
 
 #include <chrono>
 #include <expected>
-#include <format>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <utility>
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
-#include "qi/common/log_sink.h"
-#include "qi/log/log.h"
 #include "qi/services/operation.h"
+#include "qi/services/settings_service.h"
 #include "qi/services/shell_services.h"
 #include "qi/settings/settings.h"
 #include "qi/settings/store.h"
@@ -29,8 +28,13 @@ constexpr std::chrono::milliseconds kSavePoll{10};
 
 }  // namespace
 
-SharedSettings::SharedSettings(ShellContext context, settings::Settings initial)
-    : context_(std::move(context)), current_(std::move(initial)) {}
+SharedSettings::SharedSettings(ShellContext context, settings::Settings initial,
+                               SaveRetries retries)
+    : context_(std::move(context)), retries_(retries), current_(std::move(initial)) {}
+
+void SharedSettings::SetSaveListener(std::function<void(const SaveState&)> listener) {
+  listener_ = std::move(listener);
+}
 
 settings::Settings SharedSettings::current() const {
   const std::scoped_lock lock(mutex_);
@@ -92,9 +96,14 @@ Result<void> SharedSettings::Flush(const std::stop_token& stop) {
     }
   }
   Result<void> saved = SaveCurrent();
-  if (!saved && context_.store->saving_disabled()) {
+  if (saved) {
+    return saved;
+  }
+  if (context_.store->saving_disabled()) {
     const std::scoped_lock lock(mutex_);
     unsaved_ = false;  // Reported here; no later write can save it.
+  } else {
+    Retry();
   }
   return saved;
 }
@@ -115,7 +124,7 @@ void SharedSettings::SaveDirty() {
       }
     }
     if (const Result<void> saved = SaveCurrent(); !saved) {
-      continue;  // Logged; a flush or a later change saves again.
+      Retry();
     }
   }
 }
@@ -130,11 +139,75 @@ Result<void> SharedSettings::SaveCurrent() {
   if (saved) {
     const std::scoped_lock lock(mutex_);
     unsaved_ = false;
-  } else if (!context_.store->saving_disabled()) {  // Else the store logged it.
-    context_.log->Write(LogLevel::kWarn, L"services",
-                        std::format(L"settings not saved: {}", saved.error().ToString()));
   }
+  Report(saved);
   return saved;
+}
+
+void SharedSettings::Report(const Result<void>& saved) {
+  std::optional<bool> now;
+  if (!saved) {
+    now = context_.store->saving_disabled();
+  }
+  if (std::exchange(reported_, now) == now || !listener_) {
+    return;
+  }
+  listener_({.error = saved ? std::nullopt : std::optional(saved.error()),
+             .for_the_run = now.value_or(false)});
+}
+
+void SharedSettings::Retry() {
+  if (context_.store->saving_disabled()) {
+    return;
+  }
+  tries_left_ = retries_.tries;
+  if (retry_timer_) {
+    return;
+  }
+  const workers::TimerHandle timer =
+      context_.workers->Every(retries_.period, workers::Pool::kIo, L"retry settings save",
+                              [weak = weak_from_this()](const std::stop_token& /*stop*/) {
+                                if (const std::shared_ptr<SharedSettings> self = weak.lock()) {
+                                  self->RetrySave();
+                                }
+                              });
+  if (timer.valid()) {  // Refused once the shutdown began: SaveAtExit follows.
+    retry_timer_ = timer;
+  }
+}
+
+void SharedSettings::RetrySave() {
+  const std::scoped_lock running(run_mutex_);
+  bool unsaved = false;
+  {
+    const std::scoped_lock lock(mutex_);
+    unsaved = unsaved_;
+  }
+  if (retry_timer_ && (!unsaved || --tries_left_ <= 0)) {
+    retry_timer_->Cancel();  // Before the save, which can throw.
+    retry_timer_.reset();
+  } else if (!retry_timer_) {
+    return;  // A run already due when the timer ended.
+  }
+  if (unsaved) {
+    [[maybe_unused]] const Result<void> saved = SaveCurrent();  // Logged and reported there.
+  }
+}
+
+void SharedSettings::SaveAtExit() {
+  // Not locked: a worker that outlived the join is still in its save.
+  const std::unique_lock running(run_mutex_, std::try_to_lock);
+  if (!running || context_.store == nullptr || context_.store->saving_disabled()) {
+    return;
+  }
+  bool unsaved = false;
+  {
+    const std::scoped_lock lock(mutex_);
+    unsaved = dirty_ || unsaved_;
+  }
+  if (unsaved) {
+    [[maybe_unused]] const Result<void> saved = SaveCurrent();  // Logged and reported there.
+  }
 }
 
 }  // namespace qi::services::detail

@@ -122,7 +122,11 @@ class ServiceBase {
 class ShellSettingsService final : public SettingsService, ServiceBase {
  public:
   ShellSettingsService(ShellContext shell, std::shared_ptr<SharedSettings> shared)
-      : ServiceBase(std::move(shell)), shared_(std::move(shared)) {}
+      : ServiceBase(std::move(shell)),
+        shared_(std::move(shared)),
+        saves_(*context().dispatcher, L"saves watch") {
+    shared_->SetSaveListener([watch = saves_](const SaveState& state) { watch.Offer(state); });
+  }
 
   [[nodiscard]] ThemeChoice theme() const override { return ChoiceOf(shared_->current().theme()); }
 
@@ -188,6 +192,11 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
             [shared = shared_](const std::stop_token& stop) { return shared->Flush(stop); })));
   }
 
+  void WatchSaves(std::uint64_t generation, Updates<SaveState> updates) override {
+    saves_.Watch(generation, std::move(updates));
+  }
+  void StopWatchingSaves() override { saves_.Stop(); }
+
   Ticket ReadAppMode(std::uint64_t generation, BusyGuard background,
                      Completion<bool> done) override {
     return TicketOf(context().workers->Submit(
@@ -208,6 +217,7 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
 
  private:
   std::shared_ptr<SharedSettings> shared_;
+  detail::CoalescedWatch<SaveState> saves_;
 };
 
 // The About lines as text, one fact per line.
@@ -462,6 +472,12 @@ class ShellFileService final : public FileService, ServiceBase {
 
 ShellServices MakeShellServices(const ShellContext& context, const settings::Settings& initial) {
   const auto shared = std::make_shared<SharedSettings>(context, initial);
+  context.workers->AddShutdownStep(workers::Phase::kRelease, L"settings",
+                                   [weak = std::weak_ptr(shared)] {
+                                     if (const auto settings = weak.lock()) {
+                                       settings->SaveAtExit();
+                                     }
+                                   });
   return {.settings = std::make_unique<ShellSettingsService>(context, shared),
           .log = std::make_unique<ShellLogService>(context, shared),
           .about = std::make_unique<ShellAboutService>(context),

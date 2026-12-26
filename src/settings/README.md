@@ -88,15 +88,30 @@ the file:
 
 | File | Load | Saves |
 |---|---|---|
-| Malformed or over 1 MiB | One WARN | The first copies the file to `qinternals.conf.invalid`; a failed copy disables saving with one ERROR |
+| Malformed or over 1 MiB | One WARN | The first copies the file to `qinternals.conf.invalid`; for a copy that fails, see the next table |
 | `version` above 1 (a later QInternals) | One WARN | Disabled: the file is never overwritten |
 | Not readable (sharing, access) | One WARN | Disabled for the run, no quarantine |
 
 `Save` writes a temporary file in the same folder and renames it to the file
 (`native::WriteFileReplacing`, tried 10 times 25 ms apart on a sharing violation or access denied).
-Access denied, which is also the error while another program has the file open, or a write-protected
-medium disables saving with one WARN; later saves fail without logging. Another failed write, such as
-a full disk, is one ERROR and leaves saving enabled. The store takes one call at a time.
+The store takes one call at a time.
+
+A failed save disables saving for the run only when trying again would fail alike or lose data:
+
+| Failure | Saving |
+|---|---|
+| The settings folder is refused (a link, the executable's folder in installed mode) or cannot be created | Disabled, one WARN |
+| Access denied: this user may not write the folder or the file, the file is read-only, or a folder has its name | Disabled, one WARN |
+| A write-protected medium | Disabled, one WARN |
+| The copy to `qinternals.conf.invalid` fails, but for a file in use | Disabled, one ERROR |
+| `ERROR_SHARING_VIOLATION`: another program has the file, its copy or the folder open | Enabled |
+| Any other, such as a full disk | Enabled |
+
+While saving stays enabled, the first failure is one WARN and the next ones are DEBUG until a save
+succeeds, which is one INFO line. The caller saves again
+([services README](../services/README.md#settings-flush)). Once disabled, `Save` fails without
+logging. A file that `Load` could not read disables saving also when another program only had it open: its
+choices are unknown, and a save would replace them.
 
 ## Testing
 

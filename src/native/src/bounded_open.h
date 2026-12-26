@@ -61,16 +61,18 @@ struct Renaming {
   HANDLE folder = nullptr;  // The folder the name is in; null: the file's own.
   std::wstring_view name{};
   bool replace = false;  // Over a file that has the name.
+  // RenameWithin's error while another program has the file to be replaced open; the default is
+  // MoveFileExW's.
+  std::uint32_t in_use = ERROR_ACCESS_DENIED;
 };
 
 // Renames a file. Resolves no path. The NTSTATUS.
 [[nodiscard]] NTSTATUS SetName(const Renaming& renaming);
 
-// SetName within `folder`, not null, which holds the file. ERROR_SUCCESS or the Win32 error, with
-// MoveFileExW's meaning: ERROR_ACCESS_DENIED while another program has the file to be replaced
-// open, ERROR_ALREADY_EXISTS for a taken name without `replace`. A file to be replaced is first
-// opened without sharing, so that one with an opportunistic lock does not hold the rename up; a
-// lock taken between the two calls still can.
+// SetName within `folder`, not null, which holds the file. ERROR_SUCCESS or the Win32 error:
+// `in_use` while another program has the file to be replaced open, ERROR_ALREADY_EXISTS for a taken
+// name without `replace`. A file to be replaced is first opened without sharing, so that one with
+// an opportunistic lock does not hold the rename up; a lock taken between the two calls still can.
 [[nodiscard]] std::uint32_t RenameWithin(const Renaming& renaming);
 
 // Marks the open `file` (DELETE access) for deletion when its handles close.

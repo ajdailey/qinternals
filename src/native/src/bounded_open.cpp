@@ -198,7 +198,7 @@ std::uint32_t RenameWithin(const Renaming& renaming) {
         OpenRelative(renaming.folder, renaming.name, std::wstring(renaming.name),
                      {.access = DELETE, .wait_for_oplock = false});
     if (!target && target.error().code() == ERROR_SHARING_VIOLATION) {
-      return ERROR_ACCESS_DENIED;
+      return renaming.in_use;
     }
     // Closed here. Any other failure is the rename's to tell.
   }
