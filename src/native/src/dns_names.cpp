@@ -24,8 +24,10 @@ namespace qi::native {
 namespace {
 
 // DNS and the hosts file only: no NetBIOS, no multicast (LLMNR, mDNS), and the name as it is, with
-// no suffix of this computer added.
-constexpr ULONG64 kDnsOnly = DNS_QUERY_NO_NETBT | DNS_QUERY_NO_MULTICAST | DNS_QUERY_TREAT_AS_FQDN;
+// no suffix of this computer added. DNS_QUERY_DISABLE_IDN_ENCODING treats an xn-- name as the ASCII
+// text it is.
+constexpr ULONG64 kDnsOnly = DNS_QUERY_NO_NETBT | DNS_QUERY_NO_MULTICAST | DNS_QUERY_TREAT_AS_FQDN |
+                             DNS_QUERY_DISABLE_IDN_ENCODING;
 
 struct FreeRecords {
   void operator()(DNS_RECORDW* records) const noexcept { DnsFree(records, DnsFreeRecordList); }

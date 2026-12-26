@@ -2,6 +2,7 @@ qi_add_core_library(
   native
   src/bounded_open.cpp
   src/catalog_search.cpp
+  src/character_kind.cpp
   src/compression.cpp
   src/console_control.cpp
   src/console_output.cpp
@@ -95,6 +96,7 @@ target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi:
 qi_add_test(
   native
   test/catalog_search_test.cpp
+  test/character_kind_test.cpp
   test/compression_test.cpp
   test/console_output_test.cpp
   test/disk_counters_test.cpp

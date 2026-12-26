@@ -19,6 +19,9 @@
 #include <utility>
 #include <vector>
 
+#include "qi/common/utf16.h"
+#include "qi/common/visible_text.h"
+#include "qi/native/character_kind.h"
 #include "qi/workers/operation.h"
 
 namespace qi::enrich {
@@ -77,6 +80,38 @@ bool IsHostName(std::wstring_view name) noexcept {
          std::ranges::all_of(name, [kPunctuation](wchar_t c) {
            return IsLetter(c) || IsDigit(c) || kPunctuation.contains(c);
          });
+}
+
+bool IsOwnNetworkName(std::wstring_view name) {
+  constexpr std::size_t kMostUnits = 254;  // With the root's dot.
+  constexpr char32_t kFirstOther = 0x80;
+  constexpr wchar_t kAnyLetter = L'm';  // No hexadecimal digit.
+  if (name.size() > kMostUnits || VisibleText(std::wstring(name)) != name) {
+    return false;
+  }
+  std::wstring ascii;  // `name` with an ASCII letter or digit for each other one, without marks.
+  for (std::span<const wchar_t> rest(name); !rest.empty();) {
+    const Utf16Character next = FirstCharacter(rest);
+    rest = rest.subspan(next.units);
+    if (next.value < kFirstOther) {
+      ascii.push_back(static_cast<wchar_t>(next.value));
+      continue;
+    }
+    const native::CharacterFacts facts = native::FactsOf(next.value);
+    switch (facts.kind) {
+      case native::CharacterKind::kLetter:
+        ascii.push_back(kAnyLetter);
+        break;
+      case native::CharacterKind::kDigit:
+        ascii.push_back(static_cast<wchar_t>(L'0' + facts.digit));
+        break;
+      case native::CharacterKind::kMark:
+        break;
+      case native::CharacterKind::kOther:
+        return false;
+    }
+  }
+  return IsHostName(ascii);
 }
 
 OwnNetworkLookup::OwnNetworkLookup() : winsock_(native::Winsock::Start()) {}
@@ -211,7 +246,8 @@ class AddressNames::State {
         AddressName answer{.outcome = NameOutcome::kNoName};
         try {
           const Result<std::wstring> name = lookup_->HostName(*address, stop);
-          if (name && IsHostName(*name)) {
+          if (name &&
+              (snapshot::IsOwnNetwork(*address) ? IsOwnNetworkName(*name) : IsHostName(*name))) {
             answer = AddressName{.outcome = NameOutcome::kNamed, .name = *name};
           }
         } catch (...) {
