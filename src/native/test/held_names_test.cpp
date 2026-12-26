@@ -182,9 +182,15 @@ class LockedFile {
   [[nodiscard]] bool granted() const noexcept { return granted_; }
 
  private:
+  [[nodiscard]] static OVERLAPPED Request(HANDLE event) noexcept {
+    OVERLAPPED request{};
+    request.hEvent = event;
+    return request;
+  }
+
   wil::unique_hfile file_;
   wil::unique_event_nothrow event_{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-  OVERLAPPED request_{.hEvent = event_.get()};
+  OVERLAPPED request_ = Request(event_.get());
   bool granted_;
 };
 

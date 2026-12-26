@@ -71,7 +71,8 @@ Result<void> SettingsStore::NotSaved(const Error& error) {
   return std::unexpected(error);
 }
 
-Result<std::vector<std::byte>> SettingsStore::ReadFile(const native::HeldDirectory& folder) const {
+Result<std::vector<std::byte>> SettingsStore::ReadSettingsFile(
+    const native::HeldDirectory& folder) const {
   const std::chrono::steady_clock::time_point until = parts_.now() + kReadBound;
   for (;;) {
     Result<std::vector<std::byte>> bytes =
@@ -102,7 +103,7 @@ Settings SettingsStore::Load() {
     return {};
   }
   const std::wstring path = folder->Child(kSettingsFileName);
-  const Result<std::vector<std::byte>> bytes = ReadFile(*folder);
+  const Result<std::vector<std::byte>> bytes = ReadSettingsFile(*folder);
   if (!bytes) {
     const std::uint32_t code = bytes.error().code();
     if (code == kFileNotFound || code == kPathNotFound) {

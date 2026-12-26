@@ -70,7 +70,8 @@ class SettingsStore {
 
  private:
   // The file's bytes, read again while another program has it open.
-  [[nodiscard]] Result<std::vector<std::byte>> ReadFile(const native::HeldDirectory& folder) const;
+  [[nodiscard]] Result<std::vector<std::byte>> ReadSettingsFile(
+      const native::HeldDirectory& folder) const;
   void Log(LogLevel level, const std::wstring& message) const noexcept;
   void Disable(const Error& error, const std::wstring& message);
   // A failed save that leaves saving enabled: one WARN until a save succeeds. Returns the error.
