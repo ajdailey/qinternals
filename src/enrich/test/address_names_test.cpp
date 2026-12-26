@@ -183,24 +183,22 @@ TEST(HostNameTest, AnAddressAndOtherCharactersAreNoHostName) {
   EXPECT_FALSE(IsHostName(std::wstring(254, L'm')));
 }
 
-// The owner of the address's reverse zone answers with another address.
-class AddressAsName final : public NameLookup {
- public:
-  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& /*address*/,
-                                              const std::stop_token& /*stop*/) override {
-    return std::wstring(L"192.0.2.1");
+TEST(HostNameTest, AnOwnNetworkNameHasLettersOfAnyLanguage) {
+  // Latin, combining accent, Greek, Hindi, Thai, Japanese, Chinese past U+FFFF, Arabic digits.
+  for (const std::wstring_view name :
+       {L"MOCK-PC", L"mock.test.", L"MOCK-\u00DC", L"MOCK-U\u0308.test", L"\u03A9mega",
+        L"\u0928\u093E\u092E", L"\u0E01\u0E31\u0E1A", L"\u30B5\u30FC\u30D0", L"\U00020000-1",
+        L"mock\u0661"}) {
+    EXPECT_TRUE(IsOwnNetworkName(name)) << std::wstring(name);
   }
-};
-
-TEST(AddressNamesTest, AnAnswerThatIsNoHostNameIsNoName) {
-  test_support::RecordingLogSink log;
-  workers::Workers workers({}, log);
-  AddressNames names(workers, std::make_shared<AddressAsName>());
-  Pending pending;
-  static_cast<void>(pending.Start(workers, names, {TestNet(kLaterHost)}));
-  EXPECT_EQ(pending.Wait(),
-            (AddressAnswers{{TestNet(kLaterHost), AddressName{.outcome = NameOutcome::kNoName}}}));
-  workers.Shutdown(workers::Trigger::kRunEnd);
+  // An address in ASCII, Arabic and full-width digits, and with an accent; characters that are
+  // neither letter nor digit; a direction mark; an accent alone.
+  for (const std::wstring_view name :
+       {L"", L"192.0.2.1", L"\u0661\u0669\u0662.\u0660.\u0662.\u0661", L"192.0.2.\uFF11",
+        L"192.0.2.1\u0308", L"192.0.2.1\uFF0Em", L"mock test", L"mock\u3000test", L"mock\u202Etest",
+        L"mock\u00FC (x)", L"\u0308"}) {
+    EXPECT_FALSE(IsOwnNetworkName(name)) << std::wstring(name);
+  }
 }
 
 // Answers every address with `name`.
@@ -215,6 +213,37 @@ class OneName final : public NameLookup {
  private:
   std::wstring name_;
 };
+
+TEST(AddressNamesTest, AnAnswerThatIsNoHostNameIsNoName) {
+  test_support::RecordingLogSink log;
+  workers::Workers workers({}, log);
+  // The owner of the address's reverse zone answers with another address.
+  AddressNames names(workers, std::make_shared<OneName>(L"192.0.2.1"));
+  Pending pending;
+  static_cast<void>(pending.Start(workers, names, {TestNet(kLaterHost)}));
+  EXPECT_EQ(pending.Wait(),
+            (AddressAnswers{{TestNet(kLaterHost), AddressName{.outcome = NameOutcome::kNoName}}}));
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
+// A computer of the own network shows a name in its owner's language; the same answer from a public
+// address's reverse zone is refused, where such a name is written xn--.
+TEST(AddressNamesTest, OnlyTheOwnNetworkHasNamesOutsideAscii) {
+  const std::wstring name = L"MOCK-\u00DC";
+  test_support::RecordingLogSink log;
+  workers::Workers workers({}, log);
+  AddressNames names(workers, std::make_shared<OneName>(name));
+  const IpAddress own{.ipv6 = false, .bytes = {192, 168, 0, 7}};
+  Pending pending;
+  static_cast<void>(pending.Start(workers, names, {own, TestNet(kLaterHost)}));
+  const AddressAnswers answers = pending.Wait().value_or(AddressAnswers{});
+  ASSERT_EQ(answers.size(), 2U);
+  for (const auto& [address, answer] : answers) {
+    EXPECT_EQ(answer, address == own ? (AddressName{.outcome = NameOutcome::kNamed, .name = name})
+                                     : AddressName{.outcome = NameOutcome::kNoName});
+  }
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
 
 TEST(NameLookupByNetworkTest, OnlyAnOwnNetworkAddressGoesToTheLookupThatCanAskIt) {
   NameLookupByNetwork lookup(std::make_unique<OneName>(L"own.test"),

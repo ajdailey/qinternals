@@ -289,7 +289,8 @@ depends on the address:
 
 Whoever controls an address's reverse DNS zone, or a computer of your network that answers for
 itself, chooses the host name, so the name proves nothing. An answer that is an address, or has
-characters a host name cannot have, is not shown.
+characters a host name cannot have, is not shown. A computer of your network can have letters and
+digits of any language in its name.
 
 | Exit code | Meaning |
 |---|---|

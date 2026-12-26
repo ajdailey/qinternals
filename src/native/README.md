@@ -31,6 +31,7 @@ zeros.
 | `stack_capture.h` | Another thread's stack ([below](#stack-capture)) |
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe ([below](#standard-streams)) |
+| `character_kind.h` | Whether a character is a letter, a mark or a digit of any script (`icu.dll`, loaded on first use) |
 | `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, ordinal comparison without case, and the invariant upper-case table of every UTF-16 code unit |
 | `processes.h` | Process list, system counters, `ProcessHandle` and `QueryNtImagePath`, the NT path of the file the kernel created a process from. `AccountNameOfSid` can block on a domain controller |
 | `process_command_line.h` | A running process's command line, through a `ProcessHandle` |
@@ -361,6 +362,7 @@ lookups, `GetNameInfoW` and `DnsQueryEx` are documented: static imports, no prob
 | `DNS_QUERY_NO_NETBT` | No NetBIOS (Documented) |
 | `DNS_QUERY_NO_MULTICAST` | No LLMNR or mDNS (assumed from the name: Microsoft lists the value without a description) |
 | `DNS_QUERY_TREAT_AS_FQDN` | No DNS suffix of this computer is added (Documented) |
+| `DNS_QUERY_DISABLE_IDN_ENCODING` | An `xn--` name is treated as ASCII (Documented); that the answer keeps it is not measured |
 | `DNS_QUERY_NO_HOSTS_FILE` not set | The hosts file is read (Documented); that its entries answer a PTR query is not measured |
 
 ## System totals
@@ -678,8 +680,9 @@ The executable is `qi_native_test` where the area names no other.
 | `EndpointDecodersTest` | Each family's row, no rows, a reply shorter than its header, a row count past the reply, bytes past the last row |
 | `EtwCallsTest` | What `OpenRealTimeTrace` asks of `OpenTraceW`: raw event times, and the caller's sink |
 | `EtwStackTest` | The match id and the addresses of a 64-bit and a 32-bit item, of a cut one and of one past the bound; no item, and an item of another type; the bytes of the stack filter |
+| `CharacterKindTest` | Letters, marks and digits of several scripts; punctuation, symbols and hidden characters are neither |
 | `ReverseNameTest`, `DnsNameTest` | The PTR name of an IPv4, IPv4-mapped and IPv6 address; a lookup already stopped sends no query |
-| `DnsNamesOnlineTest` (`online`) | A name over IPv4 and IPv6; an address without one ends before the bound; queries canceled at a bound of 0 |
+| `DnsNamesOnlineTest` (`online`) | A name over IPv4 and IPv6; an address without one ends before the bound; a query given up at a bound of 0 |
 | `EndpointsTest` | 1,000 loopback listeners of this process in one IPv4 TCP table read from a 64-byte first buffer; the owner module of a listener; a UDP socket; the service names of ports 80/TCP and 53/UDP |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `DiskCountersTest` | Over scripted disks: a disk failing every read left out without a listing, the listing again after `kDiskRelist`, a failed listing returned and retried on the next read |

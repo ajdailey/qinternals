@@ -253,7 +253,7 @@ has an `AddressName`. No other entry point exists.
 | Outcome | When |
 |---|---|
 | `kNotLookedUp` | `snapshot::IsLookedUp` refuses the address: unspecified or loopback. No request |
-| `kNamed`, `kNoName` | A lookup answered, now or in an earlier call. `kNoName` also for a failed lookup, and for an answer that is no host name (`IsHostName`): an address, or other characters than letters, digits, `-`, `_` and `.` |
+| `kNamed`, `kNoName` | A lookup answered, now or in an earlier call. `kNoName` also for a failed lookup, and for an answer that is no host name: an address, or other characters than letters, digits, `-`, `_` and `.`. A public address takes ASCII only (`IsHostName`; a name in another script stays `xn--`), one of the own network letters and digits of any language (`IsOwnNetworkName`) |
 | `kAbandoned` | No answer within `kNameWaitBound` (5 s) of the call; at once when an earlier call abandoned the address and its lookup still runs. Its queued lookup is dropped when no other call waits for it; a running one goes on, and its answer is kept |
 
 - Answers are kept for the object's life, at most 8,192 addresses, the first kept leaving first.
@@ -393,5 +393,6 @@ lookup. The online checks are
 | `SymbolDownloaderTest` | Over a fake transport: the checked PDB kept owner-only and read from the cache after; no request without a server; another PDB, no PDB, a 404 and a failure leave nothing; Cancel and the shutdown during a transfer that never ends; a joined request and one transfer at a time; another PDB in the cache replaced; while the hold of a download, a cache hit or `Cached()` lives, the PDB refuses a rename and a delete and its folders a rename, and once it is released each renames; leftovers, a foreign `.partial` file kept, and Clear Cache. Through WinHTTP, to a listener that never answers: Cancel and the shutdown end the wait; an `http://` URL is refused. The engine fetches the PDB of a copy of the test program and reads the cache on the next lookup; a request made while failures are answered waits (`ARequestMadeWhileFailuresAreAnsweredWaits`) |
 | `SymbolServerOnlineTest` (`online`) | `ntdll.pdb` of this system's `ntdll.dll` from Microsoft's server, checked, kept, and named in a lookup |
 | `AddressNamesTest` | Over a fake lookup: answers kept for the run, a failed lookup and a loopback address, at most 4 lookups at once, the bound abandoning an address whose answer is kept when it comes, a canceled call dropping its queued lookups (a later address takes the freed thread), and a shutdown with a blocked lookup leaving `qi-dns-1` behind with no WARN, and one that can be canceled leaving no thread |
+| `HostNameTest` | The characters of a name, and an address in the digits of any language refused |
 | `NameLookupByNetworkTest` | Own-network addresses go to one lookup; public ones, 100.64.0.0/10 included, to the other |
 | `HandlesAndModulesReturnToTheirStart` | After the engine is destroyed: no symbol DLL loaded without a lookup, `msdia140.dll` alone after one; after two engines with a lookup, the handle count is unchanged after each of four more and the module count after all |

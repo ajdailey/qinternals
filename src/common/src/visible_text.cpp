@@ -9,6 +9,8 @@
 #include <string_view>
 #include <utility>
 
+#include "qi/common/utf16.h"
+
 namespace qi {
 namespace {
 
@@ -83,8 +85,6 @@ constexpr std::array kIdeographs{
 };
 
 constexpr Range kMongolian{.first = 0x1810, .last = 0x18AF};
-constexpr Range kHighSurrogates{.first = 0xD800, .last = 0xDBFF};
-constexpr Range kLowSurrogates{.first = 0xDC00, .last = 0xDFFF};
 
 [[nodiscard]] constexpr bool Has(const Range& range, char32_t c) noexcept {
   return c >= range.first && c <= range.last;
@@ -99,44 +99,20 @@ constexpr Range kLowSurrogates{.first = 0xDC00, .last = 0xDFFF};
   return Has(kPlain, static_cast<char32_t>(c));
 }
 
-struct Character {
-  char32_t value = 0;
-  std::size_t units = 0;  // 0 at the end of the text.
-};
-
-// The first character of `text`; an unpaired surrogate is one of its own.
-[[nodiscard]] Character FirstOf(std::span<const wchar_t> text) noexcept {
-  if (text.empty()) {
-    return {};
-  }
-  const auto first = static_cast<char32_t>(text.front());
-  if (Has(kHighSurrogates, first) && text.size() > 1) {
-    const auto second = static_cast<char32_t>(*std::next(text.begin()));
-    if (Has(kLowSurrogates, second)) {
-      constexpr unsigned kLowBits = 10;
-      constexpr char32_t kSupplementary = 0x10000;
-      return {.value = kSupplementary + ((first - kHighSurrogates.first) << kLowBits) +
-                       (second - kLowSurrogates.first),
-              .units = 2};
-    }
-  }
-  return {.value = first, .units = 1};
-}
-
 // The units of the flag of England, Scotland or Wales at the start of `text`: a black flag and the
 // tags of its region; 0 without one.
 [[nodiscard]] std::size_t FlagUnits(std::span<const wchar_t> text) noexcept {
   constexpr char32_t kBlackFlag = 0x1F3F4;
   constexpr char32_t kTags = 0xE0000;  // A tag is this and its ASCII character.
   constexpr std::array<std::u32string_view, 3> kRegions{U"gbeng\x7F", U"gbsct\x7F", U"gbwls\x7F"};
-  Character next = FirstOf(text);
+  Utf16Character next = FirstCharacter(text);
   if (next.value != kBlackFlag) {
     return 0;
   }
   for (const std::u32string_view region : kRegions) {
     std::size_t units = next.units;
     const bool matches = std::ranges::all_of(region, [&text, &units](char32_t c) {
-      const Character tag = FirstOf(text.subspan(units));
+      const Utf16Character tag = FirstCharacter(text.subspan(units));
       units += tag.units;
       return tag.value == kTags + c;
     });
@@ -187,13 +163,13 @@ void MarkHidden(std::span<wchar_t> text) noexcept {
       text = text.subspan(plain);
       continue;
     }
-    const Character c = FirstOf(text);
+    const Utf16Character c = FirstCharacter(text);
     std::size_t units = c.units;
     if (const std::size_t flag = FlagUnits(text); flag > 0) {
       units = flag;
       previous = c.value;
     } else if (IsShown(c.value,
-                       {.previous = previous, .next = FirstOf(text.subspan(units)).value})) {
+                       {.previous = previous, .next = FirstCharacter(text.subspan(units)).value})) {
       previous = c.value;
     } else {
       std::ranges::fill(text.first(units), kHiddenMark);
