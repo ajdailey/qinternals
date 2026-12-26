@@ -200,6 +200,49 @@ void Workers::AddShutdownStep(Phase phase, std::wstring name,
   }
 }
 
+void Workers::AddReleaseWork(std::wstring role, std::move_only_function<ReleaseWork()> prepare) {
+  const std::scoped_lock lock(mutex_);
+  if (shutdown_ == ShutdownState::kNotStarted) {
+    release_work_.push_back({.role = std::move(role), .prepare = std::move(prepare)});
+  }
+}
+
+void Workers::StartReleaseWork(Release& release) {
+  ReleaseWork work = release.prepare();
+  if (!work) {
+    return;
+  }
+  auto operation = std::make_shared<detail::Operation>(release.role, std::stop_token());
+  static_cast<void>(registry_->Start(
+      std::format(L"qi-{}", release.role),
+      [registry = registry_.get(), log = forward_log_, operation, work = std::move(work)](
+          detail::ThreadEntry& self, const std::stop_token& /*stop*/) mutable {
+        registry->SetTask(&self, operation->name);
+        detail::TaskBody body = [&work, &log](const std::stop_token& /*stop*/) { work(*log); };
+        detail::RunTask(*operation, body, false, detail::StoppedBefore::kRun, *log);
+      },
+      detail::JoinGroup::kReleaseWork));
+}
+
+void Workers::RunReleaseWork() {
+  // release_work_ no longer changes, as steps_.
+  for (Release& release : std::ranges::reverse_view(release_work_)) {
+    try {
+      StartReleaseWork(release);
+    } catch (...) {
+      Log(LogLevel::kError,
+          std::format(L"shutdown step 5 ({}) failed: {}", release.role, CurrentExceptionText()));
+    }
+  }
+  for (const detail::Survivor& survivor :
+       registry_->JoinUntil(deadline_, detail::JoinGroup::kReleaseWork)) {
+    Log(LogLevel::kInfo,
+        std::format(L"shutdown: {} still running when the time of step 5 was up; left to end with "
+                    L"the process",
+                    survivor.name));
+  }
+}
+
 void Workers::RunPhase(Phase phase, std::wstring_view description) {
   Log(LogLevel::kDebug, std::format(L"shutdown step {}: {}", static_cast<int>(phase), description));
   phase_began_ = std::chrono::steady_clock::now();
@@ -249,6 +292,7 @@ void Workers::ReportSurvivors(std::chrono::milliseconds bound) {
                                      survivor.name, bound.count(), survivor.task, stack));
   }
   RunPhase(Phase::kStopSessions, L"stop sessions");
+  RunReleaseWork();
   RunPhase(Phase::kRelease, L"release");
   StopAbandonable();
   static_cast<void>(StopUntilRelease());  // Bounded: the log writer drains what it can.
@@ -258,12 +302,13 @@ void Workers::ReportSurvivors(std::chrono::milliseconds bound) {
 void Workers::StopAbandonable() {
   abandon_stop_.request_stop();
   const std::vector<detail::Survivor> survivors = registry_->JoinUntil(
-      std::chrono::steady_clock::now() + config_.release_bound, detail::JoinGroup::kAbandonable);
+      std::min(deadline_, std::chrono::steady_clock::now() + config_.release_bound),
+      detail::JoinGroup::kAbandonable);
   for (const detail::Survivor& survivor : survivors) {
     Log(LogLevel::kInfo,
-        std::format(L"shutdown: {} still running {} ms after step 5, task '{}'; left to end with "
-                    L"the process",
-                    survivor.name, config_.release_bound.count(), survivor.task));
+        std::format(L"shutdown: {} still running after step 5, task '{}'; left to end with the "
+                    L"process",
+                    survivor.name, survivor.task));
   }
   // From here a left thread's lines are dropped: the program's LogSink can be destroyed.
   forward_log_->Detach();
@@ -312,6 +357,7 @@ void Workers::Shutdown(Trigger trigger) {
     }
     shutdown_done_.notify_all();
   });
+  deadline_ = std::chrono::steady_clock::now() + bound;
   Log(LogLevel::kInfo, std::format(L"shutdown: {}", TriggerName(trigger)));
 
   registry_->Close();
@@ -325,6 +371,7 @@ void Workers::Shutdown(Trigger trigger) {
   ReportSurvivors(bound);
 
   RunPhase(Phase::kStopSessions, L"stop sessions");
+  RunReleaseWork();
   RunPhase(Phase::kRelease, L"release");
   StopAbandonable();
   if (!StopUntilRelease()) {

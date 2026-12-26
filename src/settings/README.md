@@ -94,7 +94,8 @@ the file:
 
 `Save` writes a temporary file in the same folder and renames it to the file
 (`native::WriteFileReplacing`, tried 10 times 25 ms apart on a sharing violation or access denied).
-The store takes one call at a time.
+The store takes one call at a time. `DetachedSave` gives one save as a call that uses nothing of the
+store, for the shutdown, which can leave its thread behind.
 
 A failed save disables saving for the run only when trying again would fail alike or lose data:
 
@@ -104,13 +105,13 @@ A failed save disables saving for the run only when trying again would fail alik
 | Access denied: this user may not write the folder or the file, the file is read-only, or a folder has its name | Disabled, one WARN |
 | A write-protected medium | Disabled, one WARN |
 | The copy to `qinternals.conf.invalid` fails, but for a file in use | Disabled, one ERROR |
-| `ERROR_SHARING_VIOLATION`: another program has the file, its copy or the folder open | Enabled |
+| `ERROR_SHARING_VIOLATION`: another program has the file, its copy or the folder open, whatever its access; `ERROR_LOCK_VIOLATION` while the copy is made: it locked a part of the file | Enabled |
 | Any other, such as a full disk | Enabled |
 
 While saving stays enabled, the first failure is one WARN and the next ones are DEBUG until a save
 succeeds, which is one INFO line. The caller saves again
 ([services README](../services/README.md#settings-flush)). Once disabled, `Save` fails without
-logging. `Load` reads a file in use again every 25 ms until 250 ms have passed, on the worker
+logging. `Load` reads a file in use, open elsewhere or with a part locked, again every 25 ms until 250 ms have passed, on the worker
 of the start-up. A file it still cannot read disables saving: its choices are unknown, and a save
 would replace them.
 

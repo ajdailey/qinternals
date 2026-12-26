@@ -59,8 +59,8 @@ struct Config {
   // The whole of step 3 for kConsoleClose, kLogoff, kSystemShutdown and kEndSession, whose process
   // Windows can end about 5 s after the event: steps 4 and 5 need the rest.
   std::chrono::milliseconds system_end_join_bound = kDefaultSystemEndJoinBound;
-  // How long the shutdown waits, after step 5, for the DedicatedAbandonable threads and then for
-  // the DedicatedUntilRelease threads to end.
+  // How long the shutdown waits, after step 5, for the DedicatedAbandonable threads (never past
+  // the time the join has) and then for the DedicatedUntilRelease threads to end.
   std::chrono::milliseconds release_bound = kDefaultReleaseBound;
   // Runs on the starting thread before each thread start; a throw is a thread that did not start.
   // Set by tests only.
@@ -77,6 +77,8 @@ struct Config {
 };
 
 using Task = std::move_only_function<void(std::stop_token)>;
+// File work of shutdown step 5 (Workers::AddReleaseWork).
+using ReleaseWork = std::move_only_function<void(LogSink& log)>;
 
 // Stops a Workers::Every entry. Does not outlive its Workers.
 class TimerHandle {
@@ -108,9 +110,11 @@ class TimerHandle {
 // later call on another thread waits until the first has finished, so a console handler does not
 // return (and let the system end the process) mid-shutdown. Past the join bound, each thread that
 // has not exited is logged at WARN with its task and stack, steps 4 and 5 run, and the process ends
-// with kShutdownIncompleteExitCode. After step 5, on both paths, the DedicatedAbandonable threads
-// and then the DedicatedUntilRelease threads are stopped and waited for, each at most
-// Config::release_bound.
+// with kShutdownIncompleteExitCode. Step 5 begins with the release work (AddReleaseWork), which
+// ends or is left behind within the time the join has, counted from the shutdown's start. After
+// step 5, on both paths, the DedicatedAbandonable threads and then the DedicatedUntilRelease
+// threads are stopped and waited for, each at most Config::release_bound, the first also no longer
+// than that time.
 class Workers {
  public:
   Workers(const Config& config, LogSink& log);
@@ -157,6 +161,14 @@ class Workers {
   [[nodiscard]] std::chrono::steady_clock::time_point phase_began() const noexcept {
     return phase_began_;
   }
+  // Registers file work for the start of step 5, each on a thread of its own named qi-<role>: a
+  // server that does not answer can hold it without end. `prepare` runs on the shutdown's thread,
+  // must not block, and returns the work, or none when there is nothing to do. The shutdown waits
+  // for all of them until its time (class comment) is up, at once when it is; one still running is
+  // logged at INFO and left to end with the process, with no change to the exit code. The work must
+  // own what it uses, log to the sink it is given only, and leave files whole wherever it is cut
+  // off. Ignored once the shutdown began.
+  void AddReleaseWork(std::wstring role, std::move_only_function<ReleaseWork()> prepare);
   // The one stop path (class comment). Throws std::logic_error on a Workers thread.
   void Shutdown(Trigger trigger);
 
@@ -166,9 +178,16 @@ class Workers {
     std::wstring name;
     std::move_only_function<void()> run;
   };
+  struct Release {
+    std::wstring role;
+    std::move_only_function<ReleaseWork()> prepare;
+  };
   enum class ShutdownState : std::uint8_t { kNotStarted, kRunning, kDone };
 
   void RunPhase(Phase phase, std::wstring_view description);
+  // Runs the release work and waits for it until deadline_.
+  void RunReleaseWork();
+  void StartReleaseWork(Release& release);
   void ReportSurvivors(std::chrono::milliseconds bound);
   // Stops the DedicatedUntilRelease threads and waits for them; true when all ended in time.
   [[nodiscard]] bool StopUntilRelease();
@@ -193,10 +212,13 @@ class Workers {
   std::condition_variable shutdown_done_;
   std::list<std::unique_ptr<TerminableWorker>> terminables_;
   std::vector<Step> steps_;
+  std::vector<Release> release_work_;
   ShutdownState shutdown_ = ShutdownState::kNotStarted;
   std::thread::id shutdown_thread_;
 
-  std::chrono::steady_clock::time_point phase_began_;  // The shutdown's thread's own.
+  // The shutdown's thread's own.
+  std::chrono::steady_clock::time_point phase_began_;
+  std::chrono::steady_clock::time_point deadline_;  // Of the release work and StopAbandonable.
 };
 
 }  // namespace qi::workers

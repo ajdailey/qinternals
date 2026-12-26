@@ -17,6 +17,7 @@ qi_add_core_library(
   src/handle_filter.cpp
   src/handle_order.cpp
   src/handle_service.cpp
+  src/launch_calls.cpp
   src/mapped_name.cpp
   src/module_checks.cpp
   src/module_filter.cpp
@@ -34,6 +35,7 @@ qi_add_core_library(
   src/shared_settings.cpp
   src/shell_services.cpp
   src/symbols.cpp
+  src/system_capture_service.cpp
   src/system_counter_source.cpp
   src/time_text.cpp
   src/token_accounts.cpp
@@ -62,6 +64,7 @@ qi_add_test(
   services
   test/abandonable_call_test.cpp
   test/busy_test.cpp
+  test/capture_file_test.cpp
   test/capture_load_test.cpp
   test/capture_rows_test.cpp
   test/capture_service_test.cpp

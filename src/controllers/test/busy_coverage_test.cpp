@@ -79,7 +79,7 @@ const Table& CoverageTable() {
       {"about", Busy::kBusy},                // AboutService::ReadAbout, Help > About.
       {"open link", Busy::kBusy},            // AboutService::OpenProjectPage.
       {"open file location", Busy::kBusy},   // FileService::OpenFileLocation.
-      {"file-location", Busy::kContinuous},  // Its qi-file-location thread, held by a server.
+      {"launch", Busy::kContinuous},         // LaunchCalls' qi-launch thread, held by the shell.
       {"app mode", Busy::kContinuous},       // SettingsService::ReadAppMode, System theme.
       {"save settings", Busy::kContinuous},  // The settings saves, one at a time.
       {"flush settings", Busy::kBusy},       // SettingsService::Flush, Restart as Administrator.

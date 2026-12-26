@@ -18,10 +18,6 @@
 #include "qi/native/replacing_file.h"
 #include "qi/services/capture_service.h"
 
-namespace qi {
-class LogSink;
-}  // namespace qi
-
 namespace qi::services::detail {
 
 using PathText = std::function<std::wstring(std::wstring_view nt_path)>;
@@ -56,16 +52,20 @@ struct ReservedFile {
   native::ReplacingFile file;  // Deletes what it made unless an export commits it.
 };
 
-// Checks that a file can be put at `path` now and makes the one that will be. Nullopt for an empty
-// path. On a worker.
-[[nodiscard]] Result<std::optional<ReservedFile>> ReserveFile(const std::wstring& path,
-                                                              LogSink* log);
+// Checks that a file can be put at `path` now and makes the one that will be, with `options`.
+// Nullopt for an empty path. On a worker.
+[[nodiscard]] Result<std::optional<ReservedFile>> ReserveFile(
+    const std::wstring& path, const native::ReplacingOptions& options);
 
 // Writes the file CaptureService::Export describes, through `reserved`, if any, which is for
-// `path`. On a worker.
+// `path`, or else through a new one with `options`. When `reserved` fails, but for a stop or a full
+// disk, a new file is written once from the start, and `progress` begins again: the handles of a
+// file made at the start of a recording can be dead by its end (a server or a drive that went away
+// and came back). Both fail: ERROR_WRITE_FAULT, which names both errors. On a worker.
 [[nodiscard]] Result<ExportedFile> SaveCapture(
     const SavedCapture& saved, const std::wstring& path,
-    std::optional<native::ReplacingFile> reserved, LogSink* log, const std::stop_token& stop,
+    std::optional<native::ReplacingFile> reserved, const native::ReplacingOptions& options,
+    const std::stop_token& stop,
     const std::function<void(std::uint64_t written, std::uint64_t total)>& progress);
 
 }  // namespace qi::services::detail

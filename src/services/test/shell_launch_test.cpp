@@ -1,5 +1,5 @@
-// The shell services' calls that another program can hold: Open File Location and Restart as
-// Administrator, their answers, and a shutdown during each.
+// The shell services' calls that another program can hold: each open, Open File Location and
+// Restart as Administrator, their answers, and a shutdown during each.
 
 #include <gtest/gtest.h>
 #include <wil/resource.h>
@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,6 +18,7 @@
 #include "qi/common/error.h"
 #include "qi/services/operation.h"
 #include "qi/test_support/qi_threads.h"
+#include "qi/test_support/scoped_temp_dir.h"
 #include "qi/workers/workers.h"
 #include "shell_services_fixture.h"
 
@@ -74,11 +76,51 @@ TEST(ShellLaunchTest, ABlockedFileLocationHoldsOneThreadAndNotTheShutdown) {
     EXPECT_EQ(ErrorCode(blocked.result), kErrorCancelled);
     EXPECT_EQ(harness.busy(), 0U);
     EXPECT_EQ(harness.log().WarningCount(), warnings) << "no survivor of the join";
-    EXPECT_EQ(test_support::QiThreadNames(), std::vector<std::wstring>{L"qi-file-location"});
+    EXPECT_EQ(test_support::QiThreadNames(), std::vector<std::wstring>{L"qi-launch"});
   }
   launcher->ReleaseCall();
   EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
   EXPECT_EQ(launcher->shown(), std::vector<std::wstring>{file});
+}
+
+// A shell that does not answer holds neither an I/O thread nor the shutdown, whichever service asks
+// it to open something.
+TEST(ShellLaunchTest, ABlockedOpenHoldsNoIoThreadAndNotTheShutdown) {
+  using Open = std::function<Ticket(ShellServices&, BusyGuard, Completion<void>)>;
+  const test_support::ScopedTempDir cache;
+  const std::vector<Open> opens{
+      [](ShellServices& services, BusyGuard busy, Completion<void> done) {
+        return services.log->OpenLogFolder(kGeneration, std::move(busy), std::move(done));
+      },
+      [](ShellServices& services, BusyGuard busy, Completion<void> done) {
+        return services.about->OpenProjectPage(kGeneration, std::move(busy), std::move(done));
+      },
+      [&cache](ShellServices& services, BusyGuard busy, Completion<void> done) {
+        return services.symbols->OpenCache((cache.path() / L"Symbols").wstring(), kGeneration,
+                                           std::move(busy), std::move(done));
+      }};
+  for (const Open& open : opens) {
+    std::shared_ptr<FakeLauncher> launcher;
+    {
+      Harness harness;
+      launcher = harness.shared_launcher();
+      launcher->HoldCalls();
+      Received<void> blocked;
+      static_cast<void>(open(harness.services(), harness.Guard(), harness.Record(blocked)));
+      ASSERT_TRUE(launcher->WaitCalled(kBound));
+      const std::uint64_t warnings = harness.log().WarningCount();
+      harness.Shutdown();
+      static_cast<void>(harness.dispatcher().Drain());
+      EXPECT_EQ(blocked.calls, 1);
+      EXPECT_EQ(ErrorCode(blocked.result), kErrorCancelled);
+      EXPECT_EQ(harness.busy(), 0U);
+      EXPECT_EQ(harness.log().WarningCount(), warnings) << "no survivor of the join";
+      EXPECT_EQ(test_support::QiThreadNames(), std::vector<std::wstring>{L"qi-launch"});
+    }
+    launcher->ReleaseCall();
+    EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+    EXPECT_EQ(launcher->opened().size(), 1U);
+  }
 }
 
 TEST(ShellLaunchTest, RestartReportsWhatTheElevatedInstanceDid) {

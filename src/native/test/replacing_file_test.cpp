@@ -286,6 +286,67 @@ TEST(ReplacingFileTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
 }
 
 // The move fails beside a reader that shares delete access too, and the check tells it first.
+// Neither handle takes part in the share check: the rename alone finds them. The file is in use,
+// which a caller can wait out, and not refused.
+TEST(ReplacingFileTest, ATargetOpenForItsAttributesOrMappedIsInUse) {
+  const ScopedTempDir dir;
+  const std::wstring path = (dir.path() / L"rows.csv").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
+  const auto commit = [&path] {
+    Result<ReplacingFile> file = ReplacingFile::Create(path);
+    const Result<void> done = file ? file->Commit() : std::unexpected(file.error());
+    return done ? DWORD{ERROR_SUCCESS} : DWORD{done.error().code()};
+  };
+  {
+    const wil::unique_hfile attributes(CreateFileW(
+        path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    ASSERT_TRUE(attributes);
+    EXPECT_EQ(commit(), DWORD{ERROR_SHARING_VIOLATION});
+  }
+  {
+    wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    ASSERT_TRUE(reader);
+    const wil::unique_handle mapping(
+        CreateFileMappingW(reader.get(), nullptr, PAGE_READONLY, 0, 0, nullptr));
+    ASSERT_TRUE(mapping);
+    const wil::unique_mapview_ptr<void> view(MapViewOfFile(mapping.get(), FILE_MAP_READ, 0, 0, 0));
+    ASSERT_TRUE(view);
+    reader.reset();
+    EXPECT_EQ(commit(), DWORD{ERROR_SHARING_VIOLATION});
+  }
+  EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
+  EXPECT_EQ(commit(), DWORD{ERROR_SUCCESS});
+}
+
+// A folder or a read-only file refuses the rename whoever has it open.
+TEST(ReplacingFileTest, ATargetThatRefusesTheRenameIsNotInUse) {
+  const ScopedTempDir dir;
+  const std::filesystem::path folder = dir.path() / L"folder";
+  ASSERT_TRUE(std::filesystem::create_directory(folder));
+  const std::wstring read_only = (dir.path() / L"rows.csv").wstring();
+  ASSERT_TRUE(WriteFileReplacing(read_only, Bytes("old")));
+  ASSERT_NE(SetFileAttributesW(read_only.c_str(), FILE_ATTRIBUTE_READONLY), FALSE);
+  for (const std::wstring& path : {folder.wstring(), read_only}) {
+    Result<ReplacingFile> file = ReplacingFile::Create(path);
+    ASSERT_TRUE(file) << path;
+    const Result<void> done = file->Commit();
+    ASSERT_FALSE(done) << path;
+    EXPECT_EQ(done.error().code(), std::uint32_t{ERROR_ACCESS_DENIED}) << path;
+  }
+  ASSERT_NE(SetFileAttributesW(read_only.c_str(), FILE_ATTRIBUTE_NORMAL), FALSE);
+}
+
+TEST(ReplacingFileTest, ADeviceIsNoFileInAFolder) {
+  for (const wchar_t* path : {L"NUL", LR"(C:\mock\NUL)", LR"(\\.\NUL)", LR"(\\.\pipe\mock)"}) {
+    const Result<ReplacingFile> file = ReplacingFile::Create(path);
+    ASSERT_FALSE(file) << path;
+    EXPECT_EQ(file.error().code(), std::uint32_t{ERROR_INVALID_NAME}) << path;
+  }
+}
+
 TEST(ReplacingFileTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"rows.csv").wstring();

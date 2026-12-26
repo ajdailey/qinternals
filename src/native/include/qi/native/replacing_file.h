@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <stop_token>
@@ -33,10 +34,16 @@ enum class Readers : std::uint8_t {
   kUserAndAdministrators,
 };
 
+// The calls of a ReplacingFile that can fail once it is made.
+enum class ReplacingStep : std::uint8_t { kWrite, kRename };
+
 struct ReplacingOptions {
   Readers readers = Readers::kAsFolder;
   // Gets a WARN with the name of a temporary file that stays; it must outlive the object.
   LogSink* log = nullptr;
+  // Called before each WriteFile and each rename; an error other than ERROR_SUCCESS is that call's,
+  // which is not made. Set by tests only.
+  std::function<std::uint32_t(ReplacingStep step)> before_step{};
 };
 
 // A file written in parts and moved into place whole. Create holds the folder and makes a new file
@@ -65,19 +72,21 @@ class ReplacingFile {
 
   // Whether a Commit could replace what is at the path now: ERROR_FILE_READ_ONLY for a read-only
   // file, ERROR_DIRECTORY_NOT_SUPPORTED for a folder, else the error of opening it with DELETE
-  // access and no sharing (ERROR_SHARING_VIOLATION for a file another program has open, whatever
-  // it shares), tried as often as Commit tries its rename. Success when nothing is there. A program
-  // that opens the file later still makes the Commit fail.
+  // access and no sharing (ERROR_SHARING_VIOLATION for a file another program has open to read,
+  // write or delete it, whatever it shares), tried as often as Commit tries its rename. Success
+  // when nothing is there. A program that opens the file later, or has it open or mapped without
+  // such access now, still makes the Commit fail.
   [[nodiscard]] Result<void> CheckTarget() const;
 
   // One WriteFile call. ERROR_FILE_TOO_LARGE for 4 GiB or more; ERROR_WRITE_FAULT when fewer bytes
   // were written. Flushes the file after each 16 MiB, so that Commit has little left to flush.
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes);
   // Flushes the file and renames it to the path, over a file there. A rename that fails because
-  // another program has that file open, whatever it shares, or holds an opportunistic lock on it
-  // is tried 10 times, about 280 ms in all, and then ERROR_SHARING_VIOLATION.
-  // `stop` is looked at after the flush and before each try: ERROR_CANCELLED once requested. The
-  // last call: after a failure the path is unchanged and the temporary file is deleted.
+  // another program has that file open or mapped, whatever its access and sharing, or holds an
+  // opportunistic lock on it is tried 10 times, about 280 ms in all, and then
+  // ERROR_SHARING_VIOLATION. `stop` is looked at after the flush and before each try:
+  // ERROR_CANCELLED once requested. The last call: after a failure the path is unchanged and the
+  // temporary file is deleted.
   [[nodiscard]] Result<void> Commit(const std::stop_token& stop = {});
   // Commit, but a file at the path that cannot be replaced does not lose this one: it is renamed to
   // the first free name of `<name> (2)<extension>` to `<name> (999)<extension>` in the same folder,
@@ -89,12 +98,15 @@ class ReplacingFile {
   // the error of the replace; ERROR_CANCELLED as in Commit.
   [[nodiscard]] Result<PlacedFile> CommitOrKeep(const std::stop_token& stop = {});
 
+  // Deletes the temporary file, as the destructor does, with the WARN to `log` instead: for a
+  // thread that can outlive the log of the options. The last call.
+  void Discard(LogSink& log) noexcept;
+
  private:
   struct State;
   explicit ReplacingFile(std::unique_ptr<State> state) noexcept;
   // Creates the temporary file of `state`, whose folder and names are set.
-  [[nodiscard]] static Result<ReplacingFile> CreateIn(std::unique_ptr<State> state,
-                                                      Readers readers);
+  [[nodiscard]] static Result<ReplacingFile> CreateIn(std::unique_ptr<State> state);
   // Flushes the file; what the renames work on. Its destructor deletes the file.
   [[nodiscard]] Result<std::unique_ptr<State>> Finish();
 

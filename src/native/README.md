@@ -223,15 +223,19 @@ verified on a OneDrive folder).
   link or a second hard link.
 - `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target; the
   rename is tried 10 times 25 ms apart on a sharing violation or access denied. `Commit` fails with
-  `ERROR_SHARING_VIOLATION` when another program has the target open, and with `ERROR_ACCESS_DENIED`
-  when the user may not replace it. It flushes every
+  `ERROR_SHARING_VIOLATION` when another program has the target open or mapped, and with
+  `ERROR_ACCESS_DENIED` when the user may not replace it. A handle for the attributes alone and a
+  mapped view take no part in the share check, so only the rename finds them: when it is denied
+  although the target, a writable file, opened with `DELETE` access, the target is in use. It flushes every
   16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
   before each try.
 - `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes
-  the temporary file through handles. The file, `<name>.<8 random hexadecimal digits>.tmp`, is created
+  the temporary file through handles. A folder that this user may add files to but not list is held with
+  `FILE_ADD_FILE` instead of `FILE_LIST_DIRECTORY`. A path to a device is `ERROR_INVALID_NAME`. The
+  file, `<name>.<8 random hexadecimal digits>.tmp`, is created
   new and shared with nobody; a name that is taken is left alone and another is drawn. It is deleted
   when the object goes without a commit; a process ended first leaves it. A file that stays is one
-  WARN with its name in `ReplacingOptions::log`. `WriteFileReplacing` is one write of it, without a log.
+  WARN with its name in `ReplacingOptions::log`, or in the log given to `Discard`. `WriteFileReplacing` is one write of it, without a log.
 - `Readers::kUserAndAdministrators` gives the file, from its creation, an access list of its own: this
   user, the Administrators group and SYSTEM. When every allow entry of the file it replaces is for one
   of these, the file gets that list instead, which admits the same accounts or fewer. A volume without
@@ -254,8 +258,8 @@ verified on a OneDrive folder).
 | `ERROR_ALREADY_EXISTS`: the temporary file is free, the target stands | The replace again, then the free names |
 | `ERROR_ACCESS_DENIED` | The free names |
 
-- `ReplacingFile::CheckTarget` finds a target that is read-only or that another program has open, with
-  the same tries as the rename. It opens the target without sharing: `MoveFileExW` fails with
+- `ReplacingFile::CheckTarget` finds a target that is read-only or that another program has open to
+  read, write or delete it, with the same tries as the rename. It opens the target without sharing: `MoveFileExW` fails with
   `ERROR_ACCESS_DENIED` beside a reader that shares delete access too (measured on 26300, NTFS). A
   program that opens the target after the check still makes the replace fail.
 - `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point

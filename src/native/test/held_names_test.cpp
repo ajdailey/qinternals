@@ -182,9 +182,15 @@ class LockedFile {
   [[nodiscard]] bool granted() const noexcept { return granted_; }
 
  private:
+  [[nodiscard]] static OVERLAPPED Request(HANDLE event) noexcept {
+    OVERLAPPED request{};
+    request.hEvent = event;
+    return request;
+  }
+
   wil::unique_hfile file_;
   wil::unique_event_nothrow event_{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-  OVERLAPPED request_{.hEvent = event_.get()};
+  OVERLAPPED request_ = Request(event_.get());
   bool granted_;
 };
 
@@ -271,6 +277,29 @@ TEST(HeldNamesTest, AFolderKeepsItsNameWhileAFileIsWritten) {
   EXPECT_TRUE(file->Write(Bytes("rows")));
   EXPECT_TRUE(file->Commit());
   EXPECT_EQ(TextOf(ReadFileCapped(target.wstring(), 100)), "rows");
+}
+
+// A folder the user can add files to but not list takes a file, and keeps its name meanwhile.
+TEST(HeldNamesTest, AFolderThatCannotBeListedTakesAFile) {
+  const ScopedTempDir dir;
+  const fs::path folder = dir.path() / L"drop";
+  ASSERT_TRUE(fs::create_directory(folder));
+  const fs::path target = folder / L"mock.csv";
+  // Everything but FILE_LIST_DIRECTORY, for the folder; full access for the files in it.
+  ASSERT_NO_FATAL_FAILURE(
+      SetDacl(folder, std::format(L"D:P(A;;0x1f01fe;;;{0})(A;OICIIO;FA;;;{0})", UserSid())));
+  ASSERT_FALSE(ListDirectory(folder.wstring()));
+  Result<ReplacingFile> file =
+      ReplacingFile::Create(target.wstring(), {.readers = Readers::kUserAndAdministrators});
+  ASSERT_TRUE(file) << file.error().ToString();
+  std::error_code moved;
+  fs::rename(folder, dir.path() / L"moved", moved);
+  EXPECT_TRUE(moved);
+  EXPECT_TRUE(file->CheckTarget());
+  EXPECT_TRUE(file->Write(Bytes("rows")));
+  EXPECT_TRUE(file->Commit());
+  EXPECT_EQ(TextOf(ReadFileCapped(target.wstring(), 100)), "rows");
+  ASSERT_NO_FATAL_FAILURE(SetDacl(folder, std::format(L"D:P(A;OICI;FA;;;{})", UserSid())));
 }
 
 // The repair of a folder's list reaches neither what the folder holds nor what a link in it names.

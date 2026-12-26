@@ -32,6 +32,7 @@
 #include "qi/settings/location.h"
 #include "qi/settings/settings.h"
 #include "qi/settings/store.h"
+#include "qi/test_support/qi_threads.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
 #include "qi/workers/workers.h"
@@ -60,8 +61,7 @@ class HeldSettingsTest : public ::testing::Test {
       const std::scoped_lock lock(mutex_);
       reports_.push_back(state.error ? std::optional(state.for_the_run) : std::nullopt);
     });
-    workers_.AddShutdownStep(workers::Phase::kRelease, L"settings",
-                             [shared = shared_] { shared->SaveAtExit(); });
+    workers_.AddReleaseWork(L"settings-exit", [shared = shared_] { return shared->ExitSave(); });
     // The file as an earlier run left it.
     ASSERT_TRUE(store_.Save(settings::Settings().WithTheme(ThemeSetting::kLight)));
   }
@@ -230,6 +230,65 @@ TEST_F(HeldSettingsTest, AnExitWithTheFileHeldLeavesItWhole) {
   EXPECT_EQ(Saved(), ThemeSetting::kLight);
   EXPECT_EQ(Files(), 1) << "no temporary file stays";
   EXPECT_EQ(Warnings(), 1U);
+}
+
+// A server that stops answering during the save at the exit: the shutdown keeps its bound, the file
+// stays whole, and the save ends by itself with the store, its location and its log destroyed.
+TEST(ExitSaveTest, ASaveThatDoesNotEndIsLeftBehindAndTheFileStaysWhole) {
+  struct Gate {
+    std::atomic<bool> held{false};
+    std::binary_semaphore entered{0};
+    std::binary_semaphore open{0};
+  };
+  constexpr std::chrono::milliseconds kJoin{1000};
+  const test_support::ScopedTempDir folder;
+  const auto gate = std::make_shared<Gate>();
+  {
+    test_support::RecordingLogSink log;
+    log::Log context_log({});
+    const settings::PortableLocation location(folder.path().wstring());
+    settings::SettingsStore store(
+        location, log,
+        {.write = [gate](const native::HeldDirectory& held, std::wstring_view name,
+                         std::span<const std::byte> bytes) -> Result<void> {
+          if (gate->held.load()) {
+            gate->entered.release();
+            gate->open.acquire();
+          }
+          return native::WriteFileReplacing(held, name, bytes);
+        }});
+    ASSERT_TRUE(store.Save(settings::Settings().WithTheme(ThemeSetting::kLight)));
+    workers::Workers workers({.join_bound = kJoin}, log);
+    const auto shared = std::make_shared<SharedSettings>(ShellContext{.workers = &workers,
+                                                                      .log = &context_log,
+                                                                      .store = &store,
+                                                                      .program = L"mock",
+                                                                      .probe_report = {}},
+                                                         settings::Settings(), kNoRetries);
+    {
+      // The choice's own save fails, which leaves it to the exit.
+      const wil::unique_hfile reader(
+          CreateFileW((folder.path() / settings::kSettingsFileName).c_str(), GENERIC_READ,
+                      FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+      ASSERT_TRUE(reader);
+      shared->Change(
+          [](const settings::Settings& now) { return now.WithTheme(ThemeSetting::kDark); });
+      EXPECT_FALSE(shared->Flush({}));
+    }
+    gate->held.store(true);
+    workers.AddReleaseWork(L"settings-exit", [shared] { return shared->ExitSave(); });
+    const auto start = std::chrono::steady_clock::now();
+    workers.Shutdown(workers::Trigger::kWindowClose);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, kBound);
+    ASSERT_TRUE(gate->entered.try_acquire_for(kBound));
+    EXPECT_EQ(log.Count(L"INFO shutdown: qi-settings-exit still running"), 1U);
+    EXPECT_EQ(settings::SettingsStore(location, log).Load().theme(), ThemeSetting::kLight);
+  }
+  gate->open.release();
+  EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
+  test_support::RecordingLogSink log;
+  const settings::PortableLocation location(folder.path().wstring());
+  EXPECT_EQ(settings::SettingsStore(location, log).Load().theme(), ThemeSetting::kDark);
 }
 
 }  // namespace

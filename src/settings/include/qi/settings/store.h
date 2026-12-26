@@ -63,6 +63,10 @@ class SettingsStore {
   [[nodiscard]] Settings Load();
   // Writes through a temporary file and a replace (native::WriteFileReplacing).
   [[nodiscard]] Result<void> Save(const Settings& settings);
+  // One Save of `settings`, for a thread that can outlive the store, the location and the log: it
+  // uses none of them, logs to the sink it is given, and changes nothing here. Between two calls.
+  [[nodiscard]] std::move_only_function<Result<void>(LogSink& log)> DetachedSave(
+      Settings settings) const;
 
   [[nodiscard]] bool saving_disabled() const noexcept { return disabled_.has_value(); }
   // Why; none while saving is enabled.
@@ -70,7 +74,8 @@ class SettingsStore {
 
  private:
   // The file's bytes, read again while another program has it open.
-  [[nodiscard]] Result<std::vector<std::byte>> ReadFile(const native::HeldDirectory& folder) const;
+  [[nodiscard]] Result<std::vector<std::byte>> ReadSettingsFile(
+      const native::HeldDirectory& folder) const;
   void Log(LogLevel level, const std::wstring& message) const noexcept;
   void Disable(const Error& error, const std::wstring& message);
   // A failed save that leaves saving enabled: one WARN until a save succeeds. Returns the error.

@@ -240,6 +240,9 @@ class ThrowingLocation final : public settings::SettingsLocation {
     }
     return location_.Hold(create);
   }
+  [[nodiscard]] std::unique_ptr<settings::SettingsLocation> Clone() const override {
+    return location_.Clone();
+  }
 
  private:
   settings::PortableLocation location_;

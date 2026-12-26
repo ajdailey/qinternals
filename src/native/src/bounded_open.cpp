@@ -193,6 +193,7 @@ NTSTATUS SetName(const Renaming& renaming) {
 }
 
 std::uint32_t RenameWithin(const Renaming& renaming) {
+  bool replaceable = false;  // The target opened with DELETE access, and is a writable file.
   if (renaming.replace) {
     const Result<wil::unique_hfile> target =
         OpenRelative(renaming.folder, renaming.name, std::wstring(renaming.name),
@@ -200,11 +201,19 @@ std::uint32_t RenameWithin(const Renaming& renaming) {
     if (!target && target.error().code() == ERROR_SHARING_VIOLATION) {
       return renaming.in_use;
     }
+    FILE_BASIC_INFO info{};
+    replaceable =
+        target &&
+        GetFileInformationByHandleEx(target->get(), FileBasicInfo, &info, sizeof(info)) != 0 &&
+        (info.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)) == 0;
     // Closed here. Any other failure is the rename's to tell.
   }
   const NTSTATUS status =
       SetName({.file = renaming.file, .name = renaming.name, .replace = renaming.replace});
-  return NT_SUCCESS(status) ? DWORD{ERROR_SUCCESS} : Win32Of(status);
+  const std::uint32_t error = NT_SUCCESS(status) ? DWORD{ERROR_SUCCESS} : Win32Of(status);
+  // Nothing about the target refuses the rename: another program has it open for its attributes
+  // alone, which no share check sees, or mapped.
+  return error == ERROR_ACCESS_DENIED && replaceable ? renaming.in_use : error;
 }
 
 Result<void> DeleteByHandle(HANDLE file, const std::wstring& path) {

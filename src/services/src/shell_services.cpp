@@ -1,6 +1,5 @@
 #include "qi/services/shell_services.h"
 
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -13,10 +12,10 @@
 #include <utility>
 #include <vector>
 
-#include "abandonable_call.h"
 #include "coalesced_watch.h"
 #include "delivering_task.h"
 #include "delivery.h"
+#include "launch_calls.h"
 #include "network_view_setting.h"
 #include "processes_view_setting.h"
 #include "qi/common/error.h"
@@ -48,7 +47,6 @@ using detail::SharedSettings;
 using detail::TicketOf;
 
 constexpr std::uint32_t kErrorPathNotFound = 3;  // ERROR_PATH_NOT_FOUND
-constexpr std::uint32_t kErrorBusy = 170;        // ERROR_BUSY
 // How long Save Diagnostics waits for the log writer before it reads the file.
 constexpr std::chrono::milliseconds kWrittenBound{2000};
 constexpr std::wstring_view kComponent = L"services";
@@ -242,7 +240,8 @@ class ShellLogService final : public LogService, ServiceBase {
   ShellLogService(ShellContext shell, std::shared_ptr<SharedSettings> shared)
       : ServiceBase(std::move(shell)),
         shared_(std::move(shared)),
-        warnings_(*context().dispatcher, L"warnings watch") {
+        warnings_(*context().dispatcher, L"warnings watch"),
+        launch_(*context().workers, context().launcher) {
     context().log->SetWarningListener([watch = warnings_, sink = context().log] {
       watch.Offer({.count = sink->WarningCount()});
     });
@@ -291,7 +290,7 @@ class ShellLogService final : public LogService, ServiceBase {
         workers::Pool::kIo, L"open log folder",
         DeliveringTask(MakeDelivery(L"open log folder result", generation, std::move(busy),
                                     Busy::kBusy, std::move(done)),
-                       [this](const std::stop_token& /*stop*/) { return OpenLogs(); })));
+                       [this](const std::stop_token& stop) { return OpenLogs(stop); })));
   }
 
   Ticket SaveDiagnostics(std::uint64_t generation, BusyGuard busy,
@@ -325,7 +324,7 @@ class ShellLogService final : public LogService, ServiceBase {
   }
 
   // Worker: the logs folder created owner-only, then opened in the shell.
-  [[nodiscard]] Result<void> OpenLogs() {
+  [[nodiscard]] Result<void> OpenLogs(const std::stop_token& stop) {
     Result<native::HeldDirectory> held = HoldSettingsFolder(L"open log folder");
     if (!held) {
       return std::unexpected(held.error());
@@ -337,8 +336,8 @@ class ShellLogService final : public LogService, ServiceBase {
           std::format(L"log folder not created: {}", logs.error().ToString()));
       return std::unexpected(logs.error());
     }
-    Result<void> opened = context().launcher->Open(logs->path());
-    if (!opened) {
+    Result<void> opened = launch_.Open(logs->path(), stop);
+    if (!opened && !stop.stop_requested()) {
       Log(*context().log, LogLevel::kWarn,
           std::format(L"log folder not opened: {}", opened.error().ToString()));
     }
@@ -386,11 +385,13 @@ class ShellLogService final : public LogService, ServiceBase {
 
   std::shared_ptr<SharedSettings> shared_;
   detail::CoalescedWatch<Warnings> warnings_;
+  detail::LaunchCalls launch_;
 };
 
 class ShellAboutService final : public AboutService, ServiceBase {
  public:
-  explicit ShellAboutService(ShellContext shell) : ServiceBase(std::move(shell)) {}
+  explicit ShellAboutService(ShellContext shell)
+      : ServiceBase(std::move(shell)), launch_(*context().workers, context().launcher) {}
 
   // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket ReadAbout(std::uint64_t generation, BusyGuard busy, Completion<AboutLines> done) override {
@@ -413,45 +414,25 @@ class ShellAboutService final : public AboutService, ServiceBase {
         workers::Pool::kIo, L"open link",
         DeliveringTask(MakeDelivery(L"open link result", generation, std::move(busy), Busy::kBusy,
                                     std::move(done)),
-                       [context = context()](const std::stop_token& /*stop*/) {
-                         Result<void> opened = context.launcher->Open(std::wstring(kProjectUrl));
-                         if (!opened) {
-                           Log(*context.log, LogLevel::kWarn,
+                       [log = context().log, launch = launch_](const std::stop_token& stop) {
+                         Result<void> opened = launch.Open(std::wstring(kProjectUrl), stop);
+                         if (!opened && !stop.stop_requested()) {
+                           Log(*log, LogLevel::kWarn,
                                std::format(L"project page not opened: {}",
                                            opened.error().ToString()));
                          }
                          return opened;
                        })));
   }
-};
 
-// Launcher::ShowInFolder of `file`, on a thread of its own that the shutdown can leave behind: a
-// server that does not answer holds the call. `showing` is set while such a thread runs, so at
-// most one is alive: ERROR_BUSY then. ERROR_CANCELLED once `stop` is requested.
-[[nodiscard]] Result<void> ShowInFolder(const ShellContext& context, const std::wstring& file,
-                                        const std::shared_ptr<std::atomic<bool>>& showing,
-                                        const std::stop_token& stop) {
-  if (showing->exchange(true)) {
-    return std::unexpected(Error::Win32(kErrorBusy, L"an earlier file location is still opening"));
-  }
-  // Cleared once the call has returned or will never be made.
-  std::shared_ptr<void> claim(nullptr, [showing](void* /*none*/) { showing->store(false); });
-  const auto call = std::make_shared<detail::AbandonableCall<void>>(
-      [launcher = context.launcher, path = file, held = std::move(claim)] {
-        return launcher->ShowInFolder(path);
-      },
-      stop);
-  const workers::OperationHandle thread = context.workers->DedicatedAbandonable(
-      L"file-location", [call](const std::stop_token& /*stop*/) { call->Run(); });
-  if (thread.status() == workers::OperationStatus::kRefused) {
-    return std::unexpected(Error::Win32(kErrorCancelled, L"file location canceled"));
-  }
-  return call->Wait();
-}
+ private:
+  detail::LaunchCalls launch_;
+};
 
 class ShellFileService final : public FileService, ServiceBase {
  public:
-  explicit ShellFileService(ShellContext shell) : ServiceBase(std::move(shell)) {}
+  explicit ShellFileService(ShellContext shell)
+      : ServiceBase(std::move(shell)), launch_(*context().workers, context().launcher) {}
 
   // The Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket OpenFileLocation(std::wstring path, std::uint64_t generation, BusyGuard busy,
@@ -460,11 +441,11 @@ class ShellFileService final : public FileService, ServiceBase {
         workers::Pool::kIo, L"open file location",
         DeliveringTask(MakeDelivery(L"open file location result", generation, std::move(busy),
                                     Busy::kBusy, std::move(done)),
-                       [context = context(), file = std::move(path),
-                        showing = showing_](const std::stop_token& stop) {
-                         Result<void> shown = ShowInFolder(context, file, showing, stop);
+                       [log = context().log, file = std::move(path),
+                        launch = launch_](const std::stop_token& stop) {
+                         Result<void> shown = launch.ShowInFolder(file, stop);
                          if (!shown && !stop.stop_requested()) {
-                           Log(*context.log, LogLevel::kWarn,
+                           Log(*log, LogLevel::kWarn,
                                std::format(L"file location not opened: {}",
                                            shown.error().ToString()));
                          }
@@ -473,19 +454,17 @@ class ShellFileService final : public FileService, ServiceBase {
   }
 
  private:
-  std::shared_ptr<std::atomic<bool>> showing_ = std::make_shared<std::atomic<bool>>(false);
+  detail::LaunchCalls launch_;
 };
 
 }  // namespace
 
 ShellServices MakeShellServices(const ShellContext& context, const settings::Settings& initial) {
   const auto shared = std::make_shared<SharedSettings>(context, initial);
-  context.workers->AddShutdownStep(workers::Phase::kRelease, L"settings",
-                                   [weak = std::weak_ptr(shared)] {
-                                     if (const auto settings = weak.lock()) {
-                                       settings->SaveAtExit();
-                                     }
-                                   });
+  context.workers->AddReleaseWork(L"settings-exit", [weak = std::weak_ptr(shared)] {
+    const std::shared_ptr<SharedSettings> settings = weak.lock();
+    return settings ? settings->ExitSave() : workers::ReleaseWork();
+  });
   return {.settings = std::make_unique<ShellSettingsService>(context, shared),
           .log = std::make_unique<ShellLogService>(context, shared),
           .about = std::make_unique<ShellAboutService>(context),

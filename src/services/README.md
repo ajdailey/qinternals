@@ -3,7 +3,7 @@
 Asynchronous adapters between the controllers and the components: each method starts a component
 call on the right `Workers` pool and delivers the result to the controller thread through the
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
-restart](#elevated-restart)), `qi-file-location` ([Open File Location](#open-file-location)),
+restart](#elevated-restart)), `qi-launch` ([Launcher calls](#launcher-calls)),
 `qi-names` and `qi-token-sid` ([HandleService](#handleservice)), and `qi-capture-names`
 ([CaptureService](docs/capture.md)). The program's `Enricher`, which the
 services are given, starts `qi-verify-<n>` for a check of a file,
@@ -360,18 +360,20 @@ file yet. Its result does not depend on whether a queued save or the flush meets
 A choice whose save fails while saving stays enabled, such as with the file open in another program,
 is kept. `SharedSettings` tries again 3 times, 10 s apart, after each failed save of a choice or
 flush, and then ends its timer. Later the next choice, a `Flush` or the end of the program saves it:
-the shutdown's `settings` step makes one more save once the workers are joined.
+`ExitSave` gives the shutdown one more save as release work (`qi-settings-exit`, [workers
+README](../workers/README.md#release-work)). One that does not end in time is left behind, and the
+file stays as it was.
 
-### Open File Location
+### Launcher calls
 
-`OpenFileLocation` runs `Launcher::ShowInFolder` on a thread of its own, `qi-file-location`
-(`Workers::DedicatedAbandonable`): a path on a server that does not answer holds the call, which
-cannot be canceled. An I/O worker keeps the `Delivery` and waits for the answer as in [Elevated
+`LaunchCalls` makes each `Launcher::Open` and `ShowInFolder` on a thread of its own, `qi-launch`
+(`Workers::DedicatedAbandonable`): an Explorer or a server that does not answer holds the call,
+which cannot be canceled. An I/O worker keeps the `Delivery` and waits for the answer as in [Elevated
 restart](#elevated-restart).
 
-At most one such thread is alive: a call while one is, also after its operation was canceled, fails
-with `ERROR_BUSY`. `ShellController` sends none, since the command stays disabled until the answer.
-A failure is logged at WARN, unless the operation was canceled.
+`LogService`, `AboutService`, `FileService` and `SymbolService` have one `LaunchCalls` each, with at
+most one such thread alive: a call while one is, also after its operation was canceled, fails with
+`ERROR_BUSY`. The controllers send none, since the command stays disabled until the answer. A failure is logged at WARN, unless the operation was canceled.
 
 ### Symbols
 
@@ -497,7 +499,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `about` | Busy | `AboutService::ReadAbout` |
 | `open link` | Busy | `AboutService::OpenProjectPage` |
 | `open file location` | Busy | `FileService::OpenFileLocation` |
-| `file-location` | Continuous | The `qi-file-location` thread of `FileService::OpenFileLocation`, held by a server that does not answer |
+| `launch` | Continuous | The `qi-launch` threads of `LaunchCalls`: Open Log Folder, the project page, Open File Location and the symbol cache, held by an Explorer or a server that does not answer |
 | `app mode` | Continuous | `SettingsService::ReadAppMode` |
 | `save settings` | Continuous | The shared settings' one save at a time |
 | `retry settings save` | Continuous | The shared settings' tries after a save that failed |
@@ -527,13 +529,15 @@ states none: a component's own timer or thread holds no busy guard.
 
 | Test | Covers |
 |---|---|
+| `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk not tried again |
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
 | `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
 | `SymbolServiceTest` | Each refused choice, a hand-edited value read as its default, the keys `Apply` saves, the bundle's bytes without the URL (after the save is in the file) and without an empty withheld line, Test without an engine, a stopped Test keeping the PDB held until its lookup ends, Open creating the cache owner-only and Clear Cache emptying the layout |
-| `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location is blocked, stays within the join bound; a second file location refused meanwhile |
+| `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location, the log folder, the project page or the symbol cache is opening without an answer, stays within the join bound; a second file location refused meanwhile |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
 | `HeldSettingsTest` | With the settings file open in another handle: a choice kept and written by the next one, by a flush, by a try of the timer or at the exit; one WARN and one report for all failures; the tries end; an exit with the file still held leaves it whole |
+| `ExitSaveTest` | A save at the exit that does not end is left behind within the shutdown's bound, with the file whole, and ends after its store is destroyed |
 | `AbandonableCallTest` | The answer, also after the waiting task gave up (its process is closed); no call after a stop; what the call holds released before the answer |
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |

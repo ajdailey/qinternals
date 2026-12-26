@@ -36,6 +36,8 @@ class SettingsLocation {
   // refuse rename and delete. A missing folder fails with ERROR_FILE_NOT_FOUND unless `create`
   // makes it. Blocks: call it from a worker.
   [[nodiscard]] virtual Result<native::HeldDirectory> Hold(Create create) const = 0;
+  // Another one for the same folder. Does no file work.
+  [[nodiscard]] virtual std::unique_ptr<SettingsLocation> Clone() const = 0;
 
  protected:
   SettingsLocation() = default;
@@ -58,6 +60,7 @@ class InstalledLocation final : public SettingsLocation {
   [[nodiscard]] const std::wstring& folder() const noexcept override { return folder_; }
   [[nodiscard]] bool portable() const noexcept override { return false; }
   [[nodiscard]] Result<native::HeldDirectory> Hold(Create create) const override;
+  [[nodiscard]] std::unique_ptr<SettingsLocation> Clone() const override;
 
  private:
   std::wstring local_app_data_;
@@ -75,6 +78,7 @@ class PortableLocation final : public SettingsLocation {
   [[nodiscard]] const std::wstring& folder() const noexcept override { return folder_; }
   [[nodiscard]] bool portable() const noexcept override { return true; }
   [[nodiscard]] Result<native::HeldDirectory> Hold(Create create) const override;
+  [[nodiscard]] std::unique_ptr<SettingsLocation> Clone() const override;
 
  private:
   std::wstring folder_;

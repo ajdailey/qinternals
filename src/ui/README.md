@@ -260,7 +260,7 @@ The rows of all three lists have a context menu:
 
 A right click selects the row first. The menus' other items arrive with their commands and are not
 shown before. Open File Location runs on a thread of its own ([services
-README](../services/README.md#open-file-location)).
+README](../services/README.md#launcher-calls)).
 
 ### Launchers
 
@@ -274,7 +274,8 @@ README](../services/README.md#open-file-location)).
 The program that opens a folder or a URL is the user's choice in the registry, which any program of the
 user can change. Never start it from an elevated run: it would be elevated too. `ExplorerLauncher`
 reaches the running Explorer through `IShellWindows` and fails, with the notice of the command, when
-none answers. It does not fall back to a start of its own.
+none is there. One that does not answer holds the calling thread ([services
+README](../services/README.md#launcher-calls)). It does not fall back to a start of its own.
 
 - Explorer reports no failure to open, so a missing program shows Explorer's own message.
 - A path that holds a quotation mark is refused; in quotation marks a comma stays part of the path.
@@ -621,7 +622,7 @@ is assumed, not measured.
 | `MainWindowMenuTest` | Every menu command has an icon, in pop-ups of the default style, which draws it and a check item's state |
 | `MainWindowLayoutTest` | A DPI change invalidates the strip the page uncovers |
 | `ToolbarTest` | Icon-only buttons of one size in both themes and at 1.5 times the DPI (a synthetic `WM_DPICHANGED`); the tips |
-| `ExplorerLauncherTest` | The launcher by elevation; what an elevated run opens has the desktop's rights, through a mock URL scheme registered for this user and removed; a path that cannot be quoted is refused |
+| `ExplorerLauncherTest` | The launcher by elevation; what an elevated run opens has the desktop's rights (skipped in a run that is not elevated), through a mock URL scheme registered for this user and removed; a path that cannot be quoted is refused |
 | `ElevationBannerTest` | The banner by elevation; one whose buttons cannot be made takes no place |
 | `WindowFocusTest` | The focus across activation, tabs and a disabled page |
 | `ProcessesTabTest` | Rows and cell texts, sort, filter, pause, selection, shortcuts and a hidden tab |

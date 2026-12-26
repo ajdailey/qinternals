@@ -29,8 +29,8 @@ exports only while neither runs: a start empties the store. `CaptureController` 
   created in its folder. A program that opens the file later makes the export take another name.
 - The start keeps that temporary file, empty, with its folder held, and the export to the same path
   writes it: the folder cannot be renamed meanwhile, and nothing done to the path changes where the
-  capture goes. A start or load that fails, the next one, and the shutdown (step 5) delete a file
-  that no export took.
+  capture goes while that file can be written. A start or load that fails, the next one, and the
+  shutdown (release work, `qi-capture-file`) delete a file that no export took.
 - A merge that fails before the start's end fails the start with the merge's error; the capture is
   then stopped.
 - `Ticket::Cancel` reaches the reads of the open files and keys between two names. A cancel that
@@ -71,6 +71,13 @@ the finished file for 5 s, it stays under its temporary name, `<file>.<8 digits>
 This user, the Administrators group and SYSTEM can open the file, whatever its folder allows, since it
 holds the activity of all users. A file that replaces one whose list admits only some of them takes
 over that list. A volume without access lists (FAT, exFAT, some shares) restricts nobody.
+
+When a write to the start's file or its rename fails, but for a cancel or a full disk, `Export` logs a
+WARN and writes the rows once more, from the first, to a new file at the same path with the same
+access list. The handles of the start's file can be dead by then: a server's connection was lost, or a
+USB drive was taken out and put back. The progress begins again. When the new file fails too, the
+export fails with `ERROR_WRITE_FAULT` and names both errors, unless the second is a cancel or a full
+disk, which is then the error.
 
 A canceled or failed export leaves the target as it was and deletes the temporary file. A process
 that Windows ends first leaves that file; so does another program that keeps it open, which is logged

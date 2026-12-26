@@ -52,7 +52,9 @@ inline constexpr std::wstring_view kSymbolsLine =
 // Records every target it is asked to open, and every file it is asked to show.
 class FakeLauncher final : public Launcher {
  public:
+  // Held by HoldCalls, not before ReleaseCall.
   [[nodiscard]] Result<void> Open(const std::wstring& target) override {
+    WaitWhileHeld();
     const std::scoped_lock lock(mutex_);
     opened_.push_back(target);
     return {};
