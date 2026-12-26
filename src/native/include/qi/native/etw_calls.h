@@ -28,13 +28,15 @@ struct Guid {
 
 // One provider a session enables (EnableTraceEx2): events at `level` or below whose keywords
 // match any bit of `keywords`. `stacks` adds each event's stack
-// (EVENT_ENABLE_PROPERTY_STACK_TRACE); `rundown_keywords`, when not 0, then asks the provider for
-// its state events (EVENT_CONTROL_CODE_CAPTURE_STATE) with those keywords.
+// (EVENT_ENABLE_PROPERTY_STACK_TRACE), or those of the event ids in `stack_events` only when it is
+// not empty (EVENT_FILTER_TYPE_STACKWALK, at most 64 ids); `rundown_keywords`, when not 0, then
+// asks the provider for its state events (EVENT_CONTROL_CODE_CAPTURE_STATE) with those keywords.
 struct EtwProvider {
   Guid id{};
   std::uint8_t level = 0;
   std::uint64_t keywords = 0;
   bool stacks = false;
+  std::vector<std::uint16_t> stack_events{};
   std::uint64_t rundown_keywords = 0;
 };
 
@@ -55,6 +57,9 @@ struct EtwSessionSettings {
   std::uint32_t classic_flags = 0;    // EnableFlags (EVENT_TRACE_FLAG_*); system logger only.
 };
 
+// The most return addresses of one event's stack.
+inline constexpr std::size_t kMaxEtwStackFrames = 256;
+
 // One event, as the consumer callback receives it. Valid during the callback only.
 struct EtwEvent {
   Guid provider{};
@@ -63,14 +68,15 @@ struct EtwEvent {
   std::uint8_t opcode = 0;
   std::uint32_t pid = 0;
   std::uint32_t tid = 0;
-  std::int64_t timestamp = 0;                        // Query performance counter units.
+  std::int64_t timestamp = 0;  // A query performance counter value, never system time.
   std::size_t pointer_size = sizeof(std::uint64_t);  // 4 for an event a 32-bit process logged.
   std::span<const std::byte> payload{};
-  // The stack the session captured for the event (EVENT_HEADER_EXT_TYPE_STACK_TRACE64 or 32): the
-  // return addresses after the 8-byte match id, `stack_frame_bytes` (8 or 4) each, innermost
-  // first. Empty, with 0, when the event has none.
-  std::span<const std::byte> stack{};
-  std::size_t stack_frame_bytes = 0;
+  // The return addresses of the stack the session captured for the event, innermost first. Empty
+  // when the event has none.
+  std::span<const std::uint64_t> stack{};
+  // Not 0 when `stack` is one part of a stack: the event with the kernel part and the one with the
+  // user part have the same id.
+  std::uint64_t stack_match = 0;
   void* record = nullptr;  // The system's EVENT_RECORD, for QueryEventLayout.
 };
 
@@ -157,12 +163,16 @@ struct EtwLayout {
 // StartSession with the system's buffer settings.
 [[nodiscard]] Result<EtwSession> StartRealTimeSession(const std::wstring& name);
 
-// EnableTraceEx2 with EVENT_CONTROL_CODE_ENABLE_PROVIDER, the provider's stacks property, then
-// EVENT_CONTROL_CODE_CAPTURE_STATE when it has rundown keywords.
+// EnableTraceEx2 with EVENT_CONTROL_CODE_ENABLE_PROVIDER, the provider's stacks property and
+// filter, then EVENT_CONTROL_CODE_CAPTURE_STATE when it has rundown keywords.
 [[nodiscard]] Result<void> EnableProvider(const EtwSession& session, const EtwProvider& provider);
 
 // The session's losses so far (ControlTraceW, EVENT_TRACE_CONTROL_QUERY).
 [[nodiscard]] Result<EtwLosses> QueryLosses(const EtwSession& session);
+
+// Hands the session's partly filled buffers to its consumer (ControlTraceW,
+// EVENT_TRACE_CONTROL_FLUSH), whatever its flush timer.
+[[nodiscard]] Result<void> FlushSession(const EtwSession& session);
 
 // The names of every session this token can see (QueryAllTracesW).
 [[nodiscard]] Result<std::vector<std::wstring>> ListSessionNames();

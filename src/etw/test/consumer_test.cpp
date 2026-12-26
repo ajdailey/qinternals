@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -131,8 +132,28 @@ TEST(ConsumerTest, ASourceThatEndsByItselfRunsEndedOnce) {
   EXPECT_TRUE(consumer->WaitEnded(kBound));
   consumer->Close();
   EXPECT_TRUE(consumer->Drained()) << "the close came after the end";
+  EXPECT_EQ(consumer->Failure().value_or(Error::Win32(0, L"none")).code(), kErrorBadLength);
   workers.Shutdown(workers::Trigger::kRunEnd);
   EXPECT_EQ(ended.errors().size(), 1U);
+}
+
+TEST(ConsumerTest, CallingRunsRightBeforeProcess) {
+  test_support::RecordingLogSink log;
+  EndedCalls ended;
+  workers::Workers workers({}, log);
+  auto source = std::make_shared<FakeSource>();
+  std::atomic<bool> called{false};
+  std::atomic<bool> processing{false};
+  Result<Consumer> consumer =
+      Consumer::Start(workers, L"test", source, ended.Callback(), [&called, &processing, &source] {
+        processing.store(source->WaitProcessing(std::chrono::milliseconds{0}));
+        called.store(true);
+      });
+  ASSERT_TRUE(consumer.has_value());
+  ASSERT_TRUE(source->WaitProcessing());
+  EXPECT_TRUE(called.load());
+  EXPECT_FALSE(processing.load());
+  workers.Shutdown(workers::Trigger::kRunEnd);
 }
 
 TEST(ConsumerTest, TheShutdownClosesTheSourceAndLeavesNoThread) {

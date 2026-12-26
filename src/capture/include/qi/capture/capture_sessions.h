@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <stop_token>
+#include <string>
 
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/losses.h"
@@ -51,16 +52,23 @@ enum class CaptureState : std::uint8_t {
   kStopping,  // Stop waits for the consumers.
 };
 
+// What the last start did about CaptureOptions::filter_operations.
+struct FilterRows {
+  bool on = false;
+  std::wstring unavailable{};  // Why a start that asked for them runs without them.
+};
+
 // The capture's sessions and their consumers. Start: enter kStarting; without the session lock,
 // probe (elevation) and take the open-handle snapshot; under the lock, start both sessions, both
 // consumers (qi-etw-manifest, qi-etw-kernel), then the manifest providers. Stop: under the lock,
 // stop both sessions (each consumer receives its last buffers) and enter kStopping; without it,
-// wait for both consumers under one 5 s deadline; under it, close both traces, report the losses
-// and enter kStopped. The lock (etw::SessionLock) is held across the session calls only. Shutdown
-// step 4 and the destructor wait 1 s for it, then stop both sessions by name and log one WARN; with
-// the lock they stop both sessions and close both traces at once, without the consumer wait or a
-// loss report. A consumer that ends while starting or running moves the state to kEnded at once,
-// and never back; an end after a stop began, or of an earlier capture, is not kept. Thread-safe.
+// wait for both consumers under one deadline (stop_bound); under it, close both traces, report the
+// losses and enter kStopped. The lock (etw::SessionLock) is held across the session calls only.
+// Shutdown step 4 and the destructor wait 1 s for it, then stop both sessions by name and log one
+// WARN; with the lock they stop both sessions and close both traces at once, without the consumer
+// wait or a loss report. A consumer that ends while starting or running moves the state to kEnded
+// at once, and never back; an end after a stop began, or of an earlier capture, does not.
+// Thread-safe.
 class CaptureSessions {
  public:
   CaptureSessions(workers::Workers& workers, LogSink& log, std::unique_ptr<CaptureBackend> backend);
@@ -80,26 +88,42 @@ class CaptureSessions {
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const std::stop_token& stop);
   // True when both consumers of the last capture had drained before its traces were closed, or none
   // ran: each channel holds every record delivered, and its TrailingGap is final. False when one
-  // was still running at the deadline, or when a failed start, the shutdown (step 2 closes both
-  // traces) or the destructor closed its trace first: the last buffers were discarded. A trace that
-  // failed also reads as drained: check ended() too, which holds a failure from before the stop
-  // began; nothing reports a later one. A Stop of a stopped capture returns that same result. A
-  // Stop during a start's snapshot cancels the start and returns at once. A Stop during another's
-  // consumer wait runs no second sequence: it waits for the first and returns its result (false
-  // past the first one's deadline plus 1 s). Blocks: call it from a worker.
+  // was still running at the deadline, when a failed start, the shutdown (step 2 closes both
+  // traces) or the destructor closed its trace first, which discards the last buffers, or when its
+  // trace failed: drain_error() then has the error. A session that stops before its consumer reads
+  // it loses what it buffered, so a stop right after the start first waits for the consumers to
+  // attach (CaptureOptions::attach_bound). A session
+  // another program stopped reads as drained; ended() tells it. A Stop of a stopped capture returns
+  // that same result. A Stop during a start's snapshot cancels the start and returns at once. A
+  // Stop during another's consumer wait runs no second sequence: it waits for the first and returns
+  // its result (false past the first one's deadline plus 1 s). Blocks: call it from a worker.
   [[nodiscard]] bool Stop();
 
-  // Stops waiting for another Stop's result.
+  // Stops waiting for another Stop's result or for the consumers to attach.
   [[nodiscard]] std::size_t waiting_stops() const;
 
   [[nodiscard]] CaptureState state() const noexcept;
   // The error the first consumer to end reported, since the last Start.
   [[nodiscard]] std::optional<Error> ended() const;
+  // The first consumer failure the last stop found, before or during its drain: an end other than
+  // by the session's stop. nullopt when none failed, and until the stop has waited for them.
+  [[nodiscard]] std::optional<Error> drain_error() const;
   // The last start's channels, which the merge drains, and open objects; null until its snapshot is
-  // taken.
+  // taken, and after ReleaseRecords.
   [[nodiscard]] std::shared_ptr<RecordChannel> manifest_channel() const;
   [[nodiscard]] std::shared_ptr<RecordChannel> kernel_channel() const;
   [[nodiscard]] std::shared_ptr<const OpenObjects> open_objects() const;
+  // Lets go of both channels and the open objects, for when nothing reads them any more. The
+  // channels' losses so far stay in PollLosses. A consumer still running keeps its channel to its
+  // end.
+  void ReleaseRecords() noexcept;
+  [[nodiscard]] FilterRows filter_rows() const;
+  // Hands both running sessions' partly filled buffers to the consumers. False without a flush:
+  // another session call holds the lock (this one never waits for it), or no session runs. A flush
+  // that fails logs one WARN per start. Call it from a worker.
+  [[nodiscard]] bool TryFlush();
+  // PollLosses, or nullopt without waiting while another session call holds the lock.
+  [[nodiscard]] std::optional<LossCounts> TryPollLosses();
   // Both channels' counts and the sessions' losses; logs each reason's first WARN. The sessions'
   // losses are queried while they run, and after a stop are those it returned, until the next
   // start. Call it from a worker.

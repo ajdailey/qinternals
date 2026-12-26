@@ -25,11 +25,18 @@ struct ChannelLimits {
   std::size_t max_record_bytes = 0;
 };
 
-// Provisional bounds per channel, until the event rates are measured: 262,144 records (32 MiB) and
-// 32 MiB of parts; 128 KiB per record covers a 32,767-character path, a command line and a stack.
-inline constexpr ChannelLimits kDefaultChannelLimits{.records = std::size_t{1} << 18,
-                                                     .bytes = std::size_t{32} << 20,
-                                                     .max_record_bytes = std::size_t{128} << 10};
+// Provisional bounds, until the event rates are measured on Windows. A busy system gives 323,000
+// records a second, about 230,000 of them the kernel session's. At the mean parts of a record
+// ("Bounds" in src/capture/README.md) each channel's records fill before its parts do:
+// - Kernel: 1,048,576 records (128 MiB) hold 4.5 s, 32 MiB of parts 24 s at 6 bytes a record.
+// - Manifest: 262,144 records (32 MiB) hold 2.6 s, 64 MiB of parts 4.0 s at 165 bytes a record.
+// 128 KiB per record covers a 32,767-character path, a command line and a stack.
+inline constexpr ChannelLimits kManifestChannelLimits{.records = std::size_t{1} << 18,
+                                                      .bytes = std::size_t{64} << 20,
+                                                      .max_record_bytes = std::size_t{128} << 10};
+inline constexpr ChannelLimits kKernelChannelLimits{.records = std::size_t{1} << 20,
+                                                    .bytes = std::size_t{32} << 20,
+                                                    .max_record_bytes = std::size_t{128} << 10};
 
 // The parts of one record, readable while the channel's TryPop visits it.
 class PartReader {
@@ -90,6 +97,13 @@ class RecordChannel {
     return pending_gap_.load(std::memory_order_acquire);
   }
   [[nodiscard]] const ChannelLimits& limits() const noexcept { return limits_; }
+  // Both buffers, allocated whole at construction. A page takes physical memory once a record
+  // reaches it.
+  [[nodiscard]] std::size_t RetainedBytes() const noexcept {
+    return (records_.capacity() * sizeof(RawRecord)) + bytes_.capacity();
+  }
+  // Records queued now, for a measurement: approximate beside a running producer or consumer.
+  [[nodiscard]] std::size_t Queued() const noexcept { return records_.SizeApprox(); }
 
  private:
   // Frees a record's bytes when the visit returns or throws.

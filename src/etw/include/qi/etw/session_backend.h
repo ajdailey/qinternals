@@ -4,6 +4,7 @@
 #include <optional>
 #include <string_view>
 
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/etw/consumer.h"
 #include "qi/etw/session.h"
@@ -28,7 +29,13 @@ class TraceSession {
   // Opens the session's trace, its events delivered to `sink`.
   [[nodiscard]] virtual Result<std::shared_ptr<TraceSource>> Open(
       std::shared_ptr<native::EtwEventSink> sink) = 0;
-  [[nodiscard]] virtual Result<void> EnableProviders() = 0;
+  // The value: why a provider was enabled without its stack filter (Session::EnableProviders).
+  [[nodiscard]] virtual Result<std::optional<Error>> EnableProviders() = 0;
+  // Hands the partly filled buffers to the consumer.
+  [[nodiscard]] virtual Result<void> Flush() = 0;
+  // Adds the filter callback initiations to a system-logger session. A failure means this Windows
+  // build does not offer them, and changes nothing else.
+  [[nodiscard]] virtual Result<void> EnableFilterEvents() = 0;
   [[nodiscard]] virtual Result<native::EtwLosses> Losses() = 0;
   // ControlTraceW stop, with the session's final losses: the consumer receives the last buffers,
   // then ProcessTrace returns. ERROR_WMI_INSTANCE_NOT_FOUND when the session no longer runs.

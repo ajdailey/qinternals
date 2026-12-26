@@ -45,6 +45,35 @@ using detail::WithLayout;
   return opcode >= etw::file_io::kMapFile && opcode <= etw::file_io::kMapFileRundownEnd;
 }
 
+// The major functions the costly option shows; a filter's callback for any other is not kept.
+[[nodiscard]] bool IsShownMajor(std::uint64_t major) {
+  return major == irp_major::kQueryVolumeInformation || major == irp_major::kSetVolumeInformation ||
+         major == irp_major::kDeviceControl || major == irp_major::kInternalDeviceControl;
+}
+
+// A filter's callback before an operation; no Status, which only the completion events have.
+[[nodiscard]] Result<std::optional<Draft>> DecodeFilterOperation(const native::EtwEvent& event,
+                                                                 etw::SchemaCache& schemas) {
+  Result<std::optional<Draft>> decoded =
+      WithLayout(event, schemas, What(L"FileIo", event),
+                 StartDraft(event, Source::kKernelFile, Operation::kFilterOperation),
+                 [](FieldCollector& read, Draft& draft) {
+                   RawRecord& record = draft.record;
+                   record.info = static_cast<std::uint32_t>(read.Unsigned(L"MajorFunction"));
+                   if (!IsShownMajor(record.info)) {
+                     return;
+                   }
+                   record.irp = read.Optional(L"IrpPtr");
+                   record.object = read.Unsigned(L"FileObject");
+                   record.key = read.Optional(L"FileContext");
+                   record.value = read.Unsigned(L"RoutineAddr");
+                 });
+  if (decoded && *decoded && !IsShownMajor((*decoded)->record.info)) {
+    return std::nullopt;
+  }
+  return decoded;
+}
+
 // FileIo: names, view maps, create initiations and the other initiations, which tie a file
 // object to its file key. Map events have no schema (Observed, 26300) and decode by
 // etw::ReadMapFile; a name event whose schema is missing decodes by etw::ReadFileName.
@@ -123,19 +152,25 @@ using detail::WithLayout;
                         record.info = opcode;
                       });
   }
+  if (opcode == etw::file_io::kFilterPreOperation) {
+    return DecodeFilterOperation(event, schemas);
+  }
   return std::nullopt;
 }
 
-// Registry: key control block names (create and rundown), which name the base of a relative open.
+// Registry: key control block names (create and rundown), which name the base of a relative open,
+// and their deletes.
 [[nodiscard]] Result<std::optional<Draft>> DecodeRegistry(const native::EtwEvent& event,
                                                           etw::SchemaCache& schemas) {
   const std::uint8_t opcode = event.opcode;
-  if (opcode != etw::registry_op::kKcbCreate && opcode != etw::registry_op::kKcbRundownBegin &&
-      opcode != etw::registry_op::kKcbRundownEnd) {
+  if (opcode != etw::registry_op::kKcbCreate && opcode != etw::registry_op::kKcbDelete &&
+      opcode != etw::registry_op::kKcbRundownBegin && opcode != etw::registry_op::kKcbRundownEnd) {
     return std::nullopt;
   }
   return WithLayout(event, schemas, What(L"Registry", event),
-                    StartDraft(event, Source::kKernelRegistry, Operation::kKcbName),
+                    StartDraft(event, Source::kKernelRegistry,
+                               opcode == etw::registry_op::kKcbDelete ? Operation::kKcbNameDelete
+                                                                      : Operation::kKcbName),
                     [](FieldCollector& read, Draft& draft) {
                       draft.record.object = read.Unsigned(L"KeyHandle");
                       if (const std::optional<std::uint64_t> status = read.IfPresent(L"Status")) {
@@ -145,8 +180,8 @@ using detail::WithLayout;
                     });
 }
 
-// Process: start (the command line, cut at 1024 characters), its rundown, and end. The image
-// name is ANSI.
+// Process: start (the command line, cut at 512 characters on build 20348 and at 1024 on 26100 and
+// 26300), its rundown, and end. The image name is ANSI.
 [[nodiscard]] Result<std::optional<Draft>> DecodeProcess(const native::EtwEvent& event,
                                                          etw::SchemaCache& schemas) {
   Operation operation = Operation::kNone;
@@ -177,11 +212,41 @@ using detail::WithLayout;
                     });
 }
 
+// Image: the start rundown, which lists what each process and the kernel had loaded, and the loads
+// and unloads after it, which Kernel-Process reports from its own start only. Decoded by
+// etw::ReadImage, as the map-file rundown is.
+[[nodiscard]] Result<std::optional<Draft>> DecodeImage(const native::EtwEvent& event) {
+  Operation operation = Operation::kNone;
+  switch (event.opcode) {
+    case etw::image_op::kRundownStart:
+      operation = Operation::kKernelImageRundown;
+      break;
+    case etw::image_op::kLoad:
+      operation = Operation::kKernelImageLoad;
+      break;
+    case etw::image_op::kUnload:
+      operation = Operation::kKernelImageUnload;
+      break;
+    default:
+      return std::nullopt;
+  }
+  const Result<etw::ImageFields> image = etw::ReadImage(event.payload, event.pointer_size);
+  if (!image) {
+    return std::unexpected(image.error());
+  }
+  Draft draft = StartDraft(event, Source::kKernelImage, operation);
+  draft.record.pid = image->pid;
+  draft.record.key = image->base;
+  draft.record.value = image->size;
+  SetPart(draft, Part::kName, image->name);
+  return draft;
+}
+
 class KernelDecoder final : public Decoder {
  public:
   [[nodiscard]] bool Reads(const native::Guid& provider) const override {
     return provider == etw::kFileIoClass || provider == etw::kRegistryClass ||
-           provider == etw::kProcessClass;
+           provider == etw::kProcessClass || provider == etw::kImageClass;
   }
 
   [[nodiscard]] Result<std::optional<Draft>> Decode(const native::EtwEvent& event,
@@ -194,6 +259,9 @@ class KernelDecoder final : public Decoder {
     }
     if (event.provider == etw::kProcessClass) {
       return DecodeProcess(event, schemas);
+    }
+    if (event.provider == etw::kImageClass) {
+      return DecodeImage(event);
     }
     return std::nullopt;
   }

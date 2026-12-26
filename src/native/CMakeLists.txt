@@ -9,7 +9,9 @@ qi_add_core_library(
   src/endpoint_decoders.cpp
   src/endpoints.cpp
   src/etw_calls.cpp
+  src/etw_filter_events.cpp
   src/etw_owners.cpp
+  src/etw_stack.cpp
   src/files.cpp
   src/folder_security.cpp
   src/folders.cpp
@@ -28,12 +30,14 @@ qi_add_core_library(
   src/nt/ntdll.cpp
   src/nt/query_buffer.cpp
   src/open_file.cpp
+  src/performance_clock.cpp
   src/pinned_file.cpp
   src/private_folder.cpp
   src/probes/layout_probes.cpp
   src/probes/nt_probes.cpp
   src/probes/probes.cpp
   src/probes/system_probes.cpp
+  src/process_command_line.cpp
   src/process_info.cpp
   src/process_memory.cpp
   src/process_image.cpp
@@ -68,10 +72,12 @@ target_link_libraries(qi_native PUBLIC qi::common PRIVATE qi::wil advapi32 bcryp
 target_link_libraries(qi_native PRIVATE cfgmgr32 iphlpapi ws2_32)
 
 # Test fixtures (testing/include): loads, the unlink routine and a cycle in a child's loader list
-# for the module tests; loopback sockets for the endpoint tests. Its sources are here because they
+# for the module tests; loopback sockets for the endpoint tests; this process's working set and a
+# thread's cycles. Its sources are here because they
 # resolve ntdll exports, load modules and cast socket addresses.
 qi_add_core_library(native_testing src/testing/load_observer.cpp src/testing/loopback_sockets.cpp
-                     src/testing/module_fixtures.cpp src/testing/unlinked_module.cpp)
+                     src/testing/module_fixtures.cpp src/testing/thread_cycles.cpp
+                     src/testing/unlinked_module.cpp src/testing/working_set.cpp)
 target_include_directories(qi_native_testing PUBLIC testing/include PRIVATE src)
 target_link_libraries(qi_native_testing PUBLIC qi::common PRIVATE qi::native qi::wil ws2_32)
 
@@ -83,6 +89,8 @@ qi_add_test(
   test/elevation_test.cpp
   test/endpoint_decoders_test.cpp
   test/endpoints_test.cpp
+  test/etw_calls_test.cpp
+  test/etw_stack_test.cpp
   test/files_test.cpp
   test/folders_test.cpp
   test/fuzz_corpus_test.cpp

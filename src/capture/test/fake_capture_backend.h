@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -49,6 +50,7 @@ inline constexpr std::uint32_t kErrorBadLength = 24;
 inline constexpr std::uint32_t kErrorBusy = 170;
 inline constexpr std::uint32_t kErrorCancelled = 1223;
 inline constexpr std::uint32_t kErrorInvalidState = 5023;
+inline constexpr std::uint32_t kErrorInvalidParameter = 87;
 inline constexpr ChannelLimits kSmall{.records = 16, .bytes = 4096, .max_record_bytes = 1024};
 
 // What the fake backend was asked, in order.
@@ -75,11 +77,29 @@ class FakeSource final : public etw::TraceSource {
 
   Result<void> Process() override {
     std::unique_lock lock(mutex_);
+    changed_.wait(lock, [this] { return !held_ || closed_ || drained_ || failure_.has_value(); });
+    if (held_ && drained_) {
+      return std::unexpected(Error::Win32(kErrorInvalidParameter, L"ProcessTrace"));
+    }
+    if (!held_ && !closed_ && !drained_ && sink_) {
+      if (logs_first_) {
+        calls_->Add(L"deliver " + kind_);  // Without a hold its place in the order varies.
+      }
+      const std::shared_ptr<native::EtwEventSink> sink = sink_;
+      lock.unlock();
+      sink->OnEvent({});  // Of no provider a decoder reads. A real trace's first takes longer.
+      lock.lock();
+    }
     changed_.wait(lock, [this] { return closed_ || drained_ || failure_.has_value(); });
     if (failure_) {
       return std::unexpected(*failure_);
     }
     if (drained_) {
+      const std::shared_ptr<native::EtwEventSink> sink = sink_;
+      lock.unlock();
+      if (last_buffers_ && sink) {
+        last_buffers_(*sink);
+      }
       return {};
     }
     return std::unexpected(Error::Win32(kErrorCancelled, L"ProcessTrace"));
@@ -92,14 +112,32 @@ class FakeSource final : public etw::TraceSource {
     }
     const std::scoped_lock lock(mutex_);
     closed_ = true;
+    sink_.reset();
     changed_.notify_all();
   }
+  // What Process delivers after the session's stop, before it returns. Set before a start.
+  void DeliverAtStop(std::function<void(native::EtwEventSink&)> last_buffers) {
+    last_buffers_ = std::move(last_buffers);
+  }
   // A new session's trace: a later start opens the source again.
-  void Reopen() {
+  void Reopen(std::shared_ptr<native::EtwEventSink> sink) {
     const std::scoped_lock lock(mutex_);
+    sink_ = std::move(sink);
     closed_ = false;
     drained_ = false;
     failure_.reset();
+  }
+  // Process does not read its session until ReleaseProcess; a session that stops first fails it
+  // with ERROR_INVALID_PARAMETER, as ProcessTrace fails. Set before a start.
+  void HoldProcess() {
+    const std::scoped_lock lock(mutex_);
+    held_ = true;
+    logs_first_ = true;
+  }
+  void ReleaseProcess() {
+    const std::scoped_lock lock(mutex_);
+    held_ = false;
+    changed_.notify_all();
   }
   void End(const Error& error) {
     const std::scoped_lock lock(mutex_);
@@ -134,7 +172,11 @@ class FakeSource final : public etw::TraceSource {
   bool closed_ = false;
   bool drained_ = false;
   bool outlives_stop_ = false;
+  bool held_ = false;
+  bool logs_first_ = false;  // It was held once: the first event goes into the calls.
   std::optional<Error> failure_;
+  std::shared_ptr<native::EtwEventSink> sink_;
+  std::function<void(native::EtwEventSink&)> last_buffers_;
 };
 
 // What each fake session loses and which of its calls fail.
@@ -142,7 +184,10 @@ struct SessionFaults {
   std::uint32_t lost = 0;          // Losses' events_lost,
   std::uint32_t lost_at_stop = 0;  // and those Stop returns.
   std::optional<Error> stop{};     // Stop's failure.
-  std::optional<Error> enable{};   // EnableProviders' failure.
+  std::optional<Error> enable{};   // EnableProviders' failure,
+  std::optional<Error> refused{};  // and the refused stack filter it returns.
+  std::optional<Error> filter{};   // EnableFilterEvents' failure,
+  std::optional<Error> flush{};    // and Flush's.
 };
 
 class FakeSession final : public etw::TraceSession {
@@ -157,13 +202,23 @@ class FakeSession final : public etw::TraceSession {
   Result<std::shared_ptr<etw::TraceSource>> Open(
       std::shared_ptr<native::EtwEventSink> sink) override {
     calls_->Add(L"open " + kind_);
-    source_->Reopen();
-    sink_ = std::move(sink);
+    source_->Reopen(std::move(sink));
     return std::shared_ptr<etw::TraceSource>(source_);
   }
-  Result<void> EnableProviders() override {
+  Result<std::optional<Error>> EnableProviders() override {
     calls_->Add(L"enable " + kind_);
-    return faults_.enable ? Result<void>(std::unexpected(*faults_.enable)) : Result<void>();
+    if (faults_.enable) {
+      return std::unexpected(*faults_.enable);
+    }
+    return faults_.refused;
+  }
+  Result<void> Flush() override {
+    calls_->Add(L"flush " + kind_);
+    return faults_.flush ? Result<void>(std::unexpected(*faults_.flush)) : Result<void>();
+  }
+  Result<void> EnableFilterEvents() override {
+    calls_->Add(L"filter " + kind_);
+    return faults_.filter ? Result<void>(std::unexpected(*faults_.filter)) : Result<void>();
   }
   Result<native::EtwLosses> Losses() override {
     return native::EtwLosses{.events_lost = faults_.lost, .real_time_buffers_lost = 0};
@@ -185,7 +240,6 @@ class FakeSession final : public etw::TraceSession {
   std::wstring kind_;
   std::shared_ptr<Calls> calls_;
   std::shared_ptr<FakeSource> source_;
-  std::shared_ptr<native::EtwEventSink> sink_;
   SessionFaults faults_;
 };
 
@@ -232,6 +286,7 @@ class FakeBackend final : public CaptureBackend {
   bool fail_kernel = false;
   bool wait_for_stop = false;            // ReadOpenObjects returns only once its stop is requested.
   std::shared_ptr<SnapshotGate> gate{};  // ReadOpenObjects passes it, when set.
+  std::function<void()> at_kernel_start{};  // Called by the kernel session's start, when set.
   SessionFaults faults{};
   std::shared_ptr<FakeSource> manifest_source = std::make_shared<FakeSource>(L"capture", calls);
   std::shared_ptr<FakeSource> kernel_source = std::make_shared<FakeSource>(L"kernel", calls);
@@ -256,6 +311,9 @@ class FakeBackend final : public CaptureBackend {
   }
   Result<std::unique_ptr<etw::TraceSession>> Start(const etw::SessionSpec& spec) override {
     calls->Add(L"start " + spec.kind);
+    if (spec.kind == L"kernel" && at_kernel_start) {
+      at_kernel_start();
+    }
     if (spec.kind == L"kernel" && fail_kernel) {
       return std::unexpected(Error::Win32(kErrorBadLength, L"StartTraceW(kernel)"));
     }

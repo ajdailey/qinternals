@@ -22,6 +22,8 @@ std::unique_lock<std::timed_mutex> SessionLock::Lock() {
   return std::unique_lock<std::timed_mutex>(mutex_);
 }
 
+std::unique_lock<std::timed_mutex> SessionLock::TryLock() { return {mutex_, std::try_to_lock}; }
+
 void SessionLock::StopAll() noexcept {
   try {
     std::unique_lock lock(mutex_, std::defer_lock);

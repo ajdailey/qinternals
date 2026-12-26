@@ -38,9 +38,11 @@ constexpr milliseconds kShutdownDeadline{3000};
   return worker.Call([](InCall& in_call) { in_call.Run([]() noexcept {}); });
 }
 
-[[nodiscard]] CallOutcome CallBlocked(TerminableWorker& worker) {
+[[nodiscard]] CallOutcome CallBlocked(TerminableWorker& worker,
+                                      std::optional<milliseconds> deadline = std::nullopt) {
   return worker.Call(
-      [](InCall& in_call) { in_call.Run([]() noexcept { native::ParkCurrentThread(); }); });
+      [](InCall& in_call) { in_call.Run([]() noexcept { native::ParkCurrentThread(); }); },
+      deadline);
 }
 
 TEST(TerminableTest, CompletesACall) {
@@ -66,6 +68,21 @@ TEST(TerminableTest, AbandonsABlockedCallAndReplacesTheThread) {
   EXPECT_EQ(log.Count(L"INFO qi-test-names: call abandoned after 50 ms"), 1U);
   EXPECT_EQ(CallQuick(worker), CallOutcome::kCompleted);
   EXPECT_EQ(guard.Delta(), std::optional<std::int64_t>(0));
+  workers.Shutdown(Trigger::kRunEnd);
+}
+
+// One call's own deadline: shorter than the worker's, never longer, and not kept for the next call.
+TEST(TerminableTest, ACallCanShortenItsDeadlineOnly) {
+  constexpr milliseconds kOwn{300};
+  constexpr milliseconds kLonger{60'000};
+  RecordingLogSink log;
+  Workers workers({}, log);
+  TerminableWorker& worker = workers.Terminable(L"test-names", kOwn);
+  EXPECT_EQ(CallBlocked(worker, kShortDeadline), CallOutcome::kAbandoned);
+  EXPECT_EQ(log.Count(L"call abandoned after 50 ms"), 1U);
+  EXPECT_EQ(CallBlocked(worker), CallOutcome::kAbandoned);
+  EXPECT_EQ(CallBlocked(worker, kLonger), CallOutcome::kAbandoned);
+  EXPECT_EQ(log.Count(L"call abandoned after 300 ms"), 2U);
   workers.Shutdown(Trigger::kRunEnd);
 }
 

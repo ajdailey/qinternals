@@ -31,7 +31,9 @@ class SystemTraceSession final : public TraceSession {
   Result<std::shared_ptr<TraceSource>> Open(std::shared_ptr<native::EtwEventSink> sink) override {
     return OpenRealTimeSource(session_.name(), std::move(sink));
   }
-  Result<void> EnableProviders() override { return session_.EnableProviders(); }
+  Result<std::optional<Error>> EnableProviders() override { return session_.EnableProviders(); }
+  Result<void> Flush() override { return session_.Flush(); }
+  Result<void> EnableFilterEvents() override { return session_.EnableFilterEvents(); }
   Result<native::EtwLosses> Losses() override { return session_.Losses(); }
   Result<native::EtwLosses> Stop() override { return session_.Stop(); }
   Result<void> StopByName() override { return session_.StopByName(); }

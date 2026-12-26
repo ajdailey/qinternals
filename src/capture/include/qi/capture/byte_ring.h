@@ -4,14 +4,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <vector>
+
+#include "qi/capture/unset_buffer.h"
 
 namespace qi::capture {
 
 // A bounded byte area between one producer and one consumer, beside a SpscQueue: the producer
 // writes a record's parts at the write position before it pushes the record, and the consumer
 // releases them, in order, once it has read the record. A position is a byte count since the
-// start; the area holds the bytes between the released position and the write position.
+// start; the area holds the bytes between the released position and the write position. Its memory
+// is allocated at construction, and first touched by the parts that reach it.
 class ByteRing {
  public:
   // Throws std::invalid_argument for a capacity of 0.
@@ -34,7 +36,7 @@ class ByteRing {
   void Release(std::uint64_t end) noexcept { released_.store(end, std::memory_order_release); }
 
  private:
-  std::vector<std::byte> bytes_;
+  UnsetBuffer<std::byte> bytes_;
   std::atomic<std::uint64_t> released_{0};  // The consumer writes it.
   std::uint64_t write_ = 0;                 // The producer's alone.
 };

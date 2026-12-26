@@ -1,5 +1,8 @@
+#include <wil/resource.h>
+
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -11,6 +14,7 @@
 #include "capture_shared.h"
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
+#include "qi/capture/event.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/record_channel.h"
 #include "qi/common/error.h"
@@ -27,11 +31,12 @@ namespace {
 
 constexpr std::wstring_view kComponent = L"capture";
 
-// Whether both consumers' tasks have returned by `deadline`, neither ended by a close; false when
-// the wait fails.
+// Whether both consumers' tasks have returned by `deadline`, each ended by its session's stop, not
+// by a close or a failure; false when the wait fails. The first failure goes to `error`.
 [[nodiscard]] bool BothDrained(const std::optional<etw::Consumer>& manifest,
                                const std::optional<etw::Consumer>& kernel,
-                               std::chrono::steady_clock::time_point deadline) noexcept {
+                               std::chrono::steady_clock::time_point deadline,
+                               std::optional<Error>& error) noexcept {
   try {
     bool drained = true;
     for (const std::optional<etw::Consumer>* consumer : {&manifest, &kernel}) {
@@ -39,7 +44,12 @@ constexpr std::wstring_view kComponent = L"capture";
         const auto left = std::chrono::ceil<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now());
         const bool ended = (*consumer)->WaitEnded(std::max(left, std::chrono::milliseconds{0}));
-        drained = ended && (*consumer)->Drained() && drained;
+        const std::optional<Error> failure =
+            ended ? (*consumer)->Failure() : std::optional<Error>();
+        drained = ended && (*consumer)->Drained() && !failure && drained;
+        if (failure && !error) {
+          error = failure;
+        }
       }
     }
     return drained;
@@ -76,7 +86,9 @@ CaptureSessions::Shared::Shared(workers::Workers& pool, LogSink& sink,
                    {.locked = [this] { ShutdownStopLocked(); },
                     .by_name = [this] { return StopByName(); }}) {}
 
-void CaptureSessions::Shared::MarkEnded(std::uint64_t mine, const Error& error) noexcept {
+void CaptureSessions::Shared::MarkEnded(std::uint64_t mine, Channel from,
+                                        const Error& error) noexcept {
+  MarkAttached(mine, from);
   try {
     // BeginStartLocked takes the same mutex: the generation cannot advance to a new start between
     // the check and the exchange.
@@ -96,6 +108,57 @@ void CaptureSessions::Shared::MarkEnded(std::uint64_t mine, const Error& error) 
   }
 }
 
+void CaptureSessions::Shared::MarkCalling(std::uint64_t mine, Channel from) noexcept {
+  try {
+    const std::scoped_lock lock(view_mutex);
+    if (mine == generation.load()) {
+      attaching.at(static_cast<std::size_t>(from)).called = std::chrono::steady_clock::now();
+    }
+  } catch (...) {
+    return;  // The lock failed: a stop counts from its own start.
+  }
+  attached.notify_all();
+}
+
+void CaptureSessions::Shared::MarkAttached(std::uint64_t mine, Channel from) noexcept {
+  try {
+    const std::scoped_lock lock(view_mutex);
+    if (mine == generation.load()) {
+      attaching.at(static_cast<std::size_t>(from)).done = true;
+    }
+  } catch (...) {
+    return;  // The lock failed: a stop waits to its bound.
+  }
+  attached.notify_all();
+}
+
+CaptureSessions::Shared::AttachWait CaptureSessions::Shared::AttachWaitLocked(
+    std::chrono::steady_clock::time_point called) const {
+  return {.generation = generation.load(),
+          .begun = std::chrono::steady_clock::now(),
+          .limit = called + (options.stop_bound / 2),
+          .bound = options.attach_bound};
+}
+
+void CaptureSessions::Shared::WaitForAttach(const AttachWait& wait) {
+  std::unique_lock view(view_mutex);
+  ++waiting_stops;
+  const auto waited = wil::scope_exit([this]() noexcept { --waiting_stops; });
+  while (generation.load() == wait.generation) {
+    auto until = wait.begun;
+    for (const Attaching& consumer : attaching) {
+      if (!consumer.done) {
+        until = std::max(until, consumer.called.value_or(wait.begun) + wait.bound);
+      }
+    }
+    until = std::min(until, wait.limit);
+    if (std::chrono::steady_clock::now() >= until) {
+      break;
+    }
+    attached.wait_until(view, until);
+  }
+}
+
 void CaptureSessions::Shared::StopSessionsLocked() noexcept {
   generation.fetch_add(1);
   start_canceler.request_stop();
@@ -107,14 +170,25 @@ void CaptureSessions::Shared::StopSessionsLocked() noexcept {
 
 void CaptureSessions::Shared::CloseLocked(Report report) noexcept {
   StopSessionsLocked();
+  std::optional<Error> failure;
   last_drained.store(
-      BothDrained(manifest_consumer, kernel_consumer, std::chrono::steady_clock::now()));
+      BothDrained(manifest_consumer, kernel_consumer, std::chrono::steady_clock::now(), failure));
+  KeepDrainError(std::move(failure));
   manifest_consumer.reset();
   kernel_consumer.reset();
   if (report == Report::kYes) {
     ReportLossesLocked();
   }
   state.store(CaptureState::kStopped);
+}
+
+void CaptureSessions::Shared::KeepDrainError(std::optional<Error> error) noexcept {
+  try {
+    const std::scoped_lock view(view_mutex);
+    drain_error = std::move(error);
+  } catch (...) {
+    return;  // The lock failed: the stop still reads as not drained.
+  }
 }
 
 void CaptureSessions::Shared::AbandonStart(std::uint64_t mine) noexcept {
@@ -143,12 +217,12 @@ void CaptureSessions::Shared::ShutdownStopLocked() noexcept {
   }
 }
 
-CaptureSessions::Shared::Draining CaptureSessions::Shared::BeginStopLocked() {
+CaptureSessions::Shared::Draining CaptureSessions::Shared::BeginStopLocked(
+    std::chrono::steady_clock::time_point begun) {
   Draining draining{.manifest = std::nullopt,
                     .kernel = std::nullopt,
                     .run = std::make_shared<StopRun>(
-                        StopRun{.deadline = std::chrono::steady_clock::now() + options.stop_bound,
-                                .drained = std::nullopt})};
+                        StopRun{.deadline = begun + options.stop_bound, .drained = std::nullopt})};
   {
     const std::scoped_lock view(view_mutex);
     stop_run = draining.run;
@@ -163,7 +237,10 @@ CaptureSessions::Shared::Draining CaptureSessions::Shared::BeginStopLocked() {
 }
 
 bool CaptureSessions::Shared::FinishStop(Draining draining) noexcept {
-  const bool drained = BothDrained(draining.manifest, draining.kernel, draining.run->deadline);
+  std::optional<Error> failure;
+  const bool drained =
+      BothDrained(draining.manifest, draining.kernel, draining.run->deadline, failure);
+  KeepDrainError(std::move(failure));
   {
     const std::unique_lock<std::timed_mutex> lock = LockIfPossible(session_lock);
     // A consumer past the deadline still delivers: closing its trace ends it.
@@ -208,16 +285,33 @@ Result<void> CaptureSessions::Shared::StopByName() {
   return first;
 }
 
-LossCounts CaptureSessions::Shared::LossesLocked() {
-  LossCounts counts;
-  LossTexts texts;
-  for (const std::shared_ptr<RecordChannel>& channel : {manifest_channel, kernel_channel}) {
-    if (channel) {
-      counts += channel->Losses();
+LossCounts CaptureSessions::Shared::ChannelLosses() const noexcept {
+  LossCounts counts = released_losses;
+  for (const RecordChannel* channel : {manifest_channel.get(), kernel_channel.get()}) {
+    counts += channel != nullptr ? channel->Losses() : LossCounts{};
+  }
+  return counts;
+}
+
+LossTexts CaptureSessions::Shared::ChannelTexts() const {
+  LossTexts texts = released_texts;
+  for (const RecordChannel* channel : {manifest_channel.get(), kernel_channel.get()}) {
+    if (channel != nullptr) {
       const LossTexts more = channel->Texts();
       texts.decode_failed = texts.decode_failed ? texts.decode_failed : more.decode_failed;
       texts.decoder_threw = texts.decoder_threw ? texts.decoder_threw : more.decoder_threw;
     }
+  }
+  return texts;
+}
+
+LossCounts CaptureSessions::Shared::LossesLocked() {
+  LossCounts counts;
+  LossTexts texts;
+  {
+    const std::scoped_lock view(view_mutex);
+    counts = ChannelLosses();
+    texts = ChannelTexts();
   }
   if (manifest) {
     manifest_losses = manifest->Losses().value_or(manifest_losses);

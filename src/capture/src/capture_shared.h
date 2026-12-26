@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -9,9 +10,11 @@
 #include <mutex>
 #include <optional>
 #include <stop_token>
+#include <string>
 
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
+#include "qi/capture/event.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/record_channel.h"
@@ -41,6 +44,21 @@ struct CaptureSessions::Shared {
     std::shared_ptr<StopRun> run;
   };
 
+  // How far a consumer is into ProcessTrace.
+  struct Attaching {
+    std::optional<std::chrono::steady_clock::time_point> called;
+    bool done = false;
+  };
+
+  // A stop's wait for the consumers of generation `generation` to attach: `begun` when it found the
+  // capture running, `limit` at most.
+  struct AttachWait {
+    std::uint64_t generation = 0;
+    std::chrono::steady_clock::time_point begun;
+    std::chrono::steady_clock::time_point limit;
+    std::chrono::milliseconds bound{};
+  };
+
   enum class Report : std::uint8_t { kYes, kNo };
 
   Shared(workers::Workers& pool, LogSink& sink, std::unique_ptr<CaptureBackend> capture_backend);
@@ -63,9 +81,24 @@ struct CaptureSessions::Shared {
                                                  const std::weak_ptr<Shared>& weak,
                                                  std::shared_ptr<const OpenObjects> objects);
 
+  // Adds the filter events to the kernel session when the options ask for them. A failure leaves
+  // the capture without them. Under session_lock.
+  void EnableFilterEventsLocked();
+
   // The end of a consumer of generation `mine`, on its thread: the state leaves kStarting or
   // kRunning for kEnded. An end after a stop began, or of an earlier capture, changes nothing.
-  void MarkEnded(std::uint64_t mine, const Error& error) noexcept;
+  void MarkEnded(std::uint64_t mine, Channel from, const Error& error) noexcept;
+
+  // The consumer of `from`, of generation `mine`, is about to call ProcessTrace, on its thread.
+  void MarkCalling(std::uint64_t mine, Channel from) noexcept;
+  // It has had its first event, or has ended: a stop loses none of it to the attaching.
+  void MarkAttached(std::uint64_t mine, Channel from) noexcept;
+  // The wait of a stop, called at `called`, that finds the capture running now: at most half the
+  // stop bound. Under session_lock.
+  [[nodiscard]] AttachWait AttachWaitLocked(std::chrono::steady_clock::time_point called) const;
+  // Waits until each consumer of that generation has had an event, has ended, or called
+  // ProcessTrace `bound` ago; one that has not called it counts from `begun`. Without session_lock.
+  void WaitForAttach(const AttachWait& wait);
 
   // Ends the generation, cancels a start's snapshot, stops both sessions and keeps their final
   // losses. Under session_lock.
@@ -73,11 +106,13 @@ struct CaptureSessions::Shared {
   // Stops both sessions and closes both traces at once, without the consumer wait: a failed or
   // canceled start, shutdown step 4 and the destructor. Under session_lock.
   void CloseLocked(Report report) noexcept;
+  void KeepDrainError(std::optional<Error> error) noexcept;
   // Shutdown step 4 and the destructor, under session_lock. During a Stop's consumer wait the
   // sessions are stopped already; they are stopped by name again, and that Stop closes its traces.
   void ShutdownStopLocked() noexcept;
-  // The first part of a Stop, under session_lock: both sessions stopped, state kStopping.
-  [[nodiscard]] Draining BeginStopLocked();
+  // The first part of a Stop that began at `begun`, under session_lock: both sessions stopped,
+  // state kStopping.
+  [[nodiscard]] Draining BeginStopLocked(std::chrono::steady_clock::time_point begun);
   // The rest of a Stop: waits for both consumers under the run's deadline without session_lock,
   // then closes both traces, reports the losses and enters kStopped under it. True when both
   // drained. Every failure inside reads as not drained, so kStopping always ends.
@@ -88,6 +123,9 @@ struct CaptureSessions::Shared {
   // Both sessions by name, with or without session_lock: only each spec's kind is read.
   [[nodiscard]] Result<void> StopByName();
 
+  // What both channels have lost, released ones included, and their first errors. Under view_mutex.
+  [[nodiscard]] LossCounts ChannelLosses() const noexcept;
+  [[nodiscard]] LossTexts ChannelTexts() const;
   // Both channels' counts and the sessions' losses, reported to `warnings`. Under session_lock.
   [[nodiscard]] LossCounts LossesLocked();
   void ReportLossesLocked() noexcept;
@@ -115,17 +153,29 @@ struct CaptureSessions::Shared {
   std::optional<etw::Consumer> manifest_consumer;
   std::optional<etw::Consumer> kernel_consumer;
   LossWarnings warnings;
+  bool flush_warned = false;
+  // Why this Windows build does not offer the filter events: found once, by the first start that
+  // asks for them.
+  std::optional<std::wstring> no_filter_events;
+  bool stack_filter_warned = false;  // Logged once.
   etw::SessionLock session_lock;
 
   // Guards what other threads read; held for no call.
   mutable std::mutex view_mutex;
   std::condition_variable stop_done;  // stop_run's result set.
+  std::condition_variable attached;   // `attaching` changed.
+  std::array<Attaching, kChannels> attaching{};
   std::shared_ptr<StopRun> stop_run;  // The last stop sequence.
-  std::size_t waiting_stops = 0;      // Callers in WaitForStop.
+  std::size_t waiting_stops = 0;      // Callers in WaitForStop, and waiting in WaitForAttach.
+  FilterRows filter;
   std::optional<Error> ended;
+  std::optional<Error> drain_error;  // Why a consumer's trace failed, as its stop found it.
   std::shared_ptr<RecordChannel> manifest_channel;
   std::shared_ptr<RecordChannel> kernel_channel;
   std::shared_ptr<const OpenObjects> open;
+  // What the channels that ReleaseRecords let go of had lost.
+  LossCounts released_losses;
+  LossTexts released_texts;
 };
 
 }  // namespace qi::capture

@@ -2,18 +2,21 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
-#include <vector>
+
+#include "qi/capture/unset_buffer.h"
 
 namespace qi::capture {
 
 // A bounded queue between one producer thread and one consumer thread, without a lock: TryPush
-// never waits, so a full queue is the producer's to count. Every element is allocated at
-// construction. Positions are 64-bit counts that never wrap in practice.
+// never waits, so a full queue is the producer's to count. The memory of every element is allocated
+// at construction, and first touched by the push that reaches it. Positions are 64-bit counts that
+// never wrap in practice.
 template <typename T>
 class SpscQueue {
   static_assert(std::is_trivially_copyable_v<T>);
@@ -36,7 +39,7 @@ class SpscQueue {
         return false;
       }
     }
-    slots_.at(tail % slots_.size()) = value;
+    At(tail) = std::bit_cast<Slot>(value);
     tail_.store(tail + 1, std::memory_order_release);
     return true;
   }
@@ -50,7 +53,7 @@ class SpscQueue {
         return std::nullopt;
       }
     }
-    const T value = slots_.at(head % slots_.size());
+    const T value = std::bit_cast<T>(At(head));
     head_.store(head + 1, std::memory_order_release);
     return value;
   }
@@ -66,6 +69,11 @@ class SpscQueue {
  private:
   static constexpr std::size_t kPadBytes = 64;
 
+  // An element's bytes: unlike a T, which can have member initializers, it is left as allocated.
+  struct alignas(T) Slot {
+    std::array<std::byte, sizeof(T)> bytes;
+  };
+
   [[nodiscard]] static std::size_t Checked(std::size_t capacity) {
     if (capacity == 0) {
       throw std::invalid_argument("SpscQueue capacity 0");
@@ -73,7 +81,11 @@ class SpscQueue {
     return capacity;
   }
 
-  std::vector<T> slots_;
+  [[nodiscard]] Slot& At(std::uint64_t position) noexcept {
+    return slots_.all().subspan(static_cast<std::size_t>(position % slots_.size()), 1).front();
+  }
+
+  UnsetBuffer<Slot> slots_;
   std::atomic<std::uint64_t> head_{0};      // The next to pop; the consumer writes it.
   std::uint64_t consumer_tail_ = 0;         // The consumer's last read of tail_.
   std::array<std::byte, kPadBytes> pad_{};  // Keeps the two sides on separate cache lines.

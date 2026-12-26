@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <new>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -206,6 +207,40 @@ TEST(MapFileRundownTest, TwoCallsWithinThePeriodStartOneRundown) {
   clock.now += kMaxRundownReuse;
   EXPECT_EQ(SizeOf(rundown.Views(std::stop_token(), std::chrono::hours{1})), 4U) << "past the cap";
   EXPECT_EQ(runs, 4);
+}
+
+// A run whose result cannot be kept ends for its waiting callers too, and a later call runs again.
+TEST(MapFileRundownTest, AFailureAfterTheRunEndsItForEveryCaller) {
+  test_support::RecordingLogSink log;
+  HeldRun held;
+  std::atomic<bool> fails{true};
+  MapFileRundown rundown(held.Function(), [&fails] {
+    if (fails.load()) {
+      throw std::bad_alloc();
+    }
+    return std::chrono::steady_clock::time_point{};
+  });
+  std::atomic<std::size_t> first{0};
+  std::atomic<std::size_t> second{0};
+  workers::Workers workers({}, log);
+  static_cast<void>(workers.Submit(workers::Pool::kIo, L"first", [&](const std::stop_token& s) {
+    first.store(SizeOf(rundown.Views(s)));
+  }));
+  held.WaitRunning(1);
+  static_cast<void>(workers.Submit(workers::Pool::kIo, L"second", [&](const std::stop_token& s) {
+    second.store(SizeOf(rundown.Views(s)));
+  }));
+  WaitForWaiter(rundown);
+  held.Release();
+  const auto deadline = std::chrono::steady_clock::now() + kBound;
+  while ((first.load() == 0 || second.load() == 0) && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  EXPECT_EQ(first.load(), kFailed);
+  EXPECT_EQ(second.load(), kFailed);
+  fails.store(false);
+  EXPECT_EQ(SizeOf(rundown.Views(std::stop_token())), 2U);
+  workers.Shutdown(workers::Trigger::kRunEnd);
 }
 
 // An incomplete result goes to its callers and is not kept: the next caller starts another run.

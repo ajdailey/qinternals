@@ -57,7 +57,8 @@ pipe read, a synchronous directory change wait) blocks until the I/O completes. 
 `ObjectNameInformation` call therefore runs on `qi-names`, a `workers::TerminableWorker`: the call
 enters `InCall::Run` around the name query and its device-name fallback, into buffers
 `native::ObjectNameQuery` and `native::DeviceNameQuery` allocated for the longest name, so the
-region allocates nothing and takes no lock. 250 ms after the worker
+region allocates nothing and takes no lock. 250 ms (or the shorter deadline given
+to `ChooseNameSources`: 50 ms for the open objects of a capture's start) after the worker
 signals that it is inside the call, the caller ends the thread with `TerminateThread`, a replacement
 starts, and the handle's reason is `kPendingIo`. A worker that has not signaled is never ended
 ([workers README](../workers/README.md#terminable-worker)). Key names do not block and are read on

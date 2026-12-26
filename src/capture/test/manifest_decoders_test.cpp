@@ -68,6 +68,7 @@ constexpr std::uint16_t kNameRundown = 36;
 constexpr std::uint16_t kSetValue = 5;
 constexpr std::uint16_t kKeyName = 22;
 constexpr std::uint16_t kImageLoad = 5;
+constexpr std::uint16_t kImageUnload = 6;
 constexpr std::uint16_t kTcpSend4 = 10;
 constexpr std::uint16_t kTcpSend6 = 26;
 constexpr std::uint16_t kOtherId = 99;
@@ -133,8 +134,8 @@ TEST(ManifestDecodersTest, EachFileOperationIdMapsToItsOperation) {
                               Case{.id = 29, .operation = Operation::kFileRename},
                               Case{.id = 31, .operation = Operation::kFileSetSecurity},
                               Case{.id = 32, .operation = Operation::kFileQuerySecurity},
-                              Case{.id = 34, .operation = Operation::kFileQueryEa},
-                              Case{.id = 35, .operation = Operation::kFileSetEa}};
+                              Case{.id = 33, .operation = Operation::kFileSetEa},
+                              Case{.id = 34, .operation = Operation::kFileQueryEa}};
   for (const Case& c : kCases) {
     EventBuilder built = FileOperation();
     built.U32(L"InfoClass", 4);
@@ -266,6 +267,7 @@ TEST(ManifestDecodersTest, ProcessEventsTakeThePayloadsProcess) {
   EXPECT_EQ(started.record.operation, Operation::kProcessStart);
   EXPECT_EQ(started.record.pid, kChildPid);
   EXPECT_EQ(started.record.info2, kParentPid);
+  EXPECT_EQ(started.record.value, 1U) << "the create time";
   EXPECT_EQ(started.record.tid, kMockTid);
   EXPECT_EQ(PartText(started, Part::kName), L"\\Device\\HarddiskVolume9\\mock\\mock.exe");
 
@@ -291,6 +293,9 @@ TEST(ManifestDecodersTest, ProcessEventsTakeThePayloadsProcess) {
   EXPECT_EQ(loaded.record.operation, Operation::kImageLoad);
   EXPECT_EQ(loaded.record.key, kImageBase);
   EXPECT_EQ(loaded.record.value, kImageSize);
+  const Draft unloaded = Decoded(image, image.Event(kKernelProcessProvider, kImageUnload));
+  EXPECT_EQ(unloaded.record.operation, Operation::kImageUnload);
+  EXPECT_EQ(unloaded.record.key, kImageBase);
 }
 
 TEST(ManifestDecodersTest, NetworkEventsCarryAddressesAndPortsInHostOrder) {
@@ -354,6 +359,41 @@ TEST(ManifestDecodersTest, OtherProvidersAndIdsDecodeToNothingWithoutALookup) {
   ASSERT_TRUE(other_network.has_value());
   EXPECT_FALSE(other_network->has_value());
   EXPECT_EQ(lookups, 0);
+}
+
+TEST(ManifestDecodersTest, TheEventOfAUserStackIsAUserPartWithoutALookup) {
+  constexpr std::uint16_t kUserStack = 18;
+  constexpr std::uint64_t kMatch = 0x2B242BA;
+  EventBuilder built;
+  etw::SchemaCache none = SchemasOf(std::nullopt);
+  native::EtwEvent event = built.Event(kKernelEventTracingProvider, kUserStack);
+  event.stack_match = kMatch;
+  const Result<std::optional<Draft>> part = test::DecodeWith(ManifestDecoders(), event, none);
+  ASSERT_TRUE(part.has_value() && part->has_value());
+  const RawRecord record = part->value_or(Draft{}).record;
+  EXPECT_EQ(record.operation, Operation::kUserStack);
+  EXPECT_EQ(record.source, Source::kEventTracing);
+  EXPECT_EQ(record.time, test::kMockTime);
+
+  native::EtwEvent whole = event;
+  whole.stack_match = 0;
+  native::EtwEvent other = event;
+  other.id = kUserStack + 1;
+  for (const native::EtwEvent& unread : {whole, other}) {
+    const Result<std::optional<Draft>> nothing = test::DecodeWith(ManifestDecoders(), unread, none);
+    ASSERT_TRUE(nothing.has_value());
+    EXPECT_FALSE(nothing->has_value());
+  }
+}
+
+// Kernel-File 10, 11, 24, 26 to 28 and 30 name files or complete operations.
+TEST(ManifestDecodersTest, OnlyTheEventsThatMakeARowAskForAStack) {
+  EXPECT_EQ(FileStackEvents(), (std::vector<std::uint16_t>{12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+                                                           22, 23, 25, 29, 31, 32, 33, 34}));
+  EXPECT_EQ(RegistryStackEvents(),
+            (std::vector<std::uint16_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}));
+  constexpr std::size_t kMostIds = 64;  // MAX_EVENT_FILTER_EVENT_ID_COUNT.
+  EXPECT_LE(FileStackEvents().size(), kMostIds);
 }
 
 }  // namespace

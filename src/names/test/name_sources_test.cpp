@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -58,6 +59,14 @@ class CountingDeviceNames final : public DeviceNameFallback {
   int* runs_;
 };
 
+// Waits for the event it is given, which nothing sets.
+class HeldNameCall final : public ObjectNameCall {
+ public:
+  void Run(void* event) noexcept override { WaitForSingleObject(event, INFINITE); }
+  [[nodiscard]] Result<std::wstring> Name() const override { return std::wstring(); }
+  [[nodiscard]] bool RefusedByDriver() const noexcept override { return false; }
+};
+
 [[nodiscard]] wil::unique_hfile OpenDevice(const wchar_t* path) {
   return wil::unique_hfile(CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                        nullptr, OPEN_EXISTING, 0, nullptr));
@@ -80,6 +89,8 @@ class NameSourcesTest : public ::testing::Test {
                               std::move(devices));
     return query.Query(handle);
   }
+  [[nodiscard]] workers::TerminableWorker& worker() noexcept { return *worker_; }
+  [[nodiscard]] RecordingLogSink& log() noexcept { return log_; }
 
  private:
   RecordingLogSink log_;
@@ -119,6 +130,16 @@ TEST_F(NameSourcesTest, ARefusalKeepsTheNameErrorWhenTheDeviceNameFails) {
     EXPECT_TRUE(unavailable.detail.contains(kNameOperation)) << unavailable.detail;
   }
   EXPECT_EQ(guard.Delta(), kUnchanged);
+}
+
+TEST_F(NameSourcesTest, AQueryWithADeadlineOfItsOwnEndsAtIt) {
+  constexpr std::chrono::milliseconds kShort{20};
+  const wil::unique_handle never(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  ASSERT_TRUE(never);
+  TerminableNameQuery query(worker(), std::make_unique<HeldNameCall>(),
+                            std::make_unique<UnavailableDeviceNameFallback>(L"mock"), kShort);
+  EXPECT_EQ(query.Query(never.get()).reason, NameReason::kPendingIo);
+  EXPECT_EQ(log().Count(L"after 20 ms"), 1U);
 }
 
 TEST_F(NameSourcesTest, AFailureNotRefusedByTheDriverRunsNoDeviceQuery) {

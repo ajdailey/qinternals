@@ -38,6 +38,7 @@ TEST(SessionLockTest, AFreeLockStopsUnderIt) {
   test_support::RecordingLogSink log;
   Stopped stopped;
   SessionLock owner(log, L"test", L"mock sessions", Counting(stopped));
+  EXPECT_TRUE(owner.TryLock().owns_lock());
   owner.StopAll();
   EXPECT_EQ(stopped.locked, 1);
   EXPECT_EQ(stopped.by_name, 0);
@@ -65,6 +66,11 @@ TEST(SessionLockTest, ACallHeldPastTheBoundStopsByNameWithOneWarn) {
     std::unique_lock lock(mutex);
     ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds{5}, [&holding] { return holding; }));
   }
+  // Not waiting is the contract; the bound allows for a loaded host.
+  constexpr std::chrono::seconds kNoWait{30};
+  const auto asked = std::chrono::steady_clock::now();
+  EXPECT_FALSE(owner.TryLock().owns_lock()) << "a call holds it";
+  EXPECT_LT(std::chrono::steady_clock::now() - asked, kNoWait);
   const auto before = std::chrono::steady_clock::now();
   owner.StopAll();
   EXPECT_GE(std::chrono::steady_clock::now() - before, kStopLockBound);

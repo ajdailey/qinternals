@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "handle_types.h"
+#include "own_sessions.h"
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/open_objects.h"
@@ -67,6 +68,8 @@ namespace {
 using std::chrono::milliseconds;
 using test::HandleChanges;
 using test::HandlesByType;
+using test::NoOwnSessionAfter;
+using test::OwnSessions;
 using test::ScopedTestKey;
 
 constexpr milliseconds kBound{30000};
@@ -77,35 +80,17 @@ constexpr milliseconds kChildBound{60000};
 constexpr ChannelLimits kTestChannel{
     .records = std::size_t{1} << 16, .bytes = std::size_t{16} << 20, .max_record_bytes = 1U << 17};
 
-[[nodiscard]] std::vector<std::wstring> OwnSessions() {
-  const Result<ProcessKey> self = etw::ThisProcessKey();
-  const Result<std::vector<std::wstring>> names = native::ListSessionNames();
-  EXPECT_TRUE(self.has_value() && names.has_value());
-  std::vector<std::wstring> own;
-  if (self && names) {
-    for (const std::wstring& kind : {std::wstring(L"capture"), std::wstring(L"kernel")}) {
-      if (std::ranges::contains(*names, etw::SessionName(kind, *self))) {
-        own.push_back(etw::SessionName(kind, *self));
-      }
-    }
-  }
-  return own;
-}
-
-// Polls until this process has no capture session, or the bound passes.
-[[nodiscard]] bool NoOwnSessionAfter(milliseconds bound) {
-  const auto deadline = std::chrono::steady_clock::now() + bound;
-  while (!OwnSessions().empty() && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(kPoll);
-  }
-  return OwnSessions().empty();
-}
-
 [[nodiscard]] CaptureOptions TestOptions() {
   CaptureOptions options;
   options.manifest_channel = kTestChannel;
   options.kernel_channel = kTestChannel;
   return options;
+}
+
+// Why the last stop read as not drained, for a failed assertion to print.
+[[nodiscard]] std::wstring DrainError(const CaptureSessions& sessions) {
+  const std::optional<Error> error = sessions.drain_error();
+  return error ? error->ToString() : L"no drain error";
 }
 
 // What the test drain saw of one source.
@@ -117,6 +102,7 @@ struct Seen {
   bool process = false;
   bool network = false;
   bool kernel = false;
+  std::uint64_t stacks_not_asked_for = 0;  // Of events that make no row: the filter keeps them out.
 };
 
 class IgnoringSink final : public native::EtwEventSink {
@@ -169,8 +155,12 @@ class CaptureAdminTest : public ::testing::Test {
     const std::shared_ptr<RecordChannel> kernel = sessions.kernel_channel();
     const auto deadline = std::chrono::steady_clock::now() + kBound;
     while (!done() && std::chrono::steady_clock::now() < deadline) {
-      while (manifest->TryPop([&](const RawRecord& record, const PartReader& /*parts*/) {
-        const bool stack = record.stack_frame_bytes != 0;
+      while (manifest->TryPop([&](const RawRecord& record, const PartReader& parts) {
+        const bool part = parts.Size(Part::kStack) != 0;
+        const bool stack = part && MakesRow(record.operation);
+        seen.stacks_not_asked_for +=
+            part && !MakesRow(record.operation) && record.operation != Operation::kUserStack ? 1U
+                                                                                             : 0U;
         if (record.source == Source::kFile && record.pid == self) {
           seen.file = true;
           seen.file_stack = seen.file_stack || stack;
@@ -276,10 +266,13 @@ class CaptureAdminTest : public ::testing::Test {
     EXPECT_TRUE(seen.process);
     EXPECT_TRUE(seen.network);
     EXPECT_TRUE(seen.kernel);
+    static_cast<void>(std::fputs(
+        std::format("stacks of events that make no row: {}\n", seen.stacks_not_asked_for).c_str(),
+        stderr));
     EXPECT_EQ(sessions.state(), CaptureState::kRunning);
     const LossCounts losses = sessions.PollLosses();
     EXPECT_EQ(losses.decoder_threw, 0U);
-    EXPECT_TRUE(sessions.Stop());
+    EXPECT_TRUE(sessions.Stop()) << DrainError(sessions);
     EXPECT_TRUE(NoOwnSessionAfter(kBound));
   }
 
@@ -361,7 +354,19 @@ TEST_F(CaptureAdminTest, TheOpenHandleSnapshotNamesObjectsOpenedBeforeTheStart) 
     const std::wstring* key_name = FindOpenObject(open->keys, key_object);
     ASSERT_NE(key_name, nullptr);
     EXPECT_NE(key_name->find(L"QInternalsTest"), std::wstring::npos);
-    EXPECT_TRUE(sessions->Stop());
+    EXPECT_TRUE(sessions->Stop()) << DrainError(*sessions);
+  }
+}
+
+// A stop with no delay after the start comes while ProcessTrace still attaches. Without the wait
+// for it, each of ten such stops lost its buffers, so four cycles find that.
+TEST_F(CaptureAdminTest, AStopRightAfterTheStartLosesNothing) {
+  constexpr int kCycles = 4;
+  std::unique_ptr<CaptureSessions> sessions = Sessions();
+  for (int cycle = 0; cycle < kCycles; ++cycle) {
+    const Result<void> started = sessions->Start(TestOptions(), std::stop_token());
+    ASSERT_TRUE(started.has_value()) << started.error().ToString();
+    EXPECT_TRUE(sessions->Stop()) << "cycle " << cycle << ": " << DrainError(*sessions);
   }
 }
 

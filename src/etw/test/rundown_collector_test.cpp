@@ -1,6 +1,6 @@
-// The rundown's collector: it names each MapFileDCStart view by the image event of any view with
-// its file key, else by the key's name event when the view has an end event, leaves a key with two
-// names unnamed, and counts what it read, refused and saw reported lost.
+// The rundown's collector: it names each MapFileDCStart view that has an end event, by the image
+// event of any such view with its file key, else by the key's name event, leaves a key with two
+// image names unnamed, and counts what it read, refused and saw reported lost.
 
 #include <gtest/gtest.h>
 
@@ -13,6 +13,7 @@
 #include "qi/etw/classic_events.h"
 #include "qi/etw/map_file_rundown.h"
 #include "qi/native/etw_calls.h"
+#include "qi/test_support/rundown_report.h"
 #include "rundown_events.h"
 
 namespace qi::etw {
@@ -111,14 +112,20 @@ void AddEnd(RundownCollector& collector, const test::View& view) {
   collector.Add(FileIo(file_io::kMapFileRundownEnd, payload));
 }
 
+void AddEnds(RundownCollector& collector, const std::vector<test::View>& views) {
+  for (const test::View& view : views) {
+    AddEnd(collector, view);
+  }
+}
+
 // System has no image event: another process's view of the same file key names System's.
 TEST(RundownCollectorTest, AnImageEventNamesEveryViewOfItsFileKey) {
   RundownCollector collector;
-  Feed(collector,
-       {{.base = kLowBase, .key = kNamedKey},
-        {.base = kHighBase, .key = kNamedKey, .pid = kOtherPid},
-        {.base = kOtherBase, .key = kNamelessKey}},
-       {ImagePayload({.base = kHighBase, .pid = kOtherPid}, kImagePath)});
+  const std::vector<test::View> maps{{.base = kLowBase, .key = kNamedKey},
+                                     {.base = kHighBase, .key = kNamedKey, .pid = kOtherPid},
+                                     {.base = kOtherBase, .key = kNamelessKey}};
+  Feed(collector, maps, {ImagePayload({.base = kHighBase, .pid = kOtherPid}, kImagePath)});
+  AddEnds(collector, maps);
   const std::vector<MappedView> views = collector.Views();
   ASSERT_EQ(views.size(), 3U);
   EXPECT_EQ(views.at(0), (MappedView{.pid = 4,
@@ -140,39 +147,108 @@ TEST(RundownCollectorTest, AnImageEventNamesEveryViewOfItsFileKey) {
   EXPECT_EQ(counts.keys_without_name, 1U);
 }
 
-// The key may name another file by the time its name event comes: neither name is certain.
-TEST(RundownCollectorTest, ANameEventThatDiffersFromTheImageLeavesTheKeyUnnamed) {
+// A file with two hard links has two names: the image of a view still mapped at the stop is the
+// key's file.
+TEST(RundownCollectorTest, AnImagesNameStandsOverANameEventThatDiffers) {
   RundownCollector collector;
-  Feed(collector,
-       {{.base = kLowBase, .key = kNamedKey, .pid = kOtherPid},
-        {.base = kHighBase, .key = kNamedKey}},
-       {ImagePayload({.base = kLowBase, .pid = kOtherPid}, kImagePath)}, kOtherPath);
-  AddEnd(collector, {.base = kHighBase, .key = kNamedKey});
+  const std::vector<test::View> maps{{.base = kLowBase, .key = kNamedKey, .pid = kOtherPid},
+                                     {.base = kHighBase, .key = kNamedKey}};
+  Feed(collector, maps, {ImagePayload({.base = kLowBase, .pid = kOtherPid}, kImagePath)},
+       kOtherPath);
+  AddEnds(collector, maps);
   ASSERT_EQ(collector.Views().size(), 2U);
   for (const MappedView& view : collector.Views()) {
-    EXPECT_TRUE(view.nt_path.empty());
-    EXPECT_FALSE(view.image_name);
+    EXPECT_EQ(view.nt_path, kImagePath);
+    EXPECT_TRUE(view.image_name);
     EXPECT_TRUE(view.name_event);
   }
   const RundownCounts counts = collector.Counts();
   EXPECT_EQ(counts.keys_image_not_event, 1U);
   EXPECT_EQ(counts.keys_with_two_images, 0U);
   EXPECT_EQ(counts.views_named_by_event, 0U);
-  EXPECT_EQ(counts.views_named_by_image, 0U);
+  EXPECT_EQ(counts.views_named_by_image, 2U);
   EXPECT_EQ(counts.views_without_end, 0U);
-  EXPECT_EQ(counts.keys_without_name, 1U);
+  EXPECT_EQ(counts.keys_without_name, 0U);
 }
 
-// Names that differ in case only are the same name, and an image confirms it without an end event.
+// The report lists the first of them, without the names of users.
+TEST(RundownCollectorTest, TheKeysNamedApartAreListedUpToABound) {
+  constexpr std::uint64_t kKeys = kMostNameConflicts + 2;
+  RundownCollector collector;
+  for (std::uint64_t i = 1; i <= kKeys; ++i) {
+    const test::View view{.base = i * kLowBase, .key = i, .pid = kOtherPid};
+    const std::vector<std::byte> map = MapPayload(view);
+    const std::vector<std::byte> name =
+        NamePayload(i, L"\\Device\\HarddiskVolume9\\Users\\mockuser\\b.dll");
+    const std::vector<std::byte> image =
+        ImagePayload({.base = view.base, .pid = kOtherPid}, kImagePath);
+    collector.Add(FileIo(file_io::kMapFileRundownStart, map));
+    collector.Add(FileIo(file_io::kFileRundown, name));
+    collector.Add(Image(image));
+    collector.Add(FileIo(file_io::kMapFileRundownEnd, map));
+  }
+  const RundownCounts counts = collector.Counts();
+  EXPECT_EQ(counts.keys_image_not_event, kKeys);
+  ASSERT_EQ(counts.name_conflicts.size(), kMostNameConflicts);
+  EXPECT_EQ(counts.name_conflicts.front(),
+            (NameConflict{.image = kImagePath,
+                          .event = L"\\Device\\HarddiskVolume9\\Users\\mockuser\\b.dll"}));
+  const std::wstring lines = test_support::NameConflictLines(counts);
+  EXPECT_TRUE(
+      lines.starts_with(L"\n  image \\Device\\HarddiskVolume9\\mock\\a.dll, name event "
+                        L"\\Device\\HarddiskVolume9\\Users\\(user)\\b.dll\n"))
+      << lines;
+  EXPECT_FALSE(lines.contains(L"mockuser"));
+}
+
+TEST(RundownCollectorTest, AReportNamesNoUser) {
+  EXPECT_EQ(test_support::WithoutUserNames(L"\\Device\\V\\USERS\\mock name\\x\\users\\other"),
+            L"\\Device\\V\\USERS\\(user)\\x\\users\\(user)");
+  EXPECT_EQ(test_support::WithoutUserNames(L"\\Device\\V\\Windows\\a.dll"),
+            L"\\Device\\V\\Windows\\a.dll");
+}
+
+// An image names nothing once its own view is gone, and a view without an end event has no name:
+// the key or the base can be another file's.
+TEST(RundownCollectorTest, AnImageWhoseViewHasNoEndEventNamesNothing) {
+  const std::vector<test::View> maps{{.base = kLowBase, .key = kNamedKey, .pid = kOtherPid},
+                                     {.base = kHighBase, .key = kNamedKey}};
+  const std::vector<std::vector<std::byte>> image{
+      ImagePayload({.base = kLowBase, .pid = kOtherPid}, kImagePath)};
+  RundownCollector unloaded;
+  Feed(unloaded, maps, image);
+  AddEnd(unloaded, maps.back());
+  for (const MappedView& view : unloaded.Views()) {
+    EXPECT_TRUE(view.nt_path.empty()) << view.base;
+  }
+  EXPECT_EQ(unloaded.Counts().keys_without_name, 1U);
+
+  RundownCollector event_left;
+  Feed(event_left, maps, image, kOtherPath);
+  AddEnd(event_left, maps.back());
+  EXPECT_TRUE(event_left.Views().front().nt_path.empty());
+  EXPECT_EQ(event_left.Views().back().nt_path, kOtherPath) << "the image of a gone view is no name";
+  EXPECT_EQ(event_left.Counts().keys_image_not_event, 0U);
+
+  RundownCollector other_gone;
+  Feed(other_gone, maps, image);
+  AddEnd(other_gone, maps.front());
+  EXPECT_EQ(other_gone.Views().front().nt_path, kImagePath);
+  EXPECT_TRUE(other_gone.Views().back().nt_path.empty());
+  EXPECT_EQ(other_gone.Counts().views_without_end, 1U);
+}
+
+// Names that differ in case only are the same name.
 TEST(RundownCollectorTest, ANameEventThatAgreesWithTheImageNamesEveryViewOfTheKey) {
   std::wstring upper = kImagePath;
   std::ranges::transform(upper, upper.begin(),
                          [](wchar_t c) { return c >= L'a' && c <= L'z' ? c - L'a' + L'A' : c; });
   RundownCollector collector;
-  Feed(collector,
-       {{.base = kLowBase, .key = kNamedKey, .pid = kOtherPid},
-        {.base = kHighBase, .key = kNamedKey}},
-       {ImagePayload({.base = kLowBase, .pid = kOtherPid}, kImagePath)}, upper.c_str());
+  const std::vector<test::View> maps{{.base = kLowBase, .key = kNamedKey, .pid = kOtherPid},
+                                     {.base = kHighBase, .key = kNamedKey}};
+  Feed(collector, maps, {ImagePayload({.base = kLowBase, .pid = kOtherPid}, kImagePath)},
+       upper.c_str());
+  AddEnds(collector, maps);
   ASSERT_EQ(collector.Views().size(), 2U);
   for (const MappedView& view : collector.Views()) {
     EXPECT_EQ(view.nt_path, upper);
@@ -208,6 +284,7 @@ TEST(RundownCollectorTest, ANameEventWithoutAnImageNamesOnlyAViewStillMappedAtTh
 TEST(RundownCollectorTest, FileKeyZeroIsNeverNamed) {
   RundownCollector images;
   Feed(images, {{.base = kLowBase}}, {ImagePayload({.base = kLowBase}, kImagePath)});
+  AddEnd(images, {.base = kLowBase});
   EXPECT_TRUE(images.Views().front().nt_path.empty());
   RundownCollector events;
   Feed(events, {{.base = kLowBase}}, {});
@@ -241,6 +318,33 @@ TEST(RundownCollectorTest, OnlyAFileRundownNameNeedsItsViewFirst) {
   EXPECT_EQ(collector.Counts().decode_failures, 1U) << "refused before its key is looked up";
 }
 
+// A rename logs the old name's delete, then the new name's create.
+TEST(RundownCollectorTest, ADeletedNameNamesNothing) {
+  const std::vector<std::byte> old = NamePayload(kNamedKey, kOtherPath);
+  const std::vector<std::byte> renamed = NamePayload(kNamedKey, kImagePath);
+  const auto name_after = [&](const std::vector<native::EtwEvent>& names) {
+    RundownCollector collector;
+    for (const native::EtwEvent& event : names) {
+      collector.Add(event);
+    }
+    const std::vector<std::byte> view =
+        MapPayload({.base = kLowBase, .key = kNamedKey, .pid = kOtherPid});
+    collector.Add(FileIo(file_io::kMapFileRundownStart, view));
+    collector.Add(FileIo(file_io::kMapFileRundownEnd, view));
+    return collector.Views().front().nt_path;
+  };
+  const native::EtwEvent created = FileIo(file_io::kFileCreate, old);
+  const native::EtwEvent deleted = FileIo(file_io::kFileDelete, old);
+  const native::EtwEvent replaced = FileIo(file_io::kFileCreate, renamed);
+  EXPECT_EQ(name_after({created, deleted}), L"");
+  EXPECT_EQ(name_after({created, deleted, replaced}), kImagePath);
+  EXPECT_EQ(name_after({created, replaced, deleted}), kImagePath) << "a later create replaced it";
+  RundownCollector collector;
+  const std::vector<std::byte> cut(sizeof(std::uint64_t));
+  collector.Add(FileIo(file_io::kFileDelete, cut));
+  EXPECT_EQ(collector.Counts().decode_failures, 1U);
+}
+
 // The name is copied whole: longer than any block searched at a time, and past ASCII.
 TEST(RundownCollectorTest, ALongNameIsKeptWhole) {
   constexpr std::size_t kLong = 1000;
@@ -264,6 +368,7 @@ TEST(RundownCollectorTest, AnEmptyNameEventLeavesTheNameToTheImageEvent) {
   RundownCollector collector;
   Feed(collector, {{.base = kLowBase, .key = kNamedKey, .pid = kOtherPid}},
        {ImagePayload({.base = kLowBase, .pid = kOtherPid}, kImagePath)}, L"");
+  AddEnd(collector, {.base = kLowBase, .key = kNamedKey, .pid = kOtherPid});
   ASSERT_EQ(collector.Views().size(), 1U);
   EXPECT_EQ(collector.Views().front().nt_path, kImagePath);
   EXPECT_TRUE(collector.Views().front().name_event);
@@ -276,6 +381,7 @@ TEST(RundownCollectorTest, AnImageWithoutItsOwnViewNamesNothing) {
   Feed(collector, {{.base = kLowBase, .key = kNamedKey}},
        {ImagePayload({.base = kHighBase}, kImagePath),
         ImagePayload({.base = kLowBase, .pid = kOtherPid}, kImagePath)});
+  AddEnd(collector, {.base = kLowBase, .key = kNamedKey});
   ASSERT_EQ(collector.Views().size(), 1U);
   EXPECT_TRUE(collector.Views().front().nt_path.empty());
   EXPECT_EQ(collector.Counts().image_starts, 2U);
@@ -283,17 +389,19 @@ TEST(RundownCollectorTest, AnImageWithoutItsOwnViewNamesNothing) {
   RundownCollector resized;
   Feed(resized, {{.base = kLowBase, .key = kNamedKey}},
        {ImagePayload({.base = kLowBase, .size = kViewSize + 1}, kImagePath)});
+  AddEnd(resized, {.base = kLowBase, .key = kNamedKey});
   EXPECT_TRUE(resized.Views().front().nt_path.empty()) << "another image took the base";
   EXPECT_EQ(resized.Counts().keys_without_name, 1U);
 }
 
 TEST(RundownCollectorTest, TwoImagesWithDifferentNamesLeaveTheirKeyUnnamed) {
   RundownCollector collector;
-  Feed(collector,
-       {{.base = kLowBase, .key = kNamedKey, .pid = kOtherPid},
-        {.base = kHighBase, .key = kNamedKey, .pid = kThirdPid}},
+  const std::vector<test::View> maps{{.base = kLowBase, .key = kNamedKey, .pid = kOtherPid},
+                                     {.base = kHighBase, .key = kNamedKey, .pid = kThirdPid}};
+  Feed(collector, maps,
        {ImagePayload({.base = kHighBase, .pid = kThirdPid}, kOtherPath),
         ImagePayload({.base = kLowBase, .pid = kOtherPid}, kImagePath)});
+  AddEnds(collector, maps);
   for (const MappedView& view : collector.Views()) {
     EXPECT_TRUE(view.nt_path.empty());
     EXPECT_FALSE(view.image_name);

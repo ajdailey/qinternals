@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <type_traits>
@@ -84,8 +85,10 @@ class TerminableWorker {
   TerminableWorker& operator=(TerminableWorker&&) = delete;
   ~TerminableWorker();
 
-  // Runs `call` on the worker thread and waits for it, from a worker thread only.
-  [[nodiscard]] CallOutcome Call(CallFunction call);
+  // Runs `call` on the worker thread and waits for it, from a worker thread only. `deadline`
+  // shortens this call's; the worker's own is the longest.
+  [[nodiscard]] CallOutcome Call(CallFunction call,
+                                 std::optional<std::chrono::milliseconds> deadline = std::nullopt);
 
   // Calls abandoned so far.
   [[nodiscard]] std::uint64_t abandoned() const noexcept { return abandoned_.load(); }
@@ -97,8 +100,8 @@ class TerminableWorker {
 
  private:
   void Run(const std::stop_token& stop);
-  // Waits for the queued call to finish or be abandoned.
-  [[nodiscard]] CallOutcome Await();
+  // Waits for the queued call to finish or be abandoned at `deadline`.
+  [[nodiscard]] CallOutcome Await(std::chrono::milliseconds deadline);
   // Starts a worker thread, with mutex_ held; false once the registry refuses new threads.
   [[nodiscard]] bool StartThread();
 

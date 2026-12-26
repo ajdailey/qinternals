@@ -100,6 +100,9 @@ const Table& CoverageTable() {
       {"network counters", Busy::kContinuous},       // NetworkCountersService::Count: the interval.
       {"network counters stop", Busy::kContinuous},  // NetworkCountersService::Stop: the last one.
       {"etw-{}", Busy::kContinuous},                 // etw::Consumer's qi-etw-<kind> thread.
+      {"capture-merge", Busy::kContinuous},          // Capture::Start: the merge.
+      {"capture-flush", Busy::kContinuous},          // Capture::Start: the sessions' flushes.
+      {"capture release", Busy::kContinuous},        // Capture: a replaced store's memory.
   };
   return kTable;
 }

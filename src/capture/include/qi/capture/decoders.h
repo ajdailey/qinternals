@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -30,6 +31,22 @@ inline constexpr native::Guid kKernelProcessProvider{
     .data3 = 0x422B,
     .data4 = {0xA0, 0xC7, 0x2F, 0xAD, 0x1F, 0xD0, 0xE7, 0x16}};
 
+// Microsoft-Windows-Kernel-EventTracing {B675EC37-BDB6-4648-BC92-F3FDC74D3CA2}: writes the user
+// part of a stack Windows captured in two parts into the same session, unasked.
+inline constexpr native::Guid kKernelEventTracingProvider{
+    .data1 = 0xB675EC37,
+    .data2 = 0xBDB6,
+    .data3 = 0x4648,
+    .data4 = {0xBC, 0x92, 0xF3, 0xFD, 0xC7, 0x4D, 0x3C, 0xA2}};
+
+// The IRP major functions of a kFilterOperation record's `info`.
+namespace irp_major {
+inline constexpr std::uint32_t kQueryVolumeInformation = 0x0A;
+inline constexpr std::uint32_t kSetVolumeInformation = 0x0B;
+inline constexpr std::uint32_t kDeviceControl = 0x0E;
+inline constexpr std::uint32_t kInternalDeviceControl = 0x0F;
+}  // namespace irp_major
+
 // Decodes the events of one source into drafts: the event's fields by name through its TDH layout
 // (etw::PayloadReader, every read bounds-checked), never by a fixed offset, except where a source
 // documents one. Called on the consumer thread during the event's callback; the draft's parts view
@@ -52,7 +69,13 @@ class Decoder {
                                                             etw::SchemaCache& schemas) const = 0;
 };
 
-// The manifest session's decoders: Kernel-File, -Registry, -Process and -Network.
+// The ids of the Kernel-File and the Kernel-Registry events that make a row, for the stacks of no
+// other event (EtwProvider::stack_events).
+[[nodiscard]] std::vector<std::uint16_t> FileStackEvents();
+[[nodiscard]] std::vector<std::uint16_t> RegistryStackEvents();
+
+// The manifest session's decoders: Kernel-File, -Registry, -Process, -Network and the user stacks
+// of -EventTracing.
 [[nodiscard]] std::vector<std::unique_ptr<Decoder>> ManifestDecoders();
 // The system-logger session's decoder: the FileIo, Registry and Process event classes.
 [[nodiscard]] std::vector<std::unique_ptr<Decoder>> KernelDecoders();

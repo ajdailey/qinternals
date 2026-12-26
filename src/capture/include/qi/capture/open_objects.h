@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "qi/capture/known_process.h"
 #include "qi/native/probes.h"
 
 namespace qi {
@@ -34,6 +35,9 @@ struct OpenObjects {
   std::vector<OpenObject> files;  // By object; NT paths.
   std::vector<OpenObject> keys;   // By object; NT key names.
   std::size_t handles = 0;        // File and key handles in the handle table.
+  // The processes running once the objects were read. Empty when the list could not be read: the
+  // kernel session's rundown then names them, without create times.
+  std::vector<KnownProcess> processes{};
   // Why the table is empty or cut short (unelevated, a bound, a stop, a failed read); empty when
   // every handle was read.
   std::wstring incomplete{};
@@ -60,11 +64,14 @@ class OpenObjectSource {
 // At most this many objects are named, within this time.
 inline constexpr std::size_t kMaxOpenObjects = 262144;
 inline constexpr std::chrono::seconds kOpenObjectsBound{10};
+// The longest one object's name query runs. Handles with a synchronous read pending do not answer,
+// and every start waits for each of them.
+inline constexpr std::chrono::milliseconds kOpenObjectNameWait{50};
 
 // The handle table (snapshot::HandleSnapshotter) named through names::NameResolver: each file and
 // key object once, its first handle's name. Elevated only: a standard user's table withholds
 // object addresses, so the table is empty with that reason. Each name query runs on
-// `names_worker` (the program's qi-names) within its deadline; the worker outlives the source.
+// `names_worker` (the program's qi-names), which outlives the source.
 [[nodiscard]] std::unique_ptr<OpenObjectSource> MakeSystemOpenObjects(
     workers::TerminableWorker& names_worker, native::ProbeReport report, LogSink& log);
 

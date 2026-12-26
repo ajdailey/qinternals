@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "qi/capture/decoders.h"
@@ -163,10 +164,43 @@ TEST(KernelDecoderTest, InitiationsTieTheFileObjectToItsKey) {
   }
 }
 
+// A filter's callback is a record for a volume query and device I/O control only.
+TEST(KernelDecoderTest, AFilterCallbackDecodesForTheShownMajorFunctionsOnly) {
+  constexpr std::uint64_t kRoutine = 0xFFFF'F800'1234'0000;
+  constexpr std::uint64_t kIrp = 0xFFFF'A000'0000'0010;
+  constexpr std::uint32_t kLastMajor = 0x1B;
+  std::vector<std::uint32_t> shown;
+  for (std::uint32_t major = 0; major <= kLastMajor; ++major) {
+    EventBuilder built;
+    built.Pointer(L"RoutineAddr", kRoutine)
+        .Pointer(L"FileObject", kFileObject)
+        .Pointer(L"FileContext", kFileKey)
+        .Pointer(L"IrpPtr", kIrp)
+        .Pointer(L"CallbackDataPtr", 1)
+        .U32(L"MajorFunction", major);
+    const Result<std::optional<Draft>> decoded =
+        Decode(built, built.Classic(etw::kFileIoClass, etw::file_io::kFilterPreOperation));
+    ASSERT_TRUE(decoded.has_value()) << major;
+    if (*decoded) {
+      const RawRecord& record = (*decoded)->record;
+      EXPECT_EQ(record.operation, Operation::kFilterOperation);
+      EXPECT_EQ(record.info, major);
+      EXPECT_EQ(record.irp, kIrp);
+      EXPECT_EQ(record.object, kFileObject);
+      EXPECT_EQ(record.key, kFileKey);
+      EXPECT_EQ(record.value, kRoutine);
+      shown.push_back(major);
+    }
+  }
+  EXPECT_EQ(shown, (std::vector<std::uint32_t>{
+                       irp_major::kQueryVolumeInformation, irp_major::kSetVolumeInformation,
+                       irp_major::kDeviceControl, irp_major::kInternalDeviceControl}));
+}
+
 TEST(KernelDecoderTest, KcbEventsNameAKeyControlBlock) {
   for (const std::uint8_t opcode :
-       {etw::registry_op::kKcbCreate, etw::registry_op::kKcbRundownBegin,
-        etw::registry_op::kKcbRundownEnd}) {
+       {etw::registry_op::kKcbCreate, etw::registry_op::kKcbDelete,
+        etw::registry_op::kKcbRundownBegin, etw::registry_op::kKcbRundownEnd}) {
     EventBuilder built;
     built.U64(L"InitialTime", 0)
         .U32(L"Status", 0)
@@ -174,7 +208,9 @@ TEST(KernelDecoderTest, KcbEventsNameAKeyControlBlock) {
         .Pointer(L"KeyHandle", kKcb)
         .Utf16(L"KeyName", u"\\REGISTRY\\MACHINE\\MOCK");
     const Draft draft = Decoded(built, built.Classic(etw::kRegistryClass, opcode));
-    EXPECT_EQ(draft.record.operation, Operation::kKcbName);
+    EXPECT_EQ(draft.record.operation, opcode == etw::registry_op::kKcbDelete
+                                          ? Operation::kKcbNameDelete
+                                          : Operation::kKcbName);
     EXPECT_EQ(draft.record.object, kKcb);
     EXPECT_EQ(PartText(draft, Part::kName), L"\\REGISTRY\\MACHINE\\MOCK");
   }
@@ -205,6 +241,43 @@ TEST(KernelDecoderTest, ProcessEventsCarryTheCommandLineAndAnAnsiImageName) {
     EXPECT_EQ(draft.parts.at(PartIndex(Part::kName)).size(), kImage.size());
     EXPECT_EQ(PartText(draft, Part::kDetail), L"mock.exe --flagword");
   }
+}
+
+// The images that were loaded at the start and each later load and unload. The layout is fixed, so
+// no schema is asked for.
+TEST(KernelDecoderTest, TheImageRundownTheLoadsAndTheUnloadsAreRead) {
+  EventBuilder built;
+  built.Pointer(L"ImageBase", kViewBase)
+      .Pointer(L"ImageSize", kViewSize)
+      .U32(L"ProcessId", kChildPid)
+      .U32(L"ImageCheckSum", 0)
+      .U32(L"TimeDateStamp", 0)
+      .U32(L"Reserved0", 0)
+      .Pointer(L"DefaultBase", kViewBase)
+      .Pointer(L"Reserved1", 0)
+      .Pointer(L"Reserved2", 0)
+      .Utf16(L"FileName", u"\\Device\\Mock\\a.dll");
+  for (const auto& [opcode, operation] :
+       {std::pair(etw::image_op::kRundownStart, Operation::kKernelImageRundown),
+        std::pair(etw::image_op::kLoad, Operation::kKernelImageLoad),
+        std::pair(etw::image_op::kUnload, Operation::kKernelImageUnload)}) {
+    const Draft draft = Decoded(built, built.Classic(etw::kImageClass, opcode), false);
+    EXPECT_EQ(draft.record.source, Source::kKernelImage);
+    EXPECT_EQ(draft.record.operation, operation);
+    EXPECT_EQ(draft.record.pid, kChildPid);
+    EXPECT_EQ(draft.record.key, kViewBase);
+    EXPECT_EQ(draft.record.value, kViewSize);
+    EXPECT_EQ(PartText(draft, Part::kName), L"\\Device\\Mock\\a.dll");
+  }
+  constexpr std::array<std::uint8_t, 2> kOthers{4, 1};  // The end rundown, and none.
+  for (const std::uint8_t opcode : kOthers) {
+    const Result<std::optional<Draft>> other =
+        Decode(built, built.Classic(etw::kImageClass, opcode));
+    EXPECT_TRUE(other.has_value() && !other->has_value()) << int{opcode};
+  }
+  native::EtwEvent cut = built.Classic(etw::kImageClass, etw::image_op::kRundownStart);
+  cut.payload = cut.payload.first(sizeof(std::uint64_t));
+  EXPECT_FALSE(Decode(built, cut).has_value());
 }
 
 TEST(KernelDecoderTest, AClassicEventWithoutASchemaFails) {

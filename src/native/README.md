@@ -23,6 +23,8 @@ zeros.
 | `scoped_privilege.h`, `scoped_impersonation.h` | Token state ([below](#scoped-token-state)) |
 | `etw_owners.h` | ETW session and trace owners ([below](#owner-types)) |
 | `etw_calls.h` | ETW controller and consumer calls, and an event's TDH schema ([below](#etw-calls)) |
+| `etw_filter_events.h` | The minifilter callback events of a system-logger session ([docs/etw.md](docs/etw.md)) |
+| `performance_clock.h` | The performance counter, its frequency and the system time at one moment |
 | `probes.h` | The probe report ([below](#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
 | `threads.h` | Thread names, listing, start modules, waits and termination, kernel events. Only `src/workers` starts threads |
@@ -31,6 +33,7 @@ zeros.
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
 | `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, ordinal comparison without case, and the invariant upper-case table of every UTF-16 code unit |
 | `processes.h` | Process list, system counters, `ProcessHandle` and `QueryNtImagePath`, the NT path of the file the kernel created a process from. `AccountNameOfSid` can block on a domain controller |
+| `process_command_line.h` | A running process's command line, through a `ProcessHandle` |
 | `modules.h` | A process's loader lists, image and mapped-view regions and image flags, and the kernel drivers ([below](#reading-another-process)). Each blocks: call it from a worker. A load reason is a `LoadReason` (`values.h`), mapped from the system's value; a value outside 0 to 9 is `kUnknown` |
 | `handles.h` | The system handle table, the object types, `DuplicatedHandle` (another process's handle, opened with `ProcessAccess::kDuplicateHandles`), `ObjectNameQuery` and `DeviceNameQuery` (no allocation or lock in `Run`, for the terminable worker; block on pending synchronous I/O), key names, and the targets of process, thread and token handles |
 | `symbols.h` | The symbol DLLs of a folder, the name of an address, and the address of an export of this process ([below](#symbol-session)) |
@@ -338,9 +341,11 @@ settings, the system-logger mode, stacks and state requests are in [docs/etw.md]
   (`ERROR_WMI_INSTANCE_NOT_FOUND`), and keeps it on any other failure. `StopByName` makes the same
   call by the session's name and releases the handle alike. The destructor stops a session still
   held, by its name when the handle fails.
-- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its payload, its
-  stack and its system record are valid during the callback only, and `QueryEventLayout`
-  (`TdhGetEventInformation`) reads the record, so call it there.
+- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its time stays a query
+  performance counter value (`PROCESS_TRACE_MODE_RAW_TIMESTAMP`; without it `ProcessTrace` converts
+  each time to system time). Its stack can be one part of two ([docs/etw.md](docs/etw.md#stacks)).
+  Its payload, its stack and its system record are valid during the callback only, and
+  `QueryEventLayout` (`TdhGetEventInformation`) reads the record, so call it there.
 - `ProcessRealTimeTrace` blocks until its `EtwTrace` closes or the session stops.
 - `ListSessionNames` doubles its `QueryAllTracesW` array on `ERROR_MORE_DATA`, up to 1,024 sessions.
 
@@ -611,6 +616,8 @@ The executable is `qi_native_test` where the area names no other.
 | `FuzzCorpusTest` | The `loader_walk` and `process_params` seeds through their harnesses, each to its expected outcome |
 | `SystemInformationTest` | A cut reply, a name outside it, a parent PID past 32 bits, and a next-entry offset that is unaligned, past the end or inside the same entry are refused |
 | `EndpointDecodersTest` | Each family's row, no rows, a reply shorter than its header, a row count past the reply, bytes past the last row |
+| `EtwCallsTest` | What `OpenRealTimeTrace` asks of `OpenTraceW`: raw event times, and the caller's sink |
+| `EtwStackTest` | The match id and the addresses of a 64-bit and a 32-bit item, of a cut one and of one past the bound; no item, and an item of another type; the bytes of the stack filter |
 | `EndpointsTest` | 1,000 loopback listeners of this process in one IPv4 TCP table read from a 64-byte first buffer; the owner module of a listener; a UDP socket; the service names of ports 80/TCP and 53/UDP |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `DiskCountersTest` | Over scripted disks: a disk failing every read left out without a listing, the listing again after `kDiskRelist`, a failed listing returned and retried on the next read |
@@ -629,6 +636,8 @@ The executable is `qi_native_test` where the area names no other.
 
 - `LoopbackSocket`: the listeners, connected pairs and UDP sockets on a loopback address with an
   ephemeral port that the endpoint tests open.
+- `ThreadCycles`: the processor time of the calling thread, for the capture's benchmark.
+- `WorkingSetBytes`: this process's physical memory, for the test of an idle record channel.
 - The module fixtures the module tests link: a module loaded as a module, without references or as
   an image resource; the unlink routine, which takes one entry out of this process's load-order list
   under the loader lock and relinks it; and a write that links a child's last loader entry back to

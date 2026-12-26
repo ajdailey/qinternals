@@ -16,6 +16,8 @@
 
 #include "process_info.h"
 #include "qi/native/devices.h"
+#include "qi/native/performance_clock.h"
+#include "qi/native/process_command_line.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/result_value.h"
 #include "qi/test_support/scoped_temp_dir.h"
@@ -54,6 +56,36 @@ TEST(ProcessesTest, TheImagePathFollowsARenameOfTheRunningFile) {
   const Result<std::wstring> path = handle->ImagePath();
   ASSERT_TRUE(path) << path.error().ToString();
   EXPECT_TRUE(EqualsIgnoringCase(*path, moved.wstring())) << *path;
+}
+
+// Longer than the first buffer, and than the 1,024 characters the kernel's process event keeps.
+TEST(ProcessesTest, ALongCommandLineIsReadWhole) {
+  const std::wstring command = L"cmd.exe /d /k rem " + std::wstring(3000, L'x');
+  const test_support::SuspendedChild child(command);
+  ASSERT_TRUE(child.started());
+  const Result<ProcessHandle> handle =
+      ProcessHandle::Open(child.id(), ProcessAccess::kQueryLimited);
+  ASSERT_TRUE(handle);
+  EXPECT_EQ(ValueOf(QueryCommandLine(*handle)), command);
+}
+
+TEST(ProcessesTest, ThePerformanceClockPairsTheCounterWithTheSystemTime) {
+  FILETIME before{};
+  GetSystemTimePreciseAsFileTime(&before);
+  const std::int64_t counter_before = PerformanceCounterNow();
+  const PerformanceClock clock = QueryPerformanceClock();
+  const std::int64_t counter_after = PerformanceCounterNow();
+  FILETIME after{};
+  GetSystemTimePreciseAsFileTime(&after);
+  const auto ticks = [](const FILETIME& time) {
+    constexpr unsigned kHighShift = 32;
+    return (std::uint64_t{time.dwHighDateTime} << kHighShift) | time.dwLowDateTime;
+  };
+  EXPECT_GT(clock.frequency, 0);
+  EXPECT_GE(clock.counter, counter_before);
+  EXPECT_LE(clock.counter, counter_after);
+  EXPECT_GE(clock.system_time, ticks(before));
+  EXPECT_LE(clock.system_time, ticks(after));
 }
 
 TEST(ProcessesTest, TheProcessListHoldsThisProcess) {
