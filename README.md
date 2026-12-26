@@ -335,10 +335,13 @@ If the drive or the server was disconnected while `qi` recorded, connect it agai
 recording. `qi` then writes a new file with the name you gave. The empty `.tmp` file can stay in the
 folder; you can delete it.
 
-A CSV file can be much larger than a capture file of the same events. When a CSV file grows over
-256 MB, `qi` leaves 1 GB of the disk free, or 5% of a disk smaller than 20 GB. If the file does not
-fit, `qi` prints the sizes, deletes what it wrote and leaves an existing file as it was. The exit code
-is 1. For a large recording, choose `.qic` and convert it when there is enough space.
+A CSV file can be much larger than a capture file of the same events. When `qi capture --load` writes
+a CSV file over 256 MB, it leaves 1 GB of the disk free, or 5% of a disk smaller than 20 GB. If the
+file does not fit, `qi` prints the sizes, deletes what it wrote and leaves an existing file as it was.
+The exit code is 1.
+
+A new recording has no such limit: `qi` writes until the disk is full. If the disk becomes full, the
+recording is lost. For a large recording, choose `.qic` and convert it when there is enough space.
 
 If another program, for example a virus scanner, has the new file open when `qi` completes it, `qi`
 waits up to 5 seconds. If the file is still open then, it keeps a temporary name such as

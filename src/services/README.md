@@ -536,7 +536,7 @@ states none: a component's own timer or thread holds no busy guard.
 
 | Test | Covers |
 |---|---|
-| `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk, a used-up quota and an error of the rows not tried again; a CSV file the disk has no room for neither begun nor tried again |
+| `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk, a used-up quota and an error of the rows not tried again; a loaded capture's CSV file the disk has no room for neither begun nor tried again, a recording's written |
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
 | `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |

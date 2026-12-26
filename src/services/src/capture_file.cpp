@@ -79,7 +79,7 @@ template <typename File>
   constexpr std::uint32_t kQuotaExceeded = 1295;  // ERROR_DISK_QUOTA_EXCEEDED
   constexpr std::uint32_t kHandleDiskFull = 39;   // ERROR_HANDLE_DISK_FULL
   constexpr std::uint32_t kDiskFull = 112;        // ERROR_DISK_FULL
-  // kErrorFileTooLarge: the space CsvExporter leaves free.
+  // kErrorFileTooLarge: the space CsvExporter leaves free, or the volume's limit on a file.
   return error.code() != kErrorCancelled && error.code() != kHandleDiskFull &&
          error.code() != kDiskFull && error.code() != kQuotaExceeded &&
          error.code() != kErrorFileTooLarge;
@@ -227,12 +227,14 @@ Result<ExportedFile> SaveCapture(
     return WriteWith(capture::QicWriter(std::move(facts), saved.names, options.log), saving,
                      std::move(reserved));
   }
-  return WriteWith(capture::CsvExporter({.clock = facts.clock,
-                                         .offset_minutes = facts.offset_minutes,
-                                         .stacks = facts.stacks,
-                                         .path_text = saved.path_text},
-                                        options.log),
-                   saving, std::move(reserved));
+  return WriteWith(
+      capture::CsvExporter({.clock = facts.clock,
+                            .offset_minutes = facts.offset_minutes,
+                            .stacks = facts.stacks,
+                            .path_text = saved.path_text},
+                           options.log,
+                           saved.loaded ? std::optional(capture::CsvSpaceLimits{}) : std::nullopt),
+      saving, std::move(reserved));
 }
 
 }  // namespace qi::services::detail

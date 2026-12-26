@@ -248,7 +248,7 @@ The hashes find damage. They do not prove who wrote the file: a file made by han
 the reader relies on its other checks alone.
 
 A small file can name long texts many times, so its CSV can be far larger than the file.
-`CsvExporter` looks at its stop before each part it writes and keeps space free on the volume
+`CsvExporter` looks at its stop before each part it writes and keeps space free on the volume for a loaded capture
 ([CSV export](../README.md#csv-export)).
 
 ## Classes
