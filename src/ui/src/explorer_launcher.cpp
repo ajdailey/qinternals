@@ -6,6 +6,7 @@
 #include <shellapi.h>
 // The shell's interfaces.
 #include <exdisp.h>
+#include <propvarutil.h>
 #include <servprov.h>
 #include <shldisp.h>
 #include <shlguid.h>
@@ -14,6 +15,7 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 
+#include <cstddef>
 #include <expected>
 #include <format>
 #include <memory>
@@ -40,15 +42,17 @@ namespace {
       FAILED(made)) {
     return std::unexpected(Failed(made, target, L"ShellWindows"));
   }
-  VARIANT desktop{};
-  desktop.vt = VT_I4;
-  desktop.lVal = CSIDL_DESKTOP;
-  VARIANT none{};
+  wil::unique_variant desktop;
+  if (const HRESULT made = InitVariantFromInt32(CSIDL_DESKTOP, desktop.addressof()); FAILED(made)) {
+    return std::unexpected(Failed(made, target, L"VARIANT"));
+  }
+  wil::unique_variant none;
   long window = 0;
   wil::com_ptr_nothrow<IDispatch> found;
   // S_FALSE without a desktop window: no Explorer runs as the shell.
-  if (const HRESULT result = windows->FindWindowSW(&desktop, &none, SWC_DESKTOP, &window,
-                                                   SWFO_NEEDDISPATCH, found.put());
+  if (const HRESULT result =
+          windows->FindWindowSW(desktop.addressof(), none.addressof(), SWC_DESKTOP, &window,
+                                SWFO_NEEDDISPATCH, found.put());
       result != S_OK || !found) {
     return std::unexpected(
         Failed(FAILED(result) ? result : HRESULT_FROM_WIN32(ERROR_NOT_FOUND), target, L"desktop"));
@@ -84,43 +88,49 @@ namespace {
   return shell;
 }
 
-// Has the desktop's Explorer open `file`, with `arguments` if any. The errors name `target`.
-[[nodiscard]] Result<void> OpenThroughExplorer(const std::wstring& file,
-                                               const std::wstring& arguments,
-                                               const std::wstring& target) {
+struct Request {
+  std::wstring file;
+  std::wstring arguments;
+  std::wstring target;  // What the errors name.
+};
+
+// Has the desktop's Explorer open the file, with the arguments if any.
+[[nodiscard]] Result<void> OpenThroughExplorer(const Request& request) {
   const auto apartment = ShellApartment();
-  const Result<wil::com_ptr_nothrow<IShellDispatch2>> shell = DesktopExplorer(target);
+  const Result<wil::com_ptr_nothrow<IShellDispatch2>> shell = DesktopExplorer(request.target);
   if (!shell) {
     return std::unexpected(shell.error());
   }
   // Lets the window it opens come to the front; without it the window opens behind.
   static_cast<void>(CoAllowSetForegroundWindow(shell->get(), nullptr));
-  const wil::unique_bstr name(SysAllocString(file.c_str()));
-  const wil::unique_bstr parameters(SysAllocString(arguments.c_str()));
-  const wil::unique_bstr verb(SysAllocString(L"open"));
-  if (!name || !parameters || !verb) {
-    return std::unexpected(Failed(E_OUTOFMEMORY, target, L"SysAllocString"));
+  const wil::unique_bstr name(SysAllocString(request.file.c_str()));
+  if (!name) {
+    return std::unexpected(Failed(E_OUTOFMEMORY, request.target, L"SysAllocString"));
   }
-  // The strings stay this function's: a VARIANT is not cleared by going out of scope.
-  VARIANT argument{};
-  argument.vt = VT_BSTR;
-  argument.bstrVal = parameters.get();
-  VARIANT operation{};
-  operation.vt = VT_BSTR;
-  operation.bstrVal = verb.get();
-  VARIANT show{};
-  show.vt = VT_I4;
-  show.lVal = SW_SHOWNORMAL;
-  const VARIANT folder{};
-  if (const HRESULT opened = (*shell)->ShellExecute(name.get(), argument, folder, operation, show);
+  wil::unique_variant arguments;
+  wil::unique_variant folder;
+  wil::unique_variant verb;
+  wil::unique_variant show;
+  for (const HRESULT made :
+       {InitVariantFromString(request.arguments.c_str(), arguments.addressof()),
+        InitVariantFromString(L"open", verb.addressof()),
+        InitVariantFromInt32(SW_SHOWNORMAL, show.addressof())}) {
+    if (FAILED(made)) {
+      return std::unexpected(Failed(made, request.target, L"VARIANT"));
+    }
+  }
+  if (const HRESULT opened =
+          (*shell)->ShellExecute(name.get(), *arguments.addressof(), *folder.addressof(),
+                                 *verb.addressof(), *show.addressof());
       FAILED(opened)) {
-    return std::unexpected(Failed(opened, target, L"ShellExecute"));
+    return std::unexpected(Failed(opened, request.target, L"ShellExecute"));
   }
   return {};
 }
 
 [[nodiscard]] Result<std::wstring> ExplorerPath() {
-  std::wstring folder(64, L'\0');
+  constexpr std::size_t kFirstSize = 64;
+  std::wstring folder(kFirstSize, L'\0');
   for (;;) {
     const UINT length = GetSystemWindowsDirectoryW(folder.data(), static_cast<UINT>(folder.size()));
     if (length == 0) {
@@ -141,7 +151,7 @@ ExplorerLauncher::ExplorerLauncher() : direct_(std::make_unique<Win32Launcher>()
 ExplorerLauncher::~ExplorerLauncher() = default;
 
 Result<void> ExplorerLauncher::Open(const std::wstring& target) {
-  return OpenThroughExplorer(target, {}, target);
+  return OpenThroughExplorer({.file = target, .arguments = {}, .target = target});
 }
 
 Result<void> ExplorerLauncher::ShowInFolder(const std::wstring& path) {
@@ -153,7 +163,8 @@ Result<void> ExplorerLauncher::ShowInFolder(const std::wstring& path) {
   if (!explorer) {
     return std::unexpected(explorer.error());
   }
-  return OpenThroughExplorer(*explorer, std::format(L"/select,\"{}\"", path), path);
+  return OpenThroughExplorer(
+      {.file = *explorer, .arguments = std::format(L"/select,\"{}\"", path), .target = path});
 }
 
 Result<services::OwnedProcess> ExplorerLauncher::RunElevated(const std::wstring& program,

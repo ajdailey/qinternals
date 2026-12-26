@@ -32,9 +32,9 @@ Result<std::unique_ptr<LogFile>> NativeLogFiles::Open(const native::HeldDirector
   return std::make_unique<NativeLogFile>(*std::move(file));
 }
 
-Result<void> NativeLogFiles::Move(const native::HeldDirectory& folder, std::wstring_view from,
-                                  std::wstring_view to) {
-  return native::RenameReplacing(folder, from, to);
+Result<void> NativeLogFiles::Move(const native::HeldDirectory& folder,
+                                  const native::NameChange& names) {
+  return native::RenameReplacing(folder, names);
 }
 
 }  // namespace qi::log

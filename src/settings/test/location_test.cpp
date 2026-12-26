@@ -32,18 +32,18 @@ constexpr std::uint32_t kMockError = 2;
 // %LOCALAPPDATA% set to `value` for the life of the object.
 class MockLocalAppData {
  public:
-  explicit MockLocalAppData(const std::wstring& value) { Set(value); }
+  explicit MockLocalAppData(const std::wstring& value) { EXPECT_TRUE(Set(value)); }
   MockLocalAppData(const MockLocalAppData&) = delete;
   MockLocalAppData& operator=(const MockLocalAppData&) = delete;
   MockLocalAppData(MockLocalAppData&&) = delete;
   MockLocalAppData& operator=(MockLocalAppData&&) = delete;
-  ~MockLocalAppData() { Set(previous_); }
+  ~MockLocalAppData() { static_cast<void>(Set(previous_)); }
 
  private:
   static constexpr const wchar_t* kName = L"LOCALAPPDATA";
 
-  static void Set(const std::wstring& value) {
-    EXPECT_NE(SetEnvironmentVariableW(kName, value.empty() ? nullptr : value.c_str()), FALSE);
+  [[nodiscard]] static bool Set(const std::wstring& value) noexcept {
+    return SetEnvironmentVariableW(kName, value.empty() ? nullptr : value.c_str()) != FALSE;
   }
 
   std::wstring previous_ = native::EnvironmentVariable(kName).value_or(std::wstring());

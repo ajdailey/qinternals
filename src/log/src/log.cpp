@@ -221,7 +221,7 @@ void Log::Handle(Item& item, Writer& writer, std::vector<std::wstring>& warnings
       writer.file = std::move(item.file);
       writer.attach = item.attach;
       writer.name = std::move(item.text);
-      writer.path = writer.folder->Child(writer.name);
+      writer.path = std::move(item.path);
       writer.fallback = std::move(item.fallback);
       writer.size = writer.file->Size().value_or(0);
       writer.roll_at = config_.roll_bytes;
@@ -284,7 +284,8 @@ void Log::Roll(Writer& writer, std::vector<std::wstring>& warnings,
   writer.file.reset();
   const native::HeldDirectory& folder = *writer.folder;
   const std::wstring rolled = writer.path + L".1";
-  const Result<void> moved = config_.files->Move(folder, writer.name, writer.name + L".1");
+  const std::wstring rolled_name = writer.name + L".1";
+  const Result<void> moved = config_.files->Move(folder, {.from = writer.name, .to = rolled_name});
   Result<std::unique_ptr<LogFile>> reopened = config_.files->Open(folder, writer.name);
   if (!reopened && reopened.error().code() == kSharingViolation && writer.name != writer.fallback) {
     // Another process took the name while it was closed.
@@ -373,6 +374,7 @@ Result<std::wstring> Log::AttachFile(const native::HeldDirectory& settings_folde
     Push(Item{.kind = Item::Kind::kAttach,
               .attach = ++attaches_,
               .text = std::move(name),
+              .path = path,
               .fallback = fallback,
               .file = *std::move(file),
               .folder = *std::move(logs)});

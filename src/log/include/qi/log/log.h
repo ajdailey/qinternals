@@ -122,6 +122,7 @@ class Log final : public LogSink {
     Kind kind = Kind::kLine;
     std::uint64_t attach = 0;  // kAttach: its number, from 1.
     std::wstring text{};       // kLine: the line. kAttach: the file's name.
+    std::wstring path{};       // kAttach: the file's path.
     std::wstring fallback{};   // kAttach: <program>-<pid>.log, taken when a reopen is refused.
     std::unique_ptr<LogFile> file{};                // kAttach.
     std::optional<native::HeldDirectory> folder{};  // kAttach: the held logs folder.

@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "qi/common/expected.h"
+#include "qi/native/files.h"
 #include "qi/native/folders.h"
 
 namespace qi::log {
@@ -40,9 +41,9 @@ class LogFiles {
   // to it.
   [[nodiscard]] virtual Result<std::unique_ptr<LogFile>> Open(const native::HeldDirectory& folder,
                                                               std::wstring_view name) = 0;
-  // Renames `from` in `folder` to `to`, over a file there.
+  // Renames `names.from` in `folder` to `names.to`, over a file there.
   [[nodiscard]] virtual Result<void> Move(const native::HeldDirectory& folder,
-                                          std::wstring_view from, std::wstring_view to) = 0;
+                                          const native::NameChange& names) = 0;
 
  protected:
   LogFiles() = default;
@@ -55,8 +56,8 @@ class NativeLogFiles final : public LogFiles {
 
   [[nodiscard]] Result<std::unique_ptr<LogFile>> Open(const native::HeldDirectory& folder,
                                                       std::wstring_view name) override;
-  [[nodiscard]] Result<void> Move(const native::HeldDirectory& folder, std::wstring_view from,
-                                  std::wstring_view to) override;
+  [[nodiscard]] Result<void> Move(const native::HeldDirectory& folder,
+                                  const native::NameChange& names) override;
 };
 
 }  // namespace qi::log

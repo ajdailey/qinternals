@@ -98,7 +98,8 @@ struct ReplacingFile::State {
   }
   // One rename to `to`, a name in the folder. ERROR_SUCCESS or its error.
   [[nodiscard]] std::uint32_t Rename(std::wstring_view to, bool replace) const {
-    return detail::RenameWithin(file.get(), folder.get(), to, replace);
+    return detail::RenameWithin(
+        {.file = file.get(), .folder = folder.get(), .name = to, .replace = replace});
   }
   // The file has its last name. The flush writes the rename through; its failure undoes nothing.
   void Placed() noexcept {

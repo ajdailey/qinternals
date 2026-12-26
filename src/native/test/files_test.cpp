@@ -106,11 +106,11 @@ TEST(FilesTest, MoveFailsWhileAReaderLacksDeleteSharing) {
                                                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     ASSERT_TRUE(reader);
-    const Result<void> moved = RenameReplacing(Hold(dir), L"a", L"b");
+    const Result<void> moved = RenameReplacing(Hold(dir), {.from = L"a", .to = L"b"});
     ASSERT_FALSE(moved);
     EXPECT_EQ(moved.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
   }
-  EXPECT_TRUE(RenameReplacing(Hold(dir), L"a", L"b"));
+  EXPECT_TRUE(RenameReplacing(Hold(dir), {.from = L"a", .to = L"b"}));
   EXPECT_EQ(test_support::ValueOf(QueryPathKind(from)), PathKind::kMissing);
   EXPECT_EQ(test_support::ValueOf(QueryPathKind(to)), PathKind::kFile);
   EXPECT_EQ(test_support::ValueOf(QueryPathKind(dir.path().wstring())), PathKind::kDirectory);

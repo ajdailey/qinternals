@@ -54,15 +54,15 @@ TEST(PinnedFileTest, HoldsTheFileUnchanged) {
   {
     const Result<PinnedFile> file = PinnedFile::Open(path, kHash);
     ASSERT_TRUE(file) << file.error().ToString();
-    EXPECT_FALSE(RenameReplacing(*held, L"other.dll", L"mock.dll"));
-    EXPECT_FALSE(RenameReplacing(*held, L"mock.dll", L"moved.dll"));
+    EXPECT_FALSE(RenameReplacing(*held, {.from = L"other.dll", .to = L"mock.dll"}));
+    EXPECT_FALSE(RenameReplacing(*held, {.from = L"mock.dll", .to = L"moved.dll"}));
     EXPECT_FALSE(RemoveFile(*held, L"mock.dll"));
     const wil::unique_hfile writer(CreateFileW(path.c_str(), GENERIC_WRITE,
                                                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     EXPECT_FALSE(writer);
   }
-  const Result<void> replaced = RenameReplacing(*held, L"other.dll", L"mock.dll");
+  const Result<void> replaced = RenameReplacing(*held, {.from = L"other.dll", .to = L"mock.dll"});
   EXPECT_TRUE(replaced) << replaced.error().ToString();
 }
 

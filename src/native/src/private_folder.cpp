@@ -304,8 +304,10 @@ Result<std::uint64_t> PrivateFile::Size() const {
 
 Result<void> PrivateFile::MoveInto(const PrivateFolder& folder, std::wstring_view name) const {
   const std::wstring to = JoinPath(folder.path(), name);
-  const NTSTATUS status =
-      detail::SetName(state_->handle.get(), folder.state_->handle.get(), name, true);
+  const NTSTATUS status = detail::SetName({.file = state_->handle.get(),
+                                           .folder = folder.state_->handle.get(),
+                                           .name = name,
+                                           .replace = true});
   if (!NT_SUCCESS(status)) {
     return std::unexpected(
         Error::NtStatus(status, std::format(L"rename {} to {}", state_->path, to)));

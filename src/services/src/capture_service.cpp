@@ -187,7 +187,9 @@ class CaptureCore {
     if (!reserved_ || reserved_->path != path) {
       return std::nullopt;
     }
-    return std::exchange(reserved_, std::nullopt).value().file;
+    native::ReplacingFile file = std::move(reserved_->file);
+    reserved_.reset();
+    return file;
   }
 
   // As CaptureService::Clear. Controller thread.

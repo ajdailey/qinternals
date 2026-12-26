@@ -56,17 +56,22 @@ struct FileOpening {
 // `path` made full (GetFullPathNameW).
 [[nodiscard]] Result<std::wstring> FullPathOf(const std::wstring& path);
 
-// Renames the open `file` (DELETE access) to `name`: in its own folder when `folder` is null, else
-// into that one. Resolves no path. The NTSTATUS.
-[[nodiscard]] NTSTATUS SetName(HANDLE file, HANDLE folder, std::wstring_view name, bool replace);
+struct Renaming {
+  HANDLE file = nullptr;    // Open with DELETE access.
+  HANDLE folder = nullptr;  // The folder the name is in; null: the file's own.
+  std::wstring_view name{};
+  bool replace = false;  // Over a file that has the name.
+};
 
-// SetName within `folder`, which holds `file`. ERROR_SUCCESS or the Win32 error, with MoveFileExW's
-// meaning: ERROR_ACCESS_DENIED while another program has the file to be replaced open,
-// ERROR_ALREADY_EXISTS for a taken name without `replace`. A file to be replaced is first opened
-// without sharing, so that one with an opportunistic lock does not hold the rename up; a lock taken
-// between the two calls still can.
-[[nodiscard]] std::uint32_t RenameWithin(HANDLE file, HANDLE folder, std::wstring_view name,
-                                         bool replace);
+// Renames a file. Resolves no path. The NTSTATUS.
+[[nodiscard]] NTSTATUS SetName(const Renaming& renaming);
+
+// SetName within `folder`, not null, which holds the file. ERROR_SUCCESS or the Win32 error, with
+// MoveFileExW's meaning: ERROR_ACCESS_DENIED while another program has the file to be replaced
+// open, ERROR_ALREADY_EXISTS for a taken name without `replace`. A file to be replaced is first
+// opened without sharing, so that one with an opportunistic lock does not hold the rename up; a
+// lock taken between the two calls still can.
+[[nodiscard]] std::uint32_t RenameWithin(const Renaming& renaming);
 
 // Marks the open `file` (DELETE access) for deletion when its handles close.
 [[nodiscard]] Result<void> DeleteByHandle(HANDLE file, const std::wstring& path);

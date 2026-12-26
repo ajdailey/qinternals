@@ -165,9 +165,10 @@ Result<std::wstring> FullPathOf(const std::wstring& path) {
 // calls the kernel, and a full path beside a RootDirectory is ERROR_INVALID_PARAMETER: the rename
 // goes to NtSetInformationFile, which takes a plain name in the file's folder or below
 // RootDirectory.
-NTSTATUS SetName(HANDLE file, HANDLE folder, std::wstring_view name, bool replace) {
-  constexpr NTSTATUS kStatusProcedureNotFound = std::bit_cast<NTSTATUS>(0xC000007AU);
-  constexpr NTSTATUS kStatusObjectNameInvalid = std::bit_cast<NTSTATUS>(0xC0000033U);
+NTSTATUS SetName(const Renaming& renaming) {
+  const std::wstring_view name = renaming.name;
+  constexpr auto kStatusProcedureNotFound = std::bit_cast<NTSTATUS>(0xC000007AU);
+  constexpr auto kStatusObjectNameInvalid = std::bit_cast<NTSTATUS>(0xC0000033U);
   const nt::NtSetInformationFileFn set = nt::Ntdll().set_information_file;
   if (set == nullptr) {
     return kStatusProcedureNotFound;
@@ -181,25 +182,28 @@ NTSTATUS SetName(HANDLE file, HANDLE folder, std::wstring_view name, bool replac
   std::vector<std::byte> buffer(sizeof(FILE_RENAME_INFO) + name_bytes);
   auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
   // ReplaceIfExists, the first member, shares a union with Flags: written as bytes.
-  const BOOLEAN over = replace ? TRUE : FALSE;
+  const BOOLEAN over = renaming.replace ? TRUE : FALSE;
   std::memcpy(buffer.data(), &over, sizeof(over));
-  info->RootDirectory = folder;
+  info->RootDirectory = renaming.folder;
   info->FileNameLength = static_cast<DWORD>(name_bytes);
   std::memcpy(&buffer.at(offsetof(FILE_RENAME_INFO, FileName)), name.data(), name_bytes);
   IO_STATUS_BLOCK io{};
-  return set(file, &io, info, static_cast<ULONG>(buffer.size()), nt::kFileRenameInformation);
+  return set(renaming.file, &io, info, static_cast<ULONG>(buffer.size()),
+             nt::kFileRenameInformation);
 }
 
-std::uint32_t RenameWithin(HANDLE file, HANDLE folder, std::wstring_view name, bool replace) {
-  if (replace) {
-    const Result<wil::unique_hfile> target = OpenRelative(
-        folder, name, std::wstring(name), {.access = DELETE, .wait_for_oplock = false});
+std::uint32_t RenameWithin(const Renaming& renaming) {
+  if (renaming.replace) {
+    const Result<wil::unique_hfile> target =
+        OpenRelative(renaming.folder, renaming.name, std::wstring(renaming.name),
+                     {.access = DELETE, .wait_for_oplock = false});
     if (!target && target.error().code() == ERROR_SHARING_VIOLATION) {
       return ERROR_ACCESS_DENIED;
     }
     // Closed here. Any other failure is the rename's to tell.
   }
-  const NTSTATUS status = SetName(file, nullptr, name, replace);
+  const NTSTATUS status =
+      SetName({.file = renaming.file, .name = renaming.name, .replace = renaming.replace});
   return NT_SUCCESS(status) ? DWORD{ERROR_SUCCESS} : Win32Of(status);
 }
 

@@ -77,9 +77,9 @@ class FakeLogFiles final : public LogFiles {
                                                       std::wstring_view /*name*/) override {
     return std::make_unique<File>(*this);
   }
-  [[nodiscard]] Result<void> Move(const native::HeldDirectory& /*folder*/, std::wstring_view from,
-                                  std::wstring_view /*to*/) override {
-    return std::unexpected(Error::Win32(ERROR_SHARING_VIOLATION, std::wstring(from)));
+  [[nodiscard]] Result<void> Move(const native::HeldDirectory& /*folder*/,
+                                  const native::NameChange& names) override {
+    return std::unexpected(Error::Win32(ERROR_SHARING_VIOLATION, std::wstring(names.from)));
   }
 
   // Waits until a write has stalled or parked.

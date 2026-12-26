@@ -270,22 +270,22 @@ Result<void> WriteFileReplacing(const HeldDirectory& folder, std::wstring_view n
   return WriteAll(ReplacingFile::Create(folder, name), bytes);
 }
 
-Result<void> RenameReplacing(const HeldDirectory& folder, std::wstring_view from,
-                             std::wstring_view to) {
+Result<void> RenameReplacing(const HeldDirectory& folder, const NameChange& names) {
   const HANDLE held = HeldDirectoryAccess::HandleOf(folder);
-  const std::wstring path = folder.Child(from);
+  const std::wstring path = folder.Child(names.from);
   const Result<wil::unique_hfile> file =
       Single(detail::OpenRelative(
-                 held, from, path,
+                 held, names.from, path,
                  {.access = DELETE, .share = kShareAll, .options = nt::kFileNonDirectoryFile}),
              path);
   if (!file) {
     return std::unexpected(file.error());
   }
-  const std::uint32_t renamed = detail::RenameWithin(file->get(), held, to, true);
-  return renamed == ERROR_SUCCESS
-             ? Result<void>()
-             : std::unexpected(Error::Win32(renamed, std::format(L"rename {} to {}", path, to)));
+  const std::uint32_t renamed = detail::RenameWithin(
+      {.file = file->get(), .folder = held, .name = names.to, .replace = true});
+  return renamed == ERROR_SUCCESS ? Result<void>()
+                                  : std::unexpected(Error::Win32(
+                                        renamed, std::format(L"rename {} to {}", path, names.to)));
 }
 
 Result<void> RemoveFile(const HeldDirectory& folder, std::wstring_view name) {

@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -46,7 +47,9 @@ class MockScheme {
   MockScheme(MockScheme&&) = delete;
   MockScheme& operator=(MockScheme&&) = delete;
   ~MockScheme() {
-    EXPECT_EQ(RegDeleteTreeW(HKEY_CURRENT_USER, key_.c_str()), LSTATUS{ERROR_SUCCESS});
+    if (RegDeleteTreeW(HKEY_CURRENT_USER, key_.c_str()) != LSTATUS{ERROR_SUCCESS}) {
+      static_cast<void>(std::fputs("the mock URL scheme was not removed\n", stderr));
+    }
   }
 
   [[nodiscard]] std::wstring Url() const { return name_ + L":mock"; }

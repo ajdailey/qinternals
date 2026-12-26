@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <iostream>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -43,28 +44,44 @@ void MakeJunction(const fs::path& link, const fs::path& target) {
   ASSERT_EQ(_wsystem(command.c_str()), 0);
 }
 
-// Turns the empty folder `folder`, which may be open, into a mount point to `target`; the error.
-[[nodiscard]] DWORD SetMountPoint(const fs::path& folder, const fs::path& target) {
-  constexpr std::size_t kHeader = 16;
-  constexpr std::size_t kUncounted = 8;  // The tag, the length and a reserved word.
-  const std::wstring print = target.wstring();
+// The start of a mount point's reparse data, which the two names follow, each with its NUL.
+struct MountPointHeader {
+  std::uint32_t tag = IO_REPARSE_TAG_MOUNT_POINT;
+  std::uint16_t data_bytes = 0;  // What follows `reserved`.
+  std::uint16_t reserved = 0;
+  std::uint16_t substitute_offset = 0;  // From the end of the header, as `print_offset`.
+  std::uint16_t substitute_bytes = 0;
+  std::uint16_t print_offset = 0;
+  std::uint16_t print_bytes = 0;
+};
+constexpr std::size_t kHeaderBytes = 16;
+static_assert(sizeof(MountPointHeader) == kHeaderBytes);
+
+struct MountPoint {
+  fs::path folder;  // Empty; it may be open.
+  fs::path target;
+};
+
+// Makes the folder a mount point to the target; the error.
+[[nodiscard]] DWORD SetMountPoint(const MountPoint& mount) {
+  const std::wstring print = mount.target.wstring();
   const std::wstring substitute = LR"(\??\)" + print;
-  const auto substitute_bytes = static_cast<std::uint16_t>(substitute.size() * sizeof(wchar_t));
-  const auto print_bytes = static_cast<std::uint16_t>(print.size() * sizeof(wchar_t));
-  std::vector<std::byte> buffer(kHeader + substitute_bytes + print_bytes + (2 * sizeof(wchar_t)));
-  const std::uint32_t tag = IO_REPARSE_TAG_MOUNT_POINT;
-  const auto length = static_cast<std::uint16_t>(buffer.size() - kUncounted);
-  const auto print_offset = static_cast<std::uint16_t>(substitute_bytes + sizeof(wchar_t));
-  std::memcpy(&buffer.at(0), &tag, sizeof(tag));
-  std::memcpy(&buffer.at(4), &length, sizeof(length));
-  std::memcpy(&buffer.at(10), &substitute_bytes, sizeof(substitute_bytes));
-  std::memcpy(&buffer.at(12), &print_offset, sizeof(print_offset));
-  std::memcpy(&buffer.at(14), &print_bytes, sizeof(print_bytes));
-  std::memcpy(&buffer.at(kHeader), substitute.data(), substitute_bytes);
-  std::memcpy(&buffer.at(kHeader + print_offset), print.data(), print_bytes);
-  const wil::unique_hfile handle(CreateFileW(
-      folder.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  const std::size_t substitute_size = (substitute.size() + 1) * sizeof(wchar_t);
+  const std::size_t print_size = (print.size() + 1) * sizeof(wchar_t);
+  std::vector<std::byte> buffer(sizeof(MountPointHeader) + substitute_size + print_size);
+  const MountPointHeader header{
+      .data_bytes =
+          static_cast<std::uint16_t>(buffer.size() - offsetof(MountPointHeader, substitute_offset)),
+      .substitute_bytes = static_cast<std::uint16_t>(substitute_size - sizeof(wchar_t)),
+      .print_offset = static_cast<std::uint16_t>(substitute_size),
+      .print_bytes = static_cast<std::uint16_t>(print_size - sizeof(wchar_t))};
+  std::memcpy(buffer.data(), &header, sizeof(header));
+  std::memcpy(&buffer.at(sizeof(header)), substitute.c_str(), substitute_size);
+  std::memcpy(&buffer.at(sizeof(header) + substitute_size), print.c_str(), print_size);
+  const wil::unique_hfile handle(
+      CreateFileW(mount.folder.c_str(), FILE_WRITE_ATTRIBUTES,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                  FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   if (!handle) {
     return GetLastError();
   }
@@ -144,13 +161,11 @@ class LockedFile {
   explicit LockedFile(const std::wstring& path)
       : file_(CreateFileW(path.c_str(), GENERIC_READ,
                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                          OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr)) {
-    request_.hEvent = event_.get();
-    granted_ = file_ && event_ &&
-               DeviceIoControl(file_.get(), FSCTL_REQUEST_BATCH_OPLOCK, nullptr, 0, nullptr, 0,
-                               nullptr, &request_) == FALSE &&
-               GetLastError() == ERROR_IO_PENDING;
-  }
+                          OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr)),
+        granted_(file_ && event_ &&
+                 DeviceIoControl(file_.get(), FSCTL_REQUEST_BATCH_OPLOCK, nullptr, 0, nullptr, 0,
+                                 nullptr, &request_) == FALSE &&
+                 GetLastError() == ERROR_IO_PENDING) {}
   LockedFile(const LockedFile&) = delete;
   LockedFile& operator=(const LockedFile&) = delete;
   LockedFile(LockedFile&&) = delete;
@@ -169,9 +184,16 @@ class LockedFile {
  private:
   wil::unique_hfile file_;
   wil::unique_event_nothrow event_{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-  OVERLAPPED request_{};
-  bool granted_ = false;
+  OVERLAPPED request_{.hEvent = event_.get()};
+  bool granted_;
 };
+
+// For a call that may work or fail: a failure is a line of the test's output.
+void Tell(const wchar_t* call, const auto& result) {
+  if (!result) {
+    std::wcout << call << L": " << result.error().ToString() << L'\n';
+  }
+}
 
 // Every call that takes a held folder and a name, with the folder made a mount point after it was
 // opened: nothing outside it is made, read, renamed or deleted.
@@ -186,15 +208,15 @@ TEST(HeldNamesTest, ANameInAHeldFolderStaysInIt) {
     ASSERT_TRUE(parent) << parent.error().ToString();
     const Result<HeldDirectory> logs = HeldDirectory::CreateOwnerOnly(*parent, L"logs");
     ASSERT_TRUE(logs) << logs.error().ToString();
-    ASSERT_EQ(SetMountPoint(folder, outside), DWORD{ERROR_SUCCESS});
+    ASSERT_EQ(SetMountPoint({.folder = folder, .target = outside}), DWORD{ERROR_SUCCESS});
     // Each call works in the folder itself or fails.
-    static_cast<void>(AppendFile::Open(*logs, L"mock.log"));
-    static_cast<void>(AppendFile::Open(*logs, L"theirs.log"));
-    static_cast<void>(WriteFileReplacing(*logs, L"mock.conf", Bytes("ours")));
-    static_cast<void>(RenameReplacing(*logs, L"theirs.log", L"theirs.log.1"));
+    Tell(L"append", AppendFile::Open(*logs, L"mock.log"));
+    Tell(L"append to theirs", AppendFile::Open(*logs, L"theirs.log"));
+    Tell(L"replace", WriteFileReplacing(*logs, L"mock.conf", Bytes("ours")));
+    Tell(L"rename", RenameReplacing(*logs, {.from = L"theirs.log", .to = L"theirs.log.1"}));
     const Result<std::vector<std::byte>> read = ReadFileCapped(*logs, L"theirs.log", 100);
     EXPECT_NE(read ? Text(*read) : std::string(), "theirs");
-    static_cast<void>(RemoveFile(*logs, L"theirs.log"));
+    Tell(L"remove", RemoveFile(*logs, L"theirs.log"));
   }
   ClearMountPoint(folder);
   const Result<std::vector<DirectoryEntry>> entries = ListDirectory(outside.wstring());
@@ -212,9 +234,9 @@ TEST(HeldNamesTest, APrivateFolderMadeAMountPointKeepsItsNames) {
     const Result<PrivateFolder> cache = PrivateFolder::Open(
         root.wstring(), PrivateFolder::Create::kIfMissing, PrivateFolder::Ancestors::kTrusted);
     ASSERT_TRUE(cache) << cache.error().ToString();
-    ASSERT_EQ(SetMountPoint(root, outside), DWORD{ERROR_SUCCESS});
-    static_cast<void>(cache->NewFile(L"mock.partial"));
-    static_cast<void>(cache->Child(L"mock.pdb", PrivateFolder::Create::kIfMissing));
+    ASSERT_EQ(SetMountPoint({.folder = root, .target = outside}), DWORD{ERROR_SUCCESS});
+    Tell(L"new file", cache->NewFile(L"mock.partial"));
+    Tell(L"subfolder", cache->Child(L"mock.pdb", PrivateFolder::Create::kIfMissing));
     EXPECT_TRUE(fs::is_empty(outside));
   }
   ClearMountPoint(root);
@@ -338,7 +360,7 @@ TEST(HeldNamesTest, AnOpenOfALockedFileEnds) {
     EXPECT_EQ(code(ReadFileTail(*folder, L"mock.conf", 100)), kInUse);
     EXPECT_EQ(code(OpenFile::Open(path)), kInUse);
     EXPECT_EQ(code(AppendFile::Open(*folder, L"mock.conf")), kInUse);
-    EXPECT_EQ(code(RenameReplacing(*folder, L"mock.conf", L"moved.conf")), kInUse);
+    EXPECT_EQ(code(RenameReplacing(*folder, {.from = L"mock.conf", .to = L"moved.conf"})), kInUse);
     EXPECT_EQ(code(RemoveFile(*folder, L"mock.conf")), kInUse);
     EXPECT_FALSE(WriteFileReplacing(*folder, L"mock.conf", Bytes("new")));
   }

@@ -108,12 +108,16 @@ using DriveTypeOf = std::function<unsigned int(const std::wstring& root)>;
 [[nodiscard]] Result<void> WriteFileReplacing(const HeldDirectory& folder, std::wstring_view name,
                                               std::span<const std::byte> bytes);
 
+struct NameChange {
+  std::wstring_view from;
+  std::wstring_view to;
+};
+
 // Renames the file `from` in `folder` to `to`, over a file there, one try. Fails with
 // ERROR_SHARING_VIOLATION while another program holds `from` open without delete sharing, with
 // ERROR_ACCESS_DENIED while one holds `to` open, and as ReadFileCapped for a link or a file with a
 // second hard link at `from`.
-[[nodiscard]] Result<void> RenameReplacing(const HeldDirectory& folder, std::wstring_view from,
-                                           std::wstring_view to);
+[[nodiscard]] Result<void> RenameReplacing(const HeldDirectory& folder, const NameChange& names);
 
 // Deletes the file `name` in `folder`, one try; a link is deleted itself, never what it names.
 // ERROR_SHARING_VIOLATION at once when another program holds an opportunistic lock on it.

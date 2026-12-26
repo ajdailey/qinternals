@@ -17,8 +17,10 @@ using SHGetKnownFolderPathFn = HRESULT(WINAPI*)(const GUID& folder, DWORD flags,
                                                 PWSTR* path);
 // ole32's: combaseapi.h, which declares it, needs window types that a core library leaves out.
 using CoTaskMemFreeFn = void(WINAPI*)(void* memory);
-constexpr GUID kLocalAppData{
-    0xF1B32785, 0x6FBA, 0x4FCF, {0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91}};
+constexpr GUID kLocalAppData{.Data1 = 0xF1B32785,
+                             .Data2 = 0x6FBA,
+                             .Data3 = 0x4FCF,
+                             .Data4 = {0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91}};
 constexpr DWORD kDoNotVerify = 0x00004000;  // KF_FLAG_DONT_VERIFY
 
 // `name` of the system's `module`, which stays loaded: shell32 starts threads.
