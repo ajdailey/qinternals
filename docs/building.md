@@ -149,9 +149,9 @@ instead. To add a rule:
 - Name each exception in the rule's `paths.exclude` with its reason, as one file where one is
   enough. Exclude tests only where a test needs the call.
 - Match a call with a regex, its arguments in a lookahead: the filters for comments and strings drop
-  a match that overlaps one. A call pattern misses a call inside a declaration that can also be read
-  as a function's, such as `unique_hfile file(CreateFileW(...))`. It also makes Semgrep parse every
-  file that has the name, and a file Semgrep cannot parse fails the scan.
+  a match that overlaps one. A call pattern misses a call in parentheses after a declared name, such
+  as `unique_hfile file(CreateFileW(...))`, in a lambda's capture and in a macro's body. Semgrep parses
+  each file in which the rule's words occur, and one it cannot parse in full fails the scan.
 - Add a planted violation under `test/planted/semgrep/` and its case to `scripts\check-planted.ps1`:
   a line that fires and, for each excluded path, a file the rule skips.
 
@@ -160,8 +160,9 @@ instead. To add a rule:
 Each target starts from the committed seeds in `fuzz\<target>\corpus` and the seeds unit tests
 write to `build\<preset>\fuzz-seeds\<target>` (`etw_payload` and `qic_load`), taken from every
 build directory. The step prints the number of seed files per target and fails when a generated seed
-is not in the target's corpus. Without a run of `qi_capture_test` in some build, as after
-`-Skip test` on a clean tree, there are no generated seeds and the committed ones are used alone.
+is not in the target's corpus. The `fuzz` CI part, which has no test build, first builds
+`qi_capture_test` for x64 Debug and runs the tests that write the seeds. After `-Skip test` on a clean
+tree there are no generated seeds, and the committed ones are used alone.
 
 ### GUI lane
 

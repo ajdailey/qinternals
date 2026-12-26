@@ -10,7 +10,14 @@ rules:
         - "src/ui/**"
         - "apps/qinternals/**"
     patterns:
-      - pattern: $F(...)
-      - metavariable-regex:
-          metavariable: $F
-          regex: ^(::)?(SendMessage|SendMessageTimeout|SendMessageCallback|SendNotifyMessage|SendDlgItemMessage)[AW]?$
+      # A regex: a call pattern misses a call in parentheses after a declared name, in a lambda's
+      # capture and in a macro's body.
+      # The names with or without a call: &SendMessageW passes the function on.
+      - pattern-regex: '\b(?:SendMessage|SendMessageTimeout|SendMessageCallback|SendNotifyMessage|SendDlgItemMessage)[AW]?\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
+      # The bans header's list.
+      - pattern-not-regex: '(?m)^\s*#\s*pragma\s+deprecated\b.*$'

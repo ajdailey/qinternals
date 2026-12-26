@@ -39,7 +39,9 @@ Runs these steps in order, each timed; the gate stops at the first failure, prin
   asan        x64 ASan build and tests
   fuzz        x64 fuzz build; each fuzz target runs for -FuzzSeconds from its committed seeds and
               those the tests generated in every build directory. Prints each target's seed count
-              and fails when a generated seed is not in the target's corpus
+              and fails when a generated seed is not in the target's corpus. As the CI part fuzz,
+              which has no test build, it first builds qi_capture_test (x64 Debug) and runs the
+              tests that generate the seeds
   binskim     BinSkim on qi.exe and qinternals.exe, x64 and ARM64 Release: no error or warning
 
 Every preset builds from an empty build\<preset> directory. Compiling steps run in the Visual
@@ -384,6 +386,25 @@ function Get-Semgrep {
     $script:SemgrepExe
 }
 
+# Builds qi_capture_test alone and runs its tests that generate fuzz seeds. Fails when a target they
+# write seeds for has none.
+function Write-FuzzSeeds([string] $Preset) {
+    Invoke-Configure $Preset
+    Set-Detail "fuzz seeds $Preset"
+    Invoke-QiNative cmake @('--build', '--preset', $Preset, '--target', 'qi_capture_test') | Out-Host
+    Assert-QiExitCode "cmake --build --preset $Preset --target qi_capture_test"
+    $test = Join-Path $repo "build\$Preset\bin\qi_capture_test.exe"
+    Invoke-QiNative $test @('--gtest_filter=FuzzCorpusTest.*:QicFuzzTest.*') | Out-Host
+    Assert-QiExitCode 'the tests that generate fuzz seeds'
+    foreach ($name in 'etw_payload', 'qic_load') {
+        $folder = Join-Path $repo "build\$Preset\fuzz-seeds\$name"
+        if (-not (Test-Path -LiteralPath $folder) -or
+            @(Get-ChildItem -LiteralPath $folder -File -Force).Count -eq 0) {
+            throw "no seeds generated in $folder"
+        }
+    }
+}
+
 # Runs every fuzz target in a fuzz build for $FuzzSeconds from its seed corpus (Copy-QiFuzzSeeds);
 # a crash, leak or timeout fails the step and leaves the input under artifacts.
 function Invoke-FuzzTargets([string] $Preset) {
@@ -627,6 +648,11 @@ try {
     }
 
     Invoke-Step 'fuzz' {
+        # A gate without -Part has the seeds its test step generated.
+        if ($Part) {
+            Set-ProcessEnvironment $envX64
+            Write-FuzzSeeds 'x64-debug'
+        }
         Set-ProcessEnvironment $envX64Standard
         Invoke-Configure 'x64-fuzz'
         Invoke-PresetBuild 'x64-fuzz'

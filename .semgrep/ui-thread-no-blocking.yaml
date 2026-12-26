@@ -19,21 +19,10 @@ rules:
     patterns:
       - pattern-either:
           # Joins and waits on any object: threads, futures, condition variables, latches,
-          # barriers, atomics.
-          - pattern: $X.join()
-          - pattern: $X->join()
-          - pattern: $X.wait(...)
-          - pattern: $X->wait(...)
-          - pattern: $X.wait_for(...)
-          - pattern: $X->wait_for(...)
-          - pattern: $X.wait_until(...)
-          - pattern: $X->wait_until(...)
-          - pattern: $X.acquire()
-          - pattern: $X->acquire()
-          - pattern: $X.try_acquire_for(...)
-          - pattern: $X->try_acquire_for(...)
-          - pattern: $X.try_acquire_until(...)
-          - pattern: $X->try_acquire_until(...)
+          # barriers, atomics. Regexes: a call pattern misses a call in a lambda's capture and in a
+          # macro's body.
+          - pattern-regex: '(?:\.|->)\s*(?:join|acquire)\s*\(\s*\)'
+          - pattern-regex: '(?:\.|->)\s*(?:wait|wait_for|wait_until|try_acquire_for|try_acquire_until)\s*\('
           - pattern-regex: '\barrive_and_wait\s*\('
           - pattern-regex: '\bstd::(filesystem|fstream|ifstream|ofstream|future|shared_future|promise|packaged_task|async|condition_variable|condition_variable_any|latch|barrier|counting_semaphore|binary_semaphore)\b'
           - pattern-regex: '\bsleep_(for|until)\s*\('

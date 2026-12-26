@@ -71,10 +71,9 @@ $cases = @(
     @{ Name = 'switch'; Stage = 'build'; Pattern = 'C4062' }
 )
 
-# Fires: the rule must report exactly Lines in the file. Silent: the file is one the rule
-# excludes, and its copy under control/ must report exactly Lines. Ignored: the file
-# sits under a .semgrepignore directory and must not be scanned at all; its copy under control/
-# must report exactly Lines.
+# Fires: the rule must report exactly Lines in the file. Silent: the rule excludes the file. Ignored:
+# the file sits under a .semgrepignore directory and must not be scanned. For both, the file's copy
+# under control/ must report exactly Lines.
 $semgrepCases = @(
     @{ Path = 'src/snapshot/planted_thread.cpp'; Rule = 'threads-through-workers'; Expect = 'fires'
         Lines = 9 },
@@ -114,7 +113,7 @@ $semgrepCases = @(
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'reinterpret-cast-in-native'
         Expect = 'silent'; Lines = 10 },
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'nt-calls-in-native'; Expect = 'silent'
-        Lines = 12 },
+        Lines = 7, 12 },
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'dynamic-loading-in-native'
         Expect = 'silent'; Lines = 11 },
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'nt-headers-in-native'; Expect = 'silent'
@@ -127,6 +126,14 @@ $semgrepCases = @(
         Lines = 5 },
     @{ Path = 'src/workers/planted_worker.cpp'; Rule = 'threads-through-workers'; Expect = 'silent'
         Lines = 7 },
+    @{ Path = 'src/snapshot/planted_forms.cpp'; Rule = 'nt-calls-in-native'
+        Expect = 'fires'; Lines = 7, 12 },
+    @{ Path = 'src/snapshot/planted_forms.cpp'; Rule = 'send-message-in-ui'
+        Expect = 'fires'; Lines = 8, 13 },
+    @{ Path = 'src/snapshot/planted_forms.cpp'; Rule = 'reinterpret-cast-in-native'
+        Expect = 'fires'; Lines = 9, 14 },
+    @{ Path = 'src/ui/planted_forms.cpp'; Rule = 'ui-thread-no-blocking'
+        Expect = 'fires'; Lines = 4, 7 },
     @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'child-processes-in-named-files'
         Expect = 'fires'; Lines = 9, 10 },
     @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'child-process-image-path'

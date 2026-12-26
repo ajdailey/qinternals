@@ -10,7 +10,16 @@ rules:
       exclude:
         - "src/native/src/**"
     patterns:
-      - pattern: $F(...)
-      - metavariable-regex:
-          metavariable: $F
-          regex: ^(::)?(Nt|Zw|Rtl)[A-Z]
+      # A regex: a call pattern misses a call in parentheses after a declared name, in a lambda's
+      # capture and in a macro's body.
+      - pattern-either:
+          # A call or a declaration, but not an explicit constructor, a destructor, a qualified name or
+          # Error::NtStatus.
+          - pattern-regex: '(?<![\w.>:~])(?<!\bexplicit )(?:::)?(?!NtStatus\b)(?:Nt|Zw|Rtl)[A-Z]\w*\s*\('
+          # The function's address: &NtClose passes it on.
+          - pattern-regex: '&(?:::)?(?:Nt|Zw|Rtl)[A-Z]\w*\b(?!\s*::)'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
