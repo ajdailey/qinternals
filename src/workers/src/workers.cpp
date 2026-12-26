@@ -235,7 +235,8 @@ void Workers::RunReleaseWork() {
     }
   }
   for (const detail::Survivor& survivor :
-       registry_->JoinUntil(deadline_, detail::JoinGroup::kReleaseWork)) {
+       registry_->JoinUntil(std::max(deadline_, std::chrono::steady_clock::now() + release_least_),
+                            detail::JoinGroup::kReleaseWork)) {
     Log(LogLevel::kInfo,
         std::format(L"shutdown: {} still running when the time of step 5 was up; left to end with "
                     L"the process",
@@ -262,8 +263,7 @@ void Workers::RunPhase(Phase phase, std::wstring_view description) {
 }
 
 void Workers::ReportSurvivors(std::chrono::milliseconds bound) {
-  const std::vector<detail::Survivor> survivors =
-      registry_->JoinUntil(std::chrono::steady_clock::now() + bound);
+  const std::vector<detail::Survivor> survivors = registry_->JoinUntil(deadline_ - release_least_);
   if (survivors.empty()) {
     return;
   }
@@ -348,6 +348,9 @@ void Workers::Shutdown(Trigger trigger) {
     if (SystemCanEndProcess(trigger)) {
       bound = std::min(bound, config_.system_end_join_bound);
     }
+    if (!release_work_.empty()) {
+      release_least_ = std::min(config_.release_work_least, bound);
+    }
   }
   // Later callers wait for kDone, so it is set on every exit, an exception included.
   const auto done = wil::scope_exit([this] {
@@ -368,7 +371,7 @@ void Workers::Shutdown(Trigger trigger) {
   RunPhase(Phase::kCancel, L"cancel");
 
   Log(LogLevel::kDebug, L"shutdown step 3: join");
-  ReportSurvivors(bound);
+  ReportSurvivors(bound - release_least_);
 
   RunPhase(Phase::kStopSessions, L"stop sessions");
   RunReleaseWork();

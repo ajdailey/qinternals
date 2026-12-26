@@ -151,9 +151,10 @@ class Awaited {
 
 class ShellSymbolService final : public SymbolService {
  public:
-  ShellSymbolService(ShellContext context, std::shared_ptr<detail::SharedSettings> shared)
+  ShellSymbolService(ShellContext context, std::shared_ptr<detail::SharedSettings> shared,
+                     detail::LaunchCalls launch)
       : context_(std::move(context)),
-        launch_(*context_.workers, context_.launcher),
+        launch_(std::move(launch)),
         shared_(std::move(shared)),
         default_cache_(DefaultSymbolCache(context_.location)),
         choice_(SymbolChoiceOf(shared_->current(), context_.location)) {}
@@ -177,7 +178,7 @@ class ShellSymbolService final : public SymbolService {
         });
   }
 
-  // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
+  // Each task states its site's busy kind in the Delivery it builds (BusyCoverageTest).
   Ticket Test(SymbolChoice choice, std::uint64_t generation, BusyGuard busy,
               Completion<SymbolTestResult> done) override {
     const bool chosen_folder = choice.cache != default_cache_;
@@ -233,8 +234,8 @@ class ShellSymbolService final : public SymbolService {
   Ticket OpenCache(std::wstring cache, std::uint64_t generation, BusyGuard busy,
                    Completion<void> done) override {
     const bool chosen_folder = cache != default_cache_;
-    return TicketOf(context_.workers->Submit(
-        workers::Pool::kIo, L"open symbol cache",
+    return TicketOf(context_.workers->Dedicated(
+        L"open-symbol-cache",
         DeliveringTask(std::make_unique<detail::Delivery<void>>(
                            *context_.dispatcher, workers::TaskName(L"open symbol cache result"),
                            generation, std::move(busy), Busy::kBusy, std::move(done)),
@@ -313,8 +314,9 @@ SymbolChoice SymbolChoiceOf(const settings::Settings& settings,
 namespace detail {
 
 std::unique_ptr<SymbolService> MakeSymbolService(const ShellContext& context,
-                                                 std::shared_ptr<SharedSettings> shared) {
-  return std::make_unique<ShellSymbolService>(context, std::move(shared));
+                                                 std::shared_ptr<SharedSettings> shared,
+                                                 LaunchCalls launch) {
+  return std::make_unique<ShellSymbolService>(context, std::move(shared), std::move(launch));
 }
 
 }  // namespace detail

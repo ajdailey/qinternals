@@ -46,7 +46,7 @@ TEST(ShellLaunchTest, OpenFileLocationShowsTheFileOrSaysWhyNot) {
 }
 
 // A server that does not answer holds one thread: a second location fails at once while it does,
-// the I/O pool's task gives up at the shutdown, and the thread is left behind without a survivor of
+// the waiting task gives up at the shutdown, and the thread is left behind without a survivor of
 // the join.
 TEST(ShellLaunchTest, ABlockedFileLocationHoldsOneThreadAndNotTheShutdown) {
   constexpr std::uint32_t kErrorBusy = 170;
@@ -84,8 +84,9 @@ TEST(ShellLaunchTest, ABlockedFileLocationHoldsOneThreadAndNotTheShutdown) {
 }
 
 // A shell that does not answer holds neither an I/O thread nor the shutdown, whichever service asks
-// it to open something.
+// it to open something; meanwhile it is asked nothing else.
 TEST(ShellLaunchTest, ABlockedOpenHoldsNoIoThreadAndNotTheShutdown) {
+  constexpr std::uint32_t kErrorBusy = 170;
   using Open = std::function<Ticket(ShellServices&, BusyGuard, Completion<void>)>;
   const test_support::ScopedTempDir cache;
   const std::vector<Open> opens{
@@ -98,16 +99,32 @@ TEST(ShellLaunchTest, ABlockedOpenHoldsNoIoThreadAndNotTheShutdown) {
       [&cache](ShellServices& services, BusyGuard busy, Completion<void> done) {
         return services.symbols->OpenCache((cache.path() / L"Symbols").wstring(), kGeneration,
                                            std::move(busy), std::move(done));
+      },
+      [](ShellServices& services, BusyGuard busy, Completion<void> done) {
+        return services.files->OpenFileLocation(L"C:\\mock\\a.dll", kGeneration, std::move(busy),
+                                                std::move(done));
       }};
   for (const Open& open : opens) {
     std::shared_ptr<FakeLauncher> launcher;
     {
-      Harness harness;
+      Harness harness(true, nullptr, nullptr, {.io_threads = 1});
       launcher = harness.shared_launcher();
       launcher->HoldCalls();
       Received<void> blocked;
       static_cast<void>(open(harness.services(), harness.Guard(), harness.Record(blocked)));
       ASSERT_TRUE(launcher->WaitCalled(kBound));
+      Received<AboutLines> about;
+      static_cast<void>(
+          harness.services().about->ReadAbout(kGeneration, harness.Guard(), harness.Record(about)));
+      harness.DrainUntil(about);
+      EXPECT_TRUE(about.result && *about.result) << "the only I/O thread is free";
+      for (const Open& other : opens) {
+        Received<void> refused;
+        static_cast<void>(other(harness.services(), harness.Guard(), harness.Record(refused)));
+        harness.DrainUntil(refused);
+        EXPECT_EQ(ErrorCode(refused.result), kErrorBusy);
+      }
+      EXPECT_EQ(blocked.calls, 0);
       const std::uint64_t warnings = harness.log().WarningCount();
       harness.Shutdown();
       static_cast<void>(harness.dispatcher().Drain());
@@ -119,7 +136,7 @@ TEST(ShellLaunchTest, ABlockedOpenHoldsNoIoThreadAndNotTheShutdown) {
     }
     launcher->ReleaseCall();
     EXPECT_TRUE(test_support::QiThreadsAfter(kBound).empty());
-    EXPECT_EQ(launcher->opened().size(), 1U);
+    EXPECT_EQ(launcher->opened().size() + launcher->shown().size(), 1U);
   }
 }
 

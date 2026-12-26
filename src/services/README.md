@@ -368,12 +368,14 @@ file stays as it was.
 
 `LaunchCalls` makes each `Launcher::Open` and `ShowInFolder` on a thread of its own, `qi-launch`
 (`Workers::DedicatedAbandonable`): an Explorer or a server that does not answer holds the call,
-which cannot be canceled. An I/O worker keeps the `Delivery` and waits for the answer as in [Elevated
-restart](#elevated-restart).
+which cannot be canceled. A `Dedicated` thread, `qi-open-<what>`, prepares the
+folder, keeps the `Delivery` and waits for the answer as in [Elevated restart](#elevated-restart), so an
+Explorer that does not answer takes no thread of the I/O pool.
 
-`LogService`, `AboutService`, `FileService` and `SymbolService` have one `LaunchCalls` each, with at
-most one such thread alive: a call while one is, also after its operation was canceled, fails with
-`ERROR_BUSY`. The controllers send none, since the command stays disabled until the answer. A failure is logged at WARN, unless the operation was canceled.
+`LogService`, `AboutService`, `FileService` and `SymbolService` share one `LaunchCalls`, with at most
+one `qi-launch` alive: a call while one is, also after its operation was canceled, fails with
+`ERROR_BUSY`. Each command stays disabled until its own answer, so there are at most four waiting
+threads. A failure is logged at WARN, unless the operation was canceled.
 
 ### Symbols
 
@@ -481,7 +483,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `symbol download` | Continuous | `enrich::SymbolDownloader::Fetch`: one transfer, then the next |
 | `symbol test` | Busy | `SymbolService::Test` |
 | `clear symbol cache` | Busy | `SymbolService::ClearCache` |
-| `open symbol cache` | Busy | `SymbolService::OpenCache` |
+| `open-symbol-cache` | Busy | `SymbolService::OpenCache` |
 | `verify-{}` | Continuous | `enrich::Enricher`'s `qi-verify-<n>` threads: one file's signature and version at a time |
 | `file facts` | Continuous | `enrich::Enricher`: the answers of one check |
 | `qi log` | Continuous | `qi.exe`'s log writer thread |
@@ -494,11 +496,11 @@ states none: a component's own timer or thread holds no busy guard.
 | `image icon` | Continuous | `ui::ImageIconCache`: one program's icon, for a row on screen |
 | `recent lines` | Busy | `LogService::ReadRecentLines` |
 | `debug log file` | Busy | `LogService::SetDebugLogFile` |
-| `open log folder` | Busy | `LogService::OpenLogFolder` |
+| `open-log-folder` | Busy | `LogService::OpenLogFolder` |
 | `save diagnostics` | Busy | `LogService::SaveDiagnostics` |
 | `about` | Busy | `AboutService::ReadAbout` |
-| `open link` | Busy | `AboutService::OpenProjectPage` |
-| `open file location` | Busy | `FileService::OpenFileLocation` |
+| `open-link` | Busy | `AboutService::OpenProjectPage` |
+| `open-file-location` | Busy | `FileService::OpenFileLocation` |
 | `launch` | Continuous | The `qi-launch` threads of `LaunchCalls`: Open Log Folder, the project page, Open File Location and the symbol cache, held by an Explorer or a server that does not answer |
 | `app mode` | Continuous | `SettingsService::ReadAppMode` |
 | `save settings` | Continuous | The shared settings' one save at a time |
@@ -529,12 +531,12 @@ states none: a component's own timer or thread holds no busy guard.
 
 | Test | Covers |
 |---|---|
-| `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk not tried again |
+| `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk, a used-up quota and an error of the rows not tried again |
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
 | `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
 | `SymbolServiceTest` | Each refused choice, a hand-edited value read as its default, the keys `Apply` saves, the bundle's bytes without the URL (after the save is in the file) and without an empty withheld line, Test without an engine, a stopped Test keeping the PDB held until its lookup ends, Open creating the cache owner-only and Clear Cache emptying the layout |
-| `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location, the log folder, the project page or the symbol cache is opening without an answer, stays within the join bound; a second file location refused meanwhile |
+| `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location, the log folder, the project page or the symbol cache is opening without an answer, stays within the join bound; meanwhile the only I/O thread is free and a second open is refused, whichever service has it |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
 | `HeldSettingsTest` | With the settings file open in another handle: a choice kept and written by the next one, by a flush, by a try of the timer or at the exit; one WARN and one report for all failures; the tries end; an exit with the file still held leaves it whole |
 | `ExitSaveTest` | A save at the exit that does not end is left behind within the shutdown's bound, with the file whole, and ends after its store is destroyed |

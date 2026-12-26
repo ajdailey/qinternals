@@ -231,7 +231,8 @@ verified on a OneDrive folder).
   before each try.
 - `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes
   the temporary file through handles. A folder that this user may add files to but not list is held with
-  `FILE_ADD_FILE` instead of `FILE_LIST_DIRECTORY`. A path to a device is `ERROR_INVALID_NAME`. The
+  `FILE_ADD_FILE` instead of `FILE_LIST_DIRECTORY`. A path to a device is `ERROR_INVALID_NAME`, and so is any
+  other `\\.\` path without a drive letter: a volume is named `\\?\Volume{<GUID>}\`. The
   file, `<name>.<8 random hexadecimal digits>.tmp`, is created
   new and shared with nobody; a name that is taken is left alone and another is drawn. It is deleted
   when the object goes without a commit; a process ended first leaves it. A file that stays is one

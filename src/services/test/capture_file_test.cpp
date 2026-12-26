@@ -1,6 +1,8 @@
 // The file made at the start of a recording fails at the export: the rows go to a new one. Each
 // step of a file that can fail does, for both formats.
 
+#include "capture_file.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -28,6 +30,7 @@
 #include "qi/services/busy.h"
 #include "qi/services/capture_service.h"
 #include "qi/services/operation.h"
+#include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
 #include "synthetic_events.h"
 
@@ -42,6 +45,7 @@ constexpr std::uint32_t kErrorBadHandle = 6;     // ERROR_INVALID_HANDLE
 constexpr std::uint32_t kErrorWriteFault = 29;   // ERROR_WRITE_FAULT
 constexpr std::uint32_t kErrorNetnameGone = 64;  // ERROR_NETNAME_DELETED
 constexpr std::uint32_t kErrorFullDisk = 112;    // ERROR_DISK_FULL
+constexpr std::uint32_t kErrorQuota = 1295;      // ERROR_DISK_QUOTA_EXCEEDED
 constexpr std::uint64_t kRows = 1500;
 constexpr std::size_t kLongPath = 1000;  // So that a CSV file of the rows takes several writes.
 
@@ -155,16 +159,37 @@ TEST_F(CaptureFileTest, WhenTheNewFileFailsTooTheErrorNamesBoth) {
 }
 
 // A new file would find the disk as full.
-TEST_F(CaptureFileTest, AFullDiskIsNotTriedAgain) {
-  int calls = 0;
-  ASSERT_NO_FATAL_FAILURE(Record(L"mock.csv", [&calls](ReplacingStep /*step*/) {
-    ++calls;
-    return kErrorFullDisk;
-  }));
-  const std::shared_ptr<Outcome<ExportedFile>> exported = Export();
-  ASSERT_FALSE(exported->result.has_value());
-  EXPECT_EQ(exported->result.error().code(), kErrorFullDisk);
-  EXPECT_EQ(calls, 1);
+TEST_F(CaptureFileTest, AFullDiskOrAUsedUpQuotaIsNotTriedAgain) {
+  for (const std::uint32_t error : {kErrorFullDisk, kErrorQuota}) {
+    SCOPED_TRACE(error);
+    int calls = 0;
+    ASSERT_NO_FATAL_FAILURE(Record(L"mock.csv", [&calls, error](ReplacingStep /*step*/) {
+      ++calls;
+      return error;
+    }));
+    const std::shared_ptr<Outcome<ExportedFile>> exported = Export();
+    ASSERT_FALSE(exported->result.has_value());
+    EXPECT_EQ(exported->result.error().code(), error);
+    EXPECT_EQ(calls, 1);
+    service_.reset();
+  }
+}
+
+// The clock of these facts fits no capture file, so the writer fails before it writes a byte.
+TEST_F(CaptureFileTest, AnErrorOfTheRowsIsNotTriedAgain) {
+  constexpr std::uint32_t kErrorInvalidData = 13;
+  const std::wstring path = (folder_.path() / L"mock.qic").wstring();
+  test_support::RecordingLogSink log;
+  const native::ReplacingOptions options{.log = &log};
+  Result<native::ReplacingFile> reserved = native::ReplacingFile::Create(path, options);
+  ASSERT_TRUE(reserved.has_value());
+  const Result<ExportedFile> saved =
+      detail::SaveCapture({.facts = {.clock = {.frequency = 0}}, .loaded = true}, path,
+                          *std::move(reserved), options, {}, [](std::uint64_t, std::uint64_t) {});
+  ASSERT_FALSE(saved.has_value());
+  EXPECT_EQ(saved.error().code(), kErrorInvalidData);
+  EXPECT_EQ(log.Count(L"WARN"), 0U);
+  EXPECT_EQ(FilesIn(folder_), 0);
 }
 
 }  // namespace

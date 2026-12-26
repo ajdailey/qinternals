@@ -74,12 +74,13 @@ template <typename File>
   return ExportedFile{.rows = file->rows, .path = std::move(file->path), .held = file->held};
 }
 
-// Whether writing the rows to another file would help after `error`.
+// Whether writing the rows to another file would help after `error`, one of a file.
 [[nodiscard]] bool IsLost(const Error& error) noexcept {
-  constexpr std::uint32_t kHandleDiskFull = 39;  // ERROR_HANDLE_DISK_FULL
-  constexpr std::uint32_t kDiskFull = 112;       // ERROR_DISK_FULL
+  constexpr std::uint32_t kQuotaExceeded = 1295;  // ERROR_DISK_QUOTA_EXCEEDED
+  constexpr std::uint32_t kHandleDiskFull = 39;   // ERROR_HANDLE_DISK_FULL
+  constexpr std::uint32_t kDiskFull = 112;        // ERROR_DISK_FULL
   return error.code() != kErrorCancelled && error.code() != kHandleDiskFull &&
-         error.code() != kDiskFull;
+         error.code() != kDiskFull && error.code() != kQuotaExceeded;
 }
 
 // How a file is written: the rows, where to, and who asks.
@@ -107,9 +108,11 @@ template <typename Writer>
   if (!reserved) {
     return WriteNew(writer, saving);
   }
+  const std::shared_ptr<const bool> file_failed = reserved->failed();
   Result<ExportedFile> held =
       Exported(writer.Write(*saving.rows, *std::move(reserved), *saving.stop, *saving.progress));
-  if (held || !IsLost(held.error())) {
+  // An error of the rows or of the compressor would come again.
+  if (held || !*file_failed || !IsLost(held.error())) {
     return held;
   }
   const std::wstring first = held.error().ToString();

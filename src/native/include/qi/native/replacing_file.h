@@ -98,6 +98,10 @@ class ReplacingFile {
   // the error of the replace; ERROR_CANCELLED as in Commit.
   [[nodiscard]] Result<PlacedFile> CommitOrKeep(const std::stop_token& stop = {});
 
+  // Whether a Write, a flush or a rename of this file failed, a cancel included: tells a caller
+  // that hands the object on, and reads this after it is gone, a failure of the file from another.
+  [[nodiscard]] std::shared_ptr<const bool> failed() const noexcept;
+
   // Deletes the temporary file, as the destructor does, with the WARN to `log` instead: for a
   // thread that can outlive the log of the options. The last call.
   void Discard(LogSink& log) noexcept;

@@ -15,11 +15,12 @@ class Workers;
 
 namespace qi::services::detail {
 
-// Launcher::Open and ShowInFolder for one service, each call on a thread of its own, qi-launch,
-// that the shutdown can leave behind: a shell or a server that does not answer holds it. At most
-// one such thread is alive for the object and its copies; while it runs, another call fails at once
-// with ERROR_BUSY. Each member blocks until the answer, or until `stop` is requested
-// (ERROR_CANCELLED): use it on a worker.
+// Launcher::Open and ShowInFolder, each call on a thread of its own, qi-launch, that the shutdown
+// can leave behind: a shell or a server that does not answer holds it. At most one such thread is
+// alive for the object and its copies, one of which each service has; while it runs, another call
+// fails at once with ERROR_BUSY. Each member blocks until the answer, or until `stop` is requested
+// (ERROR_CANCELLED): use it on a Dedicated thread, never a pool's, which would lack that thread for
+// other work.
 class LaunchCalls {
  public:
   LaunchCalls(workers::Workers& workers, std::shared_ptr<Launcher> launcher);

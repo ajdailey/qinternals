@@ -137,7 +137,9 @@ prepare)`. At the start of step 5 the shutdown calls each `prepare`, then runs a
 at once, each on a thread of its own, and waits for all of it.
 
 - The wait ends when the time of the join, 5 s or 3 s (step 3), has passed since the shutdown began.
-  With none left the work is started and not waited for.
+- With release work registered, the join ends 300 ms before that time (`Config::release_work_least`),
+  so that a thread that outlives it does not cost the last settings save. The work has these 300 ms
+  also when the stack captures or step 4 took longer.
 - Work still running is logged at INFO and left as an [abandonable thread](#abandonable-threads); the
   exit code is unchanged. The process exit ends it, so it must leave its files whole at any point, as
   a temporary file and a rename do.
@@ -187,7 +189,8 @@ the survivor holds state.
 The bound is the sum: `Config::join_bound` (5 s), the longest terminable deadline (250 ms with
 `qi-names`, 0 without a terminable worker), the survivor stack captures, step 4, the inline steps of
 step 5, and `Config::release_bound` (500 ms) for the log writer. The release work and the abandonable
-threads add nothing: they get what is left of the join's time. The code enforces
+threads get what is left of the join's time; the release work adds up to 300 ms when the stack
+captures and step 4 took that. The code enforces
 each part, not the total.
 
 Where Windows can end the process, `Config::system_end_join_bound` (3 s) leaves 2 s for the stack
@@ -239,7 +242,7 @@ the test instead of hanging it.
 | `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended; a call shortens its deadline and does not lengthen it. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
 | `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, join expiry with exit code 70 within 6 s, also with the loader lock held, and the sessions stopped within 5 s of a console close, a logoff, a system shutdown and `WM_ENDSESSION` |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
-| `ReleaseWorkTest` | Release work runs after the join and before the log closes; one that does not end is left within the bound of its trigger, holds no other, and writes nothing once the `LogSink` is gone; one that throws is logged |
+| `ReleaseWorkTest` | Release work runs after the join and before the log closes; one that does not end is left within the bound of its trigger, holds no other, and writes nothing once the `LogSink` is gone; work ends in the time a thread that outlives the join leaves it; one that throws is logged |
 | `StackCaptureLockTest` | The walker does not wait on a heap lock another thread holds, the module list and capture not on a held loader lock, nor `Submit` on the loader lock. Allocations are counted in Debug only |
 | `DispatchWatchdogTest` | One stall gives one report, with the stack and the delay; a dispatcher drained in time gives none |
 | `GenerationTest`, `ManualDispatcherTest`, `ConsoleDispatcherTest` | Stale results, and results after the dispatcher closes, are dropped |
