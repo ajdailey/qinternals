@@ -37,6 +37,12 @@ struct Repeating {
   std::atomic<bool> in_flight{false};
 };
 
+// Whether Windows can end the process about 5 s after this event (HandlerRoutine, WM_ENDSESSION).
+[[nodiscard]] bool SystemCanEndProcess(Trigger trigger) noexcept {
+  return trigger == Trigger::kConsoleClose || trigger == Trigger::kLogoff ||
+         trigger == Trigger::kSystemShutdown || trigger == Trigger::kEndSession;
+}
+
 }  // namespace
 
 void TimerHandle::Cancel() const {
@@ -49,7 +55,8 @@ Workers::Workers(const Config& config, LogSink& log)
     : config_(config),
       log_(&log),
       forward_log_(std::make_shared<detail::ForwardingLogSink>(log)),
-      registry_(std::make_shared<detail::ThreadRegistry>(forward_log_, config.before_thread_start)),
+      registry_(std::make_shared<detail::ThreadRegistry>(forward_log_, config.before_thread_start,
+                                                         config.raise_priority)),
       cpu_(std::make_unique<detail::Pool>(*registry_, L"qi-cpu", CpuThreads(config.cpu_threads),
                                           log)),
       io_(std::make_unique<detail::Pool>(*registry_, L"qi-io",
@@ -288,6 +295,9 @@ void Workers::Shutdown(Trigger trigger) {
     // A terminable call blocked at the bound is ended by its caller at its own deadline.
     for (const std::unique_ptr<TerminableWorker>& terminable : terminables_) {
       bound = std::max(bound, config_.join_bound + terminable->deadline());
+    }
+    if (SystemCanEndProcess(trigger)) {
+      bound = std::min(bound, config_.system_end_join_bound);
     }
   }
   // Later callers wait for kDone, so it is set on every exit, an exception included.

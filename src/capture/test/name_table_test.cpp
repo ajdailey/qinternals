@@ -154,10 +154,14 @@ TEST(ModuleListTest, AnImageIsThereByItsBaseAndItsSize) {
 TEST(ModuleListTest, AnUnloadedImageIsNotFound) {
   constexpr std::uint64_t kBase = 0x10000;
   ModuleList list;
+  EXPECT_EQ(list.version(), 0U);
   EXPECT_EQ(list.Load(1, kBase, kModuleBytes, L"a"), 1);
-  EXPECT_TRUE(list.Unload(kBase));
+  EXPECT_EQ(list.version(), 1U);
+  EXPECT_TRUE(list.Unload({.id = 2, .base = kBase}));
+  EXPECT_EQ(list.version(), 2U);
   EXPECT_EQ(list.Find(kBase), nullptr);
-  EXPECT_FALSE(list.Unload(kBase));
+  EXPECT_FALSE(list.Unload({.id = 3, .base = kBase}));
+  EXPECT_EQ(list.version(), 2U) << "nothing changed";
 }
 
 }  // namespace

@@ -138,6 +138,15 @@ TEST(EventTextTest, AProcessesCommandLineIsWholeCutOrMissing) {
   EXPECT_EQ(text(L"", 0), L"(not captured)");
 }
 
+TEST(EventTextTest, AHexadecimalNumberHasEveryDigitAndNoZeroBeforeIt) {
+  constexpr std::uint64_t kAll = 0xFEDC'BA98'7654'3210;
+  const auto text = [](std::uint64_t base, std::uint64_t size) {
+    return Details({.value = size, .value2 = base, .kind = EventKind::kImageLoad});
+  };
+  EXPECT_EQ(text(0, 0xF), L"Image base=0x0; Image size=0xF; ");
+  EXPECT_EQ(text(0x10, kAll), L"Image base=0x10; Image size=0xFEDCBA9876543210; ");
+}
+
 TEST(EventTextTest, AMarkerSaysHowManyEventsWereDropped) {
   EXPECT_EQ(MarkerText({.value = 1204}), L"1204 events dropped (buffer full)");
   EXPECT_EQ(MarkerText({.value = 1}), L"1 event dropped (buffer full)");

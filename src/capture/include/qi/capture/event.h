@@ -168,9 +168,40 @@ struct ModuleInfo {
   std::wstring path{};
 };
 
-struct DraftFrame {
-  std::uint64_t address = 0;
-  const ModuleInfo* module = nullptr;
+// The user and the kernel modules of one moment, each by a number that no other list and no other
+// state of the same list has; 0 for a list without a module.
+struct ModuleVersions {
+  std::uint64_t user = 0;
+  std::uint64_t kernel = 0;
+
+  friend bool operator==(const ModuleVersions&, const ModuleVersions&) = default;
+};
+
+// The modules a stack's addresses lie in.
+class ModuleSource {
+ public:
+  ModuleSource() = default;
+  ModuleSource(const ModuleSource&) = delete;
+  ModuleSource& operator=(const ModuleSource&) = delete;
+  ModuleSource(ModuleSource&&) = delete;
+  ModuleSource& operator=(ModuleSource&&) = delete;
+  virtual ~ModuleSource() = default;
+
+  [[nodiscard]] virtual ModuleVersions Versions() const = 0;
+  // The module that holds `address`, or null. The same for as long as the version of the address's
+  // half (IsKernelAddress) is.
+  [[nodiscard]] virtual const ModuleInfo* ModuleAt(std::uint64_t address) const = 0;
+};
+
+[[nodiscard]] constexpr bool IsKernelAddress(std::uint64_t address) noexcept {
+  constexpr unsigned kTopBit = 63;
+  return (address >> kTopBit) != 0;
+}
+
+// Return addresses, the innermost first.
+struct DraftStack {
+  std::span<const std::uint64_t> addresses{};
+  const ModuleSource* modules = nullptr;  // Null: no frame has a module.
 };
 
 // A row before the store interns its strings: `fields` without process, path, detail and frames.
@@ -179,7 +210,7 @@ struct EventDraft {
   const ProcessInfo* process = nullptr;  // Null for a marker.
   std::wstring_view path{};
   std::wstring_view detail{};
-  std::span<const DraftFrame> frames{};
+  DraftStack stack{};
 };
 
 }  // namespace qi::capture

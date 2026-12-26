@@ -91,12 +91,7 @@ using DriveTypeOf = std::function<unsigned int(const std::wstring& root)>;
 // With GetDriveTypeW.
 [[nodiscard]] bool OnLocalDrive(std::wstring_view path);
 
-// Writes `bytes` to a new `<path>.<pid>.tmp` in the same folder (a file or link already at that
-// name is deleted first, never written through), flushes it, and moves it over `path`
-// (MoveFileExW, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH). A move that fails with
-// ERROR_SHARING_VIOLATION or ERROR_ACCESS_DENIED (a reader without delete sharing, a scanner) is
-// retried every 25 ms for 250 ms. The temporary file is deleted when the write or move fails.
-// Blocks: call it from a worker.
+// Writes `bytes` over the file at `path` through a ReplacingFile. Blocks: call it from a worker.
 [[nodiscard]] Result<void> WriteFileReplacing(const std::wstring& path,
                                               std::span<const std::byte> bytes);
 

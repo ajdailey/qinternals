@@ -10,6 +10,7 @@
 #include <stop_token>
 #include <thread>
 
+#include "qi/native/threads.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/workers/workers.h"
 #include "test_util.h"
@@ -66,6 +67,36 @@ TEST(PoolTest, AtTheStopAQueuedTaskRunsOnlyWhenItAsksTo) {
   EXPECT_EQ(kept.status(), OperationStatus::kSucceeded);
   EXPECT_FALSE(dropped_ran.load());
   EXPECT_EQ(dropped.status(), OperationStatus::kCanceled);
+}
+
+// Whether the calling thread is in background mode, which cannot be entered twice.
+[[nodiscard]] bool InBackgroundMode() {
+  const native::BackgroundModeScope probe;
+  return !probe.active();
+}
+
+TEST(PoolTest, ALazyTaskThatStartsAfterTheStopIsNotInBackgroundMode) {
+  RecordingLogSink log;
+  Workers workers({.io_threads = 1}, log);
+  std::atomic<int> before{-1};
+  const OperationHandle first = workers.Submit(
+      Pool::kIo, L"before",
+      [&before](const std::stop_token& stop) {
+        before = InBackgroundMode() ? 1 : 0;
+        while (!stop.stop_requested()) {
+          std::this_thread::yield();
+        }
+      },
+      Priority::kLazy);
+  ASSERT_TRUE(WaitUntil([&before] { return before.load() >= 0; }));
+  EXPECT_EQ(before.load(), 1);
+  std::atomic<int> after{-1};
+  static_cast<void>(workers.Submit(
+      Pool::kIo, L"after",
+      [&after](const std::stop_token& /*stop*/) { after = InBackgroundMode() ? 1 : 0; },
+      Priority::kLazy, AtStop::kRun));
+  workers.Shutdown(Trigger::kRunEnd);
+  EXPECT_EQ(after.load(), 0);
 }
 
 // The submission reports the failure, so the task must not run with a later one.

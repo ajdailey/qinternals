@@ -29,9 +29,11 @@ No release exists yet. The current build provides:
   marks new, changed and closed rows and, when QInternals runs as administrator, shows each
   connection's bytes and rates. The counts run while this tab or the Processes tab's **Network**
   column shows, and start again from zero after both were hidden.
+- `qi capture`: records the file, registry, process and network activity of every process and writes
+  it to a CSV file. It needs administrator rights.
 - File versions and signature checks in both programs ([Signature checks](#signature-checks)).
 
-Process activity capture and file unlocking are not available yet.
+The window has no activity capture yet, and file unlocking is not available yet.
 
 These features use the network:
 
@@ -142,12 +144,12 @@ qi [-d error|warn|info|debug|trace] [-l] --version
 qi [-d ...] [-l] handles [-p <pid or name>] [-t <type>] [-r] [-a] [-n] [-v] [[--] <pattern>]
 qi [-d ...] [-l] modules [-p <pid or name>] [-r] [-n] [-v] [-s] [-u] [-c] [[--] <pattern>]
 qi [-d ...] [-l] network [-p <pid or name>] [-n] [-v]
+qi [-d ...] [-l] capture [-o <file.csv>] [--seconds <n>] [--costly] [--no-stacks]
 ```
 
-Run `qi.exe` from Command Prompt or PowerShell, as administrator to read other users' processes.
-`qi` without a command, with an unknown
-option or with an option missing its value prints the problem and the usage line to stderr and
-exits with code 2.
+Run `qi.exe` from Command Prompt or PowerShell, as administrator to read other users' processes and
+to use `qi capture`. `qi` without a command, with an unknown option or with an option missing its
+value or with a wrong one prints the problem and the usage line to stderr and exits with code 2.
 
 | Option | Effect |
 |---|---|
@@ -208,6 +210,8 @@ CSV adds these columns:
 - The System process lists the kernel drivers and the files mapped into it, such as `ntdll.dll`,
   when `qi` runs as administrator. Without administrator rights, Windows withholds the driver
   addresses, and stderr reports that the drivers were not listed.
+- Files mapped into the System process that Windows gives no name for are not listed; stderr reports
+  their number, or why such files may be missing. The exit code stays 0.
 - A process whose memory cannot be read is reported on stderr, and the search continues.
 
 These options add the signature and version of each row's file:
@@ -262,6 +266,74 @@ then prints as numbers. Four lookups run at once.
 | 0 | Every endpoint table was read |
 | 1 | An endpoint table could not be read (stderr names it after the rows), the list failed, writing the output failed, or Ctrl+C stopped the run |
 | 2 | The command line was rejected |
+
+### qi capture
+
+`qi capture` records the file, registry, process and network activity of every process until you
+stop it. It needs administrator rights and prints its messages to stderr.
+
+To record activity to a file:
+
+1. Open Command Prompt or PowerShell with **Run as administrator**.
+2. Run `qi capture -o <file.csv>`, for example `qi capture -o C:\Captures\mock.csv`.
+3. Wait for `Recording. Press Ctrl+C to stop.` Activity before this line is not recorded.
+4. Perform the actions to record.
+5. Press Ctrl+C once. `qi` stops recording, prints the number of events and writes the file. Press
+   Ctrl+C again only to cancel: no file is then written.
+
+The file is complete when `qi` prints the number of rows written.
+
+If you open the existing file in another program while `qi` records, `qi` cannot replace it. The file
+then stays as it was, and `qi` writes the events to a new file in the same folder and prints its name,
+for example `mock (2).csv`. The exit code is 0.
+
+If another program, for example a virus scanner, has the new file open when `qi` completes it, `qi`
+waits up to 5 seconds. If the file is still open then, it keeps a temporary name such as
+`mock.csv.1234.tmp`, which `qi` prints. The file is complete and the exit code is 0. When the other
+program has closed the file, rename it to a name that ends in `.csv`.
+
+| Option | Effect |
+|---|---|
+| `-o <file.csv>` | Writes the events to this file, replacing an existing one. The name must end in `.csv`. Recording does not start when the existing file is read-only or open in another program. Without `-o`, `qi` prints only the counts |
+| `--seconds <n>` | Stops after `n` seconds of recording, a whole number from 1; Ctrl+C stops sooner |
+| `--costly` | Also records volume queries and device control requests, which adds many events. Where Windows does not allow it, stderr reports the reason and the rest is recorded |
+| `--no-stacks` | Records no call stacks. The file is smaller and has no **Stack** column |
+
+The CSV file has one row for each event, with these columns:
+
+| Column | Content |
+|---|---|
+| Time | The local time the event started, to 100 ns. The header gives the UTC offset, such as `Time (UTC+01:00)`; one offset applies to the whole file |
+| Process, PID, TID | The process and thread that caused the event |
+| Operation | What was done, such as `CreateFile`, `RegSetValue` or `UDP Send` |
+| Path | The file, registry key or network addresses |
+| Result | The result, such as `SUCCESS` |
+| Detail | The details of the operation, such as the offset and length of a read |
+| Duration | Seconds from start to end; empty where Windows reports no end |
+| Parent PID, Command Line | On process events only |
+| Stack | The call stack, the innermost frame first: the module and the offset in it, or an address where the module is not known |
+
+- `(not captured)` stands for a value Windows did not report. A registry path that starts with `(not
+  captured)\` lacks its first part, and a command line that ends in `(cut short)` lacks its end.
+- A row with only a time and a **Detail** such as `12 events dropped (buffer full)` marks a gap in
+  the recording.
+- When memory use reaches its limit, `qi` discards the oldest events and reports how many.
+- At the end, stderr reports the events lost and whether the last events are missing.
+- Closing the console window ends the recording without writing the file.
+- Signing out or shutting down Windows ends `qi` without writing the file. After a sign-out, Windows
+  can continue to record in the background. To stop it, run `qi --version` as administrator.
+- If Windows ends `qi` while it writes the file, or another program has the new file open when you
+  cancel, a file named `<file.csv>.<number>.tmp` can stay in the same folder. Delete it, unless `qi`
+  reported that it is complete.
+- If you cancel just as `qi` completes the file, `qi` can report that the file was not written although
+  it was. Check the folder for the file and for a new one such as `mock (2).csv`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The recording ended and the file, if requested, was written. Check stderr for lost or missing events and for the file's name if it is not the one you gave |
+| 1 | The recording could not start, for example without administrator rights; the file could not be written; or the command was canceled |
+| 2 | The command line was rejected |
+| 0xC000013A | The console window was closed. Windows sets this code |
 
 ### CSV output
 
@@ -327,7 +399,7 @@ each architecture:
 | Path | Contents |
 |---|---|
 | `apps/` | Entry points, manifests and resources of `qinternals.exe` and `qi.exe` |
-| `src/common/` | Error codes, result type, the `LogSink` interface, process identity and version |
+| `src/common/` | Error codes, result type, the `LogSink` interface, process identity, CSV fields and version |
 | [`src/native/`](src/native/README.md) | Native-access library: owner types, scoped token state, undocumented-interface probes and layout tables |
 | [`src/workers/`](src/workers/README.md) | Thread pools, dedicated and terminable threads, the task wrapper, dispatchers and the ordered shutdown |
 | [`src/log/`](src/log/README.md) | App log and debug log file |
@@ -341,7 +413,7 @@ each architecture:
 | [`src/names/`](src/names/README.md) | Handle names, the type table and the reasons for names that cannot be read |
 | [`src/enrich/`](src/enrich/README.md) | Signature verdicts and version facts of files, host names of addresses, and the symbol engine over the shipped `dbghelp.dll` |
 | [`src/history/`](src/history/README.md) | Counter rings and the ambient refresh |
-| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open-handle snapshot, the event decoders and the bounded queues with their loss accounting |
+| [`src/capture/`](src/capture/README.md) | The activity capture's sessions, the open-handle snapshot, the event decoders, the bounded queues with their loss accounting, the merge, the store and the CSV export |
 | [`src/services/`](src/services/README.md) | Asynchronous adapters from controllers to components, with the busy guard and its coverage table |
 | [`src/controllers/`](src/controllers/README.md) | Controllers with their generations, enablement tables and busy counts |
 | [`src/cli/`](src/cli/README.md) | The console presentation of `qi.exe` |

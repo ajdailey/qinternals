@@ -43,6 +43,7 @@ qi_add_core_library(
   src/process_image.cpp
   src/processes.cpp
   src/remote_memory.cpp
+  src/replacing_file.cpp
   src/restart_event.cpp
   src/scoped_impersonation.cpp
   src/scoped_privilege.cpp
@@ -105,6 +106,8 @@ qi_add_test(
   test/probes_test.cpp
   test/processes_test.cpp
   test/query_buffer_test.cpp
+  test/replace_tries_test.cpp
+  test/replacing_file_test.cpp
   test/restart_event_test.cpp
   test/scoped_state_test.cpp
   test/services_test.cpp

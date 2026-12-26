@@ -33,7 +33,7 @@
 namespace qi::capture {
 namespace {
 
-constexpr std::uint32_t kErrorAccessDenied = 5;     // ERROR_ACCESS_DENIED
+constexpr std::uint32_t kErrorElevation = 740;      // ERROR_ELEVATION_REQUIRED
 constexpr std::uint32_t kErrorOutOfMemory = 14;     // ERROR_OUTOFMEMORY: an exception's stand-in.
 constexpr std::uint32_t kErrorBusy = 170;           // ERROR_BUSY
 constexpr std::uint32_t kErrorCancelled = 1223;     // ERROR_CANCELLED
@@ -41,13 +41,18 @@ constexpr std::uint32_t kErrorInvalidState = 5023;  // ERROR_INVALID_STATE
 
 [[nodiscard]] Error Canceled() { return Error::Win32(kErrorCancelled, L"capture start canceled"); }
 
+[[nodiscard]] Result<void> ElevatedFor(CaptureBackend& backend) {
+  return backend.Elevated() ? Result<void>()
+                            : std::unexpected(Error::Win32(
+                                  kErrorElevation, L"capture: administrator rights needed"));
+}
+
 // The open-handle snapshot of a start, or why there is none. Without session_lock.
 [[nodiscard]] Result<std::shared_ptr<const OpenObjects>> ReadSnapshot(CaptureBackend& backend,
                                                                       const std::stop_token& stop) {
   try {
-    if (!backend.Elevated()) {
-      return std::unexpected(
-          Error::Win32(kErrorAccessDenied, L"capture: administrator rights needed"));
+    if (const Result<void> elevated = ElevatedFor(backend); !elevated) {
+      return std::unexpected(elevated.error());
     }
     auto open = std::make_shared<const OpenObjects>(backend.ReadOpenObjects(stop));
     if (stop.stop_requested()) {
@@ -216,6 +221,11 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
     const std::stop_callback forward(stop, [&canceler]() noexcept { canceler.request_stop(); });
     return ReadSnapshot(*shared.backend, canceler.get_token());
   }();
+  if (open && (*open)->given_up != 0 && shared.log->Enabled(LogLevel::kInfo)) {
+    shared.log->Write(LogLevel::kInfo, L"capture",
+                      std::format(L"open files and keys: {} name queries given up after {} ms",
+                                  (*open)->given_up, kOpenObjectNameWait.count()));
+  }
   const std::unique_lock lock = shared.session_lock.Lock();
   if (!shared.StartIsCurrentLocked(mine)) {
     abandon.release();  // Whoever ended this start owns the state.
@@ -235,6 +245,8 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
   abandon.release();
   return started;
 }
+
+Result<void> CaptureSessions::CheckElevated() const { return ElevatedFor(*shared_->backend); }
 
 bool CaptureSessions::Stop() {
   const std::shared_ptr<Shared> owner = shared_;

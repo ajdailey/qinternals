@@ -70,6 +70,10 @@ namespace qi::cli::test {
   texts.failed = L"qi: module search failed: {}";
   texts.process_failed = L"qi: {0} ({1}): {2}";
   texts.drivers_withheld = L"qi: {0} ({1}): drivers not listed; run as administrator to list them";
+  texts.views_failed = L"views failed: {}";
+  texts.views_incomplete = L"views incomplete";
+  texts.views_none_named = L"no view named";
+  texts.views_unnamed = L"unnamed: {}";
   texts.invalid_pattern = MockTexts().invalid_pattern;
   texts.problems = MockTexts().problems;
   texts.kinds = {L"image", L"mapped", L"resource"};

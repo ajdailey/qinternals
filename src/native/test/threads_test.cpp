@@ -51,6 +51,24 @@ TEST(ThreadsTest, ReadsTheStartModule) {
   EXPECT_EQ(ThreadStartModule(0), L"");
 }
 
+TEST(ThreadsTest, RaisesAThreadInBackgroundMode) {
+  const HANDLE self = GetCurrentThread();
+  {
+    const BackgroundModeScope background;
+    ASSERT_TRUE(background.active());
+    EXPECT_LT(GetThreadPriority(self), THREAD_PRIORITY_NORMAL);
+    EXPECT_TRUE(RaiseToNormalPriority(self));
+    EXPECT_EQ(GetThreadPriority(self), THREAD_PRIORITY_NORMAL);
+  }
+  EXPECT_EQ(GetThreadPriority(self), THREAD_PRIORITY_NORMAL);
+}
+
+TEST(ThreadsTest, RaisingWithNoThreadIsAnError) {
+  const Result<void> raised = RaiseToNormalPriority(nullptr);
+  ASSERT_FALSE(raised);
+  EXPECT_EQ(raised.error().code(), static_cast<std::uint32_t>(ERROR_INVALID_HANDLE));
+}
+
 TEST(ThreadsTest, KernelEventWaitsForSetAndReset) {
   const Result<KernelEvent> first = KernelEvent::Create();
   const Result<KernelEvent> second = KernelEvent::Create();

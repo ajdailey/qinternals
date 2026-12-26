@@ -3,6 +3,7 @@
 qi_add_controller_library(
   controllers
   src/about_controller.cpp
+  src/capture_controller.cpp
   src/controller_base.cpp
   src/dotnet_tracker.cpp
   src/file_facts_tracker.cpp
@@ -31,6 +32,7 @@ target_link_libraries(qi_controllers PUBLIC qi::common qi::services qi::history_
 qi_add_test(
   controllers
   test/busy_coverage_test.cpp
+  test/capture_controller_test.cpp
   test/dotnet_tracker_test.cpp
   test/file_facts_tracker_test.cpp
   test/handles_controller_test.cpp

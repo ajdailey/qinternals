@@ -88,6 +88,7 @@ class SystemOpenObjects final : public OpenObjectSource {
                                                  .handle = row.handle,
                                                  .type_index = row.type_index},
                                                 stop);
+      open.given_up += name.reason == names::NameReason::kPendingIo ? 1U : 0U;
       if (name.reason == names::NameReason::kNone && !name.name.empty()) {
         names.emplace(row.object, std::move(name.name));
       }

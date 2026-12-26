@@ -25,6 +25,7 @@
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/record_channel.h"
+#include "qi/common/error.h"
 #include "qi/etw/classic_events.h"
 #include "qi/native/etw_calls.h"
 #include "qi/native/performance_clock.h"
@@ -92,8 +93,8 @@ class CaptureStoreTest : public test::CaptureFixture {
 };
 
 // Map events at kNow, which the merge holds until the stop.
-void DeliverAtStop(FakeBackend& backend, int count) {
-  backend.kernel_source->DeliverAtStop([count](native::EtwEventSink& sink) {
+void DeliverAtStop(FakeBackend& backend, int count, const std::function<void()>& delivered = {}) {
+  backend.kernel_source->DeliverAtStop([count, delivered](native::EtwEventSink& sink) {
     test::EventBuilder built;
     built.Pointer(L"ViewBase", 0)
         .Pointer(L"FileKey", test::kKey)
@@ -106,7 +107,33 @@ void DeliverAtStop(FakeBackend& backend, int count) {
     for (int i = 0; i < count; ++i) {
       sink.OnEvent(event);
     }
+    if (delivered) {
+      delivered();
+    }
   });
+}
+
+// A Clear shows as pending until the merge has the new store, also when a second one comes while
+// the merge does the first.
+TEST_F(CaptureStoreTest, AClearIsPendingUntilTheMergeHasDoneIt) {
+  const auto gate = std::make_shared<Gate>();
+  gate->when = [] { return true; };
+  Capture capture(workers_, log_, Backend(), Environment(gate));
+  ASSERT_TRUE(Start(capture, test::SmallOptions()).has_value());
+  EXPECT_FALSE(capture.view()->clearing);
+  gate->armed.store(true);
+  ASSERT_TRUE(Eventually([&] { return gate->held.load(); }));
+  for (int clear = 0; clear < 2; ++clear) {
+    capture.Clear();
+    EXPECT_TRUE(capture.view()->clearing);
+    EXPECT_EQ(capture.view()->generation, 1U);
+  }
+  gate->release.store(true);
+  EXPECT_TRUE(Eventually([&] { return !capture.view()->clearing; }));
+  EXPECT_EQ(capture.view()->generation, 2U);
+  EXPECT_TRUE(capture.Stop());
+  capture.Clear();
+  EXPECT_FALSE(capture.view()->clearing) << "a stopped capture's is done at once";
 }
 
 // The rows are stored and the merge looks at no more orders.
@@ -198,35 +225,100 @@ TEST_F(CaptureStoreTest, ReleasedChannelsAreFreedAndTheirLossesStay) {
 }
 
 // The merge stops short of the stop's bound, so that what it left out is told and not its lateness.
+// With the time gone it reads no more of the queue: none of the rows, all held until then, is
+// stored. The merge is held until the queue is full, then a moment at each turn, so that the stop's
+// order comes long before the queue ends.
 TEST_F(CaptureStoreTest, AMergeThatRunsOutOfTimeTellsTheRowsItLeftOut) {
-  constexpr std::chrono::milliseconds kStopBound{5000};
-  constexpr std::chrono::milliseconds kUntilLate{4600};  // Past the merge's part of the bound.
-  constexpr int kDelivered = 40'000;                     // More than two turns take.
-  constexpr int kTries = 3;  // The host can hold the merge past the bound.
-  std::wstring reason;
-  for (int i = 0; i < kTries && reason != L"the stop's bound came before every row"; ++i) {
-    const auto held_until = std::make_shared<std::atomic<std::chrono::steady_clock::time_point>>(
-        std::chrono::steady_clock::time_point());
-    CaptureEnvironment environment = Environment(std::make_shared<Gate>());
-    environment.now = [held_until, test = std::this_thread::get_id()] {
-      if (std::this_thread::get_id() != test) {
-        std::this_thread::sleep_until(held_until->load());
+  constexpr std::chrono::milliseconds kBeforeTheBound{400};  // Past the merge's part of it.
+  static constexpr std::chrono::milliseconds kTurn{100};
+  constexpr int kDelivered = 200'000;  // 24 turns.
+  CaptureOptions options = test::SmallOptions();
+  options.kernel_channel.records = std::size_t{2} * kDelivered;
+  options.stop_bound = test::kHeld;
+  const auto queued = std::make_shared<std::atomic<bool>>(false);
+  CaptureEnvironment environment = Environment(std::make_shared<Gate>());
+  environment.now = [queued, test = std::this_thread::get_id()] {
+    if (std::this_thread::get_id() != test) {
+      EXPECT_TRUE(Eventually([&] { return queued->load(); }));
+      std::this_thread::sleep_for(kTurn);
+    }
+    return kNow;
+  };
+  const auto began = std::chrono::steady_clock::now();
+  environment.stop_clock = [began, late = began + options.stop_bound - kBeforeTheBound,
+                            test = std::this_thread::get_id()] {
+    return std::this_thread::get_id() == test ? began : late;
+  };
+  std::unique_ptr<FakeBackend> backend = Backend();
+  DeliverAtStop(*backend, kDelivered, [queued] { queued->store(true); });
+  Capture capture(workers_, log_, std::move(backend), std::move(environment));
+  ASSERT_TRUE(Start(capture, options).has_value());
+  EXPECT_FALSE(capture.Stop());
+  EXPECT_EQ(capture.view()->dropped, 0U);
+  EXPECT_EQ(capture.view()->events, 0U);
+  EXPECT_EQ(capture.view()->reason, L"the stop's bound came before every row");
+}
+
+// The merge then ends incomplete too, and the stop's bound comes before its thread's end.
+TEST_F(CaptureStoreTest, TheReasonACaptureEndedStandsOverWhatItsStopLeftOut) {
+  constexpr int kDelivered = 40'000;  // More than a flush stores at once.
+  constexpr std::chrono::milliseconds kShort{500};
+  for (const bool held : {false, true}) {
+    const auto gate = std::make_shared<Gate>();
+    gate->when = [] { return true; };
+    CaptureOptions options = test::SmallOptions();
+    options.kernel_channel.records = std::size_t{2} * kDelivered;
+    options.stop_bound = held ? kShort : std::chrono::milliseconds(test::kHeld);
+    CaptureEnvironment environment = Environment(gate);
+    environment.stop_clock = [began = std::chrono::steady_clock::now(), bound = options.stop_bound,
+                              held, test = std::this_thread::get_id()] {
+      if (held) {
+        return std::chrono::steady_clock::now();
       }
-      return kNow;
+      return std::this_thread::get_id() == test ? began : began + bound;
     };
     std::unique_ptr<FakeBackend> backend = Backend();
     DeliverAtStop(*backend, kDelivered);
+    const auto source = backend->manifest_source;
     Capture capture(workers_, log_, std::move(backend), std::move(environment));
-    CaptureOptions options = test::SmallOptions();
-    options.kernel_channel.records = std::size_t{2} * kDelivered;
-    options.stop_bound = kStopBound;
     ASSERT_TRUE(Start(capture, options).has_value());
-    held_until->store(std::chrono::steady_clock::now() + kUntilLate);
+    source->End(Error::Win32(test::kErrorBadLength, L"ProcessTrace(mock)"));
+    ASSERT_TRUE(Eventually([&] { return capture.view()->phase == CapturePhase::kEnded; }));
+    const std::wstring reason = capture.view()->reason;
+    ASSERT_TRUE(reason.contains(L"ProcessTrace(mock)")) << reason;
+    if (held) {
+      gate->armed.store(true);
+      ASSERT_TRUE(Eventually([&] { return gate->held.load(); }));
+    }
     EXPECT_FALSE(capture.Stop());
     EXPECT_LT(capture.view()->events, std::uint64_t{kDelivered});
-    reason = capture.view()->reason;
+    EXPECT_EQ(capture.view()->reason, reason) << held;
+    gate->release.store(true);
   }
-  EXPECT_EQ(reason, L"the stop's bound came before every row");
+}
+
+// The time runs out after the queue was read, during the store of the rows the window held.
+TEST_F(CaptureStoreTest, AMergeThatRunsOutOfTimeAtItsLastRowsTellsThatToo) {
+  constexpr int kDelivered = 40'000;  // More than a flush stores at once.
+  CaptureOptions options = test::SmallOptions();
+  options.kernel_channel.records = std::size_t{2} * kDelivered;
+  options.stop_bound = test::kHeld;
+  CaptureEnvironment environment = Environment(std::make_shared<Gate>());
+  const auto store = std::make_shared<std::shared_ptr<const EventStore>>();
+  environment.stop_clock = [store, began = std::chrono::steady_clock::now(),
+                            bound = options.stop_bound, test = std::this_thread::get_id()] {
+    const bool flushed = std::this_thread::get_id() != test && (*store)->Stored() != 0;
+    return flushed ? began + bound : began;
+  };
+  std::unique_ptr<FakeBackend> backend = Backend();
+  DeliverAtStop(*backend, kDelivered);
+  Capture capture(workers_, log_, std::move(backend), std::move(environment));
+  ASSERT_TRUE(Start(capture, options).has_value());
+  *store = capture.view()->store;  // Read by the merge from the stop's order on.
+  EXPECT_FALSE(capture.Stop());
+  EXPECT_GT(capture.view()->events, 0U);
+  EXPECT_LT(capture.view()->events, std::uint64_t{kDelivered});
+  EXPECT_EQ(capture.view()->reason, L"the stop's bound came before every row");
 }
 
 TEST_F(CaptureStoreTest, AStopEndsInItsBoundBesideAMergeThatDoesNot) {
@@ -245,6 +337,35 @@ TEST_F(CaptureStoreTest, AStopEndsInItsBoundBesideAMergeThatDoesNot) {
   EXPECT_LT(std::chrono::steady_clock::now() - begin, kStopBound + kSlack);
   EXPECT_EQ(capture.view()->reason, L"the merge did not end in time");
   gate->release.store(true);
+}
+
+// That merge takes no more orders: a Clear before the stop is done by the stop, one after it at
+// once, and neither again when the merge ends.
+TEST_F(CaptureStoreTest, AClearBesideAMergeThatOutlivesTheStopIsNotPending) {
+  constexpr std::chrono::milliseconds kStopBound{200};
+  const auto gate = std::make_shared<Gate>();
+  gate->when = [] { return true; };
+  Capture capture(workers_, log_, Backend(), Environment(gate));
+  CaptureOptions options = test::SmallOptions();
+  options.stop_bound = kStopBound;
+  ASSERT_TRUE(Start(capture, options).has_value());
+  ASSERT_TRUE(Eventually([&] { return capture.view()->merge_bytes.Total() != 0; }));
+  gate->armed.store(true);
+  ASSERT_TRUE(Eventually([&] { return gate->held.load(); }));
+  std::shared_ptr<const EventStore> store = capture.view()->store;
+  capture.Clear();
+  ASSERT_TRUE(capture.view()->clearing);
+  EXPECT_FALSE(capture.Stop());
+  EXPECT_FALSE(capture.view()->clearing);
+  EXPECT_NE(std::exchange(store, capture.view()->store), capture.view()->store);
+  capture.Clear();
+  EXPECT_FALSE(capture.view()->clearing);
+  EXPECT_NE(std::exchange(store, capture.view()->store), capture.view()->store);
+  EXPECT_NE(capture.view()->merge_bytes.Total(), 0U) << "the merge still runs";
+  gate->release.store(true);
+  EXPECT_TRUE(Eventually([&] { return capture.view()->merge_bytes.Total() == 0; }));
+  EXPECT_EQ(capture.view()->store, store);
+  EXPECT_FALSE(capture.view()->clearing);
 }
 
 }  // namespace

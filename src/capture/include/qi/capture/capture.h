@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -47,6 +48,7 @@ struct CaptureView {
   // Advanced by each start and each clear: a new store.
   std::uint64_t generation = 0;
   std::shared_ptr<const EventStore> store;  // Null before the first start.
+  bool clearing = false;                    // A Clear is still to replace `store`.
   std::uint64_t events = 0;                 // Rows stored since the start or the last clear,
   std::uint64_t discarded = 0;              // and those the ring released.
   std::uint64_t dropped = 0;  // Records the channels had no room for, since the start.
@@ -58,8 +60,9 @@ struct CaptureView {
   // least.
   std::chrono::milliseconds lag{0};
   FilterRows filter{};
-  native::PerformanceClock clock{};  // The start, for the rows' times.
-  // Why the phase is kEnded or kFailed, or what the last stop left out.
+  std::size_t open_names_given_up = 0;  // OpenObjects::given_up of the start.
+  native::PerformanceClock clock{};     // The start, for the rows' times.
+  // Why the phase is kEnded or kFailed, or what the last stop left out: the first of them.
   std::wstring reason{};
   // Whether the last stop stored every record delivered; true before one.
   bool complete = true;
@@ -71,6 +74,12 @@ struct CaptureEnvironment {
   std::function<std::int64_t()> now;  // Performance counter.
   // MergeOptions::read_command_line.
   std::function<std::optional<RunningCommandLine>(std::uint32_t pid)> read_command_line;
+  // The time by which a stop and the merge it ends keep to the stop's bound.
+  std::function<std::chrono::steady_clock::time_point()> stop_clock =
+      std::chrono::steady_clock::now;
+  // Runs on the starting thread once the capture's threads run, before the start tells its result.
+  // Set by tests only.
+  std::function<void()> after_threads_start{};
 };
 [[nodiscard]] CaptureEnvironment SystemCaptureEnvironment();
 
@@ -93,16 +102,21 @@ class Capture {
 
   // Starts a capture into a new store. Fails with ERROR_INVALID_STATE unless stopped or failed and
   // the last run's threads end within 1 s, with ERROR_CANCELLED when `stop` or a Stop comes during
-  // it, or as CaptureSessions::Start. Blocks (the open-handle snapshot): call it from a worker.
+  // it, or as CaptureSessions::Start, or when the merge fails meanwhile, with ERROR_OUTOFMEMORY or
+  // ERROR_INTERNAL_ERROR and its reason; it is then stopped. Blocks (the open-handle snapshot):
+  // call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const StoreLimits& limits,
                                    const std::stop_token& stop);
+  // ERROR_ELEVATION_REQUIRED when Start would fail with it. Changes nothing.
+  [[nodiscard]] Result<void> CheckElevated() const;
   // Stops the sessions, then stores what they delivered, within CaptureOptions::stop_bound; true
   // when every record delivered is stored. Otherwise view()->reason says what is missing. During a
   // start it cancels the start; during another Stop it waits for that one's result. Blocks: call it
   // from a worker.
   [[nodiscard]] bool Stop();
-  // Replaces the store with an empty one, at the merge's next turn when it runs; view()'s
-  // generation then advances. Rows of events before the call are left out.
+  // Replaces the store with an empty one, at the merge's next turn when it runs: view()->clearing
+  // until then or until the capture is stopped, and its generation then advances. Rows of events
+  // before the call are left out.
   void Clear();
 
   [[nodiscard]] CapturePhase phase() const noexcept;

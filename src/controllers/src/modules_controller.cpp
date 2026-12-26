@@ -347,6 +347,7 @@ void ModulesController::OnDone(std::uint64_t generation,
   found_ = result->modules;
   processes_ = result->processes;
   failures_ = std::move(result->failures);
+  system_views_ = std::move(result->system_views);
   taken_ = result->taken;
   // In one step with their order, so the view keeps its place by one reading of the old rows. The
   // view drops its reference to those here.
@@ -412,6 +413,7 @@ void ModulesController::Publish() {
   state.found = found_;
   state.processes = processes_;
   state.failures = failures_;
+  state.system_views = system_views_;
   state.failure = failure_;
   state.taken = taken_;
   state.auto_refresh = auto_refresh_;

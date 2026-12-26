@@ -220,11 +220,60 @@ TEST(CommandLineTest, RefusesWhatTheNetworkCommandDoesNotTake) {
             (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"network"}));
 }
 
+TEST(CommandLineTest, ParsesTheCaptureCommand) {
+  const auto parsed =
+      ParseCommandLine(Arguments{L"capture", L"-o", L"C:\\mock\\a.CSV", L"--seconds", L"4294967295",
+                                 L"--costly", L"--no-stacks", L"-d", L"info", L"-l"},
+                       Program::kQi);
+  ASSERT_TRUE(parsed);
+  EXPECT_FALSE(parsed->network.has_value());
+  EXPECT_EQ(parsed->debug_level, LogLevel::kInfo);
+  EXPECT_TRUE(parsed->log_file);
+  EXPECT_EQ(parsed->capture, (CaptureArguments{.output = L"C:\\mock\\a.CSV",
+                                               .seconds = 4'294'967'295,
+                                               .costly = true,
+                                               .no_stacks = true}));
+  const auto bare = ParseCommandLine(Arguments{L"capture"}, Program::kQi);
+  ASSERT_TRUE(bare);
+  EXPECT_EQ(bare->capture, CaptureArguments{});
+}
+
+TEST(CommandLineTest, RefusesWhatTheCaptureCommandDoesNotTake) {
+  const auto refused = [](Arguments arguments, Program program = Program::kQi) {
+    const auto parsed = ParseCommandLine(arguments, program);
+    return parsed ? UsageError{} : parsed.error();
+  };
+  for (const wchar_t* option : {L"-o", L"--seconds"}) {
+    EXPECT_EQ(refused({L"capture", option}),
+              (UsageError{.problem = UsageProblem::kMissingValue, .argument = option}));
+  }
+  for (const wchar_t* path : {L"mock.qic", L"mock", L".csv", L"mock.csv.", L"mockcsv", L""}) {
+    EXPECT_EQ(refused({L"capture", L"-o", path}),
+              (UsageError{.problem = UsageProblem::kNotCsv, .argument = path}));
+  }
+  for (const wchar_t* seconds :
+       {L"0", L"-1", L"+1", L"1.5", L"1s", L" 1", L"", L"4294967296", L"99999999999999999999999"}) {
+    EXPECT_EQ(refused({L"capture", L"--seconds", seconds}),
+              (UsageError{.problem = UsageProblem::kBadSeconds, .argument = seconds}));
+  }
+  for (const wchar_t* argument : {L"mock.csv", L"-v", L"--load", L"--version", L"capture"}) {
+    EXPECT_EQ(refused({L"capture", argument}),
+              (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = argument}));
+  }
+  EXPECT_EQ(refused({L"--version", L"capture"}),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"capture"}));
+  EXPECT_EQ(refused({L"capture"}, Program::kQinternals),
+            (UsageError{.problem = UsageProblem::kUnknownArgument, .argument = L"capture"}));
+}
+
 // Each seed of the cmdline fuzz target, run through the harness, and its outcome for qi.exe.
 TEST(CommandLineTest, ReplaysTheFuzzCorpus) {
   using Outcome = std::optional<UsageProblem>;  // nullopt: parses.
   const std::map<std::wstring, Outcome> expected = {
       {L"all.bin", std::nullopt},
+      {L"capture.bin", std::nullopt},
+      {L"capture_bad_seconds.bin", UsageProblem::kBadSeconds},
+      {L"capture_not_csv.bin", UsageProblem::kNotCsv},
       {L"debug.bin", std::nullopt},
       {L"file.bin", std::nullopt},
       {L"handles.bin", std::nullopt},

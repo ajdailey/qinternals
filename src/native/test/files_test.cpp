@@ -15,7 +15,6 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
-#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,9 +22,11 @@
 #include <vector>
 
 #include "file_handles.h"
+#include "file_text.h"
 #include "qi/common/expected.h"
 #include "qi/native/devices.h"
 #include "qi/native/open_file.h"
+#include "qi/native/replacing_file.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/remote_spellings.h"
 #include "qi/test_support/result_value.h"
@@ -38,21 +39,6 @@ using test_support::HandleCountGuard;
 using test_support::ScopedTempDir;
 
 constexpr std::optional<std::int64_t> kUnchanged = 0;
-
-[[nodiscard]] std::span<const std::byte> Bytes(std::string_view text) {
-  return std::as_bytes(std::span(text.data(), text.size()));
-}
-
-[[nodiscard]] std::string Text(const std::vector<std::byte>& bytes) {
-  std::string text(bytes.size(), '\0');
-  std::ranges::transform(bytes, text.begin(), [](std::byte b) { return static_cast<char>(b); });
-  return text;
-}
-
-// The text `read` holds; a failed read is a test failure with its error, and an empty text.
-[[nodiscard]] std::string TextOf(Result<std::vector<std::byte>> read) {
-  return Text(test_support::ValueOf(std::move(read)).value_or(std::vector<std::byte>{}));
-}
 
 TEST(FilesTest, AppendFileAppendsAndRefusesASecondWriter) {
   const ScopedTempDir dir;

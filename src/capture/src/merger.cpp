@@ -25,6 +25,24 @@ constexpr std::size_t kCutCommandLine = 511;
                                                            : Utf16Text(held.Bytes(Part::kName));
 }
 
+// The modules of a process and of the kernel, as they are.
+class ProcessModules final : public ModuleSource {
+ public:
+  ProcessModules(const ProcessTracker& processes, const ProcessInstance& process) noexcept
+      : processes_(&processes), process_(&process) {}
+
+  [[nodiscard]] ModuleVersions Versions() const override {
+    return processes_->VersionsOf(*process_);
+  }
+  [[nodiscard]] const ModuleInfo* ModuleAt(std::uint64_t address) const override {
+    return processes_->ModuleAt(*process_, address);
+  }
+
+ private:
+  const ProcessTracker* processes_;
+  const ProcessInstance* process_;
+};
+
 }  // namespace
 
 Merger::Merger(const MergeOptions& options, const OpenObjects& open,
@@ -178,7 +196,10 @@ void Merger::Join(HeldRecord& held, std::uint32_t slot) {
       }
       return;
     case Operation::kKernelImageUnload:
-      processes_.KernelUnloaded(processes_.At(held.record.pid, held.record.time), held.record.key);
+      if (!held.late) {  // A newer image may be at its base already.
+        processes_.KernelUnloaded(processes_.At(held.record.pid, held.record.time),
+                                  held.record.key);
+      }
       return;
     case Operation::kMapFile:
     case Operation::kUnmapFile:
@@ -278,12 +299,12 @@ void Merger::Store(const HeldRecord& held, StoredEvent row, const ProcessInstanc
     row.flags |= event_flag::kHalfStack;
     ++counters_.half_stacks;
   }
-  frames_.clear();
-  for (const std::uint64_t address : addresses_) {
-    frames_.push_back({.address = address, .module = processes_.ModuleAt(process, address)});
-  }
-  store_->Append(
-      {.fields = row, .process = &process.info, .path = path, .detail = detail, .frames = frames_});
+  const ProcessModules modules(processes_, process);
+  store_->Append({.fields = row,
+                  .process = &process.info,
+                  .path = path,
+                  .detail = detail,
+                  .stack = {.addresses = addresses_, .modules = &modules}});
 }
 
 void Merger::StoreNamed(const HeldRecord& held, StoredEvent row, const EventNames::Found& found,

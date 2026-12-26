@@ -23,6 +23,10 @@ struct ModuleTexts {
   std::wstring failed;          // {}: the error.
   std::wstring process_failed;  // {0} process, {1} PID, {2} the error.
   // {0} process, {1} PID: System's driver list without administrator rights.
+  std::wstring views_failed;  // {}: the error.
+  std::wstring views_incomplete;
+  std::wstring views_none_named;
+  std::wstring views_unnamed;  // {}: files.
   std::wstring drivers_withheld;
   std::wstring invalid_pattern;
   RegexProblemTexts problems;
@@ -73,5 +77,8 @@ struct ModuleTexts {
 // withheld driver list, through ModuleTexts::drivers_withheld.
 [[nodiscard]] std::wstring ModuleProcessFailure(const services::ModuleFailure& failure,
                                                 const ModuleTexts& texts);
+// What the rows leave out of System's mapped files; empty when nothing.
+[[nodiscard]] std::wstring SystemViewsLine(const services::SystemViewsNote& note,
+                                           const ModuleTexts& texts);
 
 }  // namespace qi::cli

@@ -82,10 +82,12 @@ class CaptureSessions {
   ~CaptureSessions();
 
   // Fails at once with ERROR_BUSY while a Stop waits for the consumers. Otherwise fails with
-  // ERROR_INVALID_STATE unless stopped, ERROR_ACCESS_DENIED unelevated, ERROR_CANCELLED when
+  // ERROR_INVALID_STATE unless stopped, ERROR_ELEVATION_REQUIRED unelevated, ERROR_CANCELLED when
   // `stop`, a Stop, the shutdown or the destructor comes during the open-handle snapshot, or the
   // first failed call; a failed start leaves nothing running. Blocks: call it from a worker.
   [[nodiscard]] Result<void> Start(const CaptureOptions& options, const std::stop_token& stop);
+  // ERROR_ELEVATION_REQUIRED unelevated, else success. Changes nothing.
+  [[nodiscard]] Result<void> CheckElevated() const;
   // True when both consumers of the last capture had drained before its traces were closed, or none
   // ran: each channel holds every record delivered, and its TrailingGap is final. False when one
   // was still running at the deadline, when a failed start, the shutdown (step 2 closes both

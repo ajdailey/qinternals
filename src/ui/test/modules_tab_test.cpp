@@ -35,6 +35,7 @@
 #include "qi/native/text.h"
 #include "qi/services/module_service.h"
 #include "qi/settings/settings.h"
+#include "qi/snapshot/module_snapshot.h"
 #include "qi/ui/handles_page.h"
 #include "qi/ui/handles_pane.h"
 #include "qi/ui/main_window.h"
@@ -306,6 +307,14 @@ TEST_F(ModulesTabTest, ThePageFitsTheLeastWindowSize) {
   Settle();
 }
 
+[[nodiscard]] std::wstring StatusText(const ModulesPage& page) {
+  constexpr std::size_t kTextLength = 256;
+  std::wstring text(kTextLength, L'\0');
+  text.resize(static_cast<std::size_t>(
+      GetWindowTextW(page.status(), text.data(), static_cast<int>(kTextLength))));
+  return text;
+}
+
 // A process whose modules could not be read has a row with the reason, System's withheld driver
 // list included, and the progress row counts them.
 TEST_F(ModulesTabTest, AFailedProcessSaysWhy) {
@@ -333,11 +342,33 @@ TEST_F(ModulesTabTest, AFailedProcessSaysWhy) {
   EXPECT_EQ(modules().CellText(1, ModuleColumn::kPath),
             L"(modules unavailable: run as administrator to list the drivers)");
   EXPECT_EQ(modules().DescribeRow(1), modules().CellText(1, ModuleColumn::kPath));
-  constexpr std::size_t kTextLength = 128;
-  std::wstring text(kTextLength, L'\0');
-  text.resize(static_cast<std::size_t>(
-      GetWindowTextW(modules().status(), text.data(), static_cast<int>(kTextLength))));
-  EXPECT_EQ(text, L"2 processes could not be read");
+  EXPECT_EQ(StatusText(modules()), L"2 processes could not be read");
+}
+
+// The status says which of System's mapped files the list leaves out, after the failed processes.
+TEST_F(ModulesTabTest, TheStatusSaysWhatOfSystemsMappedFilesIsMissing) {
+  using snapshot::SystemViewsRead;
+  Start();
+  SendCommand(static_cast<int>(CommandId::kTab4));
+  const auto shown = [this](services::SystemViewsNote note, std::size_t failures = 0) {
+    controllers::ModulesState done = state();
+    done.search = SearchState::kDone;
+    done.failures.resize(failures);
+    done.system_views = std::move(note);
+    modules().ShowState(done);
+    return StatusText(modules());
+  };
+  EXPECT_EQ(shown({}), L"");
+  EXPECT_EQ(shown({.unnamed = 1}), L"1 of System's mapped files has no name and is not listed");
+  EXPECT_EQ(shown({.unnamed = 37}, 1),
+            L"1 process could not be read; 37 of System's mapped files have no name and are not "
+            L"listed");
+  EXPECT_EQ(shown({.read = SystemViewsRead::kIncomplete, .unnamed = 37}),
+            L"Some of System's mapped files may be missing");
+  EXPECT_EQ(shown({.read = SystemViewsRead::kNoneNamed}),
+            L"System's mapped files are not listed: Windows gives no names for them");
+  EXPECT_EQ(shown({.read = SystemViewsRead::kFailed, .error = L"mock"}),
+            L"System's mapped files could not be read: mock");
 }
 
 // A theme set before the page and the pane are made styles them when they are.

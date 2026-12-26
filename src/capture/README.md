@@ -13,6 +13,7 @@ accounting. The merge and the store are in [docs/merge.md](docs/merge.md). A cor
 | `capture.h` | `Capture`, `CapturePhase`, `CaptureView`, `CaptureEnvironment`: the whole capture |
 | `event_store.h`, `event.h` | `EventStore`, `StoreView`, `EventRow`, `StoreLimits`; `StoredEvent`, `EventKind`, `event_flag` |
 | `event_text.h` | `OperationName`, `ResultText`, `PathText`, `DetailFields`, `MarkerText`: one list of words for the window, `qi` and CSV files, not localized |
+| `csv_exporter.h` | `CsvExporter`, `CsvFormat`: a store view as a CSV file ([CSV export](#csv-export)) |
 | `merge_counters.h` | `MergeCounters`, `MergeBytes` |
 | `capture_sessions.h` | `CaptureSessions`, `CaptureState`, `CaptureBackend` (an `etw::SessionBackend` with the open objects and layouts), `MakeSystemCaptureBackend` |
 | `capture_specs.h` | `CaptureOptions`, `ManifestSessionSpec`, `KernelSessionSpec`, the keywords and classic flags |
@@ -22,7 +23,7 @@ accounting. The merge and the store are in [docs/merge.md](docs/merge.md). A cor
 | `raw_record.h` | `RawRecord`, `Draft`, `Source`, `Operation`, `Part`, `record_flag` |
 | `record_channel.h` | `RecordChannel`, `PartReader`, `ChannelLimits` |
 | `spsc_queue.h`, `byte_ring.h`, `unset_buffer.h` | `SpscQueue<T>`, `ByteRing`, `UnsetBuffer<T>` |
-| `string_pool.h`, `append_table.h`, `hash_index.h`, `event_chunk.h`, `event_segment.h` | The store's parts |
+| `string_pool.h`, `append_table.h`, `hash_index.h`, `event_chunk.h`, `event_segment.h`, `stack_index.h` | The store's parts |
 | `losses.h` | `LossCounts`, `LossTexts`, `LossWarnings` |
 
 ## Capture
@@ -39,17 +40,22 @@ from a worker.
   what the channels hold, store the whole window and add the trailing gaps. `stop_bound` (10 s)
   covers all of it: the sessions get it less 2.5 s, and the merge stops storing 500 ms (at most a
   tenth of the bound) before its end, so that its thread ends in time. It returns true when every
-  record delivered is stored; otherwise `CaptureView::reason` says what is missing.
+  record delivered is stored; otherwise `CaptureView::reason` says what is missing, unless it has
+  the reason the capture ended before the stop.
 - `CaptureView::losses` has the losses polled while running, then those the stop returned.
 - `Start` waits up to 1 s for the last run's threads to end, then fails with `ERROR_INVALID_STATE`.
 - `Stop` during a start cancels the start. A second `Stop` waits for the first and has its result.
 - `TryFlush` and `TryPollLosses` take the session lock only when no call holds it, and skip that turn
   otherwise, so they never queue before a stop. A stop, `PollLosses` or shutdown step 4 can wait for
   one flush of both sessions in progress. A flush that fails logs one WARN per capture.
-- A merge that throws (out of memory) logs an ERROR, stops the sessions and leaves `kFailed`.
-- `Clear` puts an empty store in place at the merge's next turn and advances the generation. Names,
-  processes and `dropped` stay; rows of events before the call are left out. A `Clear` after the
-  merge's last turn takes effect when its thread ends.
+- A merge that throws (out of memory) logs an ERROR, stops the sessions and leaves `kFailed`. One
+  that throws before `Start` returns fails that start with `ERROR_OUTOFMEMORY`
+  (`ERROR_INTERNAL_ERROR` for another exception) and leaves `kStopped`.
+- `Clear` puts an empty store in place at the merge's next turn and advances the generation;
+  `CaptureView::clearing` is set until then. Names, processes and `dropped` stay; rows of events
+  before the call are left out. A `Clear` after the merge's last turn takes effect when its thread
+  ends. A stop whose merge does not end in time does a pending `Clear` itself, and a `Clear` of a
+  stopped capture is done at once.
 - The store that a start or a `Clear` replaces is freed on the I/O pool (`capture release`), outside
   the capture's lock. A `CaptureView` or `StoreView` holds its store too: the last holder frees up
   to the store's limit, so release an old one on a worker.
@@ -103,7 +109,7 @@ error, without another probe by that object.
 
 1. Under the session lock: enters `kStarting` with a new generation and drops the last capture's
    channels, open objects and losses.
-2. Without the lock: the elevation probe (`ERROR_ACCESS_DENIED` without it) and the open-handle
+2. Without the lock: the elevation probe (`ERROR_ELEVATION_REQUIRED` without it) and the open-handle
    snapshot (up to 10 s). A `Stop`, the shutdown's stop or the destructor meanwhile returns at once
    and cancels the start, which then fails with `ERROR_CANCELLED` and starts no session, also when
    a later start has begun.
@@ -181,10 +187,33 @@ moved.
 `MakeSystemOpenObjects` reads the handle table (`snapshot::HandleSnapshotter`) and names each file
 and key object once through `names::NameResolver` on the program's `qi-names` worker, keyed by
 kernel object address, so the merge names operations on handles opened before the capture. Each name
-query has 50 ms: a handle with a synchronous read pending never answers. The system's backend adds
-the running processes with their images (`OpenObjects::processes`). A standard user's table
-withholds object addresses: unelevated the table is empty with that reason in
+query has 50 ms: a handle with a synchronous read pending never answers. The queries given up are
+counted (`OpenObjects::given_up`, `CaptureView::open_names_given_up`) and logged once a start. The
+system's backend adds the running processes with their images (`OpenObjects::processes`). A standard
+user's table withholds object addresses: unelevated the table is empty with that reason in
 `OpenObjects::incomplete`, as it is when a bound cuts it or the start's stop is requested.
+
+## CSV export
+
+`CsvExporter::Write` writes a `StoreView`, taken when the export starts, on a worker: the capture
+goes on, and the view keeps the chunks it reads while the ring releases them. The file is UTF-8
+without a byte order mark, with CRLF lines and each field through `AppendCsvField`
+([common](../common/include/qi/common/csv.h)). `csv_exporter.h` lists the columns; their words are
+fixed data, as `event_text.h`'s are.
+
+- Every row's local time uses the one UTC offset the header states, so a change to or from daylight
+  saving time during a capture does not repeat or skip an hour.
+- NT paths and key names go through `CsvFormat::path_text`, `paths::PathMap::ToDisplay` in the
+  programs. It is called once in a segment of the store for a path of the Path column, and again after
+  the cache of paths was full, but for each row for a path in Detail. So after a drive letter
+  changes during an export, a row can have the old letter in Path and the new one in Detail.
+- `CsvRows` builds the text of a frame, a path and a process once for a segment, and a row from
+  them.
+- The rows go to a `native::ReplacingFile` in the target's folder, which replaces the target last. A
+  target that cannot be replaced stays, and the file takes a free name beside it (`CsvFile::path`,
+  [native](../native/README.md#files-and-folders)). When another program holds the finished file for
+  5 s, it keeps its temporary name (`CsvFile::held`). A stop request, looked at every 1,024 rows and
+  before each try of a move, or a failed write leaves the target as it was and deletes the new file.
 
 ## Records
 
@@ -270,7 +299,7 @@ No line is logged per event.
 | Records, manifest channel | 262,144 (32 MiB): 2.6 s at 100,000 a second, provisional | Dropped, with a gap marker |
 | Parts, manifest channel | 64 MiB: 4.0 s at 100,000 a second and 165 bytes a record, provisional | Dropped, with a gap marker |
 | Parts per record | 128 KiB | Counted oversized, not stored |
-| Open-handle snapshot | 262,144 objects, 10 s, 50 ms a name query | The rest unnamed; `incomplete` says why |
+| Open-handle snapshot | 262,144 objects, 10 s, 50 ms a name query | The rest unnamed; `incomplete` says why, or `given_up` counts the queries |
 | Consumer wait at stop | 7.5 s for both consumers (`stop_bound` less the merge's 2.5 s), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
 | Reorder window | 2 s, 1,048,576 records, 256 MiB of parts and joined texts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
 | Name tables (file objects, file keys, key objects, KCBs) | 524,288 names and 64 MiB of text each | The one unused longest goes, counted (`names_evicted`) |
@@ -282,9 +311,11 @@ No line is logged per event.
 | Loaded modules, all processes | 262,144, 64 MiB of paths | The load is not kept, counted (`modules_refused`): its frames have no module |
 | Event store | `StoreLimits::bytes`; by default an eighth of the physical memory, at most 1 GiB; at least 8 MiB | The oldest chunk is released, its rows counted `discarded` |
 | Frames in a segment of the store | 1,048,576; its frame index at most 48 MiB | A new segment, whose index starts with room for as many frames while that takes at most a sixteenth of the store's bytes |
+| Index of a segment's stack parts | A thirty-second of the store's bytes: 32 MiB at 1 GiB | It takes no more parts: a new one's frames are looked up one by one, a known one's still as a whole. The index counts toward the store's bytes and can end a segment earlier, so the store can hold fewer rows |
 | Frames per stored stack, and per part of one | 256 | Cut |
 | The two parts of a stack | The reorder window | The row keeps the kernel part, marked `kHalfStack` and counted (`half_stacks`); the user part is dropped, counted (`lone_stacks`) |
 | Stored string | 65,535 characters | Cut |
+| Texts a CSV export keeps of a segment | 32 MiB each of frames, paths and processes, 33 MiB of their indexes; 1 MiB a text | The cache is cleared and its texts are built again; a longer text is not kept |
 | Consumers attaching at a stop | 250 ms after each `ProcessTrace` call (`attach_bound`) | The session is stopped; a consumer that fails reads as not drained |
 | Capture stop | `stop_bound` (10 s) for the consumers, the merge and its thread's end; a shutdown during it ends it at once | `Stop` returns false with the reason |
 | Capture start after a stop | 1 s for the last run's threads | `Start` fails with `ERROR_INVALID_STATE` |
@@ -335,17 +366,21 @@ seeds to the corpus.
 | `CaptureSinkTest` | A record with its stack, none for a record that makes no row, and the match id of a stack in two parts for both; a refusal counted, a throw counted and the next event decoded, another provider ignored |
 | `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; during the open-handle snapshot a `Stop` returning at once and canceling the start, a second start keeping its capture, also when the first snapshot ends during the second's, a quit; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`) |
 | `CaptureStopTest` | Over the same backend: a stop right after the start, and one during its session calls, that waits for the consumers to attach, one past the attach bound, and one whose consumer ended; two consumers that outlive the stop sharing one deadline, and the later `Stop` still false, also after a failed start and when the shutdown closed the traces; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence and either result, the destructor's stop by name at once; the losses taken from the stop, reported by the user's stop, kept until the next start, and not reported by the shutdown's; a session that fails to stop stopped by name; a consumer that fails during the drain reads as not drained, its error kept until the next start |
-| `CaptureStoreTest` | `Capture` over the same backend: a `Clear` during the merge's last turn; a replaced store freed on the I/O pool, not by the merge, `Clear` or `Start`; `merge_bytes` running and stopped; released channels freed with their losses kept; a stop that ends in its bound beside a merge that does not end, and beside one that runs out of time, which tells the rows left out |
+| `CaptureStoreTest` | `Capture` over the same backend: a `Clear` during the merge's last turn, and one before and after a stop that the merge outlives; a replaced store freed on the I/O pool, not by the merge, `Clear` or `Start`; `merge_bytes` running and stopped; released channels freed with their losses kept; a stop that ends in its bound beside a merge that does not end, and beside one that runs out of time, in the queue or in the window's last rows, which tells the rows left out |
 | `CaptureTest` | `Capture` over the same backend: both threads per start and none after a stop, the destructor and the shutdown; a start right after a stop; the sessions' losses in the view; the flushes; the costly option on, or unavailable after one probe; a stop during the snapshot, during a full queue (the queue's rows and the trailing gap), past its bound and beside another stop; a session that ends by itself; a merge that throws; `Clear` running and stopped |
-| `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object, KCB and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; the images of the start's rundown in stacks and process names; an image load or unload both sessions report, or the kernel's alone; a listed image for rows before its record, and for the new process of a reused PID |
+| `MergeOrderTest`, `MergeFilesTest`, `MergeRegistryTest`, `MergeProcessTest`, `MergeImagesTest`, `MergeNetworkTest` | The merge over synthetic records ([docs/merge.md](docs/merge.md)): each join in both arrival orders, a reused IRP, file key, file object, key object, KCB and PID, equal times, late and early records, gaps, no join across a gap; partial registry paths marked; interleaved threads' filter passes; the images of the start's rundown in stacks and process names; an image load or unload both sessions report, or the kernel's alone; a listed image for rows before its record, and for the new process of a reused PID |
 | `MergeStacksTest` | A user part next to its operation, inside and past the window, before a late operation, across a gap, of a completion, and of two operations of one thread; one without its operation is counted and makes no row |
 | `MergeCommandLineTest` | Command lines of the lengths each build cuts at, cut, whole and of a process that is gone; one read from its own process only; a terminator and half a surrogate pair at the cut |
 | `MergeNamesTest`, `FileRenamesTest`, `UnconfirmedRenamesTest` | A rename seen through the file's other handles and not through a hard link's; a rename without its path or its completion; the name delete that a rename logs, also under another spelling; a name learned since the start over or beside the snapshot's; a reused and a deleted file key |
 | `MergePumpTest` | What a turn takes, stores and reads at most; no late row while one channel is behind |
+| `MergeStackModulesTest` | The same addresses again after a module was loaded, unloaded or replaced there, in another process, after a reused PID, and as a half and a whole stack: each row has the modules of its process and time |
 | `MergeMemoryTest`, `SlotPoolTest`, `LruSlotsTest` | A burst's slots given back while records stay held; what each `MergeBytes` part counts; the text bounds |
 | `HashIndexTest`, `NameTableTest`, `ProcessTrackerTest`, `ModuleListTest` | The merge's tables, their bounds and counters |
 | `EventStoreTest`, `StringPoolTest` | A ring that wraps many times within its limit while a view keeps a released chunk; strings reclaimed; `RetainedBytes` against its formula; a segment that ends at its frames, and the next one's index; readers beside the appender |
+| `StackIndexTest` | Parts told apart by their addresses, modules and length, also those with one hash; the bound |
 | `EventTextTest` | A name for each kind, results, partial and missing paths, cut command lines, fields no source reports |
+| `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a target that cannot be replaced; a canceled and a failed export leave the target as it was and no other file |
+| `CsvRowsTest`, `TextCacheTest` | Each line against one built field by field with nothing kept (`csv_reference.h`), byte for byte: every operation, names with commas, quotes, line breaks, formulas and non-ASCII text, times and durations, across segments; a lone surrogate, an embedded NUL; paths past the cache's bound; what the cache keeps and clears |
 | `FuzzCorpusTest` | The committed seeds to their Kernel-Network events; the classic seeds to their operations, the Image seed also to its fields |
 | `CaptureAdminTest` (`admin`, `qi_capture_admin_test`) | Both sessions deliver a file write in a temp directory, a value set under the test's HKCU key, a child process and loopback UDP, file and registry records with stacks; the open-handle snapshot names a file and a key opened before the start; no session after `Stop`, the destructor and the shutdown; a quit while a start holds the lock stops both sessions by name in a child process. 4 starts each stopped at once drain whole. Each ends with no `qi-` thread after the shutdown. The delivery test warms up without a capture (sockets, a child process, the snapshot, an ETW session with its consumer), printing the handles each part leaves by object type, then captures three times, the second a restart of the first's object. It prints the handles the first capture leaves by object type, whose cause is not known, and expects none from the second and third, and no consumer thread after each |
 | `CaptureRowsAdminTest` (`admin`, `qi_capture_admin_test`) | The whole capture: a file write, a value set, a create, a child process with a 3,000-character command line and a UDP send are rows with path, result, process and stack, the write's with a frame in `ntdll.dll`, loaded long before, and with kernel and user frames, the file and key opened before the start; the write's time between two performance counter reads around it; the costly option starts or reports unavailable; no session or `qi-` thread after a stop, the destructor and the shutdown |

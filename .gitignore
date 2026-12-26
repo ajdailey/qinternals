@@ -60,6 +60,7 @@ desktop.ini
 !/src/pe/README.md
 !/src/query/README.md
 !/src/services/README.md
+!/src/services/docs/capture.md
 !/src/settings/README.md
 !/src/snapshot/README.md
 !/src/startup/README.md

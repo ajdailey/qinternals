@@ -7,6 +7,8 @@ qi_add_core_library(
   src/capture_specs.cpp
   src/capture_stop.cpp
   src/capture_threads.cpp
+  src/csv_exporter.cpp
+  src/csv_rows.cpp
   src/decode_support.cpp
   src/event_chunk.cpp
   src/event_names.cpp
@@ -31,9 +33,11 @@ qi_add_core_library(
   src/record_channel.cpp
   src/record_text.cpp
   src/reorder_window.cpp
+  src/stack_index.cpp
   src/string_pool.cpp
   src/system_capture_backend.cpp
   src/system_capture_environment.cpp
+  src/text_cache.cpp
   src/unconfirmed_renames.cpp)
 target_link_libraries(
   qi_capture
@@ -51,6 +55,8 @@ qi_add_test(
   test/capture_stop_test.cpp
   test/capture_store_test.cpp
   test/capture_test.cpp
+  test/csv_exporter_test.cpp
+  test/csv_rows_test.cpp
   test/event_store_test.cpp
   test/event_text_test.cpp
   test/fuzz_corpus_test.cpp
@@ -59,15 +65,21 @@ qi_add_test(
   test/manifest_decoders_test.cpp
   test/merge_command_line_test.cpp
   test/merge_files_test.cpp
+  test/merge_images_test.cpp
   test/merge_memory_test.cpp
   test/merge_names_test.cpp
+  test/merge_network_test.cpp
   test/merge_order_test.cpp
+  test/merge_process_test.cpp
   test/merge_pump_test.cpp
-  test/merge_registry_process_test.cpp
+  test/merge_registry_test.cpp
+  test/merge_stack_modules_test.cpp
   test/merge_stacks_test.cpp
   test/name_table_test.cpp
   test/record_channel_test.cpp
   test/spsc_queue_test.cpp
+  test/stack_index_test.cpp
+  test/text_cache_test.cpp
   ../../fuzz/etw_payload/etw_payload_fuzz.cpp)
 target_compile_definitions(
   qi_capture_test

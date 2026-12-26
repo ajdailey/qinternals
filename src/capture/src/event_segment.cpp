@@ -1,8 +1,11 @@
 #include "qi/capture/event_segment.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
+#include <span>
 
 namespace qi::capture {
 
@@ -16,9 +19,35 @@ StoredEvent SegmentWriter::Row(const EventDraft& draft) {
   return row;
 }
 
-std::uint32_t SegmentWriter::Frame(const DraftFrame& frame) {
-  const FrameKey key{.address = frame.address,
-                     .module = frame.module != nullptr ? Module(*frame.module) : kNoModule};
+std::span<const std::uint32_t> SegmentWriter::Stack(const DraftStack& stack) {
+  const ModuleVersions versions =
+      stack.modules != nullptr ? stack.modules->Versions() : ModuleVersions{};
+  stack_.clear();
+  for (std::span<const std::uint64_t> rest = stack.addresses; !rest.empty();) {
+    const bool kernel = IsKernelAddress(rest.front());
+    const auto end = std::ranges::find_if(
+        rest, [kernel](std::uint64_t address) { return IsKernelAddress(address) != kernel; });
+    const auto part = rest.first(static_cast<std::size_t>(std::distance(rest.begin(), end)));
+    AddPart({.modules = kernel ? versions.kernel : versions.user, .addresses = part},
+            stack.modules);
+    rest = rest.subspan(part.size());
+  }
+  return stack_;
+}
+
+void SegmentWriter::AddPart(const StackIndex::Key& part, const ModuleSource* modules) {
+  if (stacks_.Find(part, stack_)) {
+    return;
+  }
+  const std::size_t before = stack_.size();
+  for (const std::uint64_t address : part.addresses) {
+    stack_.push_back(Frame(address, modules != nullptr ? modules->ModuleAt(address) : nullptr));
+  }
+  stacks_.Add(part, std::span(stack_).subspan(before));
+}
+
+std::uint32_t SegmentWriter::Frame(std::uint64_t address, const ModuleInfo* module) {
+  const FrameKey key{.address = address, .module = module != nullptr ? Module(*module) : kNoModule};
   if (const std::optional<std::uint32_t> known = frames_.Find(key)) {
     return *known;
   }
@@ -70,7 +99,7 @@ StoreBytes SegmentWriter::RetainedBytes() const noexcept {
           .modules = segment_->modules.RetainedBytes(),
           .frames = segment_->frames.RetainedBytes(),
           .indexes = strings_.RetainedBytes() + processes_.RetainedBytes() +
-                     modules_.RetainedBytes() + frames_.RetainedBytes()};
+                     modules_.RetainedBytes() + frames_.RetainedBytes() + stacks_.RetainedBytes()};
 }
 
 }  // namespace qi::capture

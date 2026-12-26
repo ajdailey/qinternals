@@ -27,7 +27,7 @@ zeros.
 | `performance_clock.h` | The performance counter, its frequency and the system time at one moment |
 | `probes.h` | The probe report ([below](#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
-| `threads.h` | Thread names, listing, start modules, waits and termination, kernel events. Only `src/workers` starts threads |
+| `threads.h` | Thread names, listing, start modules, priority, waits and termination, kernel events. Only `src/workers` starts threads |
 | `stack_capture.h` | Another thread's stack ([below](#stack-capture)) |
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
 | `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
@@ -48,7 +48,7 @@ zeros.
 | `open_file.h` | `OpenFile`: one open of a file that others can still write, replace and delete, or only read (`Sharing::kRead`), for its bytes, its identity, its name on the volume and its signature |
 | `process_image.h` | A process's main image base (`PEB.ImageBaseAddress`), reads of its memory, the region at an address (`VirtualQueryEx`) and its secure and ending flags (`QueryProcessFlags`), for the image comparison. `QueryProcessFlags` fails on a short reply or one whose process ID is not the handle's |
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
-| `files.h`, `folders.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
+| `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
 
@@ -209,9 +209,37 @@ verified on a OneDrive folder).
 
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
-- `WriteFileReplacing` writes a temporary file, flushes it and moves it over the target; the move is
-  tried 10 times 25 ms apart on a sharing violation or access denied. The temporary file is created
-  new, never written through a link.
+- `ReplacingFile` writes a temporary file in parts, flushes it and moves it over the target; the
+  move is tried 10 times 25 ms apart on a sharing violation or access denied. It flushes every
+  16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
+  before each try. The temporary file, `<path>.<pid>.tmp`, is created new, never written through a
+  link, and deleted when the object goes without a move; a process ended first leaves it. The delete
+  has the move's tries, 225 ms in all and not ended by a stop, which fits the shutdown's 3 s join
+  bound. A file that stays is one WARN with its name in the `LogSink` given to `Create`.
+  `WriteFileReplacing` is one write of it, without a log.
+- `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it moves the file to
+  the first free name of `<name> (2)<extension>` to `(999)`, never over an existing file, and returns
+  the path. When no name is free or that move fails too, it deletes the file and returns the
+  replace's error.
+- After `Commit`'s tries, `CommitOrKeep` makes a move to the target's own name that replaces nothing,
+  because the replace fails alike when the temporary file is the one in use, for example by a virus
+  scanner. Each move has `Commit`'s tries, but on `ERROR_SHARING_VIOLATION` a move that replaces
+  nothing goes on, every 25 ms, until 5 s after the first move. A stop ends each wait
+  (`ERROR_CANCELLED`) and deletes the file.
+
+| That move | Then |
+|---|---|
+| Succeeds: the target is gone | The file has the target's name |
+| `ERROR_SHARING_VIOLATION` until the 5 s end: the temporary file is held | It stays, complete, under its temporary name, which is returned with `PlacedFile::held`. The same when a free name finds it held |
+| `ERROR_ALREADY_EXISTS`: the temporary file is free, the target stands | The replace again, then the free names |
+| `ERROR_ACCESS_DENIED` | The free names |
+
+- A file kept under its temporary name is deleted by the next `Create` for the same target in a
+  process with the same PID, the same process included.
+- `CheckReplaceable` finds a target that is read-only or that another program has open, with the
+  same tries as the move. It opens the target without sharing: `MoveFileExW` fails with
+  `ERROR_ACCESS_DENIED` beside a reader that shares delete access too (measured on 26300, NTFS). A
+  program that opens the target after the check still makes the replace fail.
 - `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point
   and checks the final path; `FinalPath::kFollow` follows a junction, for the executable's own
   folder. `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL
@@ -607,7 +635,7 @@ The executable is `qi_native_test` where the area names no other.
 | `CatalogSearchTest`, `DecidingSignatureTest` | Over fake searches: SHA-1 after SHA-256, the catalog that decides among several, a search that fails part way; which of the file's own results are searched for, and that only a catalog that verifies replaces one |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
-| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; `OnLocalDrive` over each form, a share and a pipe in each spelling |
+| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, and leaves nothing without one or after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
 | `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |

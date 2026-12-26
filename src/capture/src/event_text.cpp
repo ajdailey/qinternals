@@ -121,7 +121,23 @@ constexpr std::array kStatusNames{
 constexpr unsigned kDispositionShift = 24;
 constexpr std::uint32_t kOptionsMask = 0x00FFFFFF;
 
-[[nodiscard]] std::wstring Hex(std::uint64_t value) { return std::format(L"0x{:X}", value); }
+// Not through std::format, which is slow for a CSV export of a million rows.
+[[nodiscard]] std::wstring Hex(std::uint64_t value) {
+  constexpr std::wstring_view kDigits = L"0123456789ABCDEF";
+  constexpr unsigned kDigitBits = 4;
+  constexpr unsigned kLastDigit = 0xF;
+  std::wstring text = L"0x";
+  unsigned shift = 0;
+  while ((value >> shift) > kLastDigit) {
+    shift += kDigitBits;
+  }
+  for (;; shift -= kDigitBits) {
+    text.push_back(kDigits.at((value >> shift) & kLastDigit));
+    if (shift == 0) {
+      return text;
+    }
+  }
+}
 
 // The name at `index`, or the number.
 template <std::size_t N>
@@ -182,7 +198,7 @@ class Fields {
     return *this;
   }
   Fields& Number(std::wstring_view name, std::uint64_t value) {
-    return Add(name, std::format(L"{}", value));
+    return Add(name, std::to_wstring(value));
   }
   Fields& Missing(std::wstring_view name) { return Add(name, std::wstring(kNotCaptured)); }
   [[nodiscard]] std::vector<DetailField> Take() && { return std::move(fields_); }

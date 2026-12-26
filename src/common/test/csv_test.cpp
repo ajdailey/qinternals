@@ -1,10 +1,12 @@
 // The shared CSV field: quoting, and the escape of a field a spreadsheet would read as a formula.
 
-#include "qi/cli/csv.h"
+#include "qi/common/csv.h"
 
 #include <gtest/gtest.h>
 
-namespace qi::cli {
+#include <string>
+
+namespace qi {
 namespace {
 
 TEST(CsvTest, QuotesWhatNeedsIt) {
@@ -26,5 +28,15 @@ TEST(CsvTest, AFormulaStartGetsAQuoteMark) {
   EXPECT_EQ(CsvField(L"a=b"), L"a=b");
 }
 
+TEST(CsvTest, Utf8TextBecomesTheSameField) {
+  std::string line = "mock,";
+  AppendCsvField("plain", line);
+  line.push_back(',');
+  AppendCsvField("", line);
+  line.push_back(',');
+  AppendCsvField("=say \"\xC3\xA9\", b", line);
+  EXPECT_EQ(line, "mock,plain,,\"'=say \"\"\xC3\xA9\"\", b\"");
+}
+
 }  // namespace
-}  // namespace qi::cli
+}  // namespace qi

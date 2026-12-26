@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "capture_run.h"
+#include "console_lines.h"
 #include "qi/cli/handles_command.h"
 #include "qi/cli/handles_output.h"
 #include "qi/cli/modules_command.h"
@@ -44,20 +46,12 @@
 
 namespace {
 
-constexpr int kExitOk = 0;
-constexpr int kExitFailure = 1;
-constexpr std::wstring_view kComponent = L"qi";
-
-// Printed when the string table cannot supply a string, so it is not a resource.
-constexpr std::wstring_view kStringMissing = L"qi: cannot read a string resource: ";
-
+using qi::app::kComponent;
+using qi::app::kExitFailure;
+using qi::app::kExitOk;
+using qi::app::kStringMissing;
+using qi::app::WriteLine;
 using qi::native::StandardStream;
-
-// Writes text and CRLF to stdout or stderr.
-[[nodiscard]] bool WriteLine(StandardStream stream, std::wstring text) {
-  text.append(L"\r\n");
-  return qi::native::WriteStandard(stream, text);
-}
 
 // Prints the refusal, if any, and the usage line to stderr; the exit code.
 [[nodiscard]] int Usage(const std::optional<qi::log::UsageError>& error) {
@@ -330,7 +324,7 @@ int wmain(int argc, wchar_t** argv) {
     return Usage(command_line.error());
   }
   if (!command_line->version && !command_line->handles && !command_line->modules &&
-      !command_line->network) {
+      !command_line->network && !command_line->capture) {
     return Usage(std::nullopt);
   }
   // Before any thread starts, for the one command that makes a symbol engine. The others never use
@@ -347,11 +341,15 @@ int wmain(int argc, wchar_t** argv) {
   qi::workers::ConsoleDispatcher dispatcher;
   workers.AddShutdownStep(qi::workers::Phase::kStopNew, L"dispatcher",
                           [&dispatcher] { dispatcher.Close(); });
+  qi::app::CaptureRun capture;
   // A console event runs the shutdown on the system's handler thread; the end-of-run call below
-  // then waits for it to finish.
+  // then waits for it to finish. The first Ctrl+C of qi capture only ends the recording.
   const qi::Result<qi::native::ConsoleControlHandler> console =
-      qi::native::ConsoleControlHandler::Install([&workers, &log](qi::native::ConsoleEvent event) {
+      qi::native::ConsoleControlHandler::Install([&](qi::native::ConsoleEvent event) {
         try {
+          if (command_line->capture && capture.TakeEvent(event, dispatcher)) {
+            return;
+          }
           workers.Shutdown(qi::workers::TriggerFor(event));
         } catch (...) {
           log.Write(qi::LogLevel::kError, kComponent,
@@ -369,6 +367,8 @@ int wmain(int argc, wchar_t** argv) {
     exit_code = Modules(*command_line, log, workers, dispatcher, modules);
   } else if (console && command_line->network) {
     exit_code = Network(*command_line, log, workers, dispatcher, network);
+  } else if (console && command_line->capture) {
+    exit_code = qi::app::Capture(*command_line, log, workers, dispatcher, capture);
   } else if (console) {
     exit_code = Version(*command_line, log, workers, dispatcher, session);
   } else {

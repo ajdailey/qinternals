@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
 #include "qi/native/threads.h"
 
@@ -51,11 +52,14 @@ struct Survivor {
 class ThreadRegistry : public std::enable_shared_from_this<ThreadRegistry> {
  public:
   using Body = std::move_only_function<void(ThreadEntry& self, std::stop_token stop)>;
+  using RaisePriority = std::function<Result<void>(native::ThreadHandle thread)>;
 
   // `log` takes the thread-naming failures; a kAbandonable thread can use it after Workers is
-  // gone, so it is shared. `before_start` is Config::before_thread_start.
-  ThreadRegistry(std::shared_ptr<LogSink> log, std::function<void()> before_start)
-      : log_(std::move(log)), before_start_(std::move(before_start)) {}
+  // gone, so it is shared. `before_start` is Config::before_thread_start, and `raise`
+  // Config::raise_priority.
+  ThreadRegistry(std::shared_ptr<LogSink> log, std::function<void()> before_start,
+                 RaisePriority raise)
+      : log_(std::move(log)), before_start_(std::move(before_start)), raise_(std::move(raise)) {}
   ThreadRegistry(const ThreadRegistry&) = delete;
   ThreadRegistry& operator=(const ThreadRegistry&) = delete;
   ThreadRegistry(ThreadRegistry&&) = delete;
@@ -77,18 +81,34 @@ class ThreadRegistry : public std::enable_shared_from_this<ThreadRegistry> {
   void Close();
   void RequestStop() noexcept { stop_.request_stop(); }
   // Waits on the handles of `group`'s threads until `deadline`, joins the threads that exited,
-  // and returns the rest. A kAbandonable survivor is detached: its entry stays until it ends.
+  // and returns the rest. Before the wait and every 50 ms of it, raises those still running to
+  // normal priority, but for kAbandonable: one in background mode hardly runs while other
+  // processes use every processor, and can enter the mode after a raise. A raise that fails is one
+  // DEBUG line a thread. A kAbandonable survivor is detached: its entry stays until it ends.
   [[nodiscard]] std::vector<Survivor> JoinUntil(std::chrono::steady_clock::time_point deadline,
                                                 JoinGroup group = JoinGroup::kStep3);
 
  private:
+  // A thread a join waits for.
+  struct Waited {
+    ThreadEntry* entry;
+    std::wstring name;
+    // A duplicate, so a terminable worker's Terminate can close the entry's handle meanwhile.
+    Result<native::OwnedThreadHandle> handle;
+    bool exited = false;
+    bool raise_failed = false;
+  };
+
   void Ended(ThreadEntry* entry);
+  // Without mutex_: a thread in background mode can hold it, and runs on once it is raised.
+  void Raise(std::vector<Waited>& waited);
   // Removes entries whose thread has exited, with mutex_ held; the caller joins them after
   // releasing it.
   [[nodiscard]] std::list<ThreadEntry> TakeExited();
 
   std::shared_ptr<LogSink> log_;
   std::function<void()> before_start_;
+  RaisePriority raise_;
   std::stop_source stop_;
   std::mutex mutex_;
   std::list<ThreadEntry> entries_;

@@ -90,6 +90,7 @@ class ModuleSearchTest : public ::testing::Test {
     return *result->rows;
   }
   [[nodiscard]] const std::vector<std::wstring>& headers_read() const { return *paths_; }
+  [[nodiscard]] ModuleSearchSources& sources() { return sources_; }
   [[nodiscard]] int files_opened() const { return files_->counts().opened; }
 
  private:
@@ -122,6 +123,24 @@ TEST_F(ModuleSearchTest, HeadersOnAShareAreReadOnlyWhenTheQueryAsks) {
   EXPECT_EQ(relocation(query), snapshot::Relocation::kNone);
   EXPECT_EQ(headers_read(),
             std::vector<std::wstring>{std::wstring(L"\\\\?\\GLOBALROOT") + kOnShare});
+}
+
+// The result says what is missing of System's mapped files, unless the query leaves them all out.
+TEST_F(ModuleSearchTest, SystemsMissingMappedFilesAreInTheResult) {
+  const auto note = [this](const ModuleQuery& query) {
+    return RunModuleSearch(sources(), query, std::nullopt, {}, std::stop_token())
+        .value_or(ModuleSearchResult{})
+        .system_views;
+  };
+  ModuleQuery unmapped;
+  unmapped.mapped_views = false;
+  ModuleQuery relocated;
+  relocated.relocated_only = true;
+  const SystemViewsNote failed = note({});
+  EXPECT_EQ(failed.read, snapshot::SystemViewsRead::kFailed);
+  EXPECT_NE(failed.error.find(L"mock"), std::wstring::npos);
+  EXPECT_EQ(note(unmapped), SystemViewsNote{});
+  EXPECT_EQ(note(relocated), SystemViewsNote{});
 }
 
 // A file on a share is checked too: the user asked.

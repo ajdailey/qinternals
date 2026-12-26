@@ -35,6 +35,7 @@ struct OpenObjects {
   std::vector<OpenObject> files;  // By object; NT paths.
   std::vector<OpenObject> keys;   // By object; NT key names.
   std::size_t handles = 0;        // File and key handles in the handle table.
+  std::size_t given_up = 0;       // Name queries that ran past kOpenObjectNameWait.
   // The processes running once the objects were read. Empty when the list could not be read: the
   // kernel session's rundown then names them, without create times.
   std::vector<KnownProcess> processes{};

@@ -18,8 +18,10 @@
 #include <utility>
 #include <vector>
 
+#include "mock_modules.h"
 #include "qi/capture/event.h"
 #include "qi/capture/event_segment.h"
+#include "qi/capture/stack_index.h"
 #include "qi/capture/string_pool.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/workers/shutdown.h"
@@ -48,14 +50,13 @@ constexpr std::uint64_t kModuleBytes = 0x1000;
 void AppendNumbered(EventStore& store, std::uint64_t number, const ProcessInfo& process,
                     const ModuleInfo& module) {
   const std::wstring path = std::format(L"\\Device\\Mock\\{}", number % kPaths);
-  const std::array frames{
-      DraftFrame{.address = module.base + (number % kOffsets), .module = &module},
-      DraftFrame{.address = number % kOffsets}};
+  const std::array<std::uint64_t, 2> stack{module.base + (number % kOffsets), number % kOffsets};
+  const test::OneModule modules(module);
   store.Append({.fields = {.time = static_cast<std::int64_t>(number), .kind = EventKind::kFileRead},
                 .process = &process,
                 .path = path,
                 .detail = {},
-                .frames = std::span(frames).first(number % 3)});
+                .stack = {.addresses = std::span(stack).first(number % 3), .modules = &modules}});
 }
 
 [[nodiscard]] bool IsNumbered(const EventRow& row, std::uint64_t number) {
@@ -202,8 +203,9 @@ TEST(EventStoreTest, RetainedBytesIsTheSumOfItsBlocks) {
   EXPECT_EQ(bytes.modules, EventSegment::kModuleBlock * sizeof(ModuleRow));
   EXPECT_EQ(bytes.frames, EventSegment::kFrameBlock * sizeof(FrameRow));
   // Strings: 1,003 of 2,048 slots of 8 bytes. Processes and modules: 64 slots of 16. Frames: 200
-  // of 512 slots of 24.
-  EXPECT_EQ(bytes.indexes, (2048U * 8) + (2 * 64U * 16) + (512U * 24));
+  // of 512 slots of 24. Stack parts: 200 of 1,024 slots of 8, their 900 words in one block.
+  EXPECT_EQ(bytes.indexes, (2048U * 8) + (2 * 64U * 16) + (512U * 24) + (1024U * 8) +
+                               (StackIndex::kBlockWords * 8));
   EXPECT_EQ(bytes.Total(), bytes.chunks + bytes.strings + bytes.processes + bytes.modules +
                                bytes.frames + bytes.indexes);
 }
@@ -227,9 +229,16 @@ TEST(EventStoreTest, ASegmentsChunksShareItsTablesAndEveryOnesAreCounted) {
 // Row `number`, whose one frame no other row has.
 void AppendNewFrame(EventStore& store, std::uint64_t number) {
   const ProcessInfo process = MockProcess();
-  const ModuleInfo module = MockModule();
-  const std::array frame{DraftFrame{.address = kModuleBase + number, .module = &module}};
-  store.Append({.fields = {}, .process = &process, .path = {}, .detail = {}, .frames = frame});
+  constexpr std::uint64_t kEveryRow = 0x1'0000'0000;
+  ModuleInfo module = MockModule();
+  module.size = kEveryRow;
+  const std::array<std::uint64_t, 1> address{kModuleBase + number};
+  const test::OneModule modules(module);
+  store.Append({.fields = {},
+                .process = &process,
+                .path = {},
+                .detail = {},
+                .stack = {.addresses = address, .modules = &modules}});
 }
 
 TEST(EventStoreTest, ASegmentEndsAtItsFramesAndTheNextStartsWithAnIndexForAsMany) {
@@ -274,19 +283,18 @@ TEST(EventStoreTest, ASmallStoreKeepsNoIndexAheadOfItsFrames) {
   EventStore store{{.bytes = kLimit}};
   const ProcessInfo process;
   const ModuleInfo module;
+  const test::OneModule modules(module);
   constexpr std::uint64_t kFull = 10'000;  // The limit is reached by then.
   std::uint64_t least = kRows;
   std::uint64_t address = kModuleBase;
   for (std::uint64_t i = 0; i < kRows; ++i) {
-    std::array<DraftFrame, kRowFrames> frames;
-    for (DraftFrame& frame : frames) {
-      frame = {.address = address++, .module = &module};
-    }
+    std::array<std::uint64_t, kRowFrames> stack{};
+    std::ranges::generate(stack, [&address] { return address++; });
     store.Append({.fields = {.kind = EventKind::kFileRead},
                   .process = &process,
                   .path = {},
                   .detail = {},
-                  .frames = frames});
+                  .stack = {.addresses = stack, .modules = &modules}});
     if (i >= kFull) {
       least = std::min(least, store.Stored() - store.Discarded());
     }

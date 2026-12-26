@@ -73,6 +73,11 @@
 // version.
 #define IDS_FACTS_LINE 385
 #define IDS_FACTS_CSV_HEADER 386  // The columns after those of IDS_MODULES_CSV_HEADER.
+// qi modules: what it leaves out of System's mapped files.
+#define IDS_VIEWS_FAILED 479  // {}: the error.
+#define IDS_VIEWS_INCOMPLETE 480
+#define IDS_VIEWS_NONE_NAMED 481
+#define IDS_VIEWS_UNNAMED 482  // {}: files.
 // qi network.
 // {0} process, {1} PID, {2} protocol, {3} local, {4} remote, {5} state, {6} service.
 #define IDS_NETWORK_LINE 420
@@ -101,6 +106,43 @@
 #define IDS_TCP_LAST_ACK 449
 #define IDS_TCP_TIME_WAIT 450
 #define IDS_TCP_DELETE_TCB 451
+// qi capture, on stderr.
+#define IDS_CAPTURE_RECORDING 460
+#define IDS_CAPTURE_RECORDING_FOR 461  // {}: --seconds.
+#define IDS_CAPTURE_COSTLY 462         // {}: why --costly has no effect.
+#define IDS_CAPTURE_PROGRESS 463       // {0} seconds, {1} IDS_CAPTURE_EVENTS, {2} lost.
+#define IDS_CAPTURE_COUNTS 464         // {0} seconds, {1} IDS_CAPTURE_EVENTS.
+#define IDS_CAPTURE_DISCARDED 465      // {}: events.
+#define IDS_CAPTURE_LOSSES 466         // {}: IDS_CAPTURE_LOST_*, separated by commas.
+#define IDS_CAPTURE_ENDED 467          // {}: the reason.
+#define IDS_CAPTURE_INCOMPLETE 468     // {}: the reason.
+#define IDS_CAPTURE_WRITING 469        // {}: the file.
+#define IDS_CAPTURE_WRITTEN 470        // {0} rows, {1} the file.
+#define IDS_CAPTURE_EXPORT_FAILED 471  // {0} the file, {1} the error.
+#define IDS_CAPTURE_NOT_WRITTEN 472    // {}: the file.
+#define IDS_CAPTURE_CANCEL_HINT 473
+#define IDS_CAPTURE_CANCELED 474
+#define IDS_CAPTURE_FAILED 475       // {}: the error.
+#define IDS_CAPTURE_STOP_FAILED 476  // {}: the error.
+#define IDS_CAPTURE_ADMINISTRATOR 477
+#define IDS_CAPTURE_FOLDER 478             // {}: the -o value.
+#define IDS_CAPTURE_READ_ONLY 490          // {}: the Windows error code.
+#define IDS_CAPTURE_IN_USE 491             // {}: the Windows error code.
+#define IDS_CAPTURE_EVENTS 492             // {}: events.
+#define IDS_CAPTURE_LOST_DROPPED 493       // {}: events.
+#define IDS_CAPTURE_LOST_UNREADABLE 494    // {}: events.
+#define IDS_CAPTURE_LOST_EVENTS 495        // {}: events.
+#define IDS_CAPTURE_LOST_BUFFERS 496       // Buffers lost, with no count of their events.
+#define IDS_CAPTURE_RECORDING_FOR_ONE 497  // The singular forms.
+#define IDS_CAPTURE_EVENT 498
+#define IDS_CAPTURE_DISCARDED_ONE 499
+#define IDS_CAPTURE_WRITTEN_ONE 500    // {}: the file.
+#define IDS_CAPTURE_NO_FOLDER 501      // {}: the Windows error code.
+#define IDS_CAPTURE_ACCESS_DENIED 502  // {}: the Windows error code.
+#define IDS_CAPTURE_DISK_FULL 503      // {}: the Windows error code.
+#define IDS_CAPTURE_FILE_REFUSED 504   // {0} the -o value, {1} one of the five problems.
+#define IDS_CAPTURE_KEPT 505           // {0} the -o value, {1} the file written instead.
+#define IDS_CAPTURE_HELD 506           // {0} the -o value, {1} the finished file's temporary path.
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

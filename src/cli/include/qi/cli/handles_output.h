@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-#include "qi/cli/csv.h"
+#include "qi/common/csv.h"
 #include "qi/common/expected.h"
 #include "qi/names/handle_name.h"
 #include "qi/query/regex_error.h"

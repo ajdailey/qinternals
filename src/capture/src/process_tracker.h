@@ -106,6 +106,11 @@ class ProcessTracker {
   [[nodiscard]] const ModuleInfo* ModuleAt(const ProcessInstance& process,
                                            std::uint64_t address) const;
 
+  // Of the lists that ModuleAt looks in.
+  [[nodiscard]] ModuleVersions VersionsOf(const ProcessInstance& process) const noexcept {
+    return {.user = process.modules.version(), .kernel = kernel_modules_.version()};
+  }
+
   // Records were lost at `time`: a PID that had ended before it may be another process after it.
   void Gap(std::int64_t time) noexcept { gap_ = time; }
 

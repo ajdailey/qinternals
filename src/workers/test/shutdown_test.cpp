@@ -273,9 +273,9 @@ TEST(ShutdownTest, AnUntilReleaseThreadOutlivesTheJoinAndStopsAfterStepFive) {
   EXPECT_TRUE(test_support::QiThreadsAfter(milliseconds(5000)).empty());
 }
 
-// Child: a task that ignores its stop token outlives the 5 s join bound. The process logs a WARN
-// line for it with its stack, runs steps 4 and 5, and ends with kShutdownIncompleteExitCode.
-TEST(JoinExpiryChild, DISABLED_IgnoresStop) {
+// Child: a task that ignores its stop token outlives the join bound of `trigger`. The process logs
+// a WARN line for it with its stack, runs steps 4 and 5, and ends with kShutdownIncompleteExitCode.
+void RunIgnoresStopChild(Trigger trigger) {
   RecordingLogSink log(true);
   Workers workers({}, log);
   workers.AddShutdownStep(Phase::kStopSessions, L"sessions",
@@ -291,8 +291,24 @@ TEST(JoinExpiryChild, DISABLED_IgnoresStop) {
   const auto start = std::chrono::steady_clock::now().time_since_epoch();
   std::fputws(std::format(L"shutdown-start {}\n", start.count()).c_str(), stderr);
   std::fflush(stderr);
-  workers.Shutdown(Trigger::kRunEnd);
+  workers.Shutdown(trigger);
   ADD_FAILURE() << "the shutdown returned";
+}
+
+TEST(JoinExpiryChild, DISABLED_IgnoresStop) { RunIgnoresStopChild(Trigger::kRunEnd); }
+
+TEST(JoinExpiryChild, DISABLED_IgnoresStopAtConsoleClose) {
+  RunIgnoresStopChild(Trigger::kConsoleClose);
+}
+
+TEST(JoinExpiryChild, DISABLED_IgnoresStopAtLogoff) { RunIgnoresStopChild(Trigger::kLogoff); }
+
+TEST(JoinExpiryChild, DISABLED_IgnoresStopAtSystemShutdown) {
+  RunIgnoresStopChild(Trigger::kSystemShutdown);
+}
+
+TEST(JoinExpiryChild, DISABLED_IgnoresStopAtEndSession) {
+  RunIgnoresStopChild(Trigger::kEndSession);
 }
 
 // The text after `prefix` to the end of its line in `output`; empty when `prefix` is missing.
@@ -337,6 +353,27 @@ TEST(ShutdownTest, JoinExpiryReportsTheSurvivorAndEndsTheProcess) {
   const std::chrono::steady_clock::time_point started{
       std::chrono::steady_clock::duration(std::stoll(start))};
   EXPECT_LT(child->ended - started, kExpiryBound);
+}
+
+// Windows can end the process about 5 s after these events: the sessions are stopped by then.
+TEST(ShutdownTest, JoinExpiryLeavesTimeForTheSessionsWhereWindowsCanEndTheProcess) {
+  constexpr std::chrono::seconds kSystemBound{5};
+  for (const wchar_t* name : {L"IgnoresStopAtConsoleClose", L"IgnoresStopAtLogoff",
+                              L"IgnoresStopAtSystemShutdown", L"IgnoresStopAtEndSession"}) {
+    const Result<test_support::ChildOutcome> child = test_support::RunThisExecutable(
+        test_support::DisabledTestArguments(L"JoinExpiryChild", name), kChildBound);
+    ASSERT_TRUE(child.has_value()) << ::testing::PrintToString(child.error().ToString());
+    const std::string& output = child->output;
+    EXPECT_EQ(child->exit_code, kShutdownIncompleteExitCode) << output;
+    EXPECT_NE(output.find("WARN shutdown: qi-io-1 still running after 3000 ms"), std::string::npos)
+        << output;
+    EXPECT_NE(output.find("INFO sessions stopped"), std::string::npos) << output;
+    const std::string start = ValueAfter(output, "shutdown-start ");
+    ASSERT_FALSE(start.empty()) << output;
+    const std::chrono::steady_clock::time_point started{
+        std::chrono::steady_clock::duration(std::stoll(start))};
+    EXPECT_LT(child->ended - started, kSystemBound);
+  }
 }
 
 // Child: one thread parks in its start-up TLS callback holding the loader lock; another returns

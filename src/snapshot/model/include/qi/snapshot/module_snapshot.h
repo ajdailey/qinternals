@@ -88,6 +88,15 @@ struct ModuleRow {
   friend bool operator==(const ModuleRow&, const ModuleRow&) = default;
 };
 
+// How far System's user-mode views were read.
+enum class SystemViewsRead : std::uint8_t {
+  kRead,        // Every named view is listed.
+  kIncomplete,  // The rundown was not Complete (etw::RundownCounts): a view or its name can be
+                // missing.
+  kNoneNamed,   // A complete one that named none of them, or had none.
+  kFailed,      // None is listed.
+};
+
 // A process of a module snapshot, with the reason its region walk failed, if it did.
 struct ModuleProcess {
   ProcessKey key{};
@@ -97,10 +106,9 @@ struct ModuleProcess {
   // System only: the driver list failed because every driver address is withheld (a token
   // without administrator rights).
   bool drivers_withheld = false;
-  // System only: why its user-mode views are not listed; "incomplete" when the rundown was not
-  // Complete (etw::RundownCounts), so a view or its name can be missing; "no view named" when it
-  // was and named none of them, or had none; empty when every named view is listed.
-  std::wstring views_failure{};
+  // System only.
+  SystemViewsRead views = SystemViewsRead::kRead;
+  std::wstring views_failure{};  // The error of kFailed.
   // System only: its user-mode views left out because the rundown gave them no name.
   std::size_t unnamed_views = 0;
 

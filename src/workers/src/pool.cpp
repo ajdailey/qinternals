@@ -109,7 +109,8 @@ void Pool::Run(ThreadEntry& self, const std::stop_token& stop) {
   });
   for (QueuedTask& task : left) {
     registry_->SetTask(&self, task.operation->name);
-    RunTask(*task.operation, task.body, task.background, StoppedBefore::kSkip, *log_);
+    // The shutdown waits for it: never in background mode.
+    RunTask(*task.operation, task.body, false, StoppedBefore::kSkip, *log_);
   }
 }
 

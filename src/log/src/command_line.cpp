@@ -1,7 +1,11 @@
 #include "qi/log/command_line.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
+#include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -128,6 +132,72 @@ namespace {
   return true;
 }
 
+// The whole decimal number `text`, from 1; nullopt for anything else.
+[[nodiscard]] std::optional<std::uint32_t> SecondsOf(std::wstring_view text) {
+  constexpr std::uint64_t kTen = 10;
+  std::uint64_t value = 0;
+  for (const wchar_t c : text) {
+    if (c < L'0' || c > L'9') {
+      return std::nullopt;
+    }
+    value = value * kTen + static_cast<std::uint64_t>(c - L'0');
+    if (value > std::numeric_limits<std::uint32_t>::max()) {
+      return std::nullopt;
+    }
+  }
+  return value == 0 ? std::nullopt : std::optional(static_cast<std::uint32_t>(value));
+}
+
+// Whether `path` names a file that ends in .csv, in any case.
+[[nodiscard]] bool IsCsv(std::wstring_view path) {
+  constexpr std::wstring_view kExtension = L".csv";
+  return path.size() > kExtension.size() &&
+         std::ranges::equal(path.substr(path.size() - kExtension.size()), kExtension,
+                            [](wchar_t given, wchar_t lower) {
+                              return given == lower ||
+                                     (given >= L'A' && given <= L'Z' &&
+                                      static_cast<wchar_t>(given - L'A' + L'a') == lower);
+                            });
+}
+
+// One argument after "capture" at `it`, as ParseHandlesArgument. The command takes no pattern.
+[[nodiscard]] std::expected<bool, UsageError> ParseCaptureArgument(
+    std::span<const std::wstring_view>::iterator& it,
+    std::span<const std::wstring_view>::iterator end, CaptureArguments& capture) {
+  const std::wstring_view argument = *it;
+  if (argument == L"--costly") {
+    capture.costly = true;
+    return true;
+  }
+  if (argument == L"--no-stacks") {
+    capture.no_stacks = true;
+    return true;
+  }
+  if (argument != L"-o" && argument != L"--seconds") {
+    return false;
+  }
+  if (std::next(it) == end) {
+    return std::unexpected(
+        UsageError{.problem = UsageProblem::kMissingValue, .argument = std::wstring(argument)});
+  }
+  const std::wstring_view value = *++it;
+  if (argument == L"-o") {
+    if (!IsCsv(value)) {
+      return std::unexpected(
+          UsageError{.problem = UsageProblem::kNotCsv, .argument = std::wstring(value)});
+    }
+    capture.output = value;
+    return true;
+  }
+  const std::optional<std::uint32_t> seconds = SecondsOf(value);
+  if (!seconds) {
+    return std::unexpected(
+        UsageError{.problem = UsageProblem::kBadSeconds, .argument = std::wstring(value)});
+  }
+  capture.seconds = *seconds;
+  return true;
+}
+
 }  // namespace
 
 std::expected<CommandLine, UsageError> ParseCommandLine(
@@ -174,6 +244,15 @@ std::expected<CommandLine, UsageError> ParseCommandLine(
       if (!*parsed) {
         return std::unexpected(Unknown(argument));
       }
+    } else if (line.capture) {
+      const std::expected<bool, UsageError> parsed =
+          ParseCaptureArgument(it, arguments.end(), *line.capture);
+      if (!parsed) {
+        return std::unexpected(parsed.error());
+      }
+      if (!*parsed) {
+        return std::unexpected(Unknown(argument));
+      }
     } else if (argument == L"--version" && program == Program::kQi) {
       line.version = true;
     } else if (argument == L"handles" && program == Program::kQi && !line.version) {
@@ -182,6 +261,8 @@ std::expected<CommandLine, UsageError> ParseCommandLine(
       line.modules.emplace();
     } else if (argument == L"network" && program == Program::kQi && !line.version) {
       line.network.emplace();
+    } else if (argument == L"capture" && program == Program::kQi && !line.version) {
+      line.capture.emplace();
     } else if (argument == kRestartEventOption && program == Program::kQinternals &&
                std::next(it) != arguments.end()) {
       line.restart_event = *++it;

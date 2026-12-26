@@ -4,19 +4,22 @@ Asynchronous adapters between the controllers and the components: each method st
 call on the right `Workers` pool and delivers the result to the controller thread through the
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
 restart](#elevated-restart)), `qi-file-location` ([Open File Location](#open-file-location)),
-`qi-names` and `qi-token-sid` ([HandleService](#handleservice)). The program's `Enricher`, which the
+`qi-names` and `qi-token-sid` ([HandleService](#handleservice)), and `qi-capture-names`
+([CaptureService](docs/capture.md)). The program's `Enricher`, which the
 services are given, starts `qi-verify-<n>` for a check of a file,
 [NetworkService](#networkservice) starts `qi-dns-<n>` (its `AddressNames`) and
-[NetworkCountersService](#network-counters) starts `qi-etw-network` (its session's consumer).
+[NetworkCountersService](#network-counters) starts `qi-etw-network` (its session's consumer). A
+capture starts its own threads ([capture README](../capture/README.md)).
 
 ## Dependencies
 
-`services` links the components (`etw`, `snapshot`, `history`, `names`, `paths`, `query`, `enrich`,
-`log`, `settings`, `startup`) and `native` `PRIVATE`, and the model libraries (`snapshot_model`,
-`history_model`, `names_model`, `query_model`, `enrich_model`) `PUBLIC`, with `common` and `workers`. A controller
-can therefore use the values a component produces but cannot name a component call: a component
-header does not compile in `controllers` (planted case `controller-component-include`). Public
-headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futures`).
+`services` links the components (`capture`, `etw`, `snapshot`, `history`, `names`, `paths`, `query`,
+`enrich`, `log`, `settings`, `startup`) and `native` `PRIVATE`, and the model libraries
+(`snapshot_model`, `history_model`, `names_model`, `query_model`, `enrich_model`) `PUBLIC`, with
+`common` and `workers`. A controller can therefore use the values a component produces but cannot
+name a component call: a component header does not compile in `controllers` (planted case
+`controller-component-include`). Public headers hold no `std::future` or its relatives (Semgrep
+`controller-api-no-futures`).
 
 ## Operations
 
@@ -26,7 +29,8 @@ headers hold no `std::future` or its relatives (Semgrep `controller-api-no-futur
 | `busy.h` | `ActivityCounts`, `BusyGuard`, `Busy` |
 | `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
 | `handle_service.h` | `HandleService`, `HandleQuery`, `FoundHandle`, `HandleBatch`, `HandleSearchResult`, `MakeHandleService` |
-| `module_service.h` | `ModuleService`, `ModuleQuery`, `ModuleOrder`, `FoundModule`, `ModuleFailure`, `ModuleSearchResult`, `MakeModuleService` |
+| `module_service.h` | `ModuleService`, `ModuleQuery`, `ModuleOrder`, `FoundModule`, `ModuleFailure`, `SystemViewsNote`, `ModuleSearchResult`, `MakeModuleService` |
+| `capture_service.h` | `CaptureService`, `CaptureStart`, `CaptureUpdate`, `CaptureStatus`, `CaptureLosses`, `CostlyRows`, `ExportProgress`, `ExportedFile`, `MakeCaptureService` ([CaptureService](docs/capture.md)) |
 | `checked_file.h`, `verdict_text.h` | `CheckedFile`, the file of a row; the words of a verdict and of a module's path ([Verdict words](#verdict-words)) |
 | `dotnet_service.h` | `DotNetService`, `MakeDotNetService` |
 | `file_facts_service.h` | `FileFactsService`, `FileFactsFeed`, `FileWants`, `FileAnswer`, `MakeFileFactsService` |
@@ -79,6 +83,7 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `handle auto-refresh tick`, `module auto-refresh tick` | `HandleService::RunEvery`, `ModuleService::RunEvery` |
 | `network watch` | `NetworkService::Watch` |
 | `network list counters`, `process list counters` | `NetworkCountersService::Count`: the update of each subscriber |
+| `capture update`, `capture export progress` | `CaptureService::Start`: the state; `CaptureService::Export`: the rows written |
 | `network counters last stop` | `NetworkCountersService::Stop`: the last subscriber's, which stops the session when it runs |
 
 ## ProcessService
@@ -161,6 +166,11 @@ its filters (`ModuleFilter`) show:
 | `file` | The mapped file as a drive or UNC path, for Open File Location: from the NT path, else the loader path; empty without one |
 | `facts` | The signature and version of the file, for a query with a `check`; null for a row without a file |
 | `failure` | Why the process's modules could not be read. Such a row stands for its process under `failed_processes`, while neither a pattern nor `relocated_only` filters the rows |
+
+`ModuleSearchResult::system_views` states what the rows leave out of the files mapped into the
+System process: that the views could not be read, with the error, that some may be missing, that
+none has a name, or how many have none. It is empty where System is outside the query, has a failure
+of its own, or the query lists no mapped view.
 
 `share_headers` also reads the image headers of files on a share ([snapshot
 README](../snapshot/README.md#module-snapshot)). `qi modules` sets it. The GUI does not: Auto-refresh
@@ -488,6 +498,11 @@ states none: a component's own timer or thread holds no busy guard.
 | `arrange new pair` | Continuous | `ProcessService::Arrange` without one: a new snapshot pair |
 | `system history` | Continuous | `ProcessService::ReadSystemHistory` |
 | `process history` | Continuous | `ProcessService::ReadProcessHistory` |
+| `capture start`, `capture stop` | Busy | `CaptureService::Start`; `CaptureService::Stop` with a busy guard: the user's stop |
+| `capture end` | Continuous | `CaptureService::Stop` without one: a capture that ended by itself |
+| `capture export` | Busy | `CaptureService::Export` |
+| `capture updates` | Continuous | `CaptureService`'s 100 ms timer while a capture runs |
+| `capture-names` | Continuous | `CaptureService`'s terminable `qi-capture-names` thread |
 | `handle search` | Busy | `HandleService::Search` with a busy guard: Search, Refresh |
 | `handle refresh` | Continuous | `HandleService::Search` without one: Auto-refresh, the lower pane |
 | `handle sort` | Busy | `HandleService::Sort` with a busy guard: a header click, Show NT Paths |
@@ -543,6 +558,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `arrange endpoint snapshot` | Continuous | `NetworkService::Arrange` without one: a new snapshot |
 | `address names` | Continuous | `NetworkService::Resolve`: the addresses of the rows shown |
 | `dns-{}` | Continuous | `enrich::AddressNames`' `qi-dns-<n>` threads: one lookup at a time |
+| `qi capture startup` | Continuous | `qi capture`: `startup::Start`, the stale session cleanup, the probes and `MakeCaptureService` |
 | `qi network startup` | Continuous | `qi network`: `startup::Start`, the probes and `MakeNetworkService` |
 | `network counters start` | Continuous | `NetworkCountersService::Count`: the session's start |
 | `network counters join` | Continuous | `NetworkCountersService::Count`: a subscriber joining a running session |
@@ -566,7 +582,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
 | `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, one with a check and its progress, a loaded DLL renamed behind its path, the timer; the two `ntdll.dll` files of a 32-bit child |
-| `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks |
+| `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks; what is missing of System's mapped files, and nothing for a query that leaves them out |
+| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file |
 | `FileFactsServiceTest` | A feed's answers in few deliveries, dropped requests and an ended feed, which answers last, a mapped file on a share by itself and asked for, a loader path there never, a held check with a cancel and the shutdown |
 | `ProcessFileTest` | On this system: a program that renamed its running file after a snapshot read its path is checked by the file it runs |
 | `MappedNamesTest` | When the path of a row names another file than the mapped one; no path that can lead to a server or a pipe is opened; on shares, server, share and path decide |

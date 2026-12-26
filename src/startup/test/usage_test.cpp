@@ -22,6 +22,12 @@ TEST(UsageTest, PrintsTheRefusalThenTheUsageLine) {
   EXPECT_EQ(
       UsageLines(log::UsageError{.problem = log::UsageProblem::kMissingValue, .argument = L"-p"}),
       (std::vector<std::wstring>{L"test: -p needs a value", L"usage: test"}));
+  EXPECT_EQ(
+      UsageLines(log::UsageError{.problem = log::UsageProblem::kNotCsv, .argument = L"a.qic"}),
+      (std::vector<std::wstring>{L"test: a.qic is not .csv", L"usage: test"}));
+  EXPECT_EQ(
+      UsageLines(log::UsageError{.problem = log::UsageProblem::kBadSeconds, .argument = L"0"}),
+      (std::vector<std::wstring>{L"test: 0 is not seconds", L"usage: test"}));
 }
 
 }  // namespace

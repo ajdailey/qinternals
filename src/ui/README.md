@@ -402,6 +402,8 @@ rows under the elevation banner. `WindowMoves` places the controls in one step (
 - Processes not read: their rows show while neither a pattern nor Relocated only filters the list,
   since they have no path to match; the progress row counts them after every search. System's reason
   in a run without administrator rights is that the driver list needs them.
+- System's mapped files: after a search that lists mapped views, the progress row also states why
+  some are missing, or how many have no name (`ModulesState::system_views`).
 - Modules, on the Handles tab's Find bar, takes Find's pattern and the `.*` toggle to the Modules tab
   and searches there, so Find Handle or DLL reaches both.
 - Accessible names: Find, the `.*` toggle, Type, the Modules button, Auto-refresh, the progress bar
@@ -524,7 +526,10 @@ Window close, File > Exit (which posts `WM_CLOSE`) and `WM_ENDSESSION` cancel th
 stop the controllers (every command disabled, no result applied), cancel the icon loads, then
 close the dialogs. Close and Exit destroy the window, the message loop ends on `WM_QUIT`, and
 `RunProgram` runs `Workers::Shutdown` with the window's trigger. `WM_ENDSESSION` runs
-`Workers::Shutdown(kEndSession)` before it returns, since Windows ends the process when it does.
+`Workers::Shutdown(kEndSession)` before it returns, since Windows can end the process when it does.
+Its join takes at most 3 s of the 5 s Windows gives the message
+([workers](../workers/README.md#join-expiry)); the window's own part waits for nothing.
+`WM_QUERYENDSESSION` returns TRUE at once.
 `App` is destroyed after the shutdown: queued tasks use the services it holds.
 
 ## Resources
