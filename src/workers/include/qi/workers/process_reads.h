@@ -53,8 +53,9 @@ class BoundedProcessReads final : public ProcessReads {
   static constexpr std::size_t kMostResting = 1024;
 
   explicit BoundedProcessReads(TerminableWorker& worker,
-                               std::chrono::steady_clock::duration rest = kRest) noexcept
-      : worker_(&worker), rest_(rest) {}
+                               std::chrono::steady_clock::duration rest = kRest,
+                               std::size_t most_resting = kMostResting)
+      : worker_(&worker), rest_(rest), most_resting_(most_resting) {}
 
   [[nodiscard]] Result<void> Run(const ProcessKey& process, Read read,
                                  const std::stop_token& stop) override;
@@ -65,6 +66,7 @@ class BoundedProcessReads final : public ProcessReads {
 
   TerminableWorker* worker_;
   std::chrono::steady_clock::duration rest_;
+  std::size_t most_resting_;
   std::mutex mutex_;
   std::map<ProcessKey, std::chrono::steady_clock::time_point> resting_;  // Until when.
 };

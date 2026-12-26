@@ -255,13 +255,14 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
     images.push_back(image_at(base, true));
   }
   // The base the PEB names, which the process writes, when no mapping of the file is there.
-  if (const Result<std::uint64_t> peb_base =
-          ReadThrough<std::uint64_t>(*reads_, process, stop,
-                                     [&owned](const native::SystemCalls& calls) {
-                                       return native::QueryImageBase(owned->get(), calls);
-                                     });
-      peb_base && !std::ranges::contains(mapped, *peb_base)) {
+  const Result<std::uint64_t> peb_base = ReadThrough<std::uint64_t>(
+      *reads_, process, stop, [&owned](const native::SystemCalls& calls) {
+        return native::QueryImageBase(owned->get(), calls);
+      });
+  if (peb_base && !std::ranges::contains(mapped, *peb_base)) {
     images.push_back(image_at(*peb_base, false));
+  } else if (!peb_base && workers::WasGivenUp(peb_base.error())) {
+    images.push_back({.read = {}, .mapped = false, .not_read = peb_base.error()});
   }
   if (images.empty() && Ending(*owned)) {
     return std::unexpected(detail::ExitedError(L"memory"));

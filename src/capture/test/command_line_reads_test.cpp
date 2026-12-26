@@ -35,21 +35,23 @@ using Reads = std::shared_ptr<CommandLineReads>;
   return RunningCommandLine{.create_time = pid, .text = L"mock"};
 }
 
+constexpr std::uint32_t kPid = 100;
+constexpr std::uint32_t kNext = 104;
+
 TEST(CommandLineReadsTest, EachAskHasItsAnswerFromOneDrain) {
   int starts = 0;
   const Reads reads = Make(LineOf, starts);
-  EXPECT_TRUE(reads->Ask(1, 100));
-  EXPECT_TRUE(reads->Ask(2, 104));
+  EXPECT_TRUE(reads->Ask(1, kPid));
+  EXPECT_TRUE(reads->Ask(2, kNext));
   EXPECT_EQ(starts, 1);
   EXPECT_TRUE(reads->Take().empty());
   reads->Drain({});
   const std::vector<CommandLineReads::Answer> answers = reads->Take();
   ASSERT_EQ(answers.size(), 2U);
   EXPECT_EQ(answers.at(1).ticket, 2U);
-  ASSERT_TRUE(answers.at(1).line);
-  EXPECT_EQ(answers.at(1).line->create_time, 104U);
+  EXPECT_EQ(answers.at(1).line.value_or(RunningCommandLine{}).create_time, kNext);
   EXPECT_TRUE(reads->Take().empty());
-  EXPECT_TRUE(reads->Ask(3, 108));
+  EXPECT_TRUE(reads->Ask(3, kNext));
   EXPECT_EQ(starts, 2);
 }
 
@@ -57,27 +59,27 @@ TEST(CommandLineReadsTest, OnePastTheMostIsNotAsked) {
   int starts = 0;
   const Reads reads = Make(LineOf, starts);
   for (std::size_t i = 0; i < CommandLineReads::kMostAsked; ++i) {
-    ASSERT_TRUE(reads->Ask(i, 100));
+    ASSERT_TRUE(reads->Ask(i, kPid));
   }
-  EXPECT_FALSE(reads->Ask(CommandLineReads::kMostAsked, 100));
+  EXPECT_FALSE(reads->Ask(CommandLineReads::kMostAsked, kPid));
   reads->Drain({});
   EXPECT_EQ(reads->Take().size(), CommandLineReads::kMostAsked);
-  EXPECT_TRUE(reads->Ask(0, 100));
+  EXPECT_TRUE(reads->Ask(0, kPid));
 }
 
 TEST(CommandLineReadsTest, AReadThatThrowsEndsTheDrainAndTheNextAskStartsAnother) {
   int starts = 0;
   const Reads reads = Make(
       [](std::uint32_t pid) {
-        if (pid == 100) {
+        if (pid == kPid) {
           throw std::runtime_error("mock");
         }
         return LineOf(pid);
       },
       starts);
-  EXPECT_TRUE(reads->Ask(1, 100));
+  EXPECT_TRUE(reads->Ask(1, kPid));
   EXPECT_THROW(reads->Drain({}), std::runtime_error);
-  EXPECT_TRUE(reads->Ask(2, 104));
+  EXPECT_TRUE(reads->Ask(2, kNext));
   EXPECT_EQ(starts, 2);
   reads->Drain({});
   EXPECT_EQ(reads->Take().size(), 1U);
@@ -100,7 +102,7 @@ TEST(CommandLineReadsTest, AWaitEndsWithTheLastAnswerOrItsBound) {
             workers.Submit(workers::Pool::kIo, L"mock command lines",
                            [asked](const std::stop_token& stop) { asked->Drain(stop); }));
       });
-  EXPECT_TRUE(reads->Ask(1, 100));
+  EXPECT_TRUE(reads->Ask(1, kPid));
   reads->Wait(kShort, {});
   EXPECT_TRUE(reads->Take().empty());
   answers.count_down();

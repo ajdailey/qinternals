@@ -57,6 +57,13 @@ EtwStack ReadStack(const EVENT_RECORD& record, EtwStackBuffer& buffer) {
   return stack;
 }
 
+bool HasOwnSchema(const EVENT_RECORD& record) {
+  return record.ExtendedData != nullptr &&
+         std::ranges::contains(std::span(record.ExtendedData, record.ExtendedDataCount),
+                               EVENT_HEADER_EXT_TYPE_EVENT_SCHEMA_TL,
+                               &EVENT_HEADER_EXTENDED_DATA_ITEM::ExtType);
+}
+
 std::vector<std::byte> StackFilter(std::span<const std::uint16_t> ids) {
   constexpr std::size_t kIds = offsetof(EVENT_FILTER_EVENT_ID, Events);
   std::vector<std::byte> bytes(kIds + ids.size_bytes());

@@ -18,41 +18,67 @@ namespace qi::etw {
 
 SchemaCache::SchemaCache(LayoutLookup lookup) : lookup_(std::move(lookup)) {}
 
-Result<std::shared_ptr<const native::EtwLayout>> SchemaCache::Find(const native::EtwEvent& event) {
-  const Key key{
-      .provider = event.provider, .id = event.id, .version = event.version, .opcode = event.opcode};
-  {
-    const std::scoped_lock lock(mutex_);
-    if (const auto found = entries_.find(key); found != entries_.end()) {
-      return found->second;
-    }
-    if (Full(key)) {
-      constexpr std::uint32_t kErrorNotEnoughQuota = 1816;  // ERROR_NOT_ENOUGH_QUOTA
-      return std::unexpected(Error::Win32(
-          kErrorNotEnoughQuota, std::format(L"schema of event {}, version {}, opcode {}: too many",
-                                            event.id, event.version, event.opcode)));
-    }
-  }
+SchemaCache::Key SchemaCache::KeyOf(const native::EtwEvent& event) noexcept {
+  return {.provider = event.provider,
+          .id = event.id,
+          .version = event.version,
+          .opcode = event.id == 0 ? event.opcode : std::uint8_t{0},
+          .own_schema = event.own_schema};
+}
+
+const SchemaCache::Layout* SchemaCache::Kept(const Key& key) const {
+  const auto found = entries_.find(key);
+  return found != entries_.end() ? &found->second : nullptr;
+}
+
+SchemaCache::Layout SchemaCache::Ask(const native::EtwEvent& event) const {
   std::optional<native::EtwLayout> built_in = ClassicLayout(event);
   Result<native::EtwLayout> layout =
       built_in ? Result<native::EtwLayout>(*std::move(built_in)) : lookup_(event);
-  Result<std::shared_ptr<const native::EtwLayout>> entry =
-      layout ? Result<std::shared_ptr<const native::EtwLayout>>(
-                   std::make_shared<const native::EtwLayout>(*std::move(layout)))
-             : std::unexpected(layout.error());
-  const std::scoped_lock lock(mutex_);
-  return entries_.try_emplace(key, std::move(entry)).first->second;
+  return layout ? Layout(std::make_shared<const native::EtwLayout>(*std::move(layout)))
+                : std::unexpected(layout.error());
 }
 
-bool SchemaCache::Full(const Key& key) const {
-  const auto first = entries_.lower_bound(Key{.provider = key.provider, .id = key.id});
-  std::size_t of_id = 0;
-  for (auto entry = first; entry != entries_.end() && entry->first.provider == key.provider &&
-                           entry->first.id == key.id;
-       ++entry) {
-    ++of_id;
+Result<std::shared_ptr<const native::EtwLayout>> SchemaCache::Find(const native::EtwEvent& event) {
+  const Key key = KeyOf(event);
+  {
+    const std::scoped_lock lock(mutex_);
+    if (const Layout* kept = Kept(key)) {
+      return *kept;
+    }
   }
-  return entries_.size() >= kMostKeys || of_id >= kMostOfOneId;
+  Layout answer = Ask(event);
+  const std::scoped_lock lock(mutex_);
+  return entries_.try_emplace(key, std::move(answer)).first->second;
+}
+
+Result<std::shared_ptr<const native::EtwLayout>> SchemaCache::FindOther(
+    const native::EtwEvent& event) {
+  const Key key = KeyOf(event);
+  bool late = false;
+  {
+    const std::scoped_lock lock(mutex_);
+    if (const Layout* kept = Kept(key)) {
+      return *kept;
+    }
+    late = others_ >= kMostOthers;
+    if (late && ++late_ % kLateShare != 0) {
+      constexpr std::uint32_t kErrorNotEnoughQuota = 1816;  // ERROR_NOT_ENOUGH_QUOTA
+      return std::unexpected(
+          Error::Win32(kErrorNotEnoughQuota,
+                       std::format(L"schema of event {}, version {}: too many other events",
+                                   event.id, event.version)));
+    }
+  }
+  Layout answer = Ask(event);
+  // A manifest has a schema for few keys.
+  if (late && (!answer || event.own_schema || event.id == 0)) {
+    return answer;
+  }
+  const std::scoped_lock lock(mutex_);
+  const auto [kept, added] = entries_.try_emplace(key, std::move(answer));
+  others_ += added && !late ? 1U : 0U;
+  return kept->second;
 }
 
 }  // namespace qi::etw

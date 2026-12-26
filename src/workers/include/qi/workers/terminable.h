@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -30,8 +31,8 @@ enum class CallOutcome : std::uint8_t {
   kCompleted,
   kAbandoned,  // Given up at the deadline inside its blocking call; the thread was replaced.
   kFailed,     // The call threw or ran InCall::Run twice; logged at ERROR.
-  kStopped,    // Shutdown has begun and the worker thread is gone; the call did not run.
-  kRefused,    // kMostRunningOn threads of abandoned calls still run; the call did not run.
+  kStopped,    // The shutdown or the caller's stop came first; the call did not run.
+  kRefused,    // Too many threads of abandoned calls still run; the call did not run.
 };
 
 // The state a call shares with the worker. TerminableWorker ends the thread only between Enter
@@ -114,8 +115,13 @@ class TerminableWorker {
  public:
   using CallFunction = std::move_only_function<void(InCall&)>;
 
+  // The default for the threads of abandoned calls that may still run.
+  static constexpr std::size_t kMostRunningOn = 256;
+
+  // With `most_running_on` of those threads every call is refused.
   TerminableWorker(detail::ThreadRegistry& registry, std::wstring name,
-                   std::chrono::milliseconds deadline, LogSink& log);
+                   std::chrono::milliseconds deadline, LogSink& log,
+                   std::size_t most_running_on = kMostRunningOn);
   TerminableWorker(const TerminableWorker&) = delete;
   TerminableWorker& operator=(const TerminableWorker&) = delete;
   TerminableWorker(TerminableWorker&&) = delete;
@@ -134,13 +140,12 @@ class TerminableWorker {
   static constexpr std::chrono::milliseconds kMostStepTime{5000};
   // Runs `call`, whose system calls are Steps: one that is inside the same step for the deadline
   // (and an eighth of it at most) is abandoned. No step begins once `stop` is requested or the
-  // steps took `most`: `call` then ends by itself, with kCompleted. What an abandoned call wrote
-  // outside its steps is whole, and what it holds is never freed: it keeps little.
+  // steps took `most`: `call` then ends by itself, with kCompleted. A `stop` while an earlier call
+  // runs gives kStopped. What an abandoned call wrote outside its steps is whole, and what it holds
+  // is never freed: it keeps little.
   [[nodiscard]] CallOutcome CallSteps(StepsFunction call, const std::stop_token& stop,
                                       std::chrono::milliseconds most = kMostStepTime);
 
-  // The threads of abandoned calls that may still run; at so many every call is refused.
-  static constexpr std::size_t kMostRunningOn = 256;
   // Calls abandoned so far.
   [[nodiscard]] std::uint64_t abandoned() const noexcept { return abandoned_.load(); }
   [[nodiscard]] std::chrono::milliseconds deadline() const noexcept { return deadline_; }
@@ -151,8 +156,10 @@ class TerminableWorker {
 
  private:
   void Run(const std::stop_token& stop);
-  // Hands `call` to the worker thread and gives what `await` returns.
-  [[nodiscard]] CallOutcome Queue(CallFunction call, const std::function<CallOutcome()>& await);
+  // Hands `call` to the worker thread, once the calls before it are done, and gives what `await`
+  // returns; kStopped when `stop` is requested during that wait.
+  [[nodiscard]] CallOutcome Queue(CallFunction call, const std::stop_token& stop,
+                                  const std::function<CallOutcome()>& await);
   // Waits for the queued call to finish or be abandoned at `deadline`.
   [[nodiscard]] CallOutcome Await(std::chrono::milliseconds deadline,
                                   std::shared_ptr<const void> written);
@@ -171,6 +178,7 @@ class TerminableWorker {
   std::wstring name_;
   std::chrono::milliseconds deadline_;
   LogSink* log_;
+  std::size_t most_running_on_;
   native::KernelEvent entered_;
   native::KernelEvent done_;
   std::atomic<CallState> state_{CallState::kQueued};

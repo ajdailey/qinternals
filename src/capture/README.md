@@ -209,7 +209,7 @@ requested.
 | | `ReadFiles`: `OpenObjects` | `ReadKeys`: `OpenKeys` |
 |---|---|---|
 | When | Before the sessions | Once the providers are enabled and the merge runs |
-| Name query | On the program's `qi-names` worker, 50 ms each: a handle with a synchronous read pending never answers. Those given up are counted (`given_up`, `CaptureView::open_names_given_up`) and logged once a start | On the calling thread |
+| Name query | On the program's `qi-names` worker, 50 ms each: a handle with a synchronous read pending never answers. Those given up are counted (`given_up`, `CaptureView::open_names_given_up`) and logged once a start, with the handles left unnamed without a query (`not_queried`) | On the calling thread |
 | Address | The listed handle's | That of QInternals' own duplicate |
 | An address used again | The name can be that of a closed file, also in another folder or before the new file has a name ([rule](docs/merge.md#joins)) | Not possible: see below |
 
@@ -380,7 +380,7 @@ parent, a file operation its thread; registry events and names carry no process 
 | Parts, manifest channel | 64 MiB: 4.0 s at 100,000 a second and 165 bytes a record, provisional | Dropped, with a gap marker |
 | Parts per record | 128 KiB | Counted oversized, not stored |
 | Key rundown at a start | 1 s for its consumer's thread to run, 2 s for it to drain | No names from it, one WARN |
-| Open files, and open keys | 262,144 objects, 256 MiB of names and 10 s for each of the two; 50 ms a file name query, one query an object, and 20 given up a process | The rest unnamed; `incomplete` says why, or `given_up` counts the queries |
+| Open files, and open keys | 262,144 objects, 256 MiB of names and 10 s for each of the two; 50 ms a file name query, one query an object, and 20 objects given up a process | The rest unnamed; `incomplete` says why, or `given_up` counts the queries and `not_queried` the handles after them |
 | Consumer wait at stop | 7.5 s for both consumers (`stop_bound` less the merge's 2.5 s), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
 | Reorder window | 2 s, at a start until up to 6 s after the read of the open keys; 1,048,576 records, 256 MiB of parts and joined texts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
 | Key opens and closes that leave the window before the open keys are read | 1,048,576 (16 MiB) | No open key is named |

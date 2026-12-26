@@ -101,16 +101,16 @@ class TimerHandle {
 // shutdown not for AtStop::kRun.
 //
 // Shutdown(trigger) is the one stop path. The first call runs the steps in order: 1 stop new
-// operations, 2 cancel, 3 join every thread within Config::join_bound plus the longest
-// terminable deadline (Config::system_end_join_bound where Windows can end the process), 4 stop
-// sessions, 5 release; steps 1, 2, 4 and 5 also run the steps components registered for them, in
-// reverse order of registration. A later call on the thread running the shutdown returns at once; a
-// later call on another thread waits until the first has finished, so a console handler does not
-// return (and let the system end the process) mid-shutdown. Past the join bound, each thread that
-// has not exited is logged at WARN with its task and stack, steps 4 and 5 run, and the process ends
-// with kShutdownIncompleteExitCode. After step 5, on both paths, the DedicatedAbandonable threads
-// and then the DedicatedUntilRelease threads are stopped and waited for, each at most
-// Config::release_bound.
+// operations, 2 cancel, 3 join every thread within Config::join_bound
+// (Config::system_end_join_bound where Windows can end the process), which holds the deadline of a
+// terminable call blocked then, 4 stop sessions, 5 release; steps 1, 2, 4 and 5 also run the steps
+// components registered for them, in reverse order of registration. A later call on the thread
+// running the shutdown returns at once; a later call on another thread waits until the first has
+// finished, so a console handler does not return (and let the system end the process) mid-shutdown.
+// Past the join bound, each thread that has not exited is logged at WARN with its task and stack,
+// steps 4 and 5 run, and the process ends with kShutdownIncompleteExitCode. After step 5, on both
+// paths, the DedicatedAbandonable threads and then the DedicatedUntilRelease threads are stopped
+// and waited for, each at most Config::release_bound.
 class Workers {
  public:
   Workers(const Config& config, LogSink& log);
@@ -146,8 +146,10 @@ class Workers {
   TimerHandle Every(std::chrono::milliseconds period, Pool pool, std::wstring name,
                     std::move_only_function<void(std::stop_token)> task);
   // A worker thread named qi-<role> for calls that can block without end; owned by Workers.
+  // `deadline` is shorter than Config::join_bound, so the shutdown can end a blocked call.
   TerminableWorker& Terminable(const std::wstring& role,
-                               std::chrono::milliseconds deadline = kDefaultCallDeadline);
+                               std::chrono::milliseconds deadline = kDefaultCallDeadline,
+                               std::size_t most_running_on = TerminableWorker::kMostRunningOn);
 
   // Registers `step` for `phase`; ignored once shutdown began. A step that throws is logged at
   // ERROR and the shutdown continues.

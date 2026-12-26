@@ -18,7 +18,8 @@ namespace {
 
 // The system time in the unit of ProcessKey::create_time: 100 ns since 1601.
 [[nodiscard]] std::uint64_t FileTimeNow() {
-  using FileTime = std::chrono::duration<std::uint64_t, std::ratio<1, 10'000'000>>;
+  constexpr std::intmax_t kPerSecond = 10'000'000;
+  using FileTime = std::chrono::duration<std::uint64_t, std::ratio<1, kPerSecond>>;
   constexpr std::chrono::seconds kFrom1601To1970{11'644'473'600};
   const auto now = std::chrono::system_clock::now().time_since_epoch() + kFrom1601To1970;
   return std::chrono::duration_cast<FileTime>(now).count();

@@ -74,6 +74,15 @@ TEST_F(ProcessReadsTest, ARestEnds) {
   EXPECT_TRUE(Reads(reads, kHeld));
 }
 
+// Past the bound the process whose rest ends first is read again.
+TEST_F(ProcessReadsTest, TheRestingProcessesAreLimited) {
+  BoundedProcessReads reads(worker(), BoundedProcessReads::kRest, 1);
+  EXPECT_EQ(Hold(reads, kHeld), kErrorTimeout);
+  EXPECT_EQ(Hold(reads, kOther), kErrorTimeout);
+  EXPECT_FALSE(Reads(reads, kOther));
+  EXPECT_TRUE(Reads(reads, kHeld));
+}
+
 TEST_F(ProcessReadsTest, AStoppedReadIsNotBegun) {
   BoundedProcessReads reads(worker());
   std::stop_source stop;

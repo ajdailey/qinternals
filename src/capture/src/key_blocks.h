@@ -145,7 +145,7 @@ class KeyBlocks {
   OperationPairs pairs_;
   BlockNames blocks_;
   std::unordered_map<std::uint64_t, Epochs> objects_;
-  std::size_t epochs_ = 0;       // Of all objects.
+  std::size_t epochs_ = 0;       // The places of all objects' epochs.
   std::deque<Change> idle_;      // Objects to drop from objects_ if they stay idle.
   std::deque<Use> uses_;         // In arrival order.
   std::uint64_t first_use_ = 1;  // The number of its first one.

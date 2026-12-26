@@ -97,6 +97,7 @@ void WINAPI OnEventRecord(PEVENT_RECORD record) {
   const detail::EtwStack stack = detail::ReadStack(*record, buffer);
   event.stack = stack.addresses;
   event.stack_match = stack.match;
+  event.own_schema = detail::HasOwnSchema(*record);
   event.record = record;
   static_cast<EtwEventSink*>(record->UserContext)->OnEvent(event);
 }

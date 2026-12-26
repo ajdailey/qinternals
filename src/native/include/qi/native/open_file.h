@@ -41,6 +41,8 @@ class OpenFile {
   // The path the handle reached, links resolved (GetFinalPathNameByHandleW, normalized): the DOS
   // form, or the volume GUID form for a volume without a drive letter.
   [[nodiscard]] Result<std::wstring> FinalPath() const;
+  // The same as the NT device path, "\\Device\\x\\a.exe": also for a volume with neither name.
+  [[nodiscard]] Result<std::wstring> FinalNtPath() const;
   // Whether the file's volume identifies a file by the place of its directory entry, which another
   // file can take: FAT and exFAT (GetVolumeInformationByHandleW's file system name).
   [[nodiscard]] Result<bool> EntryPlaceIds() const;

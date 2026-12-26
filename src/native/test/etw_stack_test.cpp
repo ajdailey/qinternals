@@ -59,12 +59,15 @@ class Items {
     Addresses addresses{};
     friend bool operator==(const Read&, const Read&) = default;
   };
-  [[nodiscard]] Read Stack() {
+  [[nodiscard]] EVENT_RECORD Record() {
     EVENT_RECORD record{};
     record.ExtendedData = items_.data();
     record.ExtendedDataCount = static_cast<USHORT>(items_.size());
+    return record;
+  }
+  [[nodiscard]] Read Stack() {
     EtwStackBuffer buffer{};
-    const EtwStack stack = ReadStack(record, buffer);
+    const EtwStack stack = ReadStack(Record(), buffer);
     return {.match = stack.match, .addresses = {stack.addresses.begin(), stack.addresses.end()}};
   }
 
@@ -102,6 +105,19 @@ TEST(EtwStackTest, AnItemOfAnotherTypeIsNoStack) {
   bare.ExtendedDataCount = 1;
   EtwStackBuffer buffer{};
   EXPECT_TRUE(ReadStack(bare, buffer).addresses.empty()) << "no items behind the count";
+}
+
+TEST(EtwStackTest, ASchemaItemIsFoundBehindAnother) {
+  constexpr std::size_t kBytes = 32;
+  Items items;
+  EXPECT_FALSE(HasOwnSchema(items.Record()));
+  items.Add(Addresses{kUser});
+  EXPECT_FALSE(HasOwnSchema(items.Record()));
+  items.Item(EVENT_HEADER_EXT_TYPE_EVENT_SCHEMA_TL, std::vector<std::byte>(kBytes));
+  EXPECT_TRUE(HasOwnSchema(items.Record()));
+  EVENT_RECORD bare{};
+  bare.ExtendedDataCount = 1;
+  EXPECT_FALSE(HasOwnSchema(bare)) << "no items behind the count";
 }
 
 TEST(EtwStackTest, ACutItemGivesItsWholeAddresses) {

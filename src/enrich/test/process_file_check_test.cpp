@@ -161,6 +161,33 @@ TEST_F(ProcessFileCheckTest, AnUnmappedMappingIsNotCompared) {
   EXPECT_TRUE(found.reason.contains(L"mock unmapped")) << found.reason;
 }
 
+// A read given up says nothing about the image, at the base the PEB names or of that base itself; a
+// difference found in another image still decides.
+TEST_F(ProcessFileCheckTest, AReadGivenUpIsNoDifference) {
+  constexpr std::uint32_t kErrorTimeout = 1460;
+  constexpr std::uint64_t kSlowImage = 0x50000;
+  const Error given_up = Error::Win32(kErrorTimeout, L"mock read: it did not return");
+  files().Set(
+      kPath,
+      {.id = 1, .compare = [&](const ImageMemory& memory) -> Result<std::optional<std::wstring>> {
+         if (memory.base == kSlowImage) {
+           return std::unexpected(given_up);
+         }
+         return std::optional<std::wstring>(L"mock patch");
+       }});
+  const ProcessFileCheck::OpenedFile opened = Opened();
+  const ImageMemory slow{.base = kSlowImage, .read = {}, .mapped = false};
+  const ImageMemory unknown{.read = {}, .mapped = false, .not_read = given_up};
+  for (const ImageMemory& image : {slow, unknown}) {
+    files().SetImages(kProcess, {image});
+    const ProcessFileCheck::ImageFinding found = check().CompareImages(opened, kProcess, kPath, {});
+    EXPECT_EQ(found.differs, std::nullopt);
+    EXPECT_TRUE(found.reason.contains(L"it did not return")) << found.reason;
+    files().SetImages(kProcess, {image, {.base = 1, .read = {}}});
+    EXPECT_EQ(check().CompareImages(opened, kProcess, kPath, {}).differs, L"mock patch");
+  }
+}
+
 // A process's mappings vanish when it exits. Asked after the walk, an ending process is not read; a
 // live one that unmapped its image runs no image of its file.
 TEST_F(ProcessFileCheckTest, MappingsGoneFromAnEndingProcessAreNotADifference) {

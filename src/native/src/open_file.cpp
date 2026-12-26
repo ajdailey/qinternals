@@ -51,6 +51,10 @@ Result<FileIdentityFields> OpenFile::Identity() const {
 
 Result<std::wstring> OpenFile::FinalPath() const { return FinalPathOf(state_->file.get(), path()); }
 
+Result<std::wstring> OpenFile::FinalNtPath() const {
+  return FinalNtPathOf(state_->file.get(), path());
+}
+
 Result<std::wstring> OpenFile::VolumeName() const {
   // FILE_NAME_INFO: a DWORD length in bytes, then the name; grown on ERROR_MORE_DATA.
   constexpr std::size_t kFirstBytes = 512;

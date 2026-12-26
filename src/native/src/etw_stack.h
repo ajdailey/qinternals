@@ -26,6 +26,9 @@ struct EtwStack {
 // its match id.
 [[nodiscard]] EtwStack ReadStack(const EVENT_RECORD& record, EtwStackBuffer& buffer);
 
+// EtwEvent::own_schema: whether `record` has a schema item (EVENT_HEADER_EXT_TYPE_EVENT_SCHEMA_TL).
+[[nodiscard]] bool HasOwnSchema(const EVENT_RECORD& record);
+
 // The EVENT_FILTER_EVENT_ID of an EVENT_FILTER_TYPE_STACKWALK filter that lets in the events of
 // `ids` only.
 [[nodiscard]] std::vector<std::byte> StackFilter(std::span<const std::uint16_t> ids);

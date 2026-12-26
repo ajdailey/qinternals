@@ -208,12 +208,14 @@ TEST_F(CaptureTest, ASessionThatEndsByItselfShowsUntilTheStop) {
 TEST_F(CaptureTest, OpenObjectsWhoseNameWasGivenUpAreCountedAndLoggedOnceAStart) {
   constexpr std::size_t kGivenUp = 13;
   std::unique_ptr<FakeBackend> backend = Backend();
-  backend->names_given_up = kGivenUp;
+  backend->open_objects.given_up = kGivenUp;
+  backend->open_objects.not_queried = 4;
   const std::unique_ptr<Capture> capture = Make(std::move(backend));
   ASSERT_TRUE(Start(*capture).has_value());
   EXPECT_EQ(capture->view()->open_names_given_up, kGivenUp);
   EXPECT_TRUE(capture->Stop());
-  EXPECT_EQ(log_.Count(L"INFO open files: 13 name queries given up after 50 ms"), 1U);
+  EXPECT_EQ(log_.Count(L"INFO open files: 13 name queries given up after 50 ms, 4 more handles"),
+            1U);
 }
 
 // The clock is the first call of each turn: a throw there is a merge that failed.

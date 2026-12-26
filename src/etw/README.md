@@ -123,11 +123,18 @@ calls it in its start-up task, `qi.exe` in each command's except `capture --load
 
 ## Schemas and payloads
 
-`SchemaCache` keeps one layout per provider, event id, version and opcode (classic kernel events
-share id 0): `ClassicLayout`'s, else the answer of `TdhGetEventInformation`, a failure included. Look
-up during the event's callback only. It keeps at most 256 layouts of one provider and id and 4,096
-in all (a provider has a few versions of an event, a capture some 200 keys); past either, a new key
-fails with `ERROR_NOT_ENOUGH_QUOTA` and is not looked up.
+`SchemaCache` keeps one layout per provider, event id and version, for classic events (id 0) per
+opcode too: `ClassicLayout`'s, else the answer of `TdhGetEventInformation`, a failure included. Look
+up during the event's callback only. An event that brings its own schema (TraceLogging) has a key
+apart from the manifest's event of the same id.
+
+| Call | For an event | Limit |
+|---|---|---|
+| `Find` | Whose id, or classic opcode, the caller reads | None: the caller's ids times their versions |
+| `FindOther` | Of any other id | 1,024 keys, failures included. Past them one in 64 events with a new key is looked up, and a manifest's layout kept; the others fail with `ERROR_NOT_ENOUGH_QUOTA` |
+
+A program can write events under another provider's GUID. Do not call `Find` for an id only the event
+names: its keys would have no limit.
 
 `PayloadReader` locates each top-level field by walking the layout in order, every read
 bounds-checked:
@@ -148,8 +155,7 @@ string without a terminator, or a length or count from a later or non-integer fi
 
 ## Classic kernel events
 
-Classic events share event id 0 and differ by opcode, so `SchemaCache` keys their layouts by
-opcode too.
+Classic events share event id 0 and differ by opcode.
 
 `TdhGetEventInformation` reads a classic event's schema from WMI. The first query of each class and
 version took 190 to 260 ms on a quiet 26300 and 0.3 to 3.0 s under load, on the consumer thread, so
@@ -325,7 +331,7 @@ not verified on other builds or on ARM64.
 | `SessionNameTest` | A name reads back; every name `CleanStale` must leave alone is refused |
 | `StackFilterTest` | A provider whose stack filter is refused is enabled without it and the refusal returned; a failure without the filter stands |
 | `PayloadReaderTest` | Each sizing rule above and each failure, which every later field shares |
-| `SchemaCacheTest` | One lookup per key; a failure kept; no lookup for a built-in key, one for another version of it; the most layouts of one event and in all |
+| `SchemaCacheTest` | One lookup per key; a failure kept; no lookup for a built-in key, one for another version of it; an event with its own schema apart; past the limit of the events no caller reads, those it reads and the built-in ones answered, and one of 64 others looked up |
 | `ClassicLayoutsTest` | Every built-in key has a layout, no other version, opcode, event id or provider does; field offsets for both pointer sizes |
 | `ClassicLayoutsAdminTest` (`admin`, `qi_etw_admin_test`) | Each built-in layout whose event a live kernel session delivers equals TDH's. The test's own file create, key create and child process must arrive in a built-in version, so each class has one compared; a failure for another version carries its TDH layout. Other kinds that did not arrive, or have no built-in layout, are printed. `scripts\native-lane.ps1` runs it too |
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |

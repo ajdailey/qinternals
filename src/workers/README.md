@@ -97,7 +97,8 @@ Past it the thread is ended with `TerminateThread`, a replacement thread starts,
 the call returns `kAbandoned`. The wait for the thread's end is 250 ms: a thread inside a kernel
 call that does not return runs on until it does, outside the join, and the worker keeps what the
 call writes to (`written`) until then. At 256 such threads no replacement starts, and each later
-call is `kRefused` until one has ended. A call that has not entered is never ended, however long it
+call is `kRefused` until one has ended. A worker destroyed before such a thread ends does not free
+what it writes to. A call that has not entered is never ended, however long it
 runs: a thread in start-up or outside the call can hold the loader or heap lock, and ending it hangs
 every later thread start in the loader.
 
@@ -110,7 +111,8 @@ ended, so it is never ended holding a lock. The entered and done signals are ker
 of another process's memory. Each call goes through `Steps::Run`, which has the deadline for itself;
 the thread is ended only inside one. What `Steps::Run` wraps has the same rules as above. A thread
 ended there leaks what the function holds. After a stop, or 5 s of calls in all, `Steps::Run` makes
-no more of them and fails, and the function returns.
+no more of them and fails, and the function returns. Calls run one at a time: a stop during the wait
+for the call before gives `kStopped`.
 
 ### Reads of other processes
 
@@ -118,8 +120,10 @@ A read of another process's memory waits for a page as long as the page's provid
 a file on a server, or a page another program supplies. `ReadProcessMemory` and the command line
 query of another process therefore run through a `ProcessReads`. `BoundedProcessReads` runs them on
 a terminable thread with 1 s a system call (250 ms for the capture's command lines). A process whose
-read was given up is not read again for 60 s, at most 1,024 processes at a time. `DirectProcessReads` runs them on the
-calling thread, for this process and its own children. A failure for which `WasGivenUp` holds says
+read was given up is not read again for 60 s, at most 1,024 processes at a time. Each read given up
+is one INFO line with the count so far, `qi-process-reads: call abandoned after 1000 ms in its
+blocking call (3 abandoned)`. `DirectProcessReads` runs them on the calling thread, for this process
+and its own children. A failure for which `WasGivenUp` holds says
 nothing about the memory: do not report it as a difference or an unreadable page.
 
 ## Shutdown
@@ -131,15 +135,15 @@ the trigger at INFO and runs:
 |---|---|---|
 | 1 Stop new operations | Refuse submissions and new threads; stop the timer | `Phase::kStopNew`: disable commands, close dispatchers |
 | 2 Cancel | Stop every token but the `DedicatedUntilRelease`, `DedicatedAbandonable` and `AtStop::kRun` ones; queued tasks end `kCanceled`, but for the `AtStop::kRun` ones, which run before the join ends | `Phase::kCancel`: close what a worker blocks on (an ETW trace, a pipe) |
-| 3 Join | Wait on the handle of every thread but the `DedicatedUntilRelease` and `DedicatedAbandonable` ones, one bound for all: `Config::join_bound` (5 s) plus the longest terminable deadline; at most `Config::system_end_join_bound` (3 s) for a console close, logoff, system shutdown or `WM_ENDSESSION` | - |
+| 3 Join | Wait on the handle of every thread but the `DedicatedUntilRelease` and `DedicatedAbandonable` ones, one bound for all: `Config::join_bound` (5 s); at most `Config::system_end_join_bound` (3 s) for a console close, logoff, system shutdown or `WM_ENDSESSION` | - |
 | 4 Stop sessions | - | `Phase::kStopSessions` |
 | 5 Release | - | `Phase::kRelease`; the log, registered first, runs last |
 
 Each step is logged at DEBUG. Registered steps of a phase run in reverse order of registration;
 a step that throws is logged at ERROR and the shutdown continues. `phase_began` lets the steps of a
 phase share one bound, as the session locks of step 4 do. A terminable call blocked at
-shutdown is ended at its own deadline by the task waiting on it, and no replacement starts; the
-join bound includes that deadline.
+shutdown is ended at its own deadline by the task waiting on it, and no replacement starts. The join
+bound includes that deadline, so it must be shorter.
 
 A later `Shutdown` call on the thread running the shutdown (from a registered step) returns at
 once. A later call on another thread waits until the first has finished: a console handler and
@@ -187,8 +191,7 @@ bound, the shutdown:
 A survivor is never joined. Returning from `main` would run static destructors and DLL detach while
 the survivor holds state.
 
-The bound is the sum: `Config::join_bound` (5 s), the longest terminable deadline (250 ms with
-`qi-names`, 1 s with `qi-process-reads`, 0 without a terminable worker), the survivor stack captures, steps 4 and 5, and
+The bound is the sum: `Config::join_bound` (5 s), the survivor stack captures, steps 4 and 5, and
 `Config::release_bound` (500 ms), once more while an abandonable call is blocked. The code enforces
 each part, not the total.
 
@@ -238,7 +241,7 @@ the test instead of hanging it.
 | `ThreadRegistryTest`, `ShutdownPriorityTest` | Over a counted raise: a join raises its threads before it waits and again while they run, not the abandonable ones, also while another thread holds the registry's lock; a failed raise is one DEBUG line; the first raise comes after the stop request |
 | `TaskWrapperTest` | A task whose stop came first is skipped, or runs as a `DedicatedUntilRelease` task does |
 | `PoolTest` | A task still queued at the stop runs only with `AtStop::kRun`, and not in background mode; a thread that cannot start neither runs a refused task later nor stops an `Every` entry |
-| `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended; a call shortens its deadline and does not lengthen it. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report; a call of many steps is ended inside one that blocks and not between them, and makes none after a stop or its time; a thread whose end does not come within the bound is left, and calls are refused past the most of those |
+| `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended; a call shortens its deadline and does not lengthen it. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report; a call of many steps is ended inside one that blocks and not between them, and makes none after a stop or its time; a thread whose end does not come within the bound is left, and calls are refused past the most of those; what such a thread writes to outlives the worker; a call after an abandoned one is not ended before its first step; a stop ends the wait for a busy worker |
 | `ProcessReadsTest` | A read given up fails as such, and its process rests while others are read; the end of the rest; the bound of resting processes; a stop |
 | `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, join expiry with exit code 70 within 6 s, also with the loader lock held, and the sessions stopped within 5 s of a console close, a logoff, a system shutdown and `WM_ENDSESSION` |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |

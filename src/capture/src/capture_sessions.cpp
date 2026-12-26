@@ -248,9 +248,11 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
     return ReadSnapshot(*shared.backend, canceler.get_token());
   }();
   if (open && (*open)->given_up != 0 && shared.log->Enabled(LogLevel::kInfo)) {
-    shared.log->Write(LogLevel::kInfo, L"capture",
-                      std::format(L"open files: {} name queries given up after {} ms",
-                                  (*open)->given_up, kOpenObjectNameWait.count()));
+    shared.log->Write(
+        LogLevel::kInfo, L"capture",
+        std::format(L"open files: {} name queries given up after {} ms, "
+                    L"{} more handles not queried",
+                    (*open)->given_up, kOpenObjectNameWait.count(), (*open)->not_queried));
   }
   const std::unique_lock lock = shared.session_lock.Lock();
   if (!shared.StartIsCurrentLocked(mine)) {

@@ -37,14 +37,29 @@ TEST(ReadBoundsTest, TheNamesAreLimitedTogether) {
 // One process's queries that do not return end its share, not the others'.
 TEST(ReadBoundsTest, AProcessWhoseQueriesDoNotReturnIsSkipped) {
   constexpr std::uint32_t kPid = 100;
+  constexpr std::uint64_t kFirstObject = 0x1000;
   ReadBounds bounds{std::stop_token()};
   for (std::size_t i = 0; i < ReadBounds::kMostGivenUp; ++i) {
     EXPECT_FALSE(bounds.Skips(kPid));
-    bounds.GivenUp(kPid);
+    EXPECT_TRUE(bounds.GivenUp(kPid, kFirstObject + i));
   }
   EXPECT_TRUE(bounds.Skips(kPid));
   EXPECT_FALSE(bounds.Skips(kPid + 4));
   EXPECT_EQ(bounds.Reached(), L"");
+}
+
+// The other handles to an object cost no query, in its process or another.
+TEST(ReadBoundsTest, AnObjectCountsOnce) {
+  constexpr std::uint32_t kPid = 100;
+  constexpr std::uint64_t kObject = 0x1000;
+  ReadBounds bounds{std::stop_token()};
+  EXPECT_TRUE(bounds.GivenUp(kPid, kObject));
+  for (std::size_t i = 0; i < ReadBounds::kMostGivenUp; ++i) {
+    EXPECT_FALSE(bounds.GivenUp(kPid, kObject));
+    EXPECT_FALSE(bounds.GivenUp(kPid + 4, kObject));
+  }
+  EXPECT_FALSE(bounds.Skips(kPid));
+  EXPECT_FALSE(bounds.Skips(kPid + 4));
 }
 
 TEST(ReadBoundsTest, AStopEndsTheRead) {

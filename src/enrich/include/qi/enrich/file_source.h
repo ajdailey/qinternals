@@ -38,6 +38,9 @@ struct ImageMemory {
     constexpr std::uint32_t kErrorNotSupported = 50;  // ERROR_NOT_SUPPORTED
     return std::unexpected(Error::Win32(kErrorNotSupported, L"no region query"));
   };
+  // Set when the read of the base was given up (workers::WasGivenUp): `base` is not known, and
+  // nothing can be compared.
+  std::optional<Error> not_read = std::nullopt;
 };
 
 // One file, open: every call reads through that one open. Each call blocks on the disk, and an

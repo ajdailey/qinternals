@@ -5,7 +5,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <map>
 #include <memory>
 #include <optional>
@@ -29,6 +28,7 @@
 #include "qi/snapshot/handle_snapshotter.h"
 #include "qi/snapshot/sources.h"
 #include "qi/workers/terminable.h"
+#include "read_bounds.h"
 
 namespace qi::capture {
 namespace {
@@ -72,13 +72,12 @@ class SystemOpenObjects final : public OpenObjectSource {
         continue;
       }
       if (bounds.Skips(row.process.pid)) {
-        ++open.given_up;
+        ++open.not_queried;
         continue;
       }
       names::HandleName name = resolver.Resolve(RefOf(row), stop);
       if (name.reason == names::NameReason::kPendingIo) {
-        ++open.given_up;
-        bounds.GivenUp(row.process.pid);
+        ++(bounds.GivenUp(row.process.pid, row.object) ? open.given_up : open.not_queried);
       }
       if (name.reason == names::NameReason::kNone && !name.name.empty()) {
         bounds.Named(name.name);

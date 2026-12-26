@@ -85,7 +85,7 @@ constexpr std::size_t kDriveRootLength = 3;  // A drive root such as C: and its 
   return Canonical(std::move(full));
 }
 
-// The handle's final path in `volume` form (VOLUME_NAME_DOS or VOLUME_NAME_GUID), Canonical.
+// The handle's final path in `volume` form (VOLUME_NAME_DOS, _GUID or _NT), Canonical.
 [[nodiscard]] Result<std::wstring> FinalPathAs(HANDLE handle, const std::wstring& name,
                                                DWORD volume) {
   std::wstring path(kFirstPathSize, L'\0');
@@ -123,6 +123,10 @@ Result<std::wstring> FinalPathOf(HANDLE handle, const std::wstring& name) {
     return guid;
   }
   return std::unexpected(dos.error());
+}
+
+Result<std::wstring> FinalNtPathOf(HANDLE handle, const std::wstring& name) {
+  return FinalPathAs(handle, name, VOLUME_NAME_NT);
 }
 
 struct HeldDirectory::State {

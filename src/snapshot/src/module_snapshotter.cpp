@@ -267,8 +267,9 @@ Result<pe::ImageHeaders> FileHeaderReader::Read(const std::wstring& path) {
     return std::unexpected(file.error());
   }
   if (!paths::OnShare(path)) {
-    // A link in the path can lead to a share.
-    const Result<std::wstring> reached = file->FinalPath();
+    // A link in the path can lead to a share. The NT name does for a volume without a DOS name.
+    const Result<std::wstring> reached =
+        file->FinalPath().or_else([&file](const Error& /*error*/) { return file->FinalNtPath(); });
     if (!reached || paths::OnShare(*reached)) {
       return std::unexpected(reached ? Error::Win32(kErrorNotSupported, L"a link to a share")
                                      : reached.error());

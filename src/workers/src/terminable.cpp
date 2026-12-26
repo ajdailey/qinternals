@@ -4,16 +4,19 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "qi/common/exception_text.h"
 #include "task_wrapper.h"
@@ -29,6 +32,21 @@ namespace {
                             "CreateEventW");
   }
   return std::move(*event);
+}
+
+// Holds `written` until the process ends: a thread left in the kernel can still write to it.
+void KeepForGood(std::shared_ptr<const void> written) noexcept {
+  struct Kept {
+    std::mutex mutex;
+    std::vector<std::shared_ptr<const void>> all;
+  };
+  try {
+    static Kept& kept = *std::make_unique<Kept>().release();  // Never destroyed.
+    const std::scoped_lock lock(kept.mutex);
+    kept.all.push_back(std::move(written));
+  } catch (...) {
+    return;  // Out of memory: freed.
+  }
 }
 
 }  // namespace
@@ -74,18 +92,26 @@ Result<void> Steps::Run(const std::function<void()>& call) const {
 }
 
 TerminableWorker::TerminableWorker(detail::ThreadRegistry& registry, std::wstring name,
-                                   std::chrono::milliseconds deadline, LogSink& log)
+                                   std::chrono::milliseconds deadline, LogSink& log,
+                                   std::size_t most_running_on)
     : registry_(&registry),
       name_(std::move(name)),
       deadline_(deadline),
       log_(&log),
+      most_running_on_(most_running_on),
       entered_(CreateEvent()),
       done_(CreateEvent()) {
   const std::scoped_lock lock(mutex_);
   static_cast<void>(StartThread());
 }
 
-TerminableWorker::~TerminableWorker() = default;
+TerminableWorker::~TerminableWorker() {
+  for (RunningOn& one : running_on_) {
+    if (!native::ThreadHasExited(one.thread.get())) {
+      KeepForGood(std::move(one.written));
+    }
+  }
+}
 
 bool TerminableWorker::StartThread() {
   thread_ = registry_->Start(
@@ -134,15 +160,18 @@ void TerminableWorker::Run(const std::stop_token& stop) {
 bool TerminableWorker::Ready() {
   std::erase_if(running_on_,
                 [](const RunningOn& one) { return native::ThreadHasExited(one.thread.get()); });
-  return thread_ != nullptr || (running_on_.size() < kMostRunningOn && StartThread());
+  return thread_ != nullptr || (running_on_.size() < most_running_on_ && StartThread());
 }
 
-CallOutcome TerminableWorker::Queue(CallFunction call, const std::function<CallOutcome()>& await) {
+CallOutcome TerminableWorker::Queue(CallFunction call, const std::stop_token& stop,
+                                    const std::function<CallOutcome()>& await) {
   {
     std::unique_lock lock(mutex_);
-    changed_.wait(lock, [this] { return !busy_; });
+    if (!changed_.wait(lock, stop, [this] { return !busy_; })) {
+      return CallOutcome::kStopped;
+    }
     if (!Ready()) {
-      return running_on_.size() < kMostRunningOn ? CallOutcome::kStopped : CallOutcome::kRefused;
+      return running_on_.size() < most_running_on_ ? CallOutcome::kStopped : CallOutcome::kRefused;
     }
     busy_ = true;
     state_.store(CallState::kQueued);
@@ -165,7 +194,7 @@ CallOutcome TerminableWorker::Queue(CallFunction call, const std::function<CallO
 CallOutcome TerminableWorker::Call(CallFunction call,
                                    std::optional<std::chrono::milliseconds> deadline,
                                    std::shared_ptr<const void> written) {
-  return Queue(std::move(call), [&] {
+  return Queue(std::move(call), {}, [&] {
     return Await(std::min(deadline.value_or(deadline_), deadline_), std::move(written));
   });
 }
@@ -174,7 +203,7 @@ CallOutcome TerminableWorker::CallSteps(StepsFunction call, const std::stop_toke
                                         std::chrono::milliseconds most) {
   return Queue([this, &call, most](
                    InCall& in_call) { call(Steps(step_, steps_stopped_, in_call.stop(), most)); },
-               [&] { return AwaitSteps(stop); });
+               stop, [&] { return AwaitSteps(stop); });
 }
 
 CallOutcome TerminableWorker::Await(std::chrono::milliseconds deadline,
@@ -199,6 +228,7 @@ CallOutcome TerminableWorker::AwaitSteps(const std::stop_token& stop) {
   const std::chrono::milliseconds look = std::max(deadline_ / kLooks, std::chrono::milliseconds{1});
   steps_stopped_.store(stop.stop_requested());
   std::uint64_t seen = step_.load();
+  // `seen` can be the step an earlier call was abandoned in: this call's thread is in none yet.
   auto since = std::chrono::steady_clock::now();
   while (!done_.WaitFor(look)) {
     if (stop.stop_requested()) {
@@ -210,7 +240,8 @@ CallOutcome TerminableWorker::AwaitSteps(const std::stop_token& stop) {
       since = now;
     }
     if (std::uint64_t expected = seen;
-        (seen & Steps::kInStep) != 0 && now - since >= deadline_ &&
+        (seen & (Steps::kInStep | Steps::kAbandoned)) == Steps::kInStep &&
+        now - since >= deadline_ &&
         step_.compare_exchange_strong(expected, seen | Steps::kAbandoned)) {
       Abandon(deadline_, nullptr);  // The steps write to what the ended thread holds.
       return CallOutcome::kAbandoned;
@@ -237,7 +268,7 @@ void TerminableWorker::Abandon(std::chrono::milliseconds deadline,
       running_on_.push_back({.thread = *std::move(*terminated), .written = std::move(written)});
     }
     if (!Ready()) {
-      next = running_on_.size() < kMostRunningOn
+      next = running_on_.size() < most_running_on_
                  ? L"no replacement, shutting down"
                  : L"no replacement, too many of these threads still run";
     }

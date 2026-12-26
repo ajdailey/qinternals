@@ -75,7 +75,7 @@ bool BoundedProcessReads::Rests(const ProcessKey& process) {
 void BoundedProcessReads::Rest(const ProcessKey& process) {
   const std::scoped_lock lock(mutex_);
   resting_.insert_or_assign(process, std::chrono::steady_clock::now() + rest_);
-  if (resting_.size() > kMostResting) {
+  if (resting_.size() > most_resting_) {
     resting_.erase(
         std::ranges::min_element(resting_, {}, [](const auto& one) { return one.second; }));
   }

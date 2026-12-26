@@ -236,6 +236,18 @@ TEST(OpenFileTest, AnNtfsFileHasItsOwnId) {
   EXPECT_FALSE(*entry_place);
 }
 
+TEST(OpenFileTest, TheFinalNtPathIsOnADevice) {
+  const ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"mock.bin").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("mock")));
+  const Result<OpenFile> file = OpenFile::Open(path);
+  ASSERT_TRUE(file) << file.error().ToString();
+  const Result<std::wstring> reached = file->FinalNtPath();
+  ASSERT_TRUE(reached) << reached.error().ToString();
+  EXPECT_TRUE(reached->starts_with(LR"(\Device\)")) << *reached;
+  EXPECT_TRUE(reached->ends_with(L"\\mock.bin")) << *reached;
+}
+
 // Fails FileIdInfo with ERROR_INVALID_PARAMETER, as FAT32 does.
 BOOL NoFileIdInfo(HANDLE /*file*/, FILE_ID_INFO* /*id*/) {
   SetLastError(ERROR_INVALID_PARAMETER);

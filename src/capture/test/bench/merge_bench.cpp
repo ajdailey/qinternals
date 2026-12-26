@@ -288,8 +288,12 @@ void OpenAndCloseKeys(std::uint64_t addresses) {
       merger.Add(Channel::kManifest, record, parts);
     }));
   };
-  const auto run = [&](std::int64_t from, std::int64_t to) {
-    for (std::int64_t pair = from / kApart; pair < to / kApart; ++pair) {
+  struct Span {
+    std::int64_t from;
+    std::int64_t to;
+  };
+  const auto run = [&](const Span& times) {
+    for (std::int64_t pair = times.from / kApart; pair < times.to / kApart; ++pair) {
       const std::int64_t time = pair * kApart;
       const std::uint64_t object =
           kObjects + ((static_cast<std::uint64_t>(pair) % addresses) * kSpacing);
@@ -300,10 +304,10 @@ void OpenAndCloseKeys(std::uint64_t addresses) {
       }
     }
   };
-  run(kApart, kFilled);
+  run({.from = kApart, .to = kFilled});
   const double cycles_per_second = CyclesPerSecond();
   const Timer timer;
-  run(kFilled, kFilled + bench::kFrequency);
+  run({.from = kFilled, .to = kFilled + bench::kFrequency});
   Print(
       std::format("{} opens and closes of keys a second at {} addresses: {:.0f} ms of processor "
                   "time a second\n",

@@ -160,6 +160,7 @@ class BatchPoster {
                             .types = resolver.types().Names(),
                             .taken = snapshot->taken};
   BatchPoster poster(*sources.dispatcher, generation, std::move(updates), result.searched);
+  constexpr std::size_t kMiB = std::size_t{1} << 20U;
   FoundBytes bytes;
   // The rows found so far stay shown, with this error.
   const auto full = [&poster] {
@@ -168,7 +169,7 @@ class BatchPoster {
         kErrorNotEnoughQuota,
         std::format(L"handle search ended: the handles found take more than {} MiB of memory; "
                     L"search by process or type",
-                    FoundBytes::kMost >> 20U)));
+                    FoundBytes::kMost / kMiB)));
   };
   const auto name_rows = [&](const std::vector<const snapshot::HandleRow*>& rows) -> Result<void> {
     for (const snapshot::HandleRow* row : rows) {

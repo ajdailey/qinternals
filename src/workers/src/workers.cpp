@@ -184,10 +184,10 @@ TimerHandle Workers::Every(std::chrono::milliseconds period, Pool pool, std::wst
   return {id == 0 ? nullptr : timer_.get(), id};
 }
 
-TerminableWorker& Workers::Terminable(const std::wstring& role,
-                                      std::chrono::milliseconds deadline) {
-  auto worker =
-      std::make_unique<TerminableWorker>(*registry_, std::format(L"qi-{}", role), deadline, *log_);
+TerminableWorker& Workers::Terminable(const std::wstring& role, std::chrono::milliseconds deadline,
+                                      std::size_t most_running_on) {
+  auto worker = std::make_unique<TerminableWorker>(*registry_, std::format(L"qi-{}", role),
+                                                   deadline, *log_, most_running_on);
   const std::scoped_lock lock(mutex_);
   return *terminables_.emplace_back(std::move(worker));
 }
@@ -296,10 +296,7 @@ void Workers::Shutdown(Trigger trigger) {
     }
     shutdown_ = ShutdownState::kRunning;
     shutdown_thread_ = std::this_thread::get_id();
-    // A terminable call blocked at the bound is ended by its caller at its own deadline.
-    for (const std::unique_ptr<TerminableWorker>& terminable : terminables_) {
-      bound = std::max(bound, config_.join_bound + terminable->deadline());
-    }
+    // It holds a terminable call's deadline too: the caller of a blocked one ends it there.
     if (SystemCanEndProcess(trigger)) {
       bound = std::min(bound, config_.system_end_join_bound);
     }

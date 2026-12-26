@@ -47,8 +47,8 @@ constexpr std::size_t kTerminations = 300;
 constexpr std::size_t kChangeWords = 256;
 constexpr milliseconds kPendingBound{5000};
 constexpr milliseconds kPoll{10};
-// The parity bar: the join bound plus the name query's deadline.
-constexpr milliseconds kShutdownBound = workers::kDefaultJoinBound + workers::kDefaultCallDeadline;
+// The join bound, which holds the name query's deadline.
+constexpr milliseconds kShutdownBound = workers::kDefaultJoinBound;
 
 // An anonymous pipe, synchronous, whose read end a fixture thread reads until Release writes.
 struct PipeFixture {
@@ -141,7 +141,7 @@ TEST_F(BlockingTest, AnotherHandleToAPendingObjectIsNotQueried) {
   const std::optional<HandleRef> first = RefOf(*taken, pipe->read.get());
   const std::optional<HandleRef> other = RefOf(*taken, second.get());
   ASSERT_TRUE(first && other);
-  EXPECT_EQ(first->object, other->object);
+  EXPECT_EQ(first.value_or(HandleRef{}).object, other.value_or(HandleRef{}).object);
   NameResolver resolver(ChooseNameSources(AvailableReport(), worker()), NamesOf(taken),
                         test::LocalAccounts());
   EXPECT_TRUE(ResolvesPending(resolver, *first));

@@ -19,21 +19,26 @@ using Numbers = std::vector<int>;
 TEST(FrontListTest, ItHoldsWhatWasNotDroppedInOrder) {
   FrontList<int> list;
   EXPECT_TRUE(list.empty());
-  for (int number = 0; number < 8; ++number) {
+  constexpr int kCount = 8;
+  constexpr int kAdded = 9;
+  constexpr std::ptrdiff_t kDropped = 6;
+  for (int number = 0; number < kCount; ++number) {
     list.Insert(list.end(), number);
   }
   list.DropFront();
+  EXPECT_EQ(list.Places(), std::size_t{kCount}) << "the dropped one is still held";
   EXPECT_EQ(Of(list), (Numbers{1, 2, 3, 4, 5, 6, 7}));
   EXPECT_EQ(list.front(), 1);
   EXPECT_EQ(list.At(2), 3);
-  list.Insert(std::next(list.begin()), 9);
+  list.Insert(std::next(list.begin()), kAdded);
   EXPECT_EQ(Of(list), (Numbers{1, 9, 2, 3, 4, 5, 6, 7}));
-  list.DropBefore(std::next(list.begin(), 6));
+  list.DropBefore(std::next(list.begin(), kDropped));
   EXPECT_EQ(Of(list), (Numbers{6, 7}));
   EXPECT_EQ(list.size(), 2U);
   list.DropBefore(list.end());
   EXPECT_TRUE(list.empty());
   EXPECT_EQ(Of(list), Numbers{});
+  EXPECT_EQ(list.Places(), 0U);
 }
 
 // Counts the moves of all of them.

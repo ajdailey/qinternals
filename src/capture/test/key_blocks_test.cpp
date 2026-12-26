@@ -37,6 +37,7 @@ constexpr const wchar_t* kName = L"\\REGISTRY\\MACHINE\\MOCK";
 TEST(KeyBlocksRetainedTest, EveryTimeAKeysAddressIsUsedAgainCountsUntilItPassed) {
   constexpr int kPairs = 2000;
   constexpr std::int64_t kApart = 5;
+  constexpr std::int64_t kBegin = 10 * kSecond;
   constexpr std::size_t kLeast = std::size_t{2} * kPairs * sizeof(detail::KeyEvidence);
   detail::MergeOptions options;
   options.frequency = kSecond;
@@ -45,7 +46,7 @@ TEST(KeyBlocksRetainedTest, EveryTimeAKeysAddressIsUsedAgainCountsUntilItPassed)
   created.record.object = kBlock;
   created.name = kName;
   rig.Add(created);
-  std::int64_t time = 10 * kSecond;
+  std::int64_t time = kBegin;
   for (int pair = 0; pair < kPairs; ++pair, time += kApart) {
     rig.Add(OnKey(Operation::kRegOpenKey, time, kName));
     rig.Add(OnKey(Operation::kRegCloseKey, time + 1));

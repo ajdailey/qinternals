@@ -205,7 +205,8 @@ prefix, or all), its image and mapped-view allocations:
    relocation is unknown, and its architecture too unless the WOW64 list gives it. An image without an
    NT path is read by its loader path, which the process writes, only on a local drive
    (`native::OnLocalDrive`) and under `\\?\`, so `CON.dll` is a file, whatever the scope. A path not
-   on a share whose links lead to one is opened, and then not read.
+   on a share whose links lead to one is opened, and then not read, as is one whose final path cannot
+   be read in the DOS, volume GUID or NT form.
 
 `ReleaseHandles` closes the cached process handles; it may run beside `TakeModules`.
 

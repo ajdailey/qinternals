@@ -117,7 +117,8 @@ TEST(RundownCollectorTest, NamesAreLimitedTogether) {
   std::wstring name(kLength, L'x');
   for (std::size_t i = 0; i < kFit + 2; ++i) {
     const std::uint64_t key = kNamedKey + i;
-    name.replace(0, 8, std::format(L"{:08}", std::min(i, kFit)));
+    const std::wstring number = std::format(L"{:08}", std::min(i, kFit));
+    name.replace(0, number.size(), number);
     const std::vector<std::byte> payload = NamePayload(key, name);
     collector.Add(FileIo(file_io::kFileCreate, payload));
     collector.Add(FileIo(file_io::kFileCreate, payload));

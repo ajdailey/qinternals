@@ -79,6 +79,7 @@ class BlockNames {
   std::unordered_map<std::uint64_t, Lives> blocks_;
   std::deque<BlockAt> deletes_;
   std::size_t text_bytes_ = 0;
+  std::size_t places_ = 0;  // Of all blocks' lives.
   std::uint64_t refused_ = 0;
 };
 

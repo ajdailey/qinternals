@@ -296,8 +296,9 @@ void KeyBlocks::Taken(const HeldRecord& held, ContainerProcesses& containers) {
       Epochs& epochs = known->second;
       const auto begun = std::ranges::find(epochs, held.Order(), &Epoch::from);
       if (begun != epochs.end()) {
-        epochs_ -= static_cast<std::size_t>(std::distance(epochs.begin(), begun));
+        epochs_ -= epochs.Places();
         epochs.DropBefore(begun);
+        epochs_ += epochs.Places();
       }
       if (IsIdle(epochs)) {
         idle_.push_back({.object = held.record.object, .time = held.record.time});
@@ -309,8 +310,8 @@ void KeyBlocks::Taken(const HeldRecord& held, ContainerProcesses& containers) {
        idle_.pop_front()) {
     if (const auto known = objects_.find(idle_.front().object);
         known != objects_.end() && IsIdle(known->second)) {
+      epochs_ -= known->second.Places();
       objects_.erase(known);
-      --epochs_;  // An idle object has one.
     }
   }
   pairs_.Prune(held.record.time);

@@ -77,6 +77,8 @@ struct EtwEvent {
   // Not 0 when `stack` is one part of a stack: the event with the kernel part and the one with the
   // user part have the same id.
   std::uint64_t stack_match = 0;
+  // The event brings its schema with it (TraceLogging), instead of its provider's manifest.
+  bool own_schema = false;
   void* record = nullptr;  // The system's EVENT_RECORD, for QueryEventLayout.
 };
 

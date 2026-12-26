@@ -343,6 +343,31 @@ TEST(ManifestDecodersTest, CutPayloadsMissingFieldsAndUnknownVersionsFail) {
   EXPECT_FALSE(test::DecodeWith(ManifestDecoders(), unknown_version, none).has_value());
 }
 
+// Events of ids the manifest does not have, as many as there are, take no place of a real one.
+TEST(ManifestDecodersTest, UnknownEventsLeaveTheKnownOnesTheirLayouts) {
+  constexpr std::uint32_t kErrorNotFound = 1168;
+  constexpr std::uint16_t kFirstUnknown = 1000;
+  constexpr std::uint16_t kUnknown = 5000;
+  EventBuilder built = FileOperation();
+  const native::EtwLayout layout = built.layout();
+  etw::SchemaCache schemas([&layout](const native::EtwEvent& event) -> Result<native::EtwLayout> {
+    if (event.id >= kFirstUnknown) {
+      return std::unexpected(Error::Win32(kErrorNotFound, L"mock lookup"));
+    }
+    return layout;
+  });
+  for (std::uint16_t i = 0; i < kUnknown; ++i) {
+    for (const native::Guid& provider : {kKernelFileProvider, kKernelRegistryProvider}) {
+      const auto id = static_cast<std::uint16_t>(kFirstUnknown + i);
+      ASSERT_FALSE(test::DecodeWith(ManifestDecoders(), built.Event(provider, id), schemas));
+    }
+  }
+  const Result<std::optional<Draft>> known =
+      test::DecodeWith(ManifestDecoders(), built.Event(kKernelFileProvider, kClose), schemas);
+  ASSERT_TRUE(known) << known.error().ToString();
+  EXPECT_TRUE(known->has_value());
+}
+
 TEST(ManifestDecodersTest, OtherProvidersAndIdsDecodeToNothingWithoutALookup) {
   int lookups = 0;
   etw::SchemaCache counting([&lookups](const native::EtwEvent&) -> Result<native::EtwLayout> {

@@ -70,11 +70,20 @@ class DecodingSink final : public native::EtwEventSink {
       }
     } catch (const std::exception&) {
       failed_ = true;
-      ended_(Error::Win32(kErrorOutOfMemory, L"counters event: " + CurrentExceptionText()));
+      End();
     }
   }
 
  private:
+  // Reports the exception in flight.
+  void End() noexcept {
+    try {
+      ended_(Error::Win32(kErrorOutOfMemory, L"counters event: " + CurrentExceptionText()));
+    } catch (const std::exception&) {
+      results_->failed.fetch_add(1);  // No memory for the report either: the loss shows.
+    }
+  }
+
   Decode<Event> decode_;
   CounterSink<Event> sink_;
   CounterEnded ended_;

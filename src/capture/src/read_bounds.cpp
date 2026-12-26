@@ -1,6 +1,7 @@
 #include "read_bounds.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <stop_token>
@@ -22,7 +23,8 @@ std::wstring ReadBounds::Reached() const {
     return std::format(L"cut at {} objects", kMaxOpenObjects);
   }
   if (name_bytes_ >= kMostNameBytes) {
-    return std::format(L"cut at {} MiB of names", kMostNameBytes >> 20U);
+    constexpr std::size_t kMiB = std::size_t{1} << 20U;
+    return std::format(L"cut at {} MiB of names", kMostNameBytes / kMiB);
   }
   if (std::chrono::steady_clock::now() >= deadline_) {
     return std::format(L"cut at {} s", kOpenObjectsBound.count());

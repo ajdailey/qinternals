@@ -48,14 +48,17 @@ bool BlockNames::Add(std::uint64_t block, Life life) {
   while (CreatedBy(lives, pruned_) > 1) {
     RemoveFirst(lives);
   }
-  lives.Insert(lives.begin() + static_cast<std::ptrdiff_t>(CreatedBy(lives, life.created)),
-               std::move(life));
+  ++places_;
+  const auto after = static_cast<std::ptrdiff_t>(CreatedBy(lives, life.created));
+  lives.Insert(lives.begin() + after, std::move(life));
   return true;
 }
 
 void BlockNames::RemoveFirst(Lives& lives) {
   text_bytes_ -= TextBytes(lives.front().name);
+  places_ -= lives.Places();
   lives.DropFront();
+  places_ += lives.Places();
 }
 
 void BlockNames::Created(const BlockAt& at, std::wstring name) {
@@ -114,6 +117,7 @@ void BlockNames::Restart(std::int64_t time) {
   blocks_ = {};
   deletes_ = {};
   text_bytes_ = 0;
+  places_ = 0;
   from_ = std::max(from_, time);
 }
 
@@ -150,8 +154,8 @@ void BlockNames::Prune(std::int64_t time) {
 
 std::size_t BlockNames::RetainedBytes() const noexcept {
   constexpr std::size_t kNode = 48;  // The table's node, and each name's control block and string.
-  return (blocks_.size() * (kNode + sizeof(Lives) + sizeof(Life) + kNode)) + text_bytes_ +
-         (deletes_.size() * sizeof(BlockAt));
+  return (blocks_.size() * (kNode + sizeof(Lives))) + (places_ * (sizeof(Life) + kNode)) +
+         text_bytes_ + (deletes_.size() * sizeof(BlockAt));
 }
 
 }  // namespace qi::capture::detail

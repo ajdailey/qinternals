@@ -1,5 +1,5 @@
-// SchemaCache over a counting lookup: one lookup per provider, id, version and opcode, none for a
-// built-in layout, a failure kept like a layout.
+// SchemaCache over a counting lookup: one lookup per key, none for a built-in layout, a failure
+// kept like a layout, and the limits of the events no caller reads.
 
 #include "qi/etw/schema_cache.h"
 
@@ -47,12 +47,14 @@ TEST(SchemaCacheTest, EachKeyIsLookedUpOnce) {
   ASSERT_TRUE(next.has_value());
   EXPECT_EQ((*next)->fields.at(0).name, L"v1");
   event.opcode = 1;
-  EXPECT_TRUE(cache.Find(event).has_value());
+  const auto same = cache.Find(event);
+  ASSERT_TRUE(same.has_value());
+  EXPECT_EQ(*same, *next) << "a manifest's schema does not depend on the opcode";
   event.id = kOtherId;
   EXPECT_TRUE(cache.Find(event).has_value());
   event.provider.data1 = 1;
   EXPECT_TRUE(cache.Find(event).has_value());
-  EXPECT_EQ(lookups, 5);
+  EXPECT_EQ(lookups, 4);
 }
 
 TEST(SchemaCacheTest, ABuiltInLayoutNeedsNoLookupAndAnotherVersionNeedsOne) {
@@ -86,47 +88,90 @@ TEST(SchemaCacheTest, ABuiltInLayoutNeedsNoLookupAndAnotherVersionNeedsOne) {
   EXPECT_EQ(lookups, 1);
 }
 
-// Past the limit of one id nothing is looked up; the known keys and other ids still answer.
-TEST(SchemaCacheTest, OneEventsVersionsAreLimited) {
-  constexpr unsigned kOpcodeValues = 256;
-  std::size_t lookups = 0;
-  SchemaCache cache([&lookups](const native::EtwEvent& /*event*/) {
-    ++lookups;
-    return Result<native::EtwLayout>(native::EtwLayout());
+// The layout of an event with its own schema is not the manifest's of the same id.
+TEST(SchemaCacheTest, AnEventWithItsOwnSchemaHasItsOwnKey) {
+  SchemaCache cache([](const native::EtwEvent& event) {
+    native::EtwLayout layout;
+    layout.fields.push_back({.name = event.own_schema ? L"own" : L"manifest"});
+    return Result<native::EtwLayout>(layout);
   });
   native::EtwEvent event;
   event.id = kEventId;
-  for (unsigned i = 0; i < SchemaCache::kMostOfOneId; ++i) {
-    event.version = static_cast<std::uint8_t>(i / kOpcodeValues);
-    event.opcode = static_cast<std::uint8_t>(i % kOpcodeValues);
-    ASSERT_TRUE(cache.Find(event).has_value());
-  }
-  ++event.version;
-  const auto past = cache.Find(event);
-  ASSERT_FALSE(past.has_value());
-  EXPECT_EQ(past.error().code(), kErrorNotEnoughQuota);
-  EXPECT_EQ(lookups, SchemaCache::kMostOfOneId);
-  --event.version;
-  EXPECT_TRUE(cache.Find(event).has_value());
-  EXPECT_EQ(lookups, SchemaCache::kMostOfOneId);
-  event.id = kOtherId;
-  EXPECT_TRUE(cache.Find(event).has_value());
+  event.own_schema = true;
+  const auto own = cache.Find(event);
+  ASSERT_TRUE(own.has_value());
+  EXPECT_EQ((*own)->fields.at(0).name, L"own");
+  event.own_schema = false;
+  const auto manifest = cache.Find(event);
+  ASSERT_TRUE(manifest.has_value());
+  EXPECT_EQ((*manifest)->fields.at(0).name, L"manifest");
 }
 
-TEST(SchemaCacheTest, AllKeysAreLimited) {
-  std::size_t lookups = 0;
-  SchemaCache cache([&lookups](const native::EtwEvent& /*event*/) {
-    ++lookups;
-    return Result<native::EtwLayout>(native::EtwLayout());
-  });
-  native::EtwEvent event;
-  for (std::size_t i = 0; i < SchemaCache::kMostKeys; ++i) {
-    event.id = static_cast<std::uint16_t>(i);
-    ASSERT_TRUE(cache.Find(event).has_value());
+class SchemaCacheLimitTest : public ::testing::Test {
+ protected:
+  static constexpr std::uint16_t kReal = 0xFFFF;  // The one id the manifest has.
+
+  // Fills the limit with events the manifest does not have.
+  void SetUp() override {
+    for (std::size_t i = 0; i < SchemaCache::kMostOthers; ++i) {
+      ASSERT_EQ(Other(static_cast<std::uint16_t>(i + 1)), kErrorNotFound);
+    }
+    ASSERT_EQ(lookups_, SchemaCache::kMostOthers);
   }
-  ++event.id;
-  EXPECT_FALSE(cache.Find(event).has_value());
-  EXPECT_EQ(lookups, SchemaCache::kMostKeys);
+
+  // The error of an event no caller reads, 0 for a layout.
+  [[nodiscard]] std::uint32_t Other(std::uint16_t id) {
+    native::EtwEvent event;
+    event.id = id;
+    const auto found = cache_.FindOther(event);
+    return found ? 0 : found.error().code();
+  }
+  [[nodiscard]] SchemaCache& cache() noexcept { return cache_; }
+  [[nodiscard]] std::size_t lookups() const noexcept { return lookups_; }
+
+ private:
+  std::size_t lookups_ = 0;
+  SchemaCache cache_{[this](const native::EtwEvent& event) -> Result<native::EtwLayout> {
+    ++lookups_;
+    if (event.id != kReal && event.provider.data1 == 0) {
+      return std::unexpected(Error::Win32(kErrorNotFound, L"TdhGetEventInformation"));
+    }
+    return native::EtwLayout();
+  }};
+};
+
+TEST_F(SchemaCacheLimitTest, AnEventTheCallerReadsIsAnsweredWhateverCameBefore) {
+  native::EtwEvent event;
+  event.id = kEventId;
+  event.provider.data1 = 1;
+  EXPECT_TRUE(cache().Find(event).has_value());
+  for (const ClassicLayoutKey& key : ClassicLayoutKeys()) {
+    native::EtwEvent classic;
+    classic.provider = key.provider;
+    classic.version = key.version;
+    classic.opcode = key.opcode;
+    EXPECT_TRUE(cache().Find(classic).has_value());
+  }
+  EXPECT_EQ(Other(1), kErrorNotFound) << "a kept answer";
+}
+
+TEST_F(SchemaCacheLimitTest, OtherEventsPastTheLimitAreLookedUpNowAndThen) {
+  constexpr std::size_t kEvents = 10 * SchemaCache::kLateShare;
+  constexpr auto kFirst = static_cast<std::uint16_t>(SchemaCache::kMostOthers + 1);
+  std::size_t refused = 0;
+  for (std::size_t i = 0; i < kEvents; ++i) {
+    refused += Other(static_cast<std::uint16_t>(kFirst + i)) == kErrorNotEnoughQuota ? 1U : 0U;
+  }
+  EXPECT_EQ(refused, kEvents - (kEvents / SchemaCache::kLateShare));
+  EXPECT_EQ(lookups(), SchemaCache::kMostOthers + (kEvents / SchemaCache::kLateShare));
+  // A real one has its layout within the share, and keeps it.
+  std::size_t events = 1;
+  for (; Other(kReal) != 0 && events < kEvents; ++events) {
+  }
+  EXPECT_LE(events, SchemaCache::kLateShare);
+  const std::size_t until = lookups();
+  EXPECT_EQ(Other(kReal), 0U);
+  EXPECT_EQ(lookups(), until);
 }
 
 TEST(SchemaCacheTest, AFailureIsKept) {

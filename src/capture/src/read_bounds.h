@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <stop_token>
 #include <string>
 
@@ -15,8 +16,8 @@ class ReadBounds {
  public:
   // Of all names: kMaxOpenObjects of 200 characters have some 100 MiB, 100,000 have 40 MiB.
   static constexpr std::size_t kMostNameBytes = std::size_t{256} << 20;
-  // The name queries given up for one process, at 50 ms each a tenth of kOpenObjectsBound. A
-  // program with a synchronous pipe read waiting has one or two.
+  // The objects of one process whose name query was given up, at 50 ms each a tenth of
+  // kOpenObjectsBound. A program with a synchronous pipe read waiting has one or two.
   static constexpr std::size_t kMostGivenUp = 20;
 
   explicit ReadBounds(std::stop_token stop);
@@ -24,8 +25,13 @@ class ReadBounds {
   // Why the read takes no more names; empty while it does.
   [[nodiscard]] std::wstring Reached() const;
   void Named(const std::wstring& name) noexcept;
-  // A name query of the process `pid` was given up.
-  void GivenUp(std::uint32_t pid) { ++given_up_[pid]; }
+  // The name query of `object` was given up through a handle of the process `pid`. False when it
+  // was before: the resolver then answers without a query.
+  bool GivenUp(std::uint32_t pid, std::uint64_t object) {
+    const bool queried = objects_.insert(object).second;
+    given_up_[pid] += queried ? 1U : 0U;
+    return queried;
+  }
   // Whether no more names of `pid` are queried.
   [[nodiscard]] bool Skips(std::uint32_t pid) const;
 
@@ -34,7 +40,8 @@ class ReadBounds {
   std::chrono::steady_clock::time_point deadline_;
   std::size_t named_ = 0;
   std::size_t name_bytes_ = 0;
-  std::map<std::uint32_t, std::size_t> given_up_;
+  std::set<std::uint64_t> objects_;                // Whose name query was given up,
+  std::map<std::uint32_t, std::size_t> given_up_;  // and how many by process.
 };
 
 }  // namespace qi::capture::detail

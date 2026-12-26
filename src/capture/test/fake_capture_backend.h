@@ -314,7 +314,7 @@ class FakeBackend final : public CaptureBackend {
   std::shared_ptr<Calls> calls;
   bool elevated = true;
   bool fail_kernel = false;
-  std::size_t names_given_up = 0;        // ReadOpenObjects' given_up.
+  OpenObjects open_objects{};            // ReadOpenObjects gives it with one more file.
   bool wait_for_stop = false;            // ReadOpenObjects returns only once its stop is requested.
   std::shared_ptr<SnapshotGate> gate{};  // ReadOpenObjects passes it, when set.
   bool keys_wait_for_stop = false;       // The same for ReadOpenKeys,
@@ -339,8 +339,7 @@ class FakeBackend final : public CaptureBackend {
     if (wait_for_stop) {
       UntilStopped(stop);
     }
-    OpenObjects open;
-    open.given_up = names_given_up;
+    OpenObjects open = open_objects;
     open.files.push_back({.object = 1, .name = L"\\Device\\HarddiskVolume9\\mock\\open.txt"});
     return open;
   }

@@ -71,9 +71,11 @@ struct MappedRegion {
 
 // What a region walk keeps of one process. A browser has some 5,000 allocations with 1 MiB of
 // names.
+inline constexpr std::size_t kMostRegions = std::size_t{1} << 18U;
+inline constexpr std::size_t kMostRegionNameBytes = std::size_t{64} << 20U;
 struct RegionLimits {
-  std::size_t regions = std::size_t{1} << 18;
-  std::size_t name_bytes = std::size_t{64} << 20;
+  std::size_t regions = kMostRegions;
+  std::size_t name_bytes = kMostRegionNameBytes;
 };
 
 struct MappedRegionList {

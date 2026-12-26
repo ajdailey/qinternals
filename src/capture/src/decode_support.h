@@ -50,8 +50,24 @@ class FieldCollector {
 void SetPart(Draft& draft, Part part, std::span<const std::byte> bytes);
 void SetStatus(Draft& draft, std::uint64_t status);
 
-// Decodes `draft` through the event's layout: `fill(FieldCollector&, Draft&)` reads the fields;
-// the first field that fails, or a layout the cache cannot find, fails the event. `what` names it.
+// Decodes `draft` through `layout`: `fill(FieldCollector&, Draft&)` reads the fields; the first
+// field that fails fails the event. `what` names it.
+template <typename Fill>
+[[nodiscard]] Result<std::optional<Draft>> WithLayout(const native::EtwEvent& event,
+                                                      const native::EtwLayout& layout,
+                                                      EventName what, Draft draft,
+                                                      const Fill& fill) {
+  const PayloadFields fields(layout, event.payload, event.pointer_size, what);
+  FieldCollector read(fields);
+  fill(read, draft);
+  if (read.failure()) {
+    return std::unexpected(*read.failure());
+  }
+  return draft;
+}
+
+// The same through the layout of an event whose id the decoder reads (SchemaCache::Find); one the
+// cache cannot find fails the event.
 template <typename Fill>
 [[nodiscard]] Result<std::optional<Draft>> WithLayout(const native::EtwEvent& event,
                                                       etw::SchemaCache& schemas, EventName what,
@@ -61,13 +77,7 @@ template <typename Fill>
     return std::unexpected(Error::Win32(
         layout.error().code(), std::format(L"{}: {}", what.Text(), layout.error().operation())));
   }
-  const PayloadFields fields(**layout, event.payload, event.pointer_size, what);
-  FieldCollector read(fields);
-  fill(read, draft);
-  if (read.failure()) {
-    return std::unexpected(*read.failure());
-  }
-  return draft;
+  return WithLayout(event, **layout, what, std::move(draft), fill);
 }
 
 }  // namespace qi::capture::detail

@@ -20,7 +20,8 @@ TEST(RowBytesTest, RowsPastTheLimitAreRefusedAndNotCounted) {
   ModuleRow row;
   row.nt_path = std::wstring(kLength, L'x');
   const std::vector<ModuleRow> three(3, row);
-  RowBytes bytes(5 * kRowBytes);
+  constexpr std::size_t kFit = 5;
+  RowBytes bytes(kFit * kRowBytes);
   EXPECT_TRUE(bytes.Add(three));
   EXPECT_FALSE(bytes.Add(three));
   EXPECT_TRUE(bytes.Add(std::vector<ModuleRow>(2, row)));
