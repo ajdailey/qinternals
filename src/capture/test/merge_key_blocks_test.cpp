@@ -181,6 +181,19 @@ TEST_F(MergeKeyBlocksTest, ABurstNamesItsKeyOnceItIsLongEnoughForTwoAnswers) {
   }
 }
 
+// The key's own events and the other key's records are missing.
+TEST_F(MergeKeyBlocksTest, MoreKernelEventsThanRecordsNameNothing) {
+  rig_.AddAll({Created(1, kBlock, kName), Created(1, kOtherBlock, kOther)});
+  for (const std::int64_t time : {kT, kT + kApart}) {
+    const Rec first = Query(time);
+    rig_.AddAll({first, Query(time + kNear)});
+    for (const std::int64_t after : {1, 2, 3}) {
+      rig_.Add(KernelOf(first, kOtherBlock, after));
+    }
+  }
+  EXPECT_EQ(Paths(), Texts(4));
+}
+
 TEST_F(MergeKeyBlocksTest, TwoBurstsInARowHaveEachTheirKeysName) {
   constexpr int kCount = 100;
   rig_.AddAll({Created(1, kBlock, kName), Created(1, kOtherBlock, kOther)});

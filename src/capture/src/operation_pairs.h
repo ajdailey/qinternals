@@ -45,8 +45,9 @@ class OperationPairs {
   };
   // The control block of a manifest operation that was added. All kernel events of its opcode and
   // thread within reach have that block, and all operations within reach of any of those are on one
-  // key object: whichever belong together, the block is the same. Several kernel events need
-  // several operations: beside a single one they are others'.
+  // key object. More kernel events than operations give none: some are of operations whose records
+  // are missing. As many of another key as the operations, whose own events are missing, give that
+  // key's block.
   [[nodiscard]] std::optional<Answer> BlockOf(const Operation& operation) const;
   // No operation before `time` is asked for any more.
   void Prune(std::int64_t time);

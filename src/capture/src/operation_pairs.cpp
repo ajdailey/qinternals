@@ -62,7 +62,7 @@ std::optional<OperationPairs::Answer> OperationPairs::BlockOf(const Operation& o
   const std::optional<Alike> manifest =
       AllAlike(LineOf(operation, false),
                {.from = kernel->first->time - reach_, .to = kernel->last->time + reach_});
-  if (!manifest || (kernel->count > 1 && manifest->count == 1)) {
+  if (!manifest || kernel->count > manifest->count) {
     return std::nullopt;
   }
   return Answer{.block = kernel->first->key, .several = manifest->count > 1};

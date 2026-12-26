@@ -161,7 +161,7 @@ TEST(OperationPairsTest, AnEventNearTwoOperationsOnOneKeyIsShared) {
   }
 }
 
-TEST(OperationPairsTest, SeveralKernelEventsAroundOneOperationAreOthers) {
+TEST(OperationPairsTest, MoreKernelEventsThanOperationsAreOthers) {
   OperationPairs pairs(kMicroseconds);
   pairs.AddManifest(At(kT), kObject);
   pairs.AddKernel(At(kT + 1), kBlock);
@@ -169,14 +169,30 @@ TEST(OperationPairsTest, SeveralKernelEventsAroundOneOperationAreOthers) {
   EXPECT_EQ(BlockOf(pairs, At(kT)), kNone);
   pairs.AddManifest(At(kT + 2), kObject);
   EXPECT_EQ(BlockOf(pairs, At(kT)), kBlock);
+  pairs.AddKernel(At(kT + 3), kBlock);
+  EXPECT_EQ(BlockOf(pairs, At(kT)), kNone);
+}
+
+// The edge events' own operations are at the end of what the look-up reads.
+TEST(OperationPairsTest, ABurstHasAnswersWithItsEventsAsLateOrEarlyAsAPairAllows) {
+  constexpr int kCount = 40;
+  for (const std::int64_t distance : {-kReach, kReach}) {
+    OperationPairs pairs(kMicroseconds);
+    for (int i = 0; i < kCount; ++i) {
+      pairs.AddManifest(At(kT + (i * kApart)), kObject);
+      pairs.AddKernel(At(kT + (i * kApart) + distance), kBlock);
+    }
+    for (int i = 0; i < kCount; ++i) {
+      EXPECT_EQ(BlockOf(pairs, At(kT + (i * kApart))), kBlock) << distance << ' ' << i;
+    }
+  }
 }
 
 TEST(OperationPairsTest, PastTheMostEventsInReachThereIsNoAnswer) {
   for (const std::size_t count : {OperationPairs::kMostInReach, OperationPairs::kMostInReach + 1}) {
     OperationPairs pairs(kMicroseconds);
-    pairs.AddManifest(At(kT), kObject);
-    pairs.AddManifest(At(kT), kObject);
     for (std::size_t i = 0; i < count; ++i) {
+      pairs.AddManifest(At(kT), kObject);
       pairs.AddKernel(At(kT), kBlock);
     }
     EXPECT_EQ(BlockOf(pairs, At(kT)), count == OperationPairs::kMostInReach ? kBlock : kNone);

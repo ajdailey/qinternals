@@ -130,9 +130,9 @@ operations go to `KeyBlocks` as they arrive and are not held.
 2. **Pairs** (`OperationPairs`). A manifest record and a kernel event can be one operation when both
    have the same thread and operation and lie within 50 us (`kReachMicroseconds`). The record takes
    the block when all kernel events in its reach have that block, and all records in reach of those
-   are on its key object: whichever belong together, the block is the same. So a program that reads
-   one key in a loop has pairs, and the edge between two keys has none. Beside several kernel events
-   a single record takes none, and past 256 events no record does. An open by a whole name is never
+   are on its key object. So a program that reads one key in a loop has pairs, and the edge between
+   two keys has none. No record takes a block when its reach has more kernel events than theirs has
+   records, since records are missing then, or past 256 events. An open by a whole name is never
    paired: its event has another key's block.
 3. **Evidence** (`KeyEvidence`), for each key object from one open or close to the next. The base key
    of one paired open below it is enough. Of other operations two (`kAgreeing`) must have the same
@@ -142,6 +142,10 @@ operations go to `KeyBlocks` as they arrive and are not held.
    - Counts as an other operation's, also for an open.
    - Counts beside another such one only when no event is shared: 200 us apart.
    - Does not count within 100 us of the key object's open or close: the address had another key.
+
+   A wrong name stays possible, whole: a key takes another one's when its operations have no kernel
+   event near, and at most as many of the other key's have one but no record. That has to happen for
+   one open that is in no loop, or for two other operations or loops 200 us apart, with one block.
 4. The operations still held count too, but for those of the last 500 ms, whose event in the other
    session can still come. A row can so take its name from an operation up to 1.5 s after it.
 
@@ -165,9 +169,13 @@ certain again, and its rows carry `kNameBeforeGap`.
 
 One INFO line at the merge's end has the rundown's names, the keys with two blocks, the processes
 marked as a [container's](#keys-opened-in-a-container), the names refused and restarts at a bound,
-and the keys whose whole name is not their certain block's, case aside. Such a name stays: the pairs
-can be wrong, or the key was opened through a link or renamed. The two are compared once a key, when
-its block first is certain.
+and the keys whose whole name is not their certain block's, case aside. The two are compared once a
+key, when its block first is certain, and the whole name stays. The count does not tell whether one
+is wrong:
+
+- Neither, for a key opened through a link such as `CurrentControlSet`, or renamed.
+- The block's, when the pairs are another key's.
+- The whole name, when the key's close and the next open have no record and no loss is known.
 
 - A key that is opened below another before that one has a name keeps its partial path until its own
   control block is certain.
