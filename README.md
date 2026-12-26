@@ -473,5 +473,6 @@ each architecture:
 |---|---|
 | [`docs/building.md`](docs/building.md) | Requirements, presets, test lanes and the gate |
 | [`docs/ci.md`](docs/ci.md) | CI jobs, runners, coverage and reruns |
+| [`SECURITY.md`](SECURITY.md) | How to report a vulnerability privately, and the supported versions |
 | [`LICENSE`](LICENSE) | The Apache License 2.0 |
 | [`NOTICE`](NOTICE) | Copyright and licenses of third-party components |
