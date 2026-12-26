@@ -26,7 +26,7 @@ struct SaveRetries {
 
 // The settings value the services change, and the one save in flight. Saves run one at a time: a
 // change while a save runs marks the value dirty, and the running task saves again. A choice whose
-// save fails stays: SaveRetries' tries, the next change, a flush and SaveAtExit write it, unless
+// save fails stays: SaveRetries' tries, the next change, a flush and the exit write it, unless
 // the store saves nothing for the run. Without a store, nothing is saved and every flush succeeds.
 class SharedSettings : public std::enable_shared_from_this<SharedSettings> {
  public:
@@ -45,8 +45,10 @@ class SharedSettings : public std::enable_shared_from_this<SharedSettings> {
   // Worker: SettingsService::Flush's contract, after a save in progress; ERROR_CANCELLED when
   // `stop` is requested before that save ends.
   [[nodiscard]] Result<void> Flush(const std::stop_token& stop);
-  // The shutdown, once the workers are joined: one more save of a choice that is not in the file.
-  void SaveAtExit();
+  // The shutdown, once the workers are joined: one more save of a choice that is not in the file;
+  // none when there is nothing to save. Does no file work itself; the save uses nothing of this
+  // object, the store or the location, and tells the listener nothing.
+  [[nodiscard]] workers::ReleaseWork ExitSave();
 
  private:
   // Change; false when the shutdown refused the save.

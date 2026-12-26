@@ -14,7 +14,7 @@ namespace qi::ui {
 // that Explorer took the request: it reports no failure to open. With User Account Control off
 // Explorer is itself elevated, and so is what it starts.
 //
-// Blocks: the services call it on a worker, which an Explorer that does not answer holds.
+// Blocks: an Explorer that does not answer holds the calling thread (services::Launcher).
 class ExplorerLauncher final : public services::Launcher {
  public:
   ExplorerLauncher();

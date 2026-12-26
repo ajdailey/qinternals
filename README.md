@@ -330,6 +330,10 @@ If you open the existing file in another program while `qi` records, `qi` cannot
 then stays as it was, and `qi` writes the events to a new file in the same folder and prints its name,
 for example `mock (2).csv`. The exit code is 0.
 
+If the drive or the server was disconnected while `qi` recorded, connect it again before you stop the
+recording. `qi` then writes a new file with the name you gave. The empty `.tmp` file can stay in the
+folder; you can delete it.
+
 If another program, for example a virus scanner, has the new file open when `qi` completes it, `qi`
 waits up to 5 seconds. If the file is still open then, it keeps a temporary name such as
 `mock.csv.1a2b3c4d.tmp`, which `qi` prints. The file is complete and the exit code is 0. When the other

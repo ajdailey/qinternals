@@ -23,21 +23,15 @@
 #include "qi/capture/capture_file.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/event_store.h"
-#include "qi/capture/open_objects.h"
 #include "qi/capture/qic_reader.h"
 #include "qi/capture/qic_writer.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
-#include "qi/native/devices.h"
-#include "qi/native/probes.h"
-#include "qi/native/processes.h"
 #include "qi/native/replacing_file.h"
-#include "qi/paths/path_map.h"
 #include "qi/services/busy.h"
 #include "qi/services/operation.h"
 #include "qi/workers/dispatcher.h"
-#include "qi/workers/process_reads.h"
 #include "qi/workers/workers.h"
 
 namespace qi::services {
@@ -79,6 +73,9 @@ class CaptureCore {
       : workers_(context.workers),
         dispatcher_(context.dispatcher),
         log_(context.log),
+        file_options_{.readers = native::Readers::kUserAndAdministrators,
+                      .log = context.log,
+                      .before_step = std::move(parts.before_file_step)},
         limits_(parts.limits),
         path_text_(std::move(parts.path_text)),
         names_(std::move(parts.names)),
@@ -89,7 +86,9 @@ class CaptureCore {
 
   [[nodiscard]] workers::Workers& workers() const noexcept { return *workers_; }
   [[nodiscard]] workers::Dispatcher& dispatcher() const noexcept { return *dispatcher_; }
-  [[nodiscard]] LogSink* log() const noexcept { return log_; }
+  [[nodiscard]] const native::ReplacingOptions& file_options() const noexcept {
+    return file_options_;
+  }
 
   // On a worker.
   [[nodiscard]] Result<CaptureUpdate> Start(const CaptureStart& start,
@@ -100,7 +99,8 @@ class CaptureCore {
       return std::unexpected(elevated.error());
     }
     // Deleted again when the start fails.
-    Result<std::optional<detail::ReservedFile>> file = detail::ReserveFile(start.file, log_);
+    Result<std::optional<detail::ReservedFile>> file =
+        detail::ReserveFile(start.file, file_options_);
     if (!file) {
       file_refused_ = true;
       return std::unexpected(file.error());
@@ -153,7 +153,8 @@ class CaptureCore {
   // On a worker.
   [[nodiscard]] Result<CaptureUpdate> Load(const CaptureLoad& load, const std::stop_token& stop) {
     file_refused_ = false;
-    Result<std::optional<detail::ReservedFile>> file = detail::ReserveFile(load.output, log_);
+    Result<std::optional<detail::ReservedFile>> file =
+        detail::ReserveFile(load.output, file_options_);
     if (!file) {
       file_refused_ = true;
       return std::unexpected(file.error());
@@ -191,6 +192,17 @@ class CaptureCore {
     native::ReplacingFile file = std::move(reserved_->file);
     reserved_.reset();
     return file;
+  }
+
+  // The shutdown: deletes the file kept, if any.
+  [[nodiscard]] workers::ReleaseWork DiscardKept() {
+    const std::scoped_lock lock(mutex_);
+    if (!reserved_) {
+      return {};
+    }
+    native::ReplacingFile file = std::move(reserved_->file);
+    reserved_.reset();
+    return [kept = std::move(file)](LogSink& log) mutable { kept.Discard(log); };
   }
 
   // As CaptureService::Clear. Controller thread.
@@ -313,6 +325,7 @@ class CaptureCore {
   workers::Workers* workers_;
   workers::Dispatcher* dispatcher_;
   LogSink* log_;
+  native::ReplacingOptions file_options_;
   capture::StoreLimits limits_;
   detail::PathText path_text_;
   capture::PathNameSource names_;
@@ -333,7 +346,7 @@ class CaptureCore {
     const std::stop_token& stop) {
   steady_clock::time_point next = steady_clock::now();
   return detail::SaveCapture(
-      rows, path, core.Take(path), core.log(), stop,
+      rows, path, core.Take(path), core.file_options(), stop,
       [&](std::uint64_t written, std::uint64_t total) {
         if (steady_clock::now() < next) {
           return;
@@ -350,12 +363,10 @@ class SystemCaptureService final : public CaptureService {
   SystemCaptureService(const CaptureContext& context, detail::CaptureParts parts)
       : core_(std::make_shared<CaptureCore>(context, std::move(parts))) {
     // A console that closes ends the process without destructors.
-    context.workers->AddShutdownStep(workers::Phase::kRelease, L"capture file",
-                                     [core = std::weak_ptr(core_)] {
-                                       if (const auto held = core.lock()) {
-                                         held->Keep(std::nullopt);
-                                       }
-                                     });
+    context.workers->AddReleaseWork(L"capture-file", [core = std::weak_ptr(core_)] {
+      const std::shared_ptr<CaptureCore> held = core.lock();
+      return held ? held->DiscardKept() : workers::ReleaseWork();
+    });
   }
 
   // Each Submit states its site's busy kind in the Delivery it builds (BusyCoverageTest).
@@ -452,26 +463,6 @@ class SystemCaptureService final : public CaptureService {
   std::shared_ptr<CaptureCore> core_;
 };
 
-// An eighth of the physical memory; the least a store takes when it cannot be read.
-[[nodiscard]] capture::StoreLimits SystemStoreLimits() {
-  const Result<native::PerformanceCounters> memory = native::QueryPerformanceCounters();
-  return capture::DefaultStoreLimits(memory ? memory->physical_total : 0);
-}
-
-// The names of `paths`, read again when `missed` is a path none of them covers.
-[[nodiscard]] capture::PathNames NamesOf(const paths::PathMap& paths, std::wstring_view missed) {
-  if (!missed.empty()) {
-    static_cast<void>(paths.ToDisplay(missed));
-  }
-  paths::DeviceTable devices = paths.Devices();
-  capture::PathNames names{.windows_directory = std::move(devices.windows_directory),
-                           .user_sid = std::move(devices.user_sid)};
-  for (native::DriveDevice& drive : devices.drives) {
-    names.drives.push_back({.letter = drive.letter, .device = std::move(drive.target)});
-  }
-  return names;
-}
-
 }  // namespace
 
 namespace detail {
@@ -482,23 +473,5 @@ std::unique_ptr<CaptureService> MakeCaptureService(const CaptureContext& context
 }
 
 }  // namespace detail
-
-std::unique_ptr<CaptureService> MakeCaptureService(const CaptureContext& context) {
-  workers::TerminableWorker& names = context.workers->Terminable(L"capture-names");
-  // Shorter than elsewhere: the merge holds a start's row for 2 s.
-  constexpr std::chrono::milliseconds kCommandLineDeadline{250};
-  auto reads = std::make_shared<workers::BoundedProcessReads>(
-      context.workers->Terminable(L"capture-reads", kCommandLineDeadline));
-  const auto paths =
-      std::make_shared<const paths::PathMap>(std::make_unique<paths::SystemDeviceSource>());
-  return detail::MakeCaptureService(
-      context,
-      {.backend = capture::MakeSystemCaptureBackend(
-           capture::MakeSystemOpenObjects(names, *context.report, *context.log)),
-       .environment = capture::SystemCaptureEnvironment(std::move(reads)),
-       .limits = SystemStoreLimits(),
-       .path_text = [paths](std::wstring_view nt_path) { return paths->ToDisplay(nt_path); },
-       .names = [paths](std::wstring_view missed) { return NamesOf(*paths, missed); }});
-}
 
 }  // namespace qi::services

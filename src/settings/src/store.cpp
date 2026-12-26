@@ -3,6 +3,8 @@
 #include <chrono>
 #include <expected>
 #include <format>
+#include <functional>
+#include <memory>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -20,6 +22,7 @@ constexpr std::uint32_t kPathNotFound = 3;    // ERROR_PATH_NOT_FOUND
 constexpr std::uint32_t kAccessDenied = 5;    // ERROR_ACCESS_DENIED
 constexpr std::uint32_t kWriteProtect = 19;   // ERROR_WRITE_PROTECT
 constexpr std::uint32_t kSharing = 32;        // ERROR_SHARING_VIOLATION
+constexpr std::uint32_t kLocked = 33;         // ERROR_LOCK_VIOLATION
 constexpr std::uint32_t kFileTooLarge = 223;  // ERROR_FILE_TOO_LARGE
 constexpr std::uint32_t kInvalidData = 13;    // ERROR_INVALID_DATA
 // The largest file the quarantine copies; a larger one disables saving instead.
@@ -27,6 +30,11 @@ constexpr std::uint64_t kQuarantineCap = 64ULL * 1024 * 1024;
 // How long Load tries to read a file in use, and the pause between two tries.
 constexpr std::chrono::milliseconds kReadBound{250};
 constexpr std::chrono::milliseconds kReadPause{25};
+
+// Whether a read failed because another program has the file open or a part of it locked.
+[[nodiscard]] bool IsInUse(std::uint32_t code) noexcept {
+  return code == kSharing || code == kLocked;
+}
 
 [[nodiscard]] std::wstring_view ProblemText(SettingsProblem problem) noexcept {
   switch (problem) {
@@ -77,13 +85,14 @@ Result<std::vector<std::byte>> SettingsStore::ReadSettingsFile(
   for (;;) {
     Result<std::vector<std::byte>> bytes =
         native::ReadFileCapped(folder, kSettingsFileName, kSettingsFileCap);
-    if (bytes || bytes.error().code() != kSharing) {
+    if (bytes || !IsInUse(bytes.error().code())) {
       return bytes;
     }
     // The bound is on the time: a read of a file with an opportunistic lock waits by itself.
     if (parts_.now() >= until) {
-      return std::unexpected(Error::Win32(
-          kSharing, bytes.error().operation() + L": another program has the file open"));
+      return std::unexpected(
+          Error::Win32(bytes.error().code(),
+                       bytes.error().operation() + L": another program has the file open"));
     }
     parts_.pause(kReadPause);
   }
@@ -137,6 +146,16 @@ Settings SettingsStore::Load() {
   return Settings(*std::move(values));
 }
 
+std::move_only_function<Result<void>(LogSink& log)> SettingsStore::DetachedSave(
+    Settings settings) const {
+  return [location = std::shared_ptr<const SettingsLocation>(location_->Clone()), store = *this,
+          saved = std::move(settings)](LogSink& log) mutable {
+    store.location_ = location.get();
+    store.log_ = &log;
+    return store.Save(saved);
+  };
+}
+
 Result<void> SettingsStore::Save(const Settings& settings) {
   if (disabled_) {
     return std::unexpected(*disabled_);
@@ -169,7 +188,7 @@ Result<void> SettingsStore::Save(const Settings& settings) {
                                          : Result<void>(std::unexpected(original.error()));
     if (!copied) {
       const std::uint32_t code = copied.error().code();
-      if (code == kSharing) {
+      if (IsInUse(code)) {
         return NotSaved(copied.error());
       }
       if (code != kFileNotFound && code != kPathNotFound) {

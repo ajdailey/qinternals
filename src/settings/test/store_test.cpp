@@ -18,6 +18,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -220,6 +221,48 @@ TEST(StoreTest, AFileHeldForAMomentIsLoadedOnceItIsFree) {
   EXPECT_FALSE(load.disabled);
   EXPECT_TRUE(load.saved);
   EXPECT_EQ(load.log.Count(L"WARN"), 0U);
+}
+
+// A part of the file that another program locked fails the read itself, not the open.
+TEST(StoreTest, AFileLockedForAMomentIsLoadedOnceItIsFree) {
+  const ScopedTempDir dir;
+  const fs::path path = dir.path() / L"qinternals.conf";
+  WriteAll(path, "log.file=true\n");
+  const PortableLocation location(dir.path().wstring());
+  RecordingLogSink log;
+  wil::unique_hfile holder(CreateFileW(path.c_str(), GENERIC_READ,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  ASSERT_TRUE(holder);
+  OVERLAPPED from_the_start{};
+  ASSERT_NE(LockFileEx(holder.get(), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0,
+                       &from_the_start),
+            FALSE)
+      << GetLastError();
+  int pauses = 0;
+  SettingsStore store(location, log,
+                      {.pause = [&pauses, &holder](std::chrono::milliseconds /*time*/) {
+                        ++pauses;
+                        holder.reset();
+                      }});
+  EXPECT_TRUE(store.Load().log_file());
+  EXPECT_EQ(pauses, 1);
+  EXPECT_FALSE(store.saving_disabled());
+  EXPECT_EQ(log.Count(L"WARN"), 0U);
+}
+
+TEST(StoreTest, ADetachedSaveOutlivesItsStore) {
+  const ScopedTempDir dir;
+  RecordingLogSink log;
+  auto location = std::make_unique<PortableLocation>(dir.path().wstring());
+  auto store = std::make_unique<SettingsStore>(*location, log);
+  auto save = store->DetachedSave(Settings().WithLogFile(true));
+  EXPECT_FALSE(fs::exists(dir.path() / L"qinternals.conf")) << "nothing is written before the call";
+  store.reset();
+  location.reset();
+  RecordingLogSink own;
+  EXPECT_TRUE(save(own));
+  EXPECT_EQ(ReadAll(dir.path() / L"qinternals.conf"), "version=1\nlog.file=true\n");
 }
 
 TEST(StoreTest, AFileHeldLongerIsKeptAndSavingDisabled) {

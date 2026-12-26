@@ -147,7 +147,7 @@ BEGIN
     IDS_NOTICE_RESTART_SETTINGS "Not restarted: the settings were not saved: {}"
     IDS_NOTICE_RESTART_DECLINED "Not restarted: the administrator prompt was declined"
     IDS_NOTICE_RESTART_FAILED "Not restarted: {}"
-    IDS_NOTICE_SETTINGS_UNSAVED "Settings not saved. QInternals tries again: {}"
+    IDS_NOTICE_SETTINGS_UNSAVED "Settings not saved. QInternals tries again at your next change and when you exit: {}"
     IDS_NOTICE_SETTINGS_UNSAVABLE "Settings not saved until QInternals starts again: {}"
     IDS_STATE_EXITING "exiting"
     IDS_STATE_NEW "new"

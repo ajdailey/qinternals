@@ -2,6 +2,7 @@
 
 #include <expected>
 #include <format>
+#include <memory>
 #include <utility>
 
 #include "qi/native/files.h"
@@ -42,6 +43,10 @@ InstalledLocation::InstalledLocation(std::wstring_view local_app_data,
       executable_folder_(std::move(executable_folder)),
       folder_(Join(local_app_data_, kInstalledName)) {}
 
+std::unique_ptr<SettingsLocation> InstalledLocation::Clone() const {
+  return std::make_unique<InstalledLocation>(local_app_data_, executable_folder_);
+}
+
 Result<native::HeldDirectory> InstalledLocation::Hold(Create create) const {
   // Checked on held handles before anything is created.
   const Result<native::HeldDirectory> parent =
@@ -80,6 +85,10 @@ Result<native::HeldDirectory> InstalledLocation::Hold(Create create) const {
 
 PortableLocation::PortableLocation(std::wstring executable_folder) noexcept
     : folder_(std::move(executable_folder)) {}
+
+std::unique_ptr<SettingsLocation> PortableLocation::Clone() const {
+  return std::make_unique<PortableLocation>(folder_);
+}
 
 Result<native::HeldDirectory> PortableLocation::Hold(Create /*create*/) const {
   return native::HeldDirectory::Open(folder_, native::FinalPath::kFollow);

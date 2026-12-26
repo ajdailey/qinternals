@@ -23,6 +23,7 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/performance_clock.h"
+#include "qi/native/replacing_file.h"
 #include "qi/services/busy.h"
 #include "qi/services/capture_service.h"
 #include "qi/services/operation.h"
@@ -46,11 +47,12 @@ struct Outcome {
   Result<T> result = std::unexpected(Error::Win32(kErrorNoResult, L"no result yet"));
 };
 
-// The clocks and the hook a test sets; a clock left empty stands, or is the system's.
+// The clocks and the hooks a test sets; a clock left empty stands, or is the system's.
 struct Clocks {
   std::function<std::int64_t()> now{};
   std::function<std::chrono::steady_clock::time_point()> stop{};
   std::function<void()> after_threads_start{};
+  std::function<std::uint32_t(native::ReplacingStep)> file_step{};
 };
 
 // A CaptureService over a fake backend on Workers and a ManualDispatcher.
@@ -80,7 +82,8 @@ class CaptureServiceFixture : public capture::test::CaptureFixture {
                              clocks.stop ? std::move(clocks.stop) : &std::chrono::steady_clock::now,
                          .after_threads_start = std::move(clocks.after_threads_start)},
          .options = capture::test::SmallOptions(),
-         .path_text = std::move(path_text)});
+         .path_text = std::move(path_text),
+         .before_file_step = std::move(clocks.file_step)});
   }
   [[nodiscard]] BusyGuard Enter(Busy busy) { return ActivityCounts::Enter(counts_, 0, busy); }
   template <typename T>

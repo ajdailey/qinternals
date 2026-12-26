@@ -23,6 +23,7 @@ qi_add_test(
   test/loader_lock_fixture.cpp
   test/pool_test.cpp
   test/process_reads_test.cpp
+  test/release_work_test.cpp
   test/shutdown_test.cpp
   test/stack_capture_lock_test.cpp
   test/task_wrapper_test.cpp

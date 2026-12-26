@@ -13,6 +13,11 @@ namespace {
 
 constexpr std::chrono::milliseconds kRaisePeriod{50};
 
+// Whether a thread of `group` still running at its join is left to end with the process.
+[[nodiscard]] bool IsLeft(JoinGroup group) noexcept {
+  return group == JoinGroup::kAbandonable || group == JoinGroup::kReleaseWork;
+}
+
 }  // namespace
 
 ThreadEntry* ThreadRegistry::Start(std::wstring name, Body body, JoinGroup group) {
@@ -20,16 +25,15 @@ ThreadEntry* ThreadRegistry::Start(std::wstring name, Body body, JoinGroup group
   ThreadEntry* entry = nullptr;
   {
     const std::scoped_lock lock(mutex_);
-    if (closed_) {
+    if (closed_ && group != JoinGroup::kReleaseWork) {
       return nullptr;
     }
     exited = TakeExited();
     entry = &entries_.emplace_back();
     entry->name = std::move(name);
     entry->group = group;
-    // An abandonable thread keeps the registry alive until it ends: it can outlive Workers.
-    std::shared_ptr<ThreadRegistry> keep =
-        group == JoinGroup::kAbandonable ? shared_from_this() : nullptr;
+    // A thread that can be left running keeps the registry alive until it ends.
+    std::shared_ptr<ThreadRegistry> keep = IsLeft(group) ? shared_from_this() : nullptr;
     try {
       if (before_start_) {
         before_start_();
@@ -158,7 +162,7 @@ std::vector<Survivor> ThreadRegistry::JoinUntil(std::chrono::steady_clock::time_
   // Waits on the handles: a thread past its body can still be in DLL_THREAD_DETACH, blocked on
   // the loader lock, and joining it would not return.
   for (bool waiting = !waited.empty(); waiting;) {
-    if (group != JoinGroup::kAbandonable) {
+    if (!IsLeft(group)) {
       Raise(waited);
     }
     const auto until = std::min(deadline, std::chrono::steady_clock::now() + kRaisePeriod);
@@ -186,7 +190,7 @@ std::vector<Survivor> ThreadRegistry::JoinUntil(std::chrono::steady_clock::time_
         joined.splice(joined.end(), entries_, it);
         continue;
       }
-      if (group == JoinGroup::kAbandonable && it->thread.joinable()) {
+      if (IsLeft(group) && it->thread.joinable()) {
         it->thread.detach();  // No later join or destructor waits on it.
       }
       survivors.push_back(

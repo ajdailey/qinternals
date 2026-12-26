@@ -3,6 +3,7 @@
 #include <wil/resource.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -49,14 +50,31 @@ constexpr ULONG kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELE
   return std::format(L"{}.{:08x}.tmp", name, random());
 }
 
+// Whether `full`, a full path, names a device (`\\\\.\\NUL`) or something in one that is not a
+// drive.
+[[nodiscard]] bool IsDevicePath(std::wstring_view full) noexcept {
+  constexpr std::wstring_view kDevices = LR"(\\.\)";
+  constexpr std::size_t kColon = kDevices.size() + 1;
+  return full.starts_with(kDevices) && full.substr(std::min(kColon, full.size()), 2) != LR"(:\)";
+}
+
 // The folder of `full`, a full path, up to the separator before `name`; held, links followed.
 [[nodiscard]] Result<wil::unique_hfile> OpenFolderOf(const std::wstring& full,
                                                      std::wstring_view name) {
-  Result<wil::unique_hfile> folder =
-      detail::OpenByPath(full.substr(0, full.size() - name.size()),
-                         {.access = FILE_LIST_DIRECTORY,
-                          .share = FILE_SHARE_READ | FILE_SHARE_WRITE,
-                          .options = nt::kFileDirectoryFile | nt::kFileOpenForBackupIntent});
+  const std::wstring path = full.substr(0, full.size() - name.size());
+  const auto open = [&path](ACCESS_MASK access) {
+    return detail::OpenByPath(path,
+                              {.access = access,
+                               .share = FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               .options = nt::kFileDirectoryFile | nt::kFileOpenForBackupIntent});
+  };
+  Result<wil::unique_hfile> folder = open(FILE_LIST_DIRECTORY);
+  if (!folder && folder.error().code() == ERROR_ACCESS_DENIED) {
+    // A folder this user may add files to but not list. This access, too, takes part in the share
+    // check, which keeps the folder's name; one for the attributes alone would not. It comes
+    // second: it fails while a program has the folder open without sharing write access.
+    folder = open(FILE_ADD_FILE);
+  }
   if (!folder &&
       (folder.error().code() == ERROR_FILE_NOT_FOUND || folder.error().code() == ERROR_DIRECTORY)) {
     return std::unexpected(Error::Win32(ERROR_PATH_NOT_FOUND, folder.error().operation()));
@@ -68,8 +86,11 @@ constexpr ULONG kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELE
 
 struct ReplacingFile::State {
   State(wil::unique_hfile held, std::wstring prefix_text, std::wstring_view name_text,
-        LogSink* sink)
-      : folder(std::move(held)), prefix(std::move(prefix_text)), name(name_text), log(sink) {}
+        ReplacingOptions chosen)
+      : folder(std::move(held)),
+        prefix(std::move(prefix_text)),
+        name(name_text),
+        options(std::move(chosen)) {}
   State(const State&) = delete;
   State& operator=(const State&) = delete;
   State(State&&) = delete;
@@ -83,6 +104,7 @@ struct ReplacingFile::State {
   void Delete() const noexcept {
     try {
       const Result<void> deleted = detail::DeleteByHandle(file.get(), Path(temporary));
+      LogSink* const log = options.log;
       if (!deleted && log != nullptr && log->Enabled(LogLevel::kWarn)) {
         log->Write(LogLevel::kWarn, L"native",
                    std::format(L"the temporary file stays: {}", deleted.error().ToString()));
@@ -96,14 +118,24 @@ struct ReplacingFile::State {
   [[nodiscard]] std::wstring Path(std::wstring_view entry) const {
     return std::wstring(prefix).append(entry);
   }
+  // The error options.before_step gives `step`.
+  [[nodiscard]] std::uint32_t Before(ReplacingStep step) const {
+    return options.before_step ? options.before_step(step) : std::uint32_t{ERROR_SUCCESS};
+  }
   // One rename to `to`, a name in the folder. ERROR_SUCCESS or its error.
   [[nodiscard]] std::uint32_t Rename(std::wstring_view to, bool replace) const {
+    if (const std::uint32_t failed = Before(ReplacingStep::kRename); failed != ERROR_SUCCESS) {
+      return failed;
+    }
     return detail::RenameWithin(
         {.file = file.get(), .folder = folder.get(), .name = to, .replace = replace});
   }
   // One rename to the file asked for, over a file there. A file that is in use has an error of its
   // own, which a caller can tell from a folder or file that refuses the user.
   [[nodiscard]] std::uint32_t Replace() const {
+    if (const std::uint32_t failed = Before(ReplacingStep::kRename); failed != ERROR_SUCCESS) {
+      return failed;
+    }
     return detail::RenameWithin({.file = file.get(),
                                  .folder = folder.get(),
                                  .name = name,
@@ -120,7 +152,7 @@ struct ReplacingFile::State {
   std::wstring prefix;     // The folder as the caller gave it, up to the name.
   std::wstring name;       // The file asked for.
   std::wstring temporary;  // The name it has until the commit.
-  LogSink* log;            // Null: a file that stays is not logged.
+  ReplacingOptions options;
   wil::unique_hfile file;
   std::size_t unflushed = 0;  // Bytes written since the last flush.
   bool placed = false;        // The file stays; the destructor deletes it otherwise.
@@ -132,14 +164,18 @@ Result<ReplacingFile> ReplacingFile::Create(const std::wstring& path, ReplacingO
     return std::unexpected(full.error());
   }
   const std::wstring_view name = std::wstring_view(*full).substr(full->find_last_of(L'\\') + 1);
+  // Before the folder: a device has none.
+  if (IsDevicePath(*full) || !detail::IsPlainName(name)) {
+    return std::unexpected(Error::Win32(ERROR_INVALID_NAME, std::format(L"write {}", path)));
+  }
   Result<wil::unique_hfile> folder = OpenFolderOf(*full, name);
   if (!folder) {
     return std::unexpected(folder.error());
   }
   std::wstring prefix = (path.ends_with(name) ? path : *full);
   prefix.resize(prefix.size() - name.size());
-  return CreateIn(std::make_unique<State>(*std::move(folder), std::move(prefix), name, options.log),
-                  options.readers);
+  return CreateIn(
+      std::make_unique<State>(*std::move(folder), std::move(prefix), name, std::move(options)));
 }
 
 Result<ReplacingFile> ReplacingFile::Create(const HeldDirectory& folder, std::wstring_view name,
@@ -150,17 +186,17 @@ Result<ReplacingFile> ReplacingFile::Create(const HeldDirectory& folder, std::ws
     return std::unexpected(LastError(std::format(L"DuplicateHandle({})", folder.path())));
   }
   wil::unique_hfile held(copy);
-  return CreateIn(std::make_unique<State>(std::move(held), folder.Child({}), name, options.log),
-                  options.readers);
+  return CreateIn(
+      std::make_unique<State>(std::move(held), folder.Child({}), name, std::move(options)));
 }
 
-Result<ReplacingFile> ReplacingFile::CreateIn(std::unique_ptr<State> state, Readers readers) {
+Result<ReplacingFile> ReplacingFile::CreateIn(std::unique_ptr<State> state) {
   const std::wstring path = state->Path(state->name);
   if (!detail::IsPlainName(state->name)) {
     return std::unexpected(Error::Win32(ERROR_INVALID_NAME, std::format(L"write {}", path)));
   }
   wil::unique_hlocal_security_descriptor security;
-  if (readers == Readers::kUserAndAdministrators) {
+  if (state->options.readers == Readers::kUserAndAdministrators) {
     Result<wil::unique_hlocal_security_descriptor> restricted =
         detail::RestrictedDescriptorFor(state->folder.get(), state->name, path);
     if (!restricted) {
@@ -191,6 +227,13 @@ ReplacingFile::ReplacingFile(std::unique_ptr<State> state) noexcept : state_(std
 ReplacingFile::ReplacingFile(ReplacingFile&& other) noexcept = default;
 ReplacingFile& ReplacingFile::operator=(ReplacingFile&& other) noexcept = default;
 ReplacingFile::~ReplacingFile() = default;
+
+void ReplacingFile::Discard(LogSink& log) noexcept {
+  if (state_) {
+    state_->options.log = &log;
+    state_.reset();
+  }
+}
 
 Result<void> ReplacingFile::CheckTarget() const {
   const State& state = *state_;
@@ -229,6 +272,10 @@ Result<void> ReplacingFile::Write(std::span<const std::byte> bytes) {
   }
   const auto count = static_cast<DWORD>(bytes.size());
   DWORD written = 0;
+  if (const std::uint32_t failed = state_->Before(ReplacingStep::kWrite); failed != ERROR_SUCCESS) {
+    return std::unexpected(
+        Error::Win32(failed, std::format(L"WriteFile({})", state_->Path(state_->temporary))));
+  }
   if (count != 0 &&
       WriteFile(state_->file.get(), bytes.data(), count, &written, nullptr) == FALSE) {
     return std::unexpected(

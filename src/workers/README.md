@@ -32,7 +32,8 @@ reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` 
 | `qi-io-<n>` | `Submit(Pool::kIo)`, up to `Config::io_threads` (default 4) | Shutdown step 2 |
 | `qi-<role>` | `Dedicated(role)`, for a loop that blocks: the ETW consumers `qi-etw-<kind>` in `ProcessTrace` (`etw`): `qi-etw-network` (`services`), `qi-etw-manifest` and `qi-etw-kernel` (`capture`), `qi-etw-rundown` (`snapshot`, through `etw`); the capture's `qi-capture-merge` and `qi-capture-flush` | Its task returns |
 | `qi-<role>` | `DedicatedUntilRelease(role)`, for a thread the other shutdown steps log through: the log writer `qi-log` | [After step 5](#after-step-5) |
-| `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and `qi-token-sid` (`services`, the handle search's token names), the administrator prompt `qi-elevate` and Open File Location `qi-file-location` (both `services`), the signature checks `qi-verify-<n>`, up to 4, and the address-name lookups `qi-dns-<n>`, up to 4 (both `enrich`) | [After step 5](#after-step-5), or with the process |
+| `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and `qi-token-sid` (`services`, the handle search's token names), the administrator prompt `qi-elevate` and the launcher calls `qi-launch` (both `services`), the signature checks `qi-verify-<n>`, up to 4, and the address-name lookups `qi-dns-<n>`, up to 4 (both `enrich`) | [After step 5](#after-step-5), or with the process |
+| `qi-<role>` | `AddReleaseWork(role)`, at shutdown step 5 only: the last settings save `qi-settings-exit` and the delete of a capture file not written `qi-capture-file` (both `services`) | [Release work](#release-work), or with the process |
 | `qi-<role>` | `Terminable(role)`, for a call that can block without end: the name queries `qi-names` (`services`), the reads of other processes' memory `qi-process-reads` (`apps`) and `qi-capture-reads` (`services`) | Shutdown step 2, or `TerminateThread` at its deadline |
 | `qi-timer` | The first `Every` | Shutdown step 1 |
 | `qi-watchdog` | `DispatchWatchdog`, in `qinternals.exe` under `-d debug` or finer | Shutdown step 2 |
@@ -137,7 +138,7 @@ the trigger at INFO and runs:
 | 2 Cancel | Stop every token but the `DedicatedUntilRelease`, `DedicatedAbandonable` and `AtStop::kRun` ones; queued tasks end `kCanceled`, but for the `AtStop::kRun` ones, which run before the join ends | `Phase::kCancel`: close what a worker blocks on (an ETW trace, a pipe) |
 | 3 Join | Wait on the handle of every thread but the `DedicatedUntilRelease` and `DedicatedAbandonable` ones, one bound for all: `Config::join_bound` (5 s); at most `Config::system_end_join_bound` (3 s) for a console close, logoff, system shutdown or `WM_ENDSESSION` | - |
 | 4 Stop sessions | - | `Phase::kStopSessions` |
-| 5 Release | - | `Phase::kRelease`; the log, registered first, runs last |
+| 5 Release | Run the [release work](#release-work) | `Phase::kRelease`; the log, registered first, runs last |
 
 Each step is logged at DEBUG. Registered steps of a phase run in reverse order of registration;
 a step that throws is logged at ERROR and the shutdown continues. `phase_began` lets the steps of a
@@ -151,10 +152,25 @@ once. A later call on another thread waits until the first has finished: a conso
 `Shutdown` call on a `Workers` thread throws `std::logic_error`. Destroying `Workers` calls
 `Shutdown(Trigger::kFatalError)`, which runs the shutdown or waits for one in progress.
 
+### Release work
+
+A step registered with `AddShutdownStep` runs on the shutdown's thread and must not touch a file: a
+server or drive that does not answer would hold the exit. File work goes to `AddReleaseWork(role,
+prepare)`. At the start of step 5 the shutdown calls each `prepare`, then runs all the work returned
+at once, each on a thread of its own, and waits for all of it.
+
+- The wait ends when the time of the join, 5 s or 3 s (step 3), has passed since the shutdown began.
+  With none left the work is started and not waited for.
+- Work still running is logged at INFO and left as an [abandonable thread](#abandonable-threads); the
+  exit code is unchanged. The process exit ends it, so it must leave its files whole at any point, as
+  a temporary file and a rename do.
+- It must own what it uses, and log only to the `LogSink` it is given.
+
 ### After step 5
 
 The shutdown stops the tokens of the two remaining groups in this order, and waits at most
-`Config::release_bound` (500 ms) for each group:
+`Config::release_bound` (500 ms) for each group. The first group's wait also ends with the time of the
+release work:
 
 | Order | Threads | One still running at the bound |
 |---|---|---|
@@ -191,8 +207,10 @@ bound, the shutdown:
 A survivor is never joined. Returning from `main` would run static destructors and DLL detach while
 the survivor holds state.
 
-The bound is the sum: `Config::join_bound` (5 s), the survivor stack captures, steps 4 and 5, and
-`Config::release_bound` (500 ms), once more while an abandonable call is blocked. The code enforces
+The bound is the sum: `Config::join_bound` (5 s, counted from the shutdown's start), the survivor
+stack captures, step 4, the inline steps of step 5, and `Config::release_bound` (500 ms) for the log
+writer. The release work and the abandonable threads add nothing: they get what is left of the
+join's time. The code enforces
 each part, not the total.
 
 Where Windows can end the process, `Config::system_end_join_bound` (3 s) leaves 2 s for the stack
@@ -245,6 +263,7 @@ the test instead of hanging it.
 | `ProcessReadsTest` | A read given up fails as such, and its process rests while others are read; the end of the rest; the bound of resting processes; a stop |
 | `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, join expiry with exit code 70 within 6 s, also with the loader lock held, and the sessions stopped within 5 s of a console close, a logoff, a system shutdown and `WM_ENDSESSION` |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
+| `ReleaseWorkTest` | Release work runs after the join and before the log closes; one that does not end is left within the bound of its trigger, holds no other, and writes nothing once the `LogSink` is gone; one that throws is logged |
 | `StackCaptureLockTest` | The walker does not wait on a heap lock another thread holds, the module list and capture not on a held loader lock, nor `Submit` on the loader lock. Allocations are counted in Debug only |
 | `DispatchWatchdogTest` | One stall gives one report, with the stack and the delay; a dispatcher drained in time gives none |
 | `GenerationTest`, `ManualDispatcherTest`, `ConsoleDispatcherTest` | Stale results, and results after the dispatcher closes, are dropped |

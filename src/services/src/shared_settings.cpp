@@ -12,6 +12,7 @@
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
 #include "qi/services/operation.h"
 #include "qi/services/settings_service.h"
 #include "qi/services/shell_services.h"
@@ -175,7 +176,7 @@ void SharedSettings::Retry() {
                                   self->RetrySave();
                                 }
                               });
-  if (timer.valid()) {  // Refused once the shutdown began: SaveAtExit follows.
+  if (timer.valid()) {  // Refused once the shutdown began: ExitSave follows.
     retry_timer_ = timer;
   }
 }
@@ -198,20 +199,19 @@ void SharedSettings::RetrySave() {
   }
 }
 
-void SharedSettings::SaveAtExit() {
+workers::ReleaseWork SharedSettings::ExitSave() {
   // Not locked: a worker that outlived the join is still in its save.
   const std::unique_lock running(run_mutex_, std::try_to_lock);
   if (!running || context_.store == nullptr || context_.store->saving_disabled()) {
-    return;
+    return {};
   }
-  bool unsaved = false;
-  {
-    const std::scoped_lock lock(mutex_);
-    unsaved = dirty_ || unsaved_;
+  const std::scoped_lock lock(mutex_);
+  if (!dirty_ && !unsaved_) {
+    return {};
   }
-  if (unsaved) {
-    [[maybe_unused]] const Result<void> saved = SaveCurrent();  // Logged and reported there.
-  }
+  return [save = context_.store->DetachedSave(current_)](LogSink& log) mutable {
+    [[maybe_unused]] const Result<void> saved = save(log);  // Logged there.
+  };
 }
 
 }  // namespace qi::services::detail

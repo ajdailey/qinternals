@@ -22,6 +22,7 @@
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/native/elevation.h"
 #include "qi/services/launcher.h"
 #include "qi/test_support/scoped_temp_dir.h"
 #include "qi/ui/win32_launcher.h"
@@ -76,6 +77,11 @@ TEST(ExplorerLauncherTest, OnlyARunWithoutAdministratorRightsStartsProgramsItsel
 }
 
 TEST(ExplorerLauncherTest, WhatItOpensRunsWithTheDesktopsRights) {
+  const Result<native::Elevation> elevation = native::QueryElevation();
+  ASSERT_TRUE(elevation) << elevation.error().ToString();
+  if (!elevation->elevated) {
+    GTEST_SKIP() << "not elevated: a program started directly has the desktop's rights too";
+  }
   constexpr const char* kMedium =
       "S-1-16-8192";  // The integrity of a program that is not elevated.
   const test_support::ScopedTempDir dir;
