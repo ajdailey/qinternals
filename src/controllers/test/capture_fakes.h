@@ -58,6 +58,15 @@ class FakeCaptureService final : public services::CaptureService {
     return export_call_.Ticket();
   }
 
+  services::Ticket Load(services::CaptureLoad load, std::uint64_t generation,
+                        services::BusyGuard busy,
+                        services::Completion<services::CaptureUpdate> done) override {
+    check_->Check("Load");
+    loads_.push_back(std::move(load));
+    load_call_.Take(generation, std::move(busy), std::move(done));
+    return load_call_.Ticket();
+  }
+
   // Posts what the capture's updates and results would, then drains.
   void Update(const services::CaptureUpdate& update) { UpdateFrom(update_generation_, update); }
   // Update with the generation of an earlier start.
@@ -73,6 +82,10 @@ class FakeCaptureService final : public services::CaptureService {
   }
   void Stopped(Result<services::CaptureUpdate> result) {
     static_cast<void>(stop_call_.Complete(*dispatcher_, std::move(result)));
+    static_cast<void>(dispatcher_->Drain());
+  }
+  void Loaded(Result<services::CaptureUpdate> result) {
+    static_cast<void>(load_call_.Complete(*dispatcher_, std::move(result)));
     static_cast<void>(dispatcher_->Drain());
   }
   void Progress(const services::ExportProgress& progress) {
@@ -93,10 +106,12 @@ class FakeCaptureService final : public services::CaptureService {
     return starts_;
   }
   [[nodiscard]] const std::vector<std::wstring>& exports() const noexcept { return exports_; }
+  [[nodiscard]] const std::vector<services::CaptureLoad>& loads() const noexcept { return loads_; }
   [[nodiscard]] int clears() const noexcept { return clears_; }
   [[nodiscard]] Pending<services::CaptureUpdate>& start_call() noexcept { return start_call_; }
   [[nodiscard]] Pending<services::CaptureUpdate>& stop_call() noexcept { return stop_call_; }
   [[nodiscard]] Pending<services::ExportedFile>& export_call() noexcept { return export_call_; }
+  [[nodiscard]] Pending<services::CaptureUpdate>& load_call() noexcept { return load_call_; }
 
  private:
   ThreadCheck* check_;
@@ -104,10 +119,12 @@ class FakeCaptureService final : public services::CaptureService {
   services::CaptureUpdate current_{};
   std::vector<services::CaptureStart> starts_;
   std::vector<std::wstring> exports_;
+  std::vector<services::CaptureLoad> loads_;
   int clears_ = 0;
   Pending<services::CaptureUpdate> start_call_;
   Pending<services::CaptureUpdate> stop_call_;
   Pending<services::ExportedFile> export_call_;
+  Pending<services::CaptureUpdate> load_call_;
   std::shared_ptr<services::Updates<services::CaptureUpdate>> updates_;
   std::shared_ptr<services::Updates<services::ExportProgress>> progress_;
   std::uint64_t update_generation_ = 0;

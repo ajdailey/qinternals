@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "one_line.h"
+#include "qi/common/one_line.h"
 #include "qi/pe/packed_image.h"
 
 namespace qi::enrich::detail {

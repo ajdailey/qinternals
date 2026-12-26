@@ -327,6 +327,7 @@ void Capture::Shared::Measure(Run& run, const detail::Merger& merger) {
       behind ? (now - merger.last_time()) * kMillisecondsPerSecond / run.clock.frequency : 0);
   if (ended && phase.load() == CapturePhase::kRunning) {
     next.reason = error ? error->ToString() : L"a session ended";
+    next.ended = true;
     SetPhaseLocked(CapturePhase::kEnded);
     return;
   }
@@ -370,6 +371,7 @@ void Capture::Shared::MergeFailed(std::uint64_t id) noexcept {
     }
     merge_error = error;
     next.complete = false;
+    next.ended = next.ended || phase.load() == CapturePhase::kRunning;
     if (next.reason.empty()) {
       next.reason = std::move(text);
     }
@@ -434,6 +436,7 @@ void Capture::Shared::SetPhaseLocked(CapturePhase to) noexcept {
       spare->events = next.events;
       spare->discarded = next.discarded;
       spare->dropped = next.dropped;
+      spare->ended = next.ended;
       spare->complete = next.complete;
       spare->clock = next.clock;
       view.store(std::move(spare));

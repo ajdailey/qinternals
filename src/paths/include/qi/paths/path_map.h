@@ -81,6 +81,9 @@ class PathMap {
   // path or an unknown root.
   [[nodiscard]] Result<std::wstring> ToNt(std::wstring_view win32_path) const;
 
+  // What the table now in use was built from.
+  [[nodiscard]] DeviceTable Devices() const;
+
   // How many times the table was rebuilt after construction.
   [[nodiscard]] std::size_t rebuilds() const noexcept { return rebuilds_.load(); }
 

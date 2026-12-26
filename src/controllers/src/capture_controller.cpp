@@ -18,8 +18,8 @@ namespace {
 using services::CaptureStatus;
 
 // Operation kinds: one generation and in-flight count each.
-enum class Operation : std::uint8_t { kStart, kStop, kExport, kRunning };
-constexpr std::size_t kOperationCount = 4;
+enum class Operation : std::uint8_t { kStart, kStop, kExport, kLoad, kRunning };
+constexpr std::size_t kOperationCount = 5;
 
 [[nodiscard]] constexpr std::size_t KindOf(Operation operation) noexcept {
   return static_cast<std::size_t>(operation);
@@ -27,9 +27,9 @@ constexpr std::size_t kOperationCount = 4;
 
 using Inputs = CaptureController::EnablementInputs;
 
-// No start and no stop in flight.
+// No start, no stop and no load in flight.
 [[nodiscard]] constexpr bool Settled(const Inputs& in) noexcept {
-  return !in.stopped && in.starting == 0 && in.stopping == 0;
+  return !in.stopped && in.starting == 0 && in.stopping == 0 && in.loading == 0;
 }
 
 struct Rule {
@@ -37,11 +37,14 @@ struct Rule {
   bool (*enabled)(const Inputs&);
 };
 
+// Whether another capture can take the place of this one.
+[[nodiscard]] constexpr bool CanReplace(const Inputs& in) noexcept {
+  return Settled(in) && in.status == CaptureStatus::kStopped;
+}
+
 // The enablement table: one rule per command, in CaptureCommand order.
 constexpr std::array<Rule, kCaptureCommandCount> kRules{{
-    {.command = CaptureCommand::kStart,
-     .enabled =
-         [](const Inputs& in) { return Settled(in) && in.status == CaptureStatus::kStopped; }},
+    {.command = CaptureCommand::kStart, .enabled = &CanReplace},
     {.command = CaptureCommand::kStop,
      .enabled =
          [](const Inputs& in) {
@@ -55,6 +58,7 @@ constexpr std::array<Rule, kCaptureCommandCount> kRules{{
          [](const Inputs& in) {
            return Settled(in) && in.captured && !in.clearing && in.exporting == 0;
          }},
+    {.command = CaptureCommand::kLoad, .enabled = &CanReplace},
 }};
 
 [[nodiscard]] consteval bool RulesFollowTheCommands() {
@@ -80,6 +84,7 @@ CaptureController::~CaptureController() {
   if (!stopped()) {
     start_ticket_.Cancel();
     export_ticket_.Cancel();
+    load_ticket_.Cancel();
   }
 }
 
@@ -94,7 +99,7 @@ void CaptureController::Stop() {
     return;
   }
   MarkStopped();
-  for (services::Ticket* ticket : {&start_ticket_, &export_ticket_}) {
+  for (services::Ticket* ticket : {&start_ticket_, &export_ticket_, &load_ticket_}) {
     ticket->Cancel();
     *ticket = services::Ticket();
   }
@@ -161,6 +166,22 @@ void CaptureController::ExportCapture(std::wstring path) {
 }
 
 void CaptureController::CancelExport() { export_ticket_.Cancel(); }
+
+void CaptureController::LoadCapture(services::CaptureLoad load) {
+  if (!Enabled(CaptureCommand::kLoad)) {
+    return;
+  }
+  failure_ = {};
+  load_ticket_ = service_.Load(
+      std::move(load), NextGeneration(KindOf(Operation::kLoad)),
+      Enter(KindOf(Operation::kLoad), services::Busy::kBusy),
+      WhileAlive([this](std::uint64_t generation, Result<services::CaptureUpdate> result) {
+        OnLoaded(generation, std::move(result));
+      }));
+  Publish();
+}
+
+void CaptureController::CancelLoad() { load_ticket_.Cancel(); }
 
 void CaptureController::OnUpdate(std::uint64_t generation, const services::CaptureUpdate& update) {
   if (!IsCurrent(KindOf(Operation::kStart), generation)) {
@@ -244,6 +265,24 @@ void CaptureController::OnExported(std::uint64_t generation,
   Publish();
 }
 
+void CaptureController::OnLoaded(std::uint64_t generation, Result<services::CaptureUpdate> result) {
+  if (!IsCurrent(KindOf(Operation::kLoad), generation)) {
+    return;
+  }
+  load_ticket_ = services::Ticket();
+  if (result) {
+    captured_ = true;
+    ended_ = false;
+    update_ = *std::move(result);
+  } else {
+    update_.file_refused = service_.Current().file_refused;
+    if (result.error().code() != services::kErrorCancelled) {
+      failure_ = FailureOf(result.error());
+    }
+  }
+  Publish();
+}
+
 void CaptureController::StopIfEnded() {
   if (update_.status != CaptureStatus::kEnded || ended_ ||
       in_flight(KindOf(Operation::kStart)) > 0 || in_flight(KindOf(Operation::kStop)) > 0) {
@@ -279,6 +318,7 @@ bool CaptureController::Enabled(CaptureCommand command) const {
                       .canceling = canceling_,
                       .starting = in_flight(KindOf(Operation::kStart)),
                       .stopping = in_flight(KindOf(Operation::kStop)),
+                      .loading = in_flight(KindOf(Operation::kLoad)),
                       .exporting = in_flight(KindOf(Operation::kExport))};
   return kRules.at(static_cast<std::size_t>(command)).enabled(inputs);
 }
@@ -286,6 +326,7 @@ bool CaptureController::Enabled(CaptureCommand command) const {
 void CaptureController::Publish() {
   CaptureState next{.capture = update_,
                     .failure = failure_,
+                    .loading = in_flight(KindOf(Operation::kLoad)) > 0,
                     .exported = export_,
                     .busy_count = busy_count(),
                     .background_count = background_count(),

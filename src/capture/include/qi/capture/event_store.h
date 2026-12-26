@@ -59,29 +59,39 @@ class EventRow {
   const EventSegment* segment_;
 };
 
-// The rows stored when EventStore::View was called: first() up to end(), by their number since the
-// store began. It keeps its chunks and their tables alive past their release from the store.
+// A chunk of a StoreView, whose first row has number `first`.
+struct StoredChunk {
+  std::uint64_t first = 0;
+  std::shared_ptr<const EventChunk> chunk{};
+  std::shared_ptr<const EventSegment> segment{};
+};
+
+// The rows stored when EventStore::View was called, or those of a capture file: first() up to
+// end(), by their number since the store began. It keeps its chunks and their tables alive past
+// their release from the store.
 class StoreView {
  public:
+  // The chunks in order, each beginning where the one before ends, and the events released before
+  // them.
+  struct Catalog {
+    std::vector<StoredChunk> chunks{};
+    std::uint64_t discarded = 0;
+    std::uint64_t next = 0;  // Of no chunks: the number the next row would have.
+  };
+
   StoreView() = default;
+  explicit StoreView(std::shared_ptr<const Catalog> catalog);
 
   [[nodiscard]] std::uint64_t first() const noexcept;
   [[nodiscard]] std::uint64_t end() const noexcept { return end_; }
+  // EventStore::Discarded when the oldest of the rows was first().
+  [[nodiscard]] std::uint64_t discarded() const noexcept {
+    return catalog_ ? catalog_->discarded : 0;
+  }
   // Row `number`; nullopt outside first() to end().
   [[nodiscard]] std::optional<EventRow> At(std::uint64_t number) const;
 
  private:
-  friend class EventStore;
-
-  struct Entry {
-    std::uint64_t first = 0;
-    std::shared_ptr<const EventChunk> chunk;
-    std::shared_ptr<const EventSegment> segment;
-  };
-  using Catalog = std::vector<Entry>;
-
-  explicit StoreView(std::shared_ptr<const Catalog> catalog);
-
   std::shared_ptr<const Catalog> catalog_;
   std::uint64_t end_ = 0;
 };

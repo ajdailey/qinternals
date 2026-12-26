@@ -384,32 +384,32 @@ TEST(EventStoreTest, TheDefaultLimitIsAShareOfTheMemoryUpToACap) {
 }
 
 TEST(StringPoolTest, AnInternedTextHasOneIdAndTheEmptyOneIsZero) {
-  StringPool pool;
-  StringInterner strings(pool);
+  const auto pool = std::make_unique<StringPool>();
+  StringInterner strings(*pool);
   EXPECT_EQ(strings.Intern(L""), 0U);
   const StringId a = strings.Intern(L"a");
   EXPECT_NE(a, 0U);
   EXPECT_EQ(strings.Intern(L"a"), a);
   EXPECT_NE(strings.Intern(L"b"), a);
-  EXPECT_EQ(pool.Text(a), L"a");
-  EXPECT_EQ(pool.Text(0), L"");
+  EXPECT_EQ(pool->Text(a), L"a");
+  EXPECT_EQ(pool->Text(0), L"");
 }
 
 TEST(StringPoolTest, AStringThatDoesNotFitABlockGoesToTheNextWhole) {
-  StringPool pool;
+  const auto pool = std::make_unique<StringPool>();
   const std::wstring longest(StringPool::kMaxChars, L'x');
   constexpr std::size_t kStrings = 5;
   std::vector<StringId> ids;
   ids.reserve(kStrings);
   for (std::size_t i = 0; i < kStrings; ++i) {
-    ids.push_back(pool.Add(longest));
+    ids.push_back(pool->Add(longest));
   }
   // Two fit a block, but for the first one, where id 0 has a place.
-  EXPECT_EQ(pool.RetainedBytes(), 3 * StringPool::kBlockBytes);
+  EXPECT_EQ(pool->RetainedBytes(), 3 * StringPool::kBlockBytes);
   for (const StringId id : ids) {
-    EXPECT_EQ(pool.Text(id), longest);
+    EXPECT_EQ(pool->Text(id), longest);
   }
-  EXPECT_EQ(pool.Text(pool.Add(longest + L"y")), longest) << "a longer one is cut";
+  EXPECT_EQ(pool->Text(pool->Add(longest + L"y")), longest) << "a longer one is cut";
 }
 
 }  // namespace

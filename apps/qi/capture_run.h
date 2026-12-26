@@ -30,9 +30,9 @@ struct CaptureRun {
   [[nodiscard]] bool TakeEvent(native::ConsoleEvent event, workers::ConsoleDispatcher& dispatcher);
 };
 
-// Runs qi capture: the start-up, SeDebugPrivilege, the probes and the service on a worker, then the
-// capture on this thread until it has printed, or a console event's shutdown closes the dispatcher.
-// The exit code.
+// Runs qi capture: the start-up and the service on a worker, for a recording also the stale session
+// cleanup, SeDebugPrivilege and the probes; then the capture on this thread until it has printed,
+// or a console event's shutdown closes the dispatcher. The exit code.
 [[nodiscard]] int Capture(const log::CommandLine& command_line, log::Log& log,
                           workers::Workers& workers, workers::ConsoleDispatcher& dispatcher,
                           CaptureRun& run);

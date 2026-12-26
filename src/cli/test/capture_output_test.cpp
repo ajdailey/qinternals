@@ -77,6 +77,7 @@ TEST(CaptureOutputTest, AFileThatIsNotWrittenHasItsProblemOrTheFailedCall) {
   const auto line = [&texts](std::uint32_t code) {
     return CaptureExportFailure({.code = code, .text = L"mock call"}, L"mock.csv", texts);
   };
+  EXPECT_EQ(line(services::kErrorDirectoryNotSupported), L"mock.csv is a folder");
   EXPECT_EQ(line(kErrorPathNotFound), L"mock.csv failed: no folder 3");
   EXPECT_EQ(line(services::kErrorFileReadOnly), L"mock.csv failed: read-only 6009");
   EXPECT_EQ(line(services::kErrorSharingViolation), L"mock.csv failed: open 32");
@@ -84,6 +85,24 @@ TEST(CaptureOutputTest, AFileThatIsNotWrittenHasItsProblemOrTheFailedCall) {
   EXPECT_EQ(line(kErrorHandleDiskFull), L"mock.csv failed: full 39");
   EXPECT_EQ(line(kErrorDiskFull), L"mock.csv failed: full 112");
   EXPECT_EQ(line(kErrorInvalidName), L"mock.csv failed: mock call");
+}
+
+TEST(CaptureOutputTest, AFileThatIsNotReadHasItsProblemOrTheFailedCall) {
+  const CaptureTexts texts = test::MockCaptureTexts();
+  const auto line = [&texts](std::uint32_t code) {
+    return CaptureLoadFailure({.code = code, .text = L"mock call"}, L"mock.qic", texts);
+  };
+  constexpr std::uint32_t kErrorFileNotFound = 2;
+  EXPECT_EQ(line(services::kErrorBadFormat), L"mock.qic unread: no capture 11");
+  EXPECT_EQ(line(services::kErrorUnknownRevision), L"mock.qic unread: other version 1305");
+  EXPECT_EQ(line(services::kErrorFileCorrupt), L"mock.qic unread: damaged 1392");
+  EXPECT_EQ(line(services::kErrorFileTooLarge), L"mock.qic unread: large 223");
+  EXPECT_EQ(line(services::kErrorOutOfMemory), L"mock.qic unread: memory 14");
+  EXPECT_EQ(line(kErrorFileNotFound), L"mock.qic unread: no file 2");
+  EXPECT_EQ(line(kErrorPathNotFound), L"mock.qic unread: no file 3");
+  EXPECT_EQ(line(services::kErrorSharingViolation), L"mock.qic unread: load open 32");
+  EXPECT_EQ(line(kErrorAccessDenied), L"mock.qic unread: load denied 5");
+  EXPECT_EQ(line(kErrorInvalidName), L"mock.qic unread: mock call");
 }
 
 }  // namespace

@@ -4,6 +4,7 @@ qi_add_core_library(
   services
   src/ambient_process_service.cpp
   src/busy.cpp
+  src/capture_file.cpp
   src/capture_service.cpp
   src/dotnet_service.cpp
   src/endpoint_table_report.cpp
@@ -58,6 +59,7 @@ qi_add_test(
   services
   test/abandonable_call_test.cpp
   test/busy_test.cpp
+  test/capture_load_test.cpp
   test/capture_rows_test.cpp
   test/capture_service_test.cpp
   test/capture_start_test.cpp

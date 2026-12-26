@@ -56,15 +56,21 @@ int Capture(const log::CommandLine& command_line, log::Log& log, workers::Worker
         });
         static_cast<void>(
             startup::Start(command_line, log, kComponent, startup::LogFileSetting::kIgnore));
-        etw::CleanStale(log);
+        const bool records = command_line.capture->load.empty();
+        if (records) {
+          etw::CleanStale(log);
+        }
         Result<cli::CaptureTexts> texts = cli::LoadCaptureTexts();
         if (!texts) {
           static_cast<void>(WriteLine(native::StandardStream::kError,
                                       std::wstring(kStringMissing) + texts.error().ToString()));
           return;
         }
-        run.debug_privilege = startup::EnableDebugPrivilege(log, kComponent);
-        run.report = native::RunProbes();
+        // A load needs no right, no session and no probed interface.
+        if (records) {
+          run.debug_privilege = startup::EnableDebugPrivilege(log, kComponent);
+          run.report = native::RunProbes();
+        }
         std::unique_ptr<services::CaptureService> service = services::MakeCaptureService(
             {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &run.report});
         dispatcher.Post(

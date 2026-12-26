@@ -11,8 +11,8 @@
 #include <string>
 #include <vector>
 
-#include "one_line.h"
 #include "qi/common/error.h"
+#include "qi/common/one_line.h"
 #include "qi/native/process_image.h"
 
 namespace qi::enrich::detail {

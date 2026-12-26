@@ -48,6 +48,17 @@ struct CaptureTexts {
   std::wstring in_use;
   std::wstring access_denied;
   std::wstring disk_full;
+  std::wstring reading;        // {}: the --load path.
+  std::wstring load_failed;    // {0} the path, {1} the error or one of the last eight.
+  std::wstring load_canceled;  // {}: the path.
+  std::wstring not_capture;    // {}: the Windows error code, as in the seven below.
+  std::wstring other_version;  // Its format is another than this one reads.
+  std::wstring damaged;
+  std::wstring too_large;
+  std::wstring no_memory;
+  std::wstring no_file;
+  std::wstring load_in_use;
+  std::wstring load_denied;
 };
 
 // Every string of CaptureTexts from the running executable; fails with the first that cannot be
@@ -77,6 +88,9 @@ struct CaptureTexts {
 // refused, as what is wrong with `path` and what to do; the rest is Error::ToString.
 [[nodiscard]] std::wstring CaptureExportFailure(const controllers::CaptureFailure& failure,
                                                 std::wstring_view path, const CaptureTexts& texts);
+// Why the --load file at `path` was not read, as CaptureExportFailure.
+[[nodiscard]] std::wstring CaptureLoadFailure(const controllers::CaptureFailure& failure,
+                                              std::wstring_view path, const CaptureTexts& texts);
 // `pattern`, one of CaptureTexts, with its one or two fields.
 [[nodiscard]] std::wstring CaptureLine(const std::wstring& pattern, std::wstring_view first,
                                        std::wstring_view second = {});

@@ -9,6 +9,7 @@
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/event_store.h"
+#include "qi/capture/qic_writer.h"
 #include "qi/services/capture_service.h"
 
 namespace qi::services::detail {
@@ -19,7 +20,8 @@ struct CaptureParts {
   capture::CaptureEnvironment environment;
   capture::CaptureOptions options{};  // Those CaptureStart does not name.
   capture::StoreLimits limits{};
-  std::function<std::wstring(std::wstring_view nt_path)> path_text{};  // For an export.
+  std::function<std::wstring(std::wstring_view nt_path)> path_text{};  // For a CSV file.
+  capture::PathNameSource names{};                                     // For a capture file.
 };
 
 [[nodiscard]] std::unique_ptr<CaptureService> MakeCaptureService(const CaptureContext& context,

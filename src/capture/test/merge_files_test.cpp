@@ -91,6 +91,14 @@ TEST(MergeFilesTest, AnOperationWithoutItsCompletionIsStoredUnpairedAtTheWindows
   EXPECT_EQ(rig.merger().Counters().lone_ends, 1U);
 }
 
+// A join runs forward in time, so no duration is below 0: a capture file with one is refused.
+TEST(MergeFilesTest, ACompletionFromBeforeItsOperationJoinsNothing) {
+  const std::vector<Row> rows = BothOrders({FileCreate(kT + 2, kPathA), FileEnd(kT)});
+  ASSERT_EQ(rows.size(), 1U);
+  EXPECT_TRUE(rows.at(0).Has(event_flag::kUnpaired));
+  EXPECT_EQ(rows.at(0).event.duration, kNoDuration);
+}
+
 // The IRP's second use begins before a completion came: the completion is the second's.
 TEST(MergeFilesTest, AReusedIrpPairsEachUseWithItsOwnCompletion) {
   const std::vector<Row> rows = BothOrders(

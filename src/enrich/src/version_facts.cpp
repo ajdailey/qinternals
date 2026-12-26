@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "image_headers.h"
-#include "one_line.h"
+#include "qi/common/one_line.h"
 
 namespace qi::enrich {
 namespace {
@@ -25,7 +25,7 @@ constexpr std::wstring_view kFileVersion = L"FileVersion";
     return {};
   }
   // Without the spaces around it: some files fill a string they have no text for with them.
-  const std::wstring text = detail::OneLine(found->value);
+  const std::wstring text = OneLine(found->value);
   const std::size_t start = text.find_first_not_of(L' ');
   return start == std::wstring::npos ? std::wstring()
                                      : text.substr(start, text.find_last_not_of(L' ') - start + 1);

@@ -393,8 +393,8 @@ function Invoke-FuzzTargets([string] $Preset) {
         New-Item -ItemType Directory -Force -Path $corpus, $artifacts | Out-Null
         $seeds = Join-Path $repo "fuzz\$name\corpus"
         if (Test-Path -LiteralPath $seeds) { Copy-Item -Path "$seeds\*" -Destination $corpus -Force }
-        # Seeds a unit test generated (FuzzCorpusTest in src\capture) in each test preset's build
-        # directory, when a test run wrote them.
+        # Seeds unit tests generated (FuzzCorpusTest, QicFuzzTest in src\capture) in each test
+        # preset's build directory, when a test run wrote them.
         $generated = @(Get-ChildItem -Path (Join-Path $repo 'build\*\fuzz-seeds') -Filter $name `
                 -Directory -ErrorAction SilentlyContinue)
         foreach ($dir in $generated) { Copy-Item -Path "$($dir.FullName)\*" -Destination $corpus -Force }

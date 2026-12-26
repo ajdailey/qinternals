@@ -18,6 +18,8 @@ inline constexpr DWORD kIdentifyOnly = SECURITY_SQOS_PRESENT | SECURITY_IDENTIFI
 
 // Reads of an open file, shared by the calls that open one. `path` is for the error.
 
+[[nodiscard]] Result<std::uint64_t> SizeOf(HANDLE file, const std::wstring& path);
+
 // `count` bytes from the current position; stops early at the end of the file.
 [[nodiscard]] Result<std::vector<std::byte>> ReadBytes(HANDLE file, std::uint64_t count,
                                                        const std::wstring& path);

@@ -16,7 +16,7 @@ namespace qi::capture::detail {
 // counted, and that thread's pass in progress can then give a second row. Not thread-safe.
 class FilterPasses {
  public:
-  explicit FilterPasses(std::size_t threads) noexcept : threads_(threads != 0 ? threads : 1) {}
+  explicit FilterPasses(std::size_t threads) : threads_(threads != 0 ? threads : 1) {}
 
   // Whether `record`, a kFilterOperation, reports an operation an earlier one did.
   [[nodiscard]] bool Repeats(const RawRecord& record);

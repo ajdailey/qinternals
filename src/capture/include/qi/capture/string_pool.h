@@ -19,7 +19,9 @@ using StringId = std::uint32_t;
 class StringPool {
  public:
   static constexpr std::size_t kBlockChars = std::size_t{1} << 17;
-  static constexpr std::size_t kMaxBlocks = 1024;
+  // Twice what a segment of the largest default store fills, so its strings also fit in another
+  // order: a loaded capture's.
+  static constexpr std::size_t kMaxBlocks = 2048;
   // The longest string: a longer one is cut here. The length fits one wchar_t.
   static constexpr std::size_t kMaxChars = 0xFFFF;
   static constexpr std::size_t kBlockBytes = kBlockChars * sizeof(wchar_t);

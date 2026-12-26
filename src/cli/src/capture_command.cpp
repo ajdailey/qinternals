@@ -30,6 +30,7 @@ class CaptureCommand::Output final : public controllers::CaptureView {
       : texts_(std::move(texts)),
         err_(std::move(err)),
         path_(arguments.output),
+        load_(arguments.load),
         seconds_(arguments.seconds) {}
 
   void ShowCaptureState(const controllers::CaptureState& state) override {
@@ -38,6 +39,10 @@ class CaptureCommand::Output final : public controllers::CaptureView {
     }
     if (settled_) {
       ShowExport(state.exported);
+      return;
+    }
+    if (!load_.empty()) {
+      ShowLoad(state);
       return;
     }
     // A failure before anything was recorded is the start's, whatever the capture shows.
@@ -83,7 +88,11 @@ class CaptureCommand::Output final : public controllers::CaptureView {
       Print(texts_.cancel_hint);
       return;
     }
-    controller_->StopCapture();
+    if (load_.empty()) {
+      controller_->StopCapture();
+    } else {
+      controller_->CancelLoad();
+    }
   }
 
   // Prints no state from here on.
@@ -119,13 +128,42 @@ class CaptureCommand::Output final : public controllers::CaptureView {
     }
   }
 
+  // The load's end: the counts of the file's recording, or why there are none.
+  void ShowLoad(const controllers::CaptureState& state) {
+    if (state.loading) {
+      if (!std::exchange(starting_, true)) {
+        Print(CaptureLine(texts_.reading, load_));
+      }
+      return;
+    }
+    if (!starting_) {
+      return;
+    }
+    if (!state.failure.text.empty()) {
+      Print(state.capture.file_refused ? CaptureExportFailure(state.failure, path_, texts_)
+                                       : CaptureLoadFailure(state.failure, load_, texts_));
+      End(false);
+      return;
+    }
+    if (!state.enablement.enabled(controllers::CaptureCommand::kExport)) {
+      Print(CaptureLine(texts_.load_canceled, load_));
+      End(false);
+      return;
+    }
+    recorded_ = true;
+    if (state.capture.costly == services::CostlyRows::kUnavailable) {
+      Print(CaptureLine(texts_.costly_unavailable, state.capture.costly_reason));
+    }
+    Settle(state);
+  }
+
   // The recording is over: what it holds, what it misses, then the file.
   void Settle(const controllers::CaptureState& state) {
     settled_ = true;
     const services::CaptureUpdate& capture = state.capture;
     if (!state.failure.text.empty()) {
       Print(CaptureLine(texts_.stop_failed, state.failure.text));
-    } else if (capture.status == CaptureStatus::kEnded) {
+    } else if (capture.ended) {
       Print(CaptureLine(texts_.ended, capture.reason));
     } else if (!capture.complete) {
       Print(CaptureLine(texts_.incomplete, capture.reason));
@@ -178,12 +216,13 @@ class CaptureCommand::Output final : public controllers::CaptureView {
   CaptureTexts texts_;
   LineWriter err_;
   std::wstring path_;
+  std::wstring load_;  // Empty for a recording.
   std::uint32_t seconds_;
   controllers::CaptureController* controller_ = nullptr;
   std::function<void()> finished_;
   std::chrono::milliseconds next_progress_ = kProgressPeriod;
-  bool starting_ = false;
-  bool recorded_ = false;  // Recording has started.
+  bool starting_ = false;  // Or loading.
+  bool recorded_ = false;  // Recording has started, or the file is read.
   bool settled_ = false;   // It is over, and its counts have printed.
   bool done_ = false;
   bool complete_ = false;
@@ -199,6 +238,10 @@ void CaptureCommand::Start(services::CaptureService& service, std::function<void
   controller_ = std::make_unique<controllers::CaptureController>(service, *output_);
   output_->SetController(*controller_, std::move(finished));
   controller_->Start();
+  if (!arguments_.load.empty()) {
+    controller_->LoadCapture({.file = arguments_.load, .output = arguments_.output});
+    return;
+  }
   controller_->StartCapture(
       {.stacks = !arguments_.no_stacks, .costly = arguments_.costly, .file = arguments_.output});
 }

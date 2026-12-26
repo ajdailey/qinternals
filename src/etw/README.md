@@ -112,7 +112,7 @@ native tests' `QInternals-Test-...` sessions, other programs' sessions.
 
 `CleanStale(LogSink&)` logs each stopped session at INFO and each failure at WARN. Unelevated it
 lists nothing, since a standard user can neither start such a session nor stop one. `qinternals.exe`
-calls it in its start-up task, `qi.exe` in each command's.
+calls it in its start-up task, `qi.exe` in each command's except `capture --load`.
 
 ## Schemas and payloads
 
@@ -272,4 +272,4 @@ with no data logs no event. Both observed.
 | `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a stop after a stop by name reads as not running; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (`System32\ntdll.dll` on every build; on 26300 also `vertdll.dll` under `System32` and `ntdll.dll` under `SysWOW64`), leaves no session, and prints the Windows build, every count, the keys with two names and System's views with their file keys, without user names (`test_support::RundownReport`); two callers share one rundown |
 
 The `etw_payload` fuzz target, which runs `PayloadReader`, the classic readers and the capture
-decoders, is described in [capture](../capture/README.md#fuzz-target).
+decoders, is described in [capture](../capture/README.md#fuzz-targets).

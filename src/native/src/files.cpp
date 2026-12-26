@@ -53,14 +53,6 @@ constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
   return (letter >= L'A' && letter <= L'Z') || (letter >= L'a' && letter <= L'z');
 }
 
-[[nodiscard]] Result<std::uint64_t> SizeOf(HANDLE file, const std::wstring& path) {
-  LARGE_INTEGER size{};
-  if (GetFileSizeEx(file, &size) == 0) {
-    return std::unexpected(LastError(std::format(L"GetFileSizeEx({})", path)));
-  }
-  return static_cast<std::uint64_t>(size.QuadPart);
-}
-
 // The root of `path` as GetDriveTypeW takes it, for X:\... and \\?\Volume{...}\...; empty for
 // every other form, which can lead to a server or a pipe.
 [[nodiscard]] std::wstring RootOf(std::wstring_view path) {
@@ -80,6 +72,14 @@ constexpr std::uint32_t kReparsePoint = ERROR_REPARSE_POINT_ENCOUNTERED;
 }
 
 }  // namespace
+
+Result<std::uint64_t> SizeOf(HANDLE file, const std::wstring& path) {
+  LARGE_INTEGER size{};
+  if (GetFileSizeEx(file, &size) == 0) {
+    return std::unexpected(LastError(std::format(L"GetFileSizeEx({})", path)));
+  }
+  return static_cast<std::uint64_t>(size.QuadPart);
+}
 
 Result<std::vector<std::byte>> ReadBytes(HANDLE file, std::uint64_t count,
                                          const std::wstring& path) {

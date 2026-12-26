@@ -40,10 +40,11 @@ struct StoreBytes {
   std::size_t processes = 0;
   std::size_t modules = 0;
   std::size_t frames = 0;
-  std::size_t indexes = 0;  // The appender's lookups of the segment being filled.
+  std::size_t indexes = 0;   // The appender's lookups of the segment being filled.
+  std::size_t segments = 0;  // The EventSegment objects, of a loaded capture; 0 in a store.
 
   [[nodiscard]] std::size_t Total() const noexcept {
-    return chunks + strings + processes + modules + frames + indexes;
+    return chunks + strings + processes + modules + frames + indexes + segments;
   }
 };
 
@@ -86,9 +87,9 @@ class SegmentWriter {
     friend bool operator==(const FrameKey&, const FrameKey&) = default;
   };
   struct HashFrame {
-    [[nodiscard]] std::uint64_t operator()(const FrameKey& key) const noexcept {
+    [[nodiscard]] std::uint64_t operator()(const FrameKey& key, std::uint64_t seed) const noexcept {
       constexpr unsigned kAboveUserAddresses = 48;
-      return MixBits(key.address ^ (std::uint64_t{key.module} << kAboveUserAddresses));
+      return MixBits(key.address ^ (std::uint64_t{key.module} << kAboveUserAddresses) ^ seed);
     }
   };
 

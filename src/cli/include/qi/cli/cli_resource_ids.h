@@ -143,6 +143,17 @@
 #define IDS_CAPTURE_FILE_REFUSED 504   // {0} the -o value, {1} one of the five problems.
 #define IDS_CAPTURE_KEPT 505           // {0} the -o value, {1} the file written instead.
 #define IDS_CAPTURE_HELD 506           // {0} the -o value, {1} the finished file's temporary path.
+#define IDS_CAPTURE_READING 507        // {}: the --load value.
+#define IDS_CAPTURE_LOAD_FAILED 508    // {0} the --load value, {1} the error or one of the next.
+#define IDS_CAPTURE_LOAD_CANCELED 509  // {}: the --load value.
+#define IDS_CAPTURE_LOAD_FORMAT 510    // {}: the Windows error code, as in those below.
+#define IDS_CAPTURE_LOAD_VERSION 511
+#define IDS_CAPTURE_LOAD_DAMAGED 512
+#define IDS_CAPTURE_LOAD_TOO_LARGE 513
+#define IDS_CAPTURE_LOAD_MEMORY 514
+#define IDS_CAPTURE_LOAD_NO_FILE 515
+#define IDS_CAPTURE_LOAD_IN_USE 516
+#define IDS_CAPTURE_LOAD_ACCESS_DENIED 517
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

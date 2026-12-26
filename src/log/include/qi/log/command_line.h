@@ -54,9 +54,11 @@ struct NetworkArguments {
   friend bool operator==(const NetworkArguments&, const NetworkArguments&) = default;
 };
 
-// qi capture [-o <file.csv>] [--seconds <n>] [--costly] [--no-stacks].
+// qi capture [-o <file>] [--seconds <n>] [--costly] [--no-stacks], or with --load <file.qic>
+// [-o <file.csv>] alone.
 struct CaptureArguments {
-  std::wstring output{};      // -o: the file to write; empty prints the counts only.
+  std::wstring output{};      // -o: the .csv or .qic file to write; empty prints the counts only.
+  std::wstring load{};        // --load: a .qic file to read; empty records.
   std::uint32_t seconds = 0;  // --seconds: how long to record; 0 until Ctrl+C.
   bool costly = false;        // --costly: also volume queries and device I/O control.
   bool no_stacks = false;     // --no-stacks
@@ -87,7 +89,10 @@ enum class UsageProblem : std::uint8_t {
   kMissingLevel,     // -d last, without its level.
   kUnknownLevel,     // -d followed by a word ParseLevel does not know.
   kMissingValue,     // A command's option last, without its value; `argument` is it.
-  kNotCsv,           // capture's -o without the extension .csv.
+  kNotOutput,        // capture's -o without the extension .csv or .qic.
+  kNotCsv,           // capture's -o with --load, without the extension .csv.
+  kNotQic,           // capture's --load without the extension .qic.
+  kNotWithLoad,      // An option of a recording with --load; `argument` is the option.
   kBadSeconds,       // --seconds without a whole number from 1.
 };
 

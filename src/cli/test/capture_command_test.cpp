@@ -1,5 +1,5 @@
 // CaptureCommand over a fake CaptureService: --seconds, both Ctrl+C steps, a capture that ends by
-// itself, what is said on stderr, and the exit codes.
+// itself, a load, what is said on stderr, and the exit codes.
 
 #include "qi/cli/capture_command.h"
 
@@ -142,6 +142,7 @@ TEST_F(CaptureCommandTest, ACaptureThatEndsByItselfIsWrittenAndSaidSo) {
   Record({.output = L"mock.csv"});
   CaptureUpdate ended = At(3s, CaptureStatus::kEnded);
   ended.reason = L"a session ended";
+  ended.ended = true;
   service_.Update(ended);
   EXPECT_TRUE(service_.exports().empty());  // Its last events are not stored yet.
   ended.status = CaptureStatus::kStopped;
@@ -240,6 +241,66 @@ TEST_F(CaptureCommandTest, AFailedStopIsSaidAndTheFileWritten) {
   EXPECT_EQ(Finish(), kHandlesOk);
   ASSERT_GT(err_.size(), 1U);
   EXPECT_TRUE(err_.at(1).starts_with(L"no stop: mock stop"));
+}
+
+TEST_F(CaptureCommandTest, ALoadPrintsTheCountsOfTheFileAndWritesTheCsv) {
+  Start({.output = L"mock.csv", .load = L"mock.qic"});
+  EXPECT_TRUE(service_.starts().empty());
+  EXPECT_EQ(service_.loads(),
+            (std::vector{services::CaptureLoad{.file = L"mock.qic", .output = L"mock.csv"}}));
+  EXPECT_EQ(err_, Lines{L"reading mock.qic"});
+  service_.Loaded(CaptureUpdate{.status = CaptureStatus::kStopped,
+                                .events = kEvents,
+                                .discarded = kDiscarded,
+                                .losses = {.dropped = 1},
+                                .elapsed = kBound,
+                                .costly = services::CostlyRows::kUnavailable,
+                                .costly_reason = L"mock build",
+                                .reason = L"mock reason",
+                                .ended = true,
+                                .complete = false});
+  EXPECT_EQ(service_.exports(), Lines{L"mock.csv"});
+  service_.Exported(services::ExportedFile{.rows = kEvents, .path = L"mock.csv"});
+  EXPECT_EQ(finished_, 1);
+  EXPECT_EQ(Finish(), kHandlesOk);
+  EXPECT_EQ(err_, (Lines{L"reading mock.qic", L"no costly rows: mock build", L"ended: mock reason",
+                         L"70 events in 12 s", L"9 discarded", L"lost: 1 dropped",
+                         L"writing mock.csv", L"70 rows in mock.csv"}));
+}
+
+TEST_F(CaptureCommandTest, ALoadWithoutAFileEndsWithTheCounts) {
+  Start({.load = L"mock.qic"});
+  service_.Loaded(CaptureUpdate{.events = kEvents, .reason = L"mock reason", .complete = false});
+  EXPECT_EQ(finished_, 1);
+  EXPECT_TRUE(service_.exports().empty());
+  EXPECT_EQ(Finish(), kHandlesOk);
+  EXPECT_EQ(err_, (Lines{L"reading mock.qic", L"incomplete: mock reason", L"70 events in 0 s"}));
+}
+
+TEST_F(CaptureCommandTest, AFailedAndACanceledLoadSayWhyAndFail) {
+  Start({.load = L"mock.qic"});
+  service_.Loaded(std::unexpected(Error::Win32(services::kErrorFileCorrupt, L"mock")));
+  EXPECT_EQ(finished_, 1);
+  EXPECT_EQ(Finish(), kHandlesFailed);
+  EXPECT_EQ(err_, (Lines{L"reading mock.qic", L"mock.qic unread: damaged 1392"}));
+
+  err_.clear();
+  Start({.output = L"mock.csv", .load = L"mock.qic"});
+  command_->Interrupt();
+  EXPECT_EQ(service_.load_call().cancels(), 1);
+  service_.Loaded(std::unexpected(Error::Win32(services::kErrorCancelled, L"mock")));
+  EXPECT_EQ(finished_, 2);
+  EXPECT_EQ(Finish(), kHandlesFailed);
+  EXPECT_EQ(err_, (Lines{L"reading mock.qic", L"mock.qic not read"}));
+  EXPECT_TRUE(service_.exports().empty());
+
+  err_.clear();
+  service_.current().file_refused = true;
+  Start({.output = L"mock.csv", .load = L"mock.qic"});
+  service_.Loaded(std::unexpected(Error::Win32(services::kErrorFileReadOnly, L"mock")));
+  EXPECT_EQ(finished_, 3);
+  EXPECT_EQ(Finish(), kHandlesFailed);
+  EXPECT_EQ(err_, (Lines{L"reading mock.qic", L"mock.csv failed: read-only 6009"}));
 }
 
 }  // namespace

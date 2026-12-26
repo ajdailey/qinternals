@@ -1,6 +1,5 @@
 #include "qi/log/command_line.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -8,7 +7,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
+#include "qi/common/file_extension.h"
 #include "qi/log/line_format.h"
 
 namespace qi::log {
@@ -148,17 +149,8 @@ namespace {
   return value == 0 ? std::nullopt : std::optional(static_cast<std::uint32_t>(value));
 }
 
-// Whether `path` names a file that ends in .csv, in any case.
-[[nodiscard]] bool IsCsv(std::wstring_view path) {
-  constexpr std::wstring_view kExtension = L".csv";
-  return path.size() > kExtension.size() &&
-         std::ranges::equal(path.substr(path.size() - kExtension.size()), kExtension,
-                            [](wchar_t given, wchar_t lower) {
-                              return given == lower ||
-                                     (given >= L'A' && given <= L'Z' &&
-                                      static_cast<wchar_t>(given - L'A' + L'a') == lower);
-                            });
-}
+constexpr std::wstring_view kCsv = L".csv";
+constexpr std::wstring_view kQic = L".qic";
 
 // One argument after "capture" at `it`, as ParseHandlesArgument. The command takes no pattern.
 [[nodiscard]] std::expected<bool, UsageError> ParseCaptureArgument(
@@ -173,7 +165,7 @@ namespace {
     capture.no_stacks = true;
     return true;
   }
-  if (argument != L"-o" && argument != L"--seconds") {
+  if (argument != L"-o" && argument != L"--seconds" && argument != L"--load") {
     return false;
   }
   if (std::next(it) == end) {
@@ -182,11 +174,19 @@ namespace {
   }
   const std::wstring_view value = *++it;
   if (argument == L"-o") {
-    if (!IsCsv(value)) {
+    if (!HasExtension(value, kCsv) && !HasExtension(value, kQic)) {
       return std::unexpected(
-          UsageError{.problem = UsageProblem::kNotCsv, .argument = std::wstring(value)});
+          UsageError{.problem = UsageProblem::kNotOutput, .argument = std::wstring(value)});
     }
     capture.output = value;
+    return true;
+  }
+  if (argument == L"--load") {
+    if (!HasExtension(value, kQic)) {
+      return std::unexpected(
+          UsageError{.problem = UsageProblem::kNotQic, .argument = std::wstring(value)});
+    }
+    capture.load = value;
     return true;
   }
   const std::optional<std::uint32_t> seconds = SecondsOf(value);
@@ -196,6 +196,24 @@ namespace {
   }
   capture.seconds = *seconds;
   return true;
+}
+
+// Why `capture` cannot have the options it has together; nullopt when it can.
+[[nodiscard]] std::optional<UsageError> CaptureConflict(const CaptureArguments& capture) {
+  if (capture.load.empty()) {
+    return std::nullopt;
+  }
+  for (const auto& [given, option] :
+       {std::pair{capture.seconds != 0, L"--seconds"}, std::pair{capture.costly, L"--costly"},
+        std::pair{capture.no_stacks, L"--no-stacks"}}) {
+    if (given) {
+      return UsageError{.problem = UsageProblem::kNotWithLoad, .argument = option};
+    }
+  }
+  if (!capture.output.empty() && !HasExtension(capture.output, kCsv)) {
+    return UsageError{.problem = UsageProblem::kNotCsv, .argument = capture.output};
+  }
+  return std::nullopt;
 }
 
 }  // namespace
@@ -268,6 +286,11 @@ std::expected<CommandLine, UsageError> ParseCommandLine(
       line.restart_event = *++it;
     } else {
       return std::unexpected(Unknown(argument));
+    }
+  }
+  if (line.capture) {
+    if (std::optional<UsageError> conflict = CaptureConflict(*line.capture)) {
+      return std::unexpected(*std::move(conflict));
     }
   }
   return line;

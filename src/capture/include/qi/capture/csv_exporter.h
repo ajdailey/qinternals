@@ -51,8 +51,9 @@ class CsvExporter {
 
   // Writes `rows` to a native::ReplacingFile and puts it at `path` last, or where
   // ReplacingFile::CommitOrKeep leaves it when that fails. Fails with ERROR_CANCELLED once `stop`
-  // is requested, looked at every 1,024 rows and by CommitOrKeep, or with the file's error; `path`
-  // is then as it was, and the temporary file is deleted. Blocks: call it from a worker.
+  // is requested, looked at every 1,024 rows, before each part of 1 MiB and by CommitOrKeep, or
+  // with the file's error; `path` is then as it was, and the temporary file is deleted. Blocks:
+  // call it from a worker.
   [[nodiscard]] Result<CsvFile> Write(const StoreView& rows, const std::wstring& path,
                                       const std::stop_token& stop, const Progress& progress) const;
 

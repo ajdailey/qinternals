@@ -109,7 +109,9 @@ const Table& CoverageTable() {
       {"capture stop", Busy::kBusy},           // CaptureService::Stop, the user's.
       {"capture end", Busy::kContinuous},      // Stop of a capture that ended by itself.
       {"capture export", Busy::kBusy},         // CaptureService::Export.
-      {"qi capture startup", Busy::kContinuous},  // qi capture: Start, probes, the service.
+      {"capture load", Busy::kBusy},           // CaptureService::Load.
+      {"loaded capture release", Busy::kContinuous},  // CaptureService::Clear of a loaded one.
+      {"qi capture startup", Busy::kContinuous},      // qi capture: Start, probes, the service.
   };
   return kTable;
 }

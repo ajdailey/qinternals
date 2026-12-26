@@ -13,9 +13,10 @@ which the open-handle snapshot names files on; each start adds the capture's own
 | `Stop` | I/O | Busy for a user's stop (`capture stop`), continuous for a capture that ended by itself (`capture end`) | The final state |
 | `Current`, `Clear` | The caller's thread | - | The state; `Clear` also drops the rows recorded so far |
 | `Export` | I/O | Busy | The rows written and the file's path (`ExportedFile`); before it, the progress at most every 100 ms |
+| `Load` | I/O | Busy | The loaded capture's state |
 
-The caller runs one of `Start` and `Stop` at a time, starts only when stopped, and exports only
-while no start runs: a start empties the store. `CaptureController` keeps this order.
+The caller runs one of `Start`, `Stop` and `Load` at a time, starts and loads only when stopped, and
+exports only while neither runs: a start empties the store. `CaptureController` keeps this order.
 
 ## Start
 
@@ -24,8 +25,8 @@ while no start runs: a start empties the store. `CaptureController` keeps this o
 - `CaptureStart::file` is where the capture is to be exported. The start fails before any session
   when the path is a folder (`kErrorDirectoryNotSupported`), when the file there is read-only
   (`kErrorFileReadOnly`) or open in another program, whatever it shares (`kErrorSharingViolation`
-  after 250 ms of tries, `native::CheckReplaceable`), or when no temporary file can be created in its
-  folder. A program that opens the file later makes the export take another name.
+  after about 280 ms of tries, `native::CheckReplaceable`), or when no temporary file can be created
+  in its folder. A program that opens the file later makes the export take another name.
 - A merge that fails before the start's end fails the start with the merge's error; the capture is
   then stopped.
 - `Ticket::Cancel` reaches the open-handle snapshot between two names. A cancel that comes after the
@@ -44,18 +45,20 @@ while no start runs: a start empties the store. `CaptureController` keeps this o
 | `losses` | Events with no row: `dropped` (QInternals' buffers full), `unreadable` (not decoded), `events_lost` and `buffers_lost` (reported by Windows) |
 | `elapsed` | From the start's end to the stop's begin |
 | `costly` | Whether volume query and device control rows are recorded; `kUnavailable` with `costly_reason` |
+| `ended` | The capture ended by itself, for `reason`; stays true after its stop and in a loaded capture |
 | `complete` | False when the stop reached its 10 s bound or was cut by the shutdown: the last events are missing, for `reason` |
-| `file_refused` | The last start failed at `CaptureStart::file`, with that error |
+| `file_refused` | The last start failed at `CaptureStart::file`, or the last load at `CaptureLoad::output`, with that error |
 | `reason` | The first cause: a stop that is cut short does not replace why the capture ended |
 
 A `Stop` that fails (out of memory) and leaves the capture running ends no update.
 
 ## Export
 
-An export writes the store view taken when it is called ([CSV
-export](../../capture/README.md#csv-export)), so a running capture, a clear and a stop leave its
-rows as they were. When the target cannot be replaced, the file is kept beside it as `<name>
-(2).csv` or the next free name, and `ExportedFile::path` has that name. When another program holds
+`Export` writes the store view taken when it is called, as a [capture
+file](../../capture/docs/qic-format.md) when the name ends in `.qic`, in any case, and as
+[CSV](../../capture/README.md#csv-export) otherwise. So a running capture, a clear and a stop leave
+its rows as they were. When the target cannot be replaced, the file is kept beside it as
+`<name> (2).csv` or the next free name, and `ExportedFile::path` has that name. When another program holds
 the finished file for 5 s, it stays under its temporary name, `<file>.<pid>.tmp`, with
 `ExportedFile::held` set.
 
@@ -63,8 +66,29 @@ A canceled or failed export leaves the target as it was and deletes the temporar
 that Windows ends first leaves that file; so does another program that keeps it open, which is logged
 ([native](../../native/README.md#files-and-folders)).
 
+A capture file also gets the program's version, the Windows version, the architecture, the zone
+offset of the capture's start and, of the path map's names, those its paths use.
+
+## Load
+
+`Load` reads a capture file with `capture::QicReader` and shows it in place of the last capture. It
+needs no administrator rights and starts no session, probe or snapshot. `CaptureLoad::output`, the
+file to export to, is checked first, as a start checks `CaptureStart::file`.
+
+- `Current`, `Clear` and `Export` are then the loaded capture's. `status` is `kStopped`; the counts,
+  losses, `elapsed`, `ended`, `complete` and `reason` are those of the recording. A CSV file of it has the
+  drive letters and the zone of the PC that captured.
+- The recorded rows are freed once the file is loaded. A failed or canceled load keeps them, or the
+  capture loaded before. A failure is one WARN with the section and the offset.
+- The next `Start` that succeeds frees the loaded capture. After one that fails, `Current` shows it
+  again.
+- `Clear` leaves the loaded capture without rows and frees them on the I/O pool
+  (`loaded capture release`).
+
+`ProbeReport{}` is enough as `CaptureContext::report` for a program that only loads.
+
 ## Shutdown
 
 `Workers`' shutdown stops a running capture ([capture README](../../capture/README.md#capture)) and
-cancels a start and an export through their stop tokens; no completion runs then. The tasks hold the
+cancels a start, an export and a load through their stop tokens; no completion runs then. The tasks hold the
 capture, so it lives until they are joined.

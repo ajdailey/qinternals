@@ -14,22 +14,26 @@
 #include <string_view>
 #include <utility>
 
+#include "capture_file.h"
 #include "capture_parts.h"
 #include "coalesced_watch.h"
 #include "delivering_task.h"
 #include "delivery.h"
 #include "qi/capture/capture.h"
-#include "qi/capture/csv_exporter.h"
+#include "qi/capture/capture_file.h"
+#include "qi/capture/capture_specs.h"
 #include "qi/capture/event_store.h"
-#include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
+#include "qi/capture/qic_reader.h"
+#include "qi/capture/qic_writer.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
+#include "qi/common/log_sink.h"
+#include "qi/native/devices.h"
 #include "qi/native/files.h"
 #include "qi/native/probes.h"
 #include "qi/native/processes.h"
 #include "qi/native/replacing_file.h"
-#include "qi/native/system_info.h"
 #include "qi/paths/path_map.h"
 #include "qi/services/busy.h"
 #include "qi/services/operation.h"
@@ -43,6 +47,7 @@ using std::chrono::milliseconds;
 using std::chrono::steady_clock;
 
 constexpr milliseconds kProgressPeriod{100};
+constexpr std::wstring_view kComponent = L"capture";
 
 [[nodiscard]] CaptureStatus StatusOf(capture::CapturePhase phase) noexcept {
   switch (phase) {
@@ -61,6 +66,12 @@ constexpr milliseconds kProgressPeriod{100};
   return CaptureStatus::kStopped;
 }
 
+// A loaded capture file.
+struct LoadedFile {
+  capture::LoadedCapture capture{};
+  detail::PathText path_text{};
+};
+
 // The capture and what its tasks share: each holds it, so it outlives the service for them.
 class CaptureCore {
  public:
@@ -68,17 +79,17 @@ class CaptureCore {
       : workers_(context.workers),
         dispatcher_(context.dispatcher),
         log_(context.log),
-        options_(parts.options),
         limits_(parts.limits),
         path_text_(std::move(parts.path_text)),
+        names_(std::move(parts.names)),
         capture_(*context.workers, *context.log, std::move(parts.backend),
                  std::move(parts.environment)),
-        updates_(*context.dispatcher, L"capture update") {}
+        updates_(*context.dispatcher, L"capture update"),
+        recording_{.options = parts.options, .since = {}, .until = {}} {}
 
   [[nodiscard]] workers::Workers& workers() const noexcept { return *workers_; }
   [[nodiscard]] workers::Dispatcher& dispatcher() const noexcept { return *dispatcher_; }
   [[nodiscard]] LogSink* log() const noexcept { return log_; }
-  [[nodiscard]] capture::Capture& capture() noexcept { return capture_; }
 
   // On a worker.
   [[nodiscard]] Result<CaptureUpdate> Start(const CaptureStart& start,
@@ -92,21 +103,30 @@ class CaptureCore {
       file_refused_ = true;
       return std::unexpected(writable.error());
     }
+    const std::uint64_t shown = capture_.view()->generation;
+    Recording last;
     {
       const std::scoped_lock lock(mutex_);
-      since_.reset();
-      until_.reset();
-      stacks_ = start.stacks;
+      last = recording_;
+      recording_.since.reset();
+      recording_.until.reset();
+      recording_.options.stacks = start.stacks;
+      recording_.options.filter_operations = start.costly;
     }
-    capture::CaptureOptions options = options_;
-    options.stacks = start.stacks;
-    options.filter_operations = start.costly;
+    const capture::CaptureOptions options = Options();
     if (const Result<void> started = capture_.Start(options, limits_, stop); !started) {
+      // Refused before it had a store of its own: the rows are still the last recording's.
+      if (capture_.view()->generation == shown) {
+        const std::scoped_lock lock(mutex_);
+        recording_ = last;
+      }
       return std::unexpected(started.error());
     }
+    std::shared_ptr<const LoadedFile> replaced;  // Freed here, outside the lock.
     {
       const std::scoped_lock lock(mutex_);
-      since_ = steady_clock::now();
+      recording_.since = steady_clock::now();
+      loaded_.swap(replaced);
     }
     return Update();
   }
@@ -115,56 +135,106 @@ class CaptureCore {
   [[nodiscard]] Result<CaptureUpdate> Stop() {
     {
       const std::scoped_lock lock(mutex_);
-      until_ = steady_clock::now();
+      recording_.until = steady_clock::now();
     }
     try {
       static_cast<void>(capture_.Stop());  // The update has the result.
     } catch (...) {
       const std::scoped_lock lock(mutex_);
-      until_.reset();  // It still records.
+      recording_.until.reset();  // It still records.
       throw;
     }
     return Update();
   }
 
+  // On a worker.
+  [[nodiscard]] Result<CaptureUpdate> Load(const CaptureLoad& load, const std::stop_token& stop) {
+    file_refused_ = false;
+    if (const Result<void> writable = CheckFile(load.output); !writable) {
+      file_refused_ = true;
+      return std::unexpected(writable.error());
+    }
+    Result<capture::LoadedCapture> read = capture::QicReader().Load(load.file, stop);
+    if (!read) {
+      if (log_ != nullptr && read.error().code() != kErrorCancelled) {
+        log_->Write(LogLevel::kWarn, kComponent, L"load failed: " + read.error().ToString());
+      }
+      return std::unexpected(read.error());
+    }
+    detail::PathText path_text = detail::PathTextOf(read->names);
+    std::shared_ptr<const LoadedFile> held = std::make_shared<const LoadedFile>(
+        LoadedFile{.capture = *std::move(read), .path_text = std::move(path_text)});
+    {
+      const std::scoped_lock lock(mutex_);
+      loaded_.swap(held);  // The one before is freed here, outside the lock.
+    }
+    capture_.Clear();
+    return Update();
+  }
+
+  // As CaptureService::Clear. Controller thread.
+  void Clear() {
+    std::shared_ptr<const LoadedFile> replaced;
+    {
+      const std::scoped_lock lock(mutex_);
+      if (loaded_) {
+        replaced = std::make_shared<const LoadedFile>(
+            LoadedFile{.capture = {.facts = loaded_->capture.facts, .names = {}},
+                       .path_text = loaded_->path_text});
+        loaded_.swap(replaced);
+      }
+    }
+    if (replaced) {
+      static_cast<void>(workers_->Submit(
+          workers::Pool::kIo, L"loaded capture release",
+          [held = std::move(replaced)](const std::stop_token& /*stop*/) mutable { held.reset(); }));
+    }
+    capture_.Clear();
+  }
+
   // The state now. Any thread.
   [[nodiscard]] CaptureUpdate Update() const {
     const std::shared_ptr<const capture::CaptureView> view = capture_.view();
-    CaptureUpdate update{
-        .status = StatusOf(view->phase),
-        .events = view->events,
-        .discarded = view->discarded,
-        .clearing = view->clearing,
-        .losses = {.dropped = std::max(view->dropped, view->losses.dropped),
-                   .unreadable = view->losses.decode_failed + view->losses.oversized +
-                                 view->losses.decoder_threw,
-                   .events_lost = view->losses.events_lost,
-                   .buffers_lost = view->losses.buffers_lost},
-        .lag = view->lag,
-        .costly = view->filter.on                    ? CostlyRows::kOn
-                  : view->filter.unavailable.empty() ? CostlyRows::kOff
-                                                     : CostlyRows::kUnavailable,
-        .costly_reason = view->filter.unavailable,
-        .reason = view->reason,
-        .complete = view->complete,
-        .file_refused = file_refused_};
-    const std::scoped_lock lock(mutex_);
-    if (since_) {
-      update.elapsed =
-          std::chrono::duration_cast<milliseconds>(until_.value_or(steady_clock::now()) - *since_);
+    if (std::optional<CaptureUpdate> loaded = LoadedUpdate(*view)) {
+      return *std::move(loaded);
     }
+    CaptureUpdate update{.status = StatusOf(view->phase),
+                         .events = view->events,
+                         .discarded = view->discarded,
+                         .clearing = view->clearing,
+                         .losses = detail::LossesOf(view->losses),
+                         .elapsed = Elapsed(),
+                         .lag = view->lag,
+                         .costly = view->filter.on                    ? CostlyRows::kOn
+                                   : view->filter.unavailable.empty() ? CostlyRows::kOff
+                                                                      : CostlyRows::kUnavailable,
+                         .costly_reason = view->filter.unavailable,
+                         .reason = view->reason,
+                         .ended = view->ended,
+                         .complete = view->complete,
+                         .file_refused = file_refused_};
+    update.losses.dropped = std::max(view->dropped, update.losses.dropped);
     return update;
   }
 
-  // The rows now and their format. Controller thread.
-  struct Rows {
-    capture::StoreView view;
-    capture::CsvFormat format;
-  };
-  [[nodiscard]] Rows RowsNow() const {
+  // The rows now and what a file of them tells. Controller thread.
+  [[nodiscard]] detail::SavedCapture RowsNow() const {
     const std::shared_ptr<const capture::CaptureView> view = capture_.view();
-    return {.view = view->store ? view->store->View() : capture::StoreView(),
-            .format = {.clock = view->clock, .stacks = stacks(), .path_text = path_text_}};
+    {
+      const std::scoped_lock lock(mutex_);
+      if (Shows(*view)) {
+        const capture::LoadedCapture& loaded = loaded_->capture;
+        return {.rows = loaded.rows,
+                .facts = loaded.facts,
+                .path_text = loaded_->path_text,
+                .names = [names = loaded.names](std::wstring_view /*missed*/) { return names; },
+                .loaded = true};
+      }
+    }
+    return {.rows = view->store ? view->store->View() : capture::StoreView(),
+            .facts = detail::FactsOf(*view, Options(), Elapsed()),
+            .path_text = path_text_,
+            .names = names_};
   }
 
   // Offers the state every capture::kViewPeriod, until EndUpdates. Controller thread, as is
@@ -186,6 +256,13 @@ class CaptureCore {
   }
 
  private:
+  // The last start's.
+  struct Recording {
+    capture::CaptureOptions options;
+    std::optional<steady_clock::time_point> since;  // The capture runs from here
+    std::optional<steady_clock::time_point> until;  // to here.
+  };
+
   // Whether a file can be put at `path` now; an empty one is not looked at.
   [[nodiscard]] Result<void> CheckFile(const std::wstring& path) const {
     if (path.empty()) {
@@ -202,51 +279,63 @@ class CaptureCore {
     return tried ? Result<void>() : std::unexpected(tried.error());
   }
 
-  [[nodiscard]] bool stacks() const {
+  // Whether the loaded capture is the one shown: a recording is from its start on. Under mutex_.
+  [[nodiscard]] bool Shows(const capture::CaptureView& view) const {
+    return loaded_ != nullptr && view.phase == capture::CapturePhase::kStopped;
+  }
+  // The state of the loaded capture; nullopt while a recording shows.
+  [[nodiscard]] std::optional<CaptureUpdate> LoadedUpdate(const capture::CaptureView& view) const {
     const std::scoped_lock lock(mutex_);
-    return stacks_;
+    if (!Shows(view)) {
+      return std::nullopt;
+    }
+    CaptureUpdate update = detail::UpdateOf(loaded_->capture);
+    update.file_refused = file_refused_;
+    return update;
+  }
+  [[nodiscard]] capture::CaptureOptions Options() const {
+    const std::scoped_lock lock(mutex_);
+    return recording_.options;
+  }
+  [[nodiscard]] milliseconds Elapsed() const {
+    const std::scoped_lock lock(mutex_);
+    const std::optional<steady_clock::time_point>& since = recording_.since;
+    return since ? std::chrono::duration_cast<milliseconds>(
+                       recording_.until.value_or(steady_clock::now()) - *since)
+                 : milliseconds{0};
   }
 
   workers::Workers* workers_;
   workers::Dispatcher* dispatcher_;
   LogSink* log_;
-  capture::CaptureOptions options_;
   capture::StoreLimits limits_;
-  std::function<std::wstring(std::wstring_view)> path_text_;
+  detail::PathText path_text_;
+  capture::PathNameSource names_;
   capture::Capture capture_;
   detail::CoalescedWatch<CaptureUpdate> updates_;
-  workers::TimerHandle timer_;                     // The controller thread's.
-  std::atomic<bool> file_refused_{false};          // CaptureUpdate::file_refused.
-  mutable std::mutex mutex_;                       // Guards the members below; held for no call.
-  bool stacks_ = true;                             // The last start's.
-  std::optional<steady_clock::time_point> since_;  // The capture runs from here
-  std::optional<steady_clock::time_point> until_;  // to here.
+  workers::TimerHandle timer_;             // The controller thread's.
+  std::atomic<bool> file_refused_{false};  // CaptureUpdate::file_refused.
+  mutable std::mutex mutex_;               // Guards the members below; held for no call.
+  Recording recording_;
+  std::shared_ptr<const LoadedFile> loaded_;  // Null before a load and after a start.
 };
 
 // Writes the rows of an export and posts its progress.
 [[nodiscard]] Result<ExportedFile> RunExport(
-    const CaptureCore& core, const CaptureCore::Rows& rows, const std::wstring& path,
+    const CaptureCore& core, const detail::SavedCapture& rows, const std::wstring& path,
     std::uint64_t generation, const std::shared_ptr<Updates<ExportProgress>>& progress,
     const std::stop_token& stop) {
-  capture::CsvFormat format = rows.format;
-  format.offset_minutes = native::LocalTimeAt(format.clock.system_time).offset_minutes;
   steady_clock::time_point next = steady_clock::now();
-  Result<capture::CsvFile> file =
-      capture::CsvExporter(std::move(format), core.log())
-          .Write(rows.view, path, stop, [&](std::uint64_t written, std::uint64_t total) {
-            if (steady_clock::now() < next) {
-              return;
-            }
-            next = steady_clock::now() + kProgressPeriod;
-            core.dispatcher().Post(L"capture export progress",
-                                   [progress, generation, written, total] {
-                                     (*progress)(generation, {.written = written, .total = total});
-                                   });
-          });
-  if (!file) {
-    return std::unexpected(file.error());
-  }
-  return ExportedFile{.rows = file->rows, .path = std::move(file->path), .held = file->held};
+  return detail::SaveCapture(
+      rows, path, core.log(), stop, [&](std::uint64_t written, std::uint64_t total) {
+        if (steady_clock::now() < next) {
+          return;
+        }
+        next = steady_clock::now() + kProgressPeriod;
+        core.dispatcher().Post(L"capture export progress", [progress, generation, written, total] {
+          (*progress)(generation, {.written = written, .total = total});
+        });
+      });
 }
 
 class SystemCaptureService final : public CaptureService {
@@ -305,7 +394,7 @@ class SystemCaptureService final : public CaptureService {
   [[nodiscard]] CaptureUpdate Current() const override { return core_->Update(); }
 
   CaptureUpdate Clear() override {
-    core_->capture().Clear();
+    core_->Clear();
     return core_->Update();
   }
 
@@ -320,6 +409,18 @@ class SystemCaptureService final : public CaptureService {
              shared = std::make_shared<Updates<ExportProgress>>(std::move(progress))](
                 const std::stop_token& stop) {
               return RunExport(*core, rows, target, generation, shared, stop);
+            })));
+  }
+
+  Ticket Load(CaptureLoad load, std::uint64_t generation, BusyGuard busy,
+              Completion<CaptureUpdate> done) override {
+    return detail::TicketOf(core_->workers().Submit(
+        workers::Pool::kIo, L"capture load",
+        detail::DeliveringTask(
+            MakeDelivery(L"capture loaded", generation, std::move(busy), Busy::kBusy,
+                         std::move(done)),
+            [core = core_, input = std::move(load)](const std::stop_token& stop) {
+              return core->Load(input, stop);
             })));
   }
 
@@ -340,6 +441,20 @@ class SystemCaptureService final : public CaptureService {
 [[nodiscard]] capture::StoreLimits SystemStoreLimits() {
   const Result<native::PerformanceCounters> memory = native::QueryPerformanceCounters();
   return capture::DefaultStoreLimits(memory ? memory->physical_total : 0);
+}
+
+// The names of `paths`, read again when `missed` is a path none of them covers.
+[[nodiscard]] capture::PathNames NamesOf(const paths::PathMap& paths, std::wstring_view missed) {
+  if (!missed.empty()) {
+    static_cast<void>(paths.ToDisplay(missed));
+  }
+  paths::DeviceTable devices = paths.Devices();
+  capture::PathNames names{.windows_directory = std::move(devices.windows_directory),
+                           .user_sid = std::move(devices.user_sid)};
+  for (native::DriveDevice& drive : devices.drives) {
+    names.drives.push_back({.letter = drive.letter, .device = std::move(drive.target)});
+  }
+  return names;
 }
 
 }  // namespace
@@ -363,7 +478,8 @@ std::unique_ptr<CaptureService> MakeCaptureService(const CaptureContext& context
            capture::MakeSystemOpenObjects(names, *context.report, *context.log)),
        .environment = capture::SystemCaptureEnvironment(),
        .limits = SystemStoreLimits(),
-       .path_text = [paths](std::wstring_view nt_path) { return paths->ToDisplay(nt_path); }});
+       .path_text = [paths](std::wstring_view nt_path) { return paths->ToDisplay(nt_path); },
+       .names = [paths](std::wstring_view missed) { return NamesOf(*paths, missed); }});
 }
 
 }  // namespace qi::services

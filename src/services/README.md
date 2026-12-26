@@ -30,7 +30,7 @@ name a component call: a component header does not compile in `controllers` (pla
 | `process_service.h` | `ProcessService`, `MakeAmbientProcessService` |
 | `handle_service.h` | `HandleService`, `HandleQuery`, `FoundHandle`, `HandleBatch`, `HandleSearchResult`, `MakeHandleService` |
 | `module_service.h` | `ModuleService`, `ModuleQuery`, `ModuleOrder`, `FoundModule`, `ModuleFailure`, `SystemViewsNote`, `ModuleSearchResult`, `MakeModuleService` |
-| `capture_service.h` | `CaptureService`, `CaptureStart`, `CaptureUpdate`, `CaptureStatus`, `CaptureLosses`, `CostlyRows`, `ExportProgress`, `ExportedFile`, `MakeCaptureService` ([CaptureService](docs/capture.md)) |
+| `capture_service.h` | `CaptureService`, `CaptureStart`, `CaptureLoad`, `CaptureUpdate`, `CaptureStatus`, `CaptureLosses`, `CostlyRows`, `ExportProgress`, `ExportedFile`, `MakeCaptureService` ([CaptureService](docs/capture.md)) |
 | `checked_file.h`, `verdict_text.h` | `CheckedFile`, the file of a row; the words of a verdict and of a module's path ([Verdict words](#verdict-words)) |
 | `dotnet_service.h` | `DotNetService`, `MakeDotNetService` |
 | `file_facts_service.h` | `FileFactsService`, `FileFactsFeed`, `FileWants`, `FileAnswer`, `MakeFileFactsService` |
@@ -501,6 +501,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `capture start`, `capture stop` | Busy | `CaptureService::Start`; `CaptureService::Stop` with a busy guard: the user's stop |
 | `capture end` | Continuous | `CaptureService::Stop` without one: a capture that ended by itself |
 | `capture export` | Busy | `CaptureService::Export` |
+| `capture load` | Busy | `CaptureService::Load` |
+| `loaded capture release` | Continuous | `CaptureService::Clear` of a loaded capture |
 | `capture updates` | Continuous | `CaptureService`'s 100 ms timer while a capture runs |
 | `capture-names` | Continuous | `CaptureService`'s terminable `qi-capture-names` thread |
 | `handle search` | Busy | `HandleService::Search` with a busy guard: Search, Refresh |
@@ -558,7 +560,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `arrange endpoint snapshot` | Continuous | `NetworkService::Arrange` without one: a new snapshot |
 | `address names` | Continuous | `NetworkService::Resolve`: the addresses of the rows shown |
 | `dns-{}` | Continuous | `enrich::AddressNames`' `qi-dns-<n>` threads: one lookup at a time |
-| `qi capture startup` | Continuous | `qi capture`: `startup::Start`, the stale session cleanup, the probes and `MakeCaptureService` |
+| `qi capture startup` | Continuous | `qi capture`: `startup::Start` and `MakeCaptureService`; for a recording also the stale session cleanup, `SeDebugPrivilege` and the probes |
 | `qi network startup` | Continuous | `qi network`: `startup::Start`, the probes and `MakeNetworkService` |
 | `network counters start` | Continuous | `NetworkCountersService::Count`: the session's start |
 | `network counters join` | Continuous | `NetworkCountersService::Count`: a subscriber joining a running session |
@@ -583,7 +585,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
 | `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, one with a check and its progress, a loaded DLL renamed behind its path, the timer; the two `ntdll.dll` files of a 32-bit child |
 | `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks; what is missing of System's mapped files, and nothing for a query that leaves them out |
-| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file |
+| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest`, `CaptureLoadTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file; a loaded capture's state, its CSV and its second save, a failed and a canceled load, a clear and a start after one, the facts in a recording's file |
 | `FileFactsServiceTest` | A feed's answers in few deliveries, dropped requests and an ended feed, which answers last, a mapped file on a share by itself and asked for, a loader path there never, a held check with a cancel and the shutdown |
 | `ProcessFileTest` | On this system: a program that renamed its running file after a snapshot read its path is checked by the file it runs |
 | `MappedNamesTest` | When the path of a row names another file than the mapped one; no path that can lead to a server or a pipe is opened; on shares, server, share and path decide |

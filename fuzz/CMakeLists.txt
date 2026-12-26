@@ -43,3 +43,10 @@ target_link_libraries(qi_fuzz_process_params PRIVATE qi::native)
 # input describes (FuzzCorpusTest in src/capture replays the corpus and the seeds it generates).
 qi_add_fuzz_target(etw_payload etw_payload/etw_payload_fuzz.cpp)
 target_link_libraries(qi_fuzz_etw_payload PRIVATE qi::etw qi::capture)
+
+# The capture file reader and the CSV of what it loads, with the file's names (QicFuzzTest in
+# src/capture replays the corpus and the seeds it generates). It reads the capture library's private
+# headers.
+qi_add_fuzz_target(qic_load qic_load/qic_load_fuzz.cpp)
+target_include_directories(qi_fuzz_qic_load PRIVATE "${PROJECT_SOURCE_DIR}/src/capture/src")
+target_link_libraries(qi_fuzz_qic_load PRIVATE qi::capture qi::paths)

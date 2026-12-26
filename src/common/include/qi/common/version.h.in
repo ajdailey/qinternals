@@ -12,12 +12,17 @@
 
 #else
 
+#include <array>
+#include <cstdint>
 #include <string_view>
 
 namespace qi {
 
 // The product version, major.minor.patch.
 inline constexpr std::wstring_view kVersion = L"@PROJECT_VERSION@";
+// Its numbers.
+inline constexpr std::array<std::uint32_t, 3> kVersionParts{
+    @PROJECT_VERSION_MAJOR@, @PROJECT_VERSION_MINOR@, @PROJECT_VERSION_PATCH@};
 
 // The architecture this binary was compiled for.
 #if defined(_M_ARM64)

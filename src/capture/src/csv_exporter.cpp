@@ -76,6 +76,10 @@ Result<CsvFile> CsvExporter::Write(const StoreView& rows, const std::wstring& pa
       return std::unexpected(*lines.error());
     }
     if (part.size() >= kPartBytes) {
+      // Rows of a loaded capture can be megabytes each.
+      if (stop.stop_requested()) {
+        return canceled();
+      }
       if (const Result<void> done = WriteText(*file, part); !done) {
         return std::unexpected(done.error());
       }

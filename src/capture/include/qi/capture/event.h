@@ -12,7 +12,8 @@
 
 namespace qi::capture {
 
-// What a displayed row reports. event_text.h names each one.
+// What a displayed row reports. event_text.h names each one. The values and those of event_flag are
+// in capture files (docs/qic-format.md): a change or a new one needs a new format version.
 enum class EventKind : std::uint8_t {
   kDropped,  // The marker of a gap: `value` records a channel dropped here.
   kFileCreate,

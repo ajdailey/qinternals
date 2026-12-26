@@ -16,4 +16,7 @@ BEGIN
     IDS_MISSING_VALUE "test: {} needs a value"
     IDS_NOT_CSV "test: {} is not .csv"
     IDS_BAD_SECONDS "test: {} is not seconds"
+    IDS_NOT_OUTPUT "test: {} is no output"
+    IDS_NOT_QIC "test: {} is not .qic"
+    IDS_NOT_WITH_LOAD "test: {} is no load option"
 END

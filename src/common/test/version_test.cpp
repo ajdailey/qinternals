@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <format>
 #include <regex>
 #include <string>
 
@@ -10,6 +11,8 @@ namespace {
 
 TEST(VersionTest, VersionIsMajorMinorPatch) {
   EXPECT_TRUE(std::regex_match(std::wstring(kVersion), std::wregex(L"[0-9]+\\.[0-9]+\\.[0-9]+")));
+  EXPECT_EQ(std::format(L"{}.{}.{}", kVersionParts.at(0), kVersionParts.at(1), kVersionParts.at(2)),
+            kVersion);
 }
 
 // QI_TEST_ARCHITECTURE is the architecture CMake detected for the compiler; held in a
