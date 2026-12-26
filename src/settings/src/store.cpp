@@ -3,6 +3,7 @@
 #include <expected>
 #include <format>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "qi/native/files.h"
@@ -41,8 +42,8 @@ constexpr std::uint64_t kQuarantineCap = 64ULL * 1024 * 1024;
 
 }  // namespace
 
-SettingsStore::SettingsStore(const SettingsLocation& location, LogSink& log) noexcept
-    : location_(&location), log_(&log) {}
+SettingsStore::SettingsStore(const SettingsLocation& location, LogSink& log, Writer write) noexcept
+    : location_(&location), log_(&log), write_(std::move(write)) {}
 
 void SettingsStore::Log(LogLevel level, const std::wstring& message) const noexcept {
   if (log_->Enabled(level)) {
@@ -131,7 +132,7 @@ Result<void> SettingsStore::Save(const Settings& settings) {
     // A capped read and a replace: never written through a link at either name.
     const Result<std::vector<std::byte>> original =
         native::ReadFileCapped(*folder, kSettingsFileName, kQuarantineCap);
-    const Result<void> copied = original ? native::WriteFileReplacing(*folder, invalid, *original)
+    const Result<void> copied = original ? write_(*folder, invalid, *original)
                                          : Result<void>(std::unexpected(original.error()));
     if (!copied) {
       const std::uint32_t code = copied.error().code();
@@ -147,8 +148,7 @@ Result<void> SettingsStore::Save(const Settings& settings) {
     }
     quarantine_ = false;
   }
-  if (const Result<void> written = native::WriteFileReplacing(*folder, kSettingsFileName, *bytes);
-      !written) {
+  if (const Result<void> written = write_(*folder, kSettingsFileName, *bytes); !written) {
     const std::uint32_t code = written.error().code();
     if (code == kAccessDenied || code == kWriteProtect) {
       Disable(written.error(),

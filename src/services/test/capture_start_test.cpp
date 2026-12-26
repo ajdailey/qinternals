@@ -49,6 +49,8 @@ TEST_F(CaptureStartTest, AFileThatCannotBeWrittenFailsTheStartBeforeAnySession) 
   EXPECT_EQ(FilesIn(folder), 1) << "the file that the export writes";
   Stop();
   EXPECT_TRUE(Done(stopped_));
+  // The service holds the file and its folder until the export or the shutdown.
+  workers_.Shutdown(workers::Trigger::kRunEnd);
 }
 
 // The file's folder has a name of its own until the export: what the start checked is where the

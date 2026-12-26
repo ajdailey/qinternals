@@ -94,8 +94,9 @@ the file:
 
 `Save` writes a temporary file in the same folder and renames it to the file
 (`native::WriteFileReplacing`, tried 10 times 25 ms apart on a sharing violation or access denied).
-Access denied or a write-protected medium disables saving with one WARN; later saves fail without
-logging. The store takes one call at a time.
+Access denied, which is also the error while another program has the file open, or a write-protected
+medium disables saving with one WARN; later saves fail without logging. Another failed write, such as
+a full disk, is one ERROR and leaves saving enabled. The store takes one call at a time.
 
 ## Testing
 
