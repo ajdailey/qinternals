@@ -113,7 +113,7 @@ failure. Every preset builds from an empty directory.
 | `semgrep` | The rules in `.semgrep/` pass their own tests, then find nothing in the sources; `nosemgrep` comments suppress nothing |
 | `planted` | Each violation in `test/planted/` fails its check |
 | `asan` | x64 build and tests with AddressSanitizer |
-| `fuzz` | Each fuzz target runs for 60 s |
+| `fuzz` | Each fuzz target runs for 60 s from its seeds ([Fuzz seeds](#fuzz-seeds)) |
 | `binskim` | No BinSkim error or warning in `qi.exe` and `qinternals.exe`, x64 and ARM64 Release |
 
 On an ARM64 host, `clang-tidy`, `admin`, `gui`, `gui-stalls`, `asan` and `fuzz` print `x64 host
@@ -127,6 +127,7 @@ DLLs into `build\symbol-dlls`, each checked against a pinned hash.
 | Option | Effect |
 |---|---|
 | `-ClangFormat`, `-ClangTidy`, `-Python` | Select the tools |
+| `-FuzzSeconds <n>` | Runs each fuzz target for `n` seconds, 60 (the default) or more |
 | `-Skip <step>` | Leaves steps out for local iteration; the gate then ends with `INCOMPLETE` instead of `PASS` |
 | `-Ci` | Every step but the GUI lane. Refuses `-Skip` |
 | `-Ci -Part <part>` | One CI part: the steps, and the builds within each step, that the part lists in `gate.ps1` (`$parts`), for a CI job of its own ([Continuous integration](ci.md)). Fails when one of them did not run on this host |
@@ -139,6 +140,29 @@ process.
 When every step but `gui` is skipped and `build\x64-debug` and `build\x64-release` both hold
 `qi_ui_gui_test.exe`, `build` brings those two builds up to date without configuring them and prints
 each test executable's write time and SHA-256.
+
+### Semgrep rules
+
+Each rule in `.semgrep/` is one file with a test file beside it, and its message states what to do
+instead. To add a rule:
+
+- Name each exception in the rule's `paths.exclude` with its reason, as one file where one is
+  enough. Exclude tests only where a test needs the call.
+- Match a call with a regex, its arguments in a lookahead: the filters for comments and strings drop
+  a match that overlaps one. A call pattern misses a call in parentheses after a declared name, such
+  as `unique_hfile file(CreateFileW(...))`, in a lambda's capture and in a macro's body. Semgrep parses
+  each file in which the rule's words occur, and one it cannot parse in full fails the scan.
+- Add a planted violation under `test/planted/semgrep/` and its case to `scripts\check-planted.ps1`:
+  a line that fires and, for each excluded path, a file the rule skips.
+
+### Fuzz seeds
+
+Each target starts from the committed seeds in `fuzz\<target>\corpus` and the seeds unit tests
+write to `build\<preset>\fuzz-seeds\<target>` (`etw_payload` and `qic_load`), taken from every
+build directory. The step prints the number of seed files per target and fails when a generated seed
+is not in the target's corpus. The `fuzz` CI part, which has no test build, first builds
+`qi_capture_test` for x64 Debug and runs the tests that write the seeds. After `-Skip test` on a clean
+tree there are no generated seeds, and the committed ones are used alone.
 
 ### GUI lane
 

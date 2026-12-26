@@ -10,4 +10,12 @@ rules:
       exclude:
         - "src/native/src/**"
         - "src/ui_native/src/**"
-    pattern: reinterpret_cast<$T>($E)
+    patterns:
+      # A regex: a call pattern misses a call in parentheses after a declared name, in a lambda's
+      # capture and in a macro's body.
+      - pattern-regex: '\breinterpret_cast\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

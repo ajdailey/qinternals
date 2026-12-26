@@ -1,0 +1,27 @@
+rules:
+  - id: no-max-path-buffers
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Paths can be longer than MAX_PATH: grow the buffer to the length the call reports. Comparing
+      a length with MAX_PATH, for a function that takes no more, is allowed.
+    paths:
+      exclude:
+        # Volume and file-system names, which Windows limits to MAX_PATH + 1 characters.
+        - "src/native/src/devices.cpp"
+        # Tests read the Windows folders' paths.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      - pattern-either:
+          # An array bound, a template argument, a string's size and a constant for one of them.
+          - pattern-regex: '\[\s*_?MAX_PATH\b'
+          - pattern-regex: '<[^<>;\n]*,\s*_?MAX_PATH\b'
+          - pattern-regex: '\bw?string\s*(\w+\s*)?[({]\s*_?MAX_PATH\b'
+          - pattern-regex: '\b(resize|reserve|assign)\s*\(\s*_?MAX_PATH\b'
+          - pattern-regex: '(?<![=!<>])=\s*_?MAX_PATH\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
