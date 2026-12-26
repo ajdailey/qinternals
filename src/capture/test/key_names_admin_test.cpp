@@ -27,6 +27,7 @@
 #include "qi/native/probes.h"
 #include "qi/test_support/qi_threads.h"
 #include "qi/test_support/recording_log_sink.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/terminable.h"
 #include "qi/workers/workers.h"
@@ -92,10 +93,12 @@ class KeyNamesAdminTest : public ::testing::Test {
   test_support::RecordingLogSink log_{true};
   workers::Workers workers_{{}, log_};
   workers::TerminableWorker& names_ = workers_.Terminable(L"names");
-  std::unique_ptr<Capture> capture_ =
-      std::make_unique<Capture>(workers_, log_,
-                                MakeSystemCaptureBackend(std::make_unique<WithoutTestKeys>(
-                                    MakeSystemOpenObjects(names_, native::RunProbes(), log_))));
+  workers::TerminableWorker& reads_ = workers_.Terminable(L"capture-reads");
+  std::unique_ptr<Capture> capture_ = std::make_unique<Capture>(
+      workers_, log_,
+      MakeSystemCaptureBackend(std::make_unique<WithoutTestKeys>(
+          MakeSystemOpenObjects(names_, native::RunProbes(), log_))),
+      SystemCaptureEnvironment(std::make_shared<workers::BoundedProcessReads>(reads_)));
 };
 
 TEST_F(KeyNamesAdminTest, AKeyTheReadCannotNameHasItsControlBlocksName) {

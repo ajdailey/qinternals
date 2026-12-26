@@ -77,7 +77,8 @@ class SystemOpenObjects final : public OpenObjectSource {
       }
       names::HandleName name = resolver.Resolve(RefOf(row), stop);
       if (name.reason == names::NameReason::kPendingIo) {
-        ++(bounds.GivenUp(row.process.pid, row.object) ? open.given_up : open.not_queried);
+        ++(bounds.GivenUp({.pid = row.process.pid, .object = row.object}) ? open.given_up
+                                                                          : open.not_queried);
       }
       if (name.reason == names::NameReason::kNone && !name.name.empty()) {
         bounds.Named(name.name);

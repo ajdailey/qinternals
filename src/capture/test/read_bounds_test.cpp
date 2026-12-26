@@ -41,7 +41,7 @@ TEST(ReadBoundsTest, AProcessWhoseQueriesDoNotReturnIsSkipped) {
   ReadBounds bounds{std::stop_token()};
   for (std::size_t i = 0; i < ReadBounds::kMostGivenUp; ++i) {
     EXPECT_FALSE(bounds.Skips(kPid));
-    EXPECT_TRUE(bounds.GivenUp(kPid, kFirstObject + i));
+    EXPECT_TRUE(bounds.GivenUp({.pid = kPid, .object = kFirstObject + i}));
   }
   EXPECT_TRUE(bounds.Skips(kPid));
   EXPECT_FALSE(bounds.Skips(kPid + 4));
@@ -53,10 +53,10 @@ TEST(ReadBoundsTest, AnObjectCountsOnce) {
   constexpr std::uint32_t kPid = 100;
   constexpr std::uint64_t kObject = 0x1000;
   ReadBounds bounds{std::stop_token()};
-  EXPECT_TRUE(bounds.GivenUp(kPid, kObject));
+  EXPECT_TRUE(bounds.GivenUp({.pid = kPid, .object = kObject}));
   for (std::size_t i = 0; i < ReadBounds::kMostGivenUp; ++i) {
-    EXPECT_FALSE(bounds.GivenUp(kPid, kObject));
-    EXPECT_FALSE(bounds.GivenUp(kPid + 4, kObject));
+    EXPECT_FALSE(bounds.GivenUp({.pid = kPid, .object = kObject}));
+    EXPECT_FALSE(bounds.GivenUp({.pid = kPid + 4, .object = kObject}));
   }
   EXPECT_FALSE(bounds.Skips(kPid));
   EXPECT_FALSE(bounds.Skips(kPid + 4));

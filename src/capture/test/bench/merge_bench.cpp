@@ -276,13 +276,18 @@ void OpenAndCloseKeys(std::uint64_t addresses) {
   EventStore store(Limits());
   detail::Merger merger(Options(), OpenObjects{}, {}, store);
   RecordChannel channel(kManifestChannelLimits);
-  const auto add = [&](Operation operation, std::int64_t time, std::uint64_t object) {
+  struct Use {
+    Operation operation;
+    std::int64_t time;
+    std::uint64_t object;
+  };
+  const auto add = [&](const Use& use) {
     Draft draft;
     draft.record.source = Source::kRegistry;
-    draft.record.operation = operation;
+    draft.record.operation = use.operation;
     draft.record.flags = record_flag::kHasStatus;
-    draft.record.time = time;
-    draft.record.object = object;
+    draft.record.time = use.time;
+    draft.record.object = use.object;
     channel.Push(draft);
     static_cast<void>(channel.TryPop([&](const RawRecord& record, const PartReader& parts) {
       merger.Add(Channel::kManifest, record, parts);
@@ -297,8 +302,8 @@ void OpenAndCloseKeys(std::uint64_t addresses) {
       const std::int64_t time = pair * kApart;
       const std::uint64_t object =
           kObjects + ((static_cast<std::uint64_t>(pair) % addresses) * kSpacing);
-      add(Operation::kRegOpenKey, time, object);
-      add(Operation::kRegCloseKey, time + (kApart / 2), object);
+      add({.operation = Operation::kRegOpenKey, .time = time, .object = object});
+      add({.operation = Operation::kRegCloseKey, .time = time + (kApart / 2), .object = object});
       if (pair % kTurn == 0) {
         static_cast<void>(merger.Advance(time));
       }
