@@ -81,6 +81,10 @@ std::expected<SettingsValues, SettingsError> ParseSettings(std::span<const std::
       versioned = true;
       continue;
     }
+    if (values.size() == kMostSettingsKeys && !values.contains(key)) {
+      return std::unexpected(
+          SettingsError{.problem = SettingsProblem::kTooManyKeys, .line = number});
+    }
     if (!values.emplace(std::wstring(key), std::wstring(value)).second) {
       return std::unexpected(
           SettingsError{.problem = SettingsProblem::kDuplicateKey, .line = number});
@@ -91,6 +95,9 @@ std::expected<SettingsValues, SettingsError> ParseSettings(std::span<const std::
 
 std::expected<std::vector<std::byte>, SettingsError> SerializeSettings(
     const SettingsValues& values) {
+  if (values.size() > kMostSettingsKeys) {
+    return std::unexpected(SettingsError{.problem = SettingsProblem::kTooManyKeys});
+  }
   std::wstring text = std::wstring(kVersionKey) + L"=" + std::wstring(kVersion) + L"\n";
   for (const auto& [key, value] : values) {
     if (!IsValidKey(key) || key == kVersionKey || !IsValidValue(value)) {

@@ -38,8 +38,8 @@ struct ImageMemory {
     constexpr std::uint32_t kErrorNotSupported = 50;  // ERROR_NOT_SUPPORTED
     return std::unexpected(Error::Win32(kErrorNotSupported, L"no region query"));
   };
-  // Set when the read of the base was given up (workers::WasGivenUp): `base` is not known, and
-  // nothing can be compared.
+  // Set when nothing can be compared and `base` is not known: the read of the base was given up
+  // (workers::WasGivenUp), or this stands for the mappings left out.
   std::optional<Error> not_read = std::nullopt;
 };
 
@@ -67,9 +67,10 @@ class SourceFile {
   // Where the image in memory, `memory`, first differs from this file ("section .text at RVA
   // 0x1000"), or where a mapping of the file still there cannot be read (".text at RVA 0x1000
   // cannot be read (protection 0x101)"); nullopt when it matches. An error when it cannot be
-  // compared: kErrorMappingUnmapped for a mapping gone before its read failed.
+  // compared: kErrorMappingUnmapped for a mapping gone before its read failed, ERROR_CANCELLED at
+  // most 1 MiB after `stop` is requested.
   [[nodiscard]] virtual Result<std::optional<std::wstring>> CompareImage(
-      const ImageMemory& memory) = 0;
+      const ImageMemory& memory, const std::stop_token& stop) = 0;
 };
 
 // Opens files. Called from several threads at once, one of which the shutdown can leave blocked in
@@ -106,12 +107,13 @@ class FileSource {
   // (native::QueryProcessFlags). An error as ImagePath's, or when it cannot be told.
   [[nodiscard]] virtual Result<bool> SecureProcess(const ProcessKey& process) = 0;
   // The images of `file` (its identity and its name, "a.exe") that `process` maps, through
-  // PROCESS_VM_READ: each MEM_IMAGE region whose mapped file is `file` (detail::MappingsOf), then
-  // the base its PEB names when no such region is there (ImageMemory::mapped false), which the
-  // process can write. An error as ImagePath's, or when the process's memory cannot be read: a
-  // protected process, another user's; ERROR_PARTIAL_COPY "memory: not read, the process has
-  // exited" when the process is ending and the walk fails or finds no image. `stop` ends the
-  // region walk.
+  // PROCESS_VM_READ: each MEM_IMAGE region whose mapped file is `file` (detail::MappingsOf, at
+  // most kMostMappings and then one ImageMemory::not_read for the others), and the base its PEB
+  // names when no such region is there (ImageMemory::mapped false), which the process can write. An
+  // error as ImagePath's, or when the process's memory cannot be read: a protected process, another
+  // user's; ERROR_PARTIAL_COPY "memory: not read, the process has exited" when the process is
+  // ending and the walk fails or finds no image. `stop` ends the region walk and the opens of the
+  // mapped files.
   [[nodiscard]] virtual Result<std::vector<ImageMemory>> ProcessImage(
       const ProcessKey& process, const paths::FileIdentity& file, const std::wstring& name,
       const std::stop_token& stop) = 0;

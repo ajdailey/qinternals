@@ -8,6 +8,7 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@ namespace qi::enrich::detail {
 namespace {
 
 constexpr std::uint64_t kChunk = std::uint64_t{1} << 20U;  // Bytes compared at a time.
+constexpr std::uint32_t kErrorCancelled = 1223;            // ERROR_CANCELLED
 constexpr std::uint64_t kMostRelocationBytes = std::uint64_t{16} << 20U;
 
 [[nodiscard]] Error BadImage(std::wstring what) {
@@ -173,6 +175,7 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
                                                     std::uint64_t file_size,
                                                     const pe::ReadRange& read,
                                                     const ReadImage& memory, std::uint64_t base,
+                                                    const std::stop_token& stop,
                                                     const CompareOptions& options) {
   struct Part {
     std::wstring name;
@@ -192,6 +195,9 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
   // Each part in chunks: relocated, then the parts the loader writes set to memory's bytes.
   const auto compare = [&](const Part& part) -> Result<std::optional<ImageDifference>> {
     for (std::uint64_t done = 0; done < part.size; done += kChunk) {
+      if (stop.stop_requested()) {
+        return std::unexpected(Error::Win32(kErrorCancelled, L"image comparison canceled"));
+      }
       const std::uint64_t count = std::min(kChunk, part.size - done);
       Result<std::vector<std::byte>> file = read({.offset = part.offset + done, .size = count});
       if (!file) {

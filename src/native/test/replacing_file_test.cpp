@@ -65,6 +65,28 @@ TEST(ReplacingFileTest, AFileWrittenInPartsReplacesAtItsCommitOnly) {
   EXPECT_EQ(guard.Delta(), kUnchanged);
 }
 
+// The volume's space, for a path as given, for one longer than MAX_PATH and in a held folder.
+TEST(ReplacingFileTest, TheSpaceIsThatOfTheFilesVolume) {
+  const ScopedTempDir dir;
+  ULARGE_INTEGER total{};
+  ASSERT_NE(GetDiskFreeSpaceExW(dir.path().c_str(), nullptr, &total, nullptr), FALSE);
+  std::filesystem::path deep = dir.path();
+  constexpr std::size_t kPartLength = 100;
+  for (int i = 0; i < 3; ++i) {
+    deep /= std::wstring(kPartLength, L'd');
+    ASSERT_TRUE(CreateDirectoryW((LR"(\\?\)" + deep.wstring()).c_str(), nullptr));
+  }
+  for (const std::wstring& folder : {dir.path().wstring(), LR"(\\?\)" + deep.wstring()}) {
+    const Result<ReplacingFile> file = ReplacingFile::Create(folder + L"\\rows.csv");
+    ASSERT_TRUE(file) << file.error().ToString();
+    const Result<VolumeSpace> space = file->Space();
+    ASSERT_TRUE(space) << space.error().ToString();
+    EXPECT_EQ(space->total, total.QuadPart);
+    EXPECT_GT(space->free, 0U);
+    EXPECT_LE(space->free, space->total);
+  }
+}
+
 TEST(ReplacingFileTest, ACommitThatFailsLeavesTheTargetAndNoTemporaryFile) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"rows.csv").wstring();

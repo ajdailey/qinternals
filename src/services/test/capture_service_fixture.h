@@ -53,6 +53,7 @@ struct Clocks {
   std::function<std::chrono::steady_clock::time_point()> stop{};
   std::function<void()> after_threads_start{};
   std::function<std::uint32_t(native::ReplacingStep)> file_step{};
+  std::function<native::VolumeSpace()> file_space{};
 };
 
 // A CaptureService over a fake backend on Workers and a ManualDispatcher.
@@ -72,8 +73,10 @@ class CaptureServiceFixture : public capture::test::CaptureFixture {
          .environment = {.clock =
                              [] {
                                constexpr std::int64_t kMilliseconds = 1000;
-                               return native::PerformanceClock{
-                                   .frequency = kMilliseconds, .counter = kNow, .system_time = 1};
+                               constexpr std::uint64_t kSystemTime = 134'424'072'000'000'000;
+                               return native::PerformanceClock{.frequency = kMilliseconds,
+                                                               .counter = kNow,
+                                                               .system_time = kSystemTime};
                              },
                          .now = clocks.now ? std::move(clocks.now)
                                            : std::function<std::int64_t()>([] { return kNow; }),
@@ -83,7 +86,8 @@ class CaptureServiceFixture : public capture::test::CaptureFixture {
                          .after_threads_start = std::move(clocks.after_threads_start)},
          .options = capture::test::SmallOptions(),
          .path_text = std::move(path_text),
-         .before_file_step = std::move(clocks.file_step)});
+         .before_file_step = std::move(clocks.file_step),
+         .file_space = std::move(clocks.file_space)});
   }
   [[nodiscard]] BusyGuard Enter(Busy busy) { return ActivityCounts::Enter(counts_, 0, busy); }
   template <typename T>

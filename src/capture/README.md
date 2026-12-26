@@ -268,6 +268,13 @@ fixed data, as `event_text.h`'s are.
   (`native::Readers::kUserAndAdministrators`). A stop request, looked at every 1,024 rows,
   before each MiB and before each try of a move, or a failed write leaves the target as it was and
   deletes the new file.
+- `Write` keeps space free on the volume (`CsvSpaceLimits`, `csv_space.h`): 1 GiB, or 5% of a volume
+  under 20 GiB. A file of up to 256 MiB is limited by the disk alone, so a small capture is written to
+  an almost full disk. The size has no limit of its own, since a full store with stacks can give a CSV
+  file of many GiB. Both refusals are `ERROR_FILE_TOO_LARGE` with the sizes:
+  - before the first byte, when half the estimated size does not fit. `EstimatedCsvBytes` builds the
+    lines of at most 1,024 rows spread over the view, or 64 MiB of lines;
+  - before each part, from the space free then (`native::ReplacingFile::Space`).
 
 ## Capture files
 
@@ -455,7 +462,8 @@ seeds to the corpus.
 
 `fuzz/qic_load` loads its input with `QicReader`, as it is and with the hashes corrected
 (`Resealed`), so that a changed byte also reaches the checks behind the hashes, and writes what loads
-as CSV with the names in the file. It checks that each row names only what its segment has. Three
+as CSV with the names in the file. It checks that each row names only what its segment has and that
+each line starts with a time from 1601 on. Three
 changes in four are to the content of one section of a good file (`WithChangedSection`), the rest to
 the file's bytes. The committed corpus holds a file with one row of each kind and what the fuzzer
 found; `QicFuzzTest` replays it and generates compressed files, one of several segments and an empty
@@ -496,7 +504,8 @@ one into `fuzz-seeds/qic_load`.
 | `EventStoreTest`, `StringPoolTest` | A ring that wraps many times within its limit while a view keeps a released chunk; strings reclaimed; `RetainedBytes` against its formula; a segment that ends at its frames, and the next one's index; readers beside the appender |
 | `StackIndexTest` | Parts told apart by their addresses, modules and length, also those with one hash; the bound; addresses chosen for one slot of an index without a seed spread |
 | `EventTextTest` | A name for each kind, results, partial and missing paths, cut command lines, fields no source reports |
-| `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a target that cannot be replaced; a canceled and a failed export leave the target as it was and no other file |
+| `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a target that cannot be replaced; a canceled and a failed export, and one refused for want of space before the first byte or at a part, leave the target as it was and no other file |
+| `CsvSpaceTest` | The estimate near the size of 50,000 rows, few rows read when each is megabytes, the end at a stop; the refusals at their limits |
 | `CsvRowsTest`, `TextCacheTest` | Each line against one built field by field with nothing kept (`csv_reference.h`), byte for byte: every operation, names with commas, quotes, line breaks, formulas and non-ASCII text, times and durations, across segments; a lone surrogate, an embedded NUL; paths past the cache's bound; what the cache keeps and clears |
 | `QicWriterTest` | A save loaded again: each field of every kind of row over several segments, half stacks, gap markers and texts, and the CSV byte for byte; a full store whose rows the ring releases during the save; content larger than a section; the names a file has; a save canceled at each step, two of one target, and one the format does not hold; how the recording ended, a capture without rows, control characters in a reason; the reads of the names for network paths |
 | `QicReaderTest` | A file cut at every byte, with every byte changed, and with each field outside its limit under hashes that fit; sections missing, twice and out of order; a decompression bomb, damaged compression; the limits, with the room to grow a table; a stop |

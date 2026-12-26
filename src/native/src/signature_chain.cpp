@@ -22,19 +22,23 @@ constexpr DWORD kNoTrustedRoot =
          (info->dwRevocationResult == ERROR_SUCCESS || info->dwRevocationResult == kCryptRevoked);
 }
 
-// Whether the machine's stores trust `root` too.
-[[nodiscard]] bool MachineTrusts(const CERT_CONTEXT* root, RevocationMode mode) noexcept {
+}  // namespace
+
+DWORD RootErrors(HCERTCHAINENGINE engine, const CERT_CONTEXT* root,
+                 const CRYPT_PROVIDER_SGNR& signer, RevocationMode mode) noexcept {
   CERT_CHAIN_PARA parameters{};
   parameters.cbSize = sizeof(parameters);
   const DWORD flags =
       mode == RevocationMode::kCacheOnly ? DWORD{CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL} : DWORD{0};
+  FILETIME as_of = signer.sftVerifyAsOf;
+  const bool has_time = as_of.dwLowDateTime != 0 || as_of.dwHighDateTime != 0;
   wil::unique_cert_chain_context chain;
-  return CertGetCertificateChain(HCCE_LOCAL_MACHINE, root, nullptr, nullptr, &parameters, flags,
-                                 nullptr, &chain) != FALSE &&
-         (chain.get()->TrustStatus.dwErrorStatus & kNoTrustedRoot) == 0;
+  if (CertGetCertificateChain(engine, root, has_time ? &as_of : nullptr, nullptr, &parameters,
+                              flags, nullptr, &chain) == FALSE) {
+    return CERT_TRUST_IS_UNTRUSTED_ROOT;
+  }
+  return chain.get()->TrustStatus.dwErrorStatus;
 }
-
-}  // namespace
 
 void AddChain(const CRYPT_PROVIDER_SGNR& signer, RevocationMode mode, SignatureFacts& facts) {
   const CERT_CHAIN_CONTEXT* context = signer.pChainContext;
@@ -52,9 +56,11 @@ void AddChain(const CRYPT_PROVIDER_SGNR& signer, RevocationMode mode, SignatureF
   if ((context->TrustStatus.dwErrorStatus & kNoTrustedRoot) != 0) {
     return;  // Without the current user's roots it is no better.
   }
-  const bool trusted = std::ranges::all_of(chains, [mode](const CERT_SIMPLE_CHAIN* chain) {
+  const bool trusted = std::ranges::all_of(chains, [&signer, mode](const CERT_SIMPLE_CHAIN* chain) {
     const std::span elements(chain->rgpElement, chain->cElement);
-    return !elements.empty() && MachineTrusts(elements.back()->pCertContext, mode);
+    return !elements.empty() &&
+           (RootErrors(HCCE_LOCAL_MACHINE, elements.back()->pCertContext, signer, mode) &
+            kNoTrustedRoot) == 0;
   });
   if (!trusted) {
     facts.chain_errors |= kChainUntrustedRoot;

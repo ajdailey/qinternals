@@ -81,8 +81,9 @@ A rule passes over such a section only; another section of the image can still m
 
 `pe_headers` also runs `ReadPdbReference` on each image and fails the run on a range outside the
 input or a code other than its two. The seeds in `fuzz/pe_headers/corpus`, `fuzz/pe_version/corpus`
-and `fuzz/pdb_info/corpus` are valid and malformed images, resources and PDBs that
-`test/pe_builder.h` and `test/debug_builder.h` build. No system binary is committed.
+and `fuzz/pdb_info/corpus` are images, resources and PDBs, valid and malformed, that
+`test/pe_builder.h` and `test/debug_builder.h` build; one image has a CodeView record and one a
+function override table. No system binary is committed.
 
 ## Testing
 

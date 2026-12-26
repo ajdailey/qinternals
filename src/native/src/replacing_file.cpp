@@ -273,6 +273,27 @@ Result<void> ReplacingFile::CheckTarget() const {
   return std::unexpected(Error::Win32(opened, std::format(L"open {}, replace", path)));
 }
 
+Result<VolumeSpace> ReplacingFile::Space() const {
+  if (state_->options.space) {
+    return state_->options.space();
+  }
+  return detail::FullPathOf(state_->Path(state_->temporary))
+      .and_then([](const std::wstring& full) -> Result<VolumeSpace> {
+        // As NtPathOf has it, behind the prefix that takes a path of any length.
+        constexpr std::wstring_view kPrefix = LR"(\\?\)";
+        const std::wstring folder =
+            std::wstring(kPrefix)
+                .append(detail::NtPathOf(full.substr(0, full.find_last_of(L'\\') + 1)))
+                .erase(kPrefix.size(), kPrefix.size());
+        ULARGE_INTEGER free{};
+        ULARGE_INTEGER total{};
+        if (GetDiskFreeSpaceExW(folder.c_str(), &free, &total, nullptr) == FALSE) {
+          return std::unexpected(LastError(std::format(L"GetDiskFreeSpaceExW({})", folder)));
+        }
+        return VolumeSpace{.free = free.QuadPart, .total = total.QuadPart};
+      });
+}
+
 Result<void> ReplacingFile::Write(std::span<const std::byte> bytes) {
   if (bytes.size() > std::numeric_limits<DWORD>::max()) {
     return std::unexpected(

@@ -26,6 +26,16 @@ struct CsvFormat {
   std::function<std::wstring(std::wstring_view nt_path)> path_text{};
 };
 
+// What an export leaves free on the volume it writes to.
+struct CsvSpaceLimits {
+  static constexpr std::uint64_t kAlways = std::uint64_t{256} << 20;
+  static constexpr std::uint64_t kKept = std::uint64_t{1} << 30;
+
+  std::uint64_t always = kAlways;  // A file up to this size is limited by the disk alone.
+  std::uint64_t kept =
+      kKept;  // Bytes that stay free beside a larger one; at most 5% of the volume.
+};
+
 // A file CsvExporter wrote.
 struct CsvFile {
   std::uint64_t rows = 0;
@@ -49,15 +59,17 @@ class CsvExporter {
   using Progress = std::function<void(std::uint64_t written, std::uint64_t total)>;
 
   // `log`, if not null, is ReplacingOptions::log of the files Write creates.
-  explicit CsvExporter(CsvFormat format, LogSink* log = nullptr);
+  explicit CsvExporter(CsvFormat format, LogSink* log = nullptr, CsvSpaceLimits limits = {});
 
   [[nodiscard]] std::wstring Header() const;
 
   // Writes `rows` to `file` and puts it at its path last, or where ReplacingFile::CommitOrKeep
   // leaves it when that fails. Fails with ERROR_CANCELLED once `stop`
-  // is requested, looked at every 1,024 rows, before each part of 1 MiB and by CommitOrKeep, or
-  // with the file's error; its path is then as it was, and the temporary file is deleted. Blocks:
-  // call it from a worker.
+  // is requested, looked at every 1,024 rows, before each part of 1 MiB and by CommitOrKeep, with
+  // the file's error, or with ERROR_FILE_TOO_LARGE for want of space: before the first byte when
+  // half the estimated size cannot be written within CsvSpaceLimits, and before a part that would
+  // go beyond them. Its path is then as it was, and the temporary file is deleted. A volume whose
+  // space cannot be read is limited by its own errors. Blocks: call it from a worker.
   [[nodiscard]] Result<CsvFile> Write(const StoreView& rows, native::ReplacingFile file,
                                       const std::stop_token& stop, const Progress& progress) const;
   // Write to a new file at `path`, which this user, administrators and SYSTEM may open
@@ -68,6 +80,7 @@ class CsvExporter {
  private:
   CsvFormat format_;
   LogSink* log_;
+  CsvSpaceLimits limits_;
 };
 
 }  // namespace qi::capture

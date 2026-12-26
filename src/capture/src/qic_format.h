@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "clock_ticks.h"
 #include "qi/capture/event.h"
 #include "qi/native/performance_clock.h"
 #include "qi/native/sha256.h"
@@ -70,11 +71,14 @@ inline constexpr std::int64_t kMostCounter = std::int64_t{1} << 62;
 inline constexpr std::uint64_t kMostSystemTime = 2'300'000'000'000'000'000;
 inline constexpr std::int32_t kMostOffsetMinutes = 1440;
 inline constexpr std::int64_t kMostSeconds = 10'000'000'000;  // From the start to a row.
+// A row's UTC time, FILETIME: a day after 1601 began, so that no offset puts its local time before.
+inline constexpr std::int64_t kLeastRowTicks = std::int64_t{86'400} * kTicksPerSecond;
 inline constexpr std::uint64_t kMostRowNumber = std::uint64_t{1} << 62;
 inline constexpr std::uint64_t kMostLosses = std::uint64_t{1} << 60;
 inline constexpr std::uint64_t kMostElapsed = 10'000'000'000'000;  // Milliseconds.
 
-// The limits of the clock and of a row's times: within them, no time of the CSV overflows.
+// The limits of the clock and of a row's times: within them, no time of the CSV overflows
+// or is before 1601.
 [[nodiscard]] constexpr bool ClockFits(const native::PerformanceClock& clock,
                                        std::int32_t offset_minutes) noexcept {
   return clock.frequency >= 1 && clock.frequency <= kMostFrequency && clock.counter >= 0 &&
@@ -90,6 +94,9 @@ inline constexpr std::uint64_t kMostElapsed = 10'000'000'000'000;  // Millisecon
 [[nodiscard]] constexpr bool TimesFit(const native::PerformanceClock& clock,
                                       const StoredEvent& row) noexcept {
   return row.time >= 0 && row.time <= kMostCounter && CountsFit(clock, row.time - clock.counter) &&
+         static_cast<std::int64_t>(clock.system_time) +
+                 TicksOf(row.time - clock.counter, clock.frequency) >=
+             kLeastRowTicks &&
          row.duration >= kNoDuration && CountsFit(clock, row.duration);
 }
 

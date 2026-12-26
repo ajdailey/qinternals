@@ -91,7 +91,7 @@ enables no privilege and leaves ETW sessions alone.
 | Logoff, system shutdown | Windows ends `qi.exe` without an event (Documented, `HandlerRoutine`: only services receive one). The sessions outlive it until the next `etw::CleanStale` |
 | The existing `-o` file cannot be replaced | A line that names the file written beside it; exit code 0 |
 | Another program holds the finished file for 5 s | A line that names it by its temporary name, `<file>.<8 digits>.tmp`, and says that it is complete; exit code 0 |
-| The start or the write fails | A line with the reason; exit code 1. For a missing folder, a file that is read-only or open, denied access and a full disk it says what is wrong with the `-o` file and what to do |
+| The start or the write fails | A line with the reason; exit code 1. For a missing folder, a file that is read-only or open, denied access, a full disk and a CSV file that would leave too little space free (with the sizes) it says what is wrong with the `-o` file and what to do |
 | The capture ends by itself, or its stop is incomplete | A line with the reason; the file is written; exit code 0 |
 | The stop fails | A line with the error; the file is written; exit code 0 |
 

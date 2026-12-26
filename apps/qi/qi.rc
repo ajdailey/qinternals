@@ -158,6 +158,7 @@ BEGIN
     IDS_CAPTURE_LOAD_IN_USE "the file is open in another program. Close it there and run the command again. (Win32 error {})"
     IDS_CAPTURE_LOAD_ACCESS_DENIED "Windows denied access to it. Check that it is a file and that you can open it. (Win32 error {})"
     IDS_CAPTURE_LOAD_ELEVATED "qi: reading a capture file needs no administrator rights. You can run this command in a terminal without them."
+    IDS_CAPTURE_NO_SPACE "there is not enough free space. Free some space or give -o a file name on another disk. ({})"
 END
 
 #include "../about_strings.rc"

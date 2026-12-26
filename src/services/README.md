@@ -536,7 +536,7 @@ states none: a component's own timer or thread holds no busy guard.
 
 | Test | Covers |
 |---|---|
-| `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk, a used-up quota and an error of the rows not tried again |
+| `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk, a used-up quota and an error of the rows not tried again; a CSV file the disk has no room for neither begun nor tried again |
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
 | `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
@@ -573,4 +573,9 @@ states none: a component's own timer or thread holds no busy guard.
 | `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; the last `Stop` after its task and step 4 stop it; a second `Count` keeps it; a start of an earlier show delivers nothing to the next; a start that hangs leaves the stop to go by name within the bound; two subscribers on one session, a hide of one keeping it; a hand-over before the drain keeping it and its counts; a `Stop` after the Dispatcher closed leaving the stop to step 4; each task names the network counters |
 | `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way per connection, and none in this process's traffic; one session, started once, across a hand-over; no session of this process after the last `Stop`'s task, the shutdown, a failed consumer, and no `qi-etw-network` thread; a shutdown during the start, in a child process with a 500 ms join bound: the survivor WARN, one stop by name with its WARN, and no session after (a session the child left is stopped by name and fails the test) |
 | `DiskCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's Kernel-Disk session: an unbuffered 16 MiB read of a temporary file counts its bytes for this process, with at most 1 MiB of the process's own reads beside them and no WARN; the network session beside it, each ending on its own; a shutdown during the start, in a child process, stopping the session by its name; no session of this process and no `qi-etw-disk` thread after the last `Stop`'s task, the shutdown and a failed consumer |
+| `ViewSettingsCorpusTest` | The seeds of the `view_settings` fuzz target through its harness; column sets past the limit left out |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default; the default layout writes no key and reads back with Memory %, Network and Disk, each saved by name; a layout saved without Disk stays without it |
+
+The `view_settings` fuzz target (`fuzz/view_settings`) reads the Processes and Network tabs' choices
+from any settings file that parses. It checks the limits on columns, widths and column sets, and that
+the choices written to a file and read back are the same.

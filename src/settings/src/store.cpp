@@ -46,6 +46,8 @@ constexpr std::chrono::milliseconds kReadPause{25};
       return L"not key=value";
     case SettingsProblem::kDuplicateKey:
       return L"duplicate key";
+    case SettingsProblem::kTooManyKeys:
+      return L"more than 1,000 keys";
     case SettingsProblem::kBadVersion:
       return L"version is not 1";
     case SettingsProblem::kNewerVersion:

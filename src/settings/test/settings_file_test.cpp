@@ -101,6 +101,23 @@ TEST(SettingsFileTest, TheCapAppliesOnReadAndSave) {
   EXPECT_EQ(saved.error().problem, SettingsProblem::kTooLarge);
 }
 
+TEST(SettingsFileTest, TheLimitOnKeysAppliesOnReadAndSave) {
+  std::string text;
+  for (std::size_t i = 0; i < kMostSettingsKeys; ++i) {
+    text += "k" + std::to_string(i) + "=\n";
+  }
+  const auto most = ParseSettings(Bytes(text));
+  ASSERT_TRUE(most);
+  EXPECT_TRUE(SerializeSettings(*most));
+  EXPECT_EQ(ProblemOf(text + "more=\n"), SettingsProblem::kTooManyKeys);
+  EXPECT_EQ(ProblemOf(text + "k0=\n"), SettingsProblem::kDuplicateKey);
+
+  const Settings more = Settings(*most).WithValue(L"more", L"");
+  const auto saved = SerializeSettings(more.values());
+  ASSERT_FALSE(saved);
+  EXPECT_EQ(saved.error().problem, SettingsProblem::kTooManyKeys);
+}
+
 TEST(SettingsFileTest, SettingsRefuseKeysAndValuesTheFileCannotHold) {
   EXPECT_THROW(static_cast<void>(Settings().WithValue(L"a b", L"v")), std::invalid_argument);
   EXPECT_THROW(static_cast<void>(Settings().WithValue(L"version", L"2")), std::invalid_argument);

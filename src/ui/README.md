@@ -366,8 +366,8 @@ extension. These keep the generic icon:
   before any file access: the call does not read the stop token, and a server that does not answer would
   hold the shutdown join past its 5 s bound.
 
-A local path that blocks (a filter driver, a failing disk) still holds its load slot, and the join
-with it.
+The call cannot be ended. A local path that blocks (a filter driver, a failing disk) or an image that
+takes Windows long still holds its load slot, and the join with it.
 
 ### Accessibility
 

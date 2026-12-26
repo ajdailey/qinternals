@@ -17,6 +17,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -26,7 +27,9 @@
 
 #include "enricher_fakes.h"
 #include "image_compare.h"
+#include "image_regions.h"
 #include "pe_builder.h"
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
 #include "qi/enrich/enricher.h"
@@ -438,6 +441,38 @@ TEST_F(SystemFilesTest, AnEndedProcessImageIsNotRead) {
       files.ProcessImage(key, *file, L"mockended.exe", none);
   ASSERT_FALSE(ended);
   EXPECT_EQ(ended.error(), detail::ExitedError(L"memory")) << ended.error().ToString();
+}
+
+// This process maps its own file as an image more often than is compared: the last entry says so.
+TEST_F(SystemFilesTest, OnlySomeOfManyMappingsAreGiven) {
+  const Result<native::ProcessTimes> times = native::ProcessHandle::Current().Times();
+  ASSERT_TRUE(times);
+  const Result<std::wstring> path = native::ProcessHandle::Current().ImagePath();
+  ASSERT_TRUE(path) << path.error().ToString();
+  const wil::unique_hfile file(CreateFileW(path->c_str(), GENERIC_READ | GENERIC_EXECUTE,
+                                           FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
+  ASSERT_TRUE(file) << GetLastError();
+  const wil::unique_handle section(
+      CreateFileMappingW(file.get(), nullptr, PAGE_READONLY | SEC_IMAGE, 0, 0, nullptr));
+  ASSERT_TRUE(section) << GetLastError();
+  std::vector<wil::unique_mapview_ptr<void>> views;
+  for (std::size_t i = 0; i < detail::kMostMappings; ++i) {  // Beside the one it runs.
+    views.emplace_back(MapViewOfFile(section.get(), FILE_MAP_READ, 0, 0, 0));
+    ASSERT_TRUE(views.back()) << GetLastError();
+  }
+  const Result<paths::FileIdentity> identity = paths::Identify(*path);
+  ASSERT_TRUE(identity) << identity.error().ToString();
+  SystemFiles files(std::make_shared<workers::DirectProcessReads>());
+  const Result<std::vector<ImageMemory>> images =
+      files.ProcessImage({.pid = GetCurrentProcessId(), .create_time = times->create}, *identity,
+                         std::filesystem::path(*path).filename().wstring(), {});
+  ASSERT_TRUE(images) << images.error().ToString();
+  // The base the PEB names is one of them or comes beside them.
+  EXPECT_GE(images->size(), detail::kMostMappings + 1);
+  EXPECT_LE(images->size(), detail::kMostMappings + 2);
+  constexpr std::uint32_t kErrorNotEnoughQuota = 1816;
+  const std::optional<Error>& left_out = images->back().not_read;
+  EXPECT_EQ(left_out ? left_out->code() : 0U, kErrorNotEnoughQuota);
 }
 
 TEST_F(SystemFilesTest, AnUnsignedImage) {

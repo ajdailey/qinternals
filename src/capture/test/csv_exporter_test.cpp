@@ -24,6 +24,7 @@
 #include "qi/capture/event_store.h"
 #include "qi/common/expected.h"
 #include "qi/native/files.h"
+#include "qi/native/replacing_file.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
 namespace qi::capture {
@@ -315,6 +316,45 @@ TEST_F(CsvExporterRingTest, ATargetThatCannotBeReplacedKeepsTheFileBesideIt) {
   EXPECT_EQ(TidsOf(BytesAt(written->path)).size(), written->rows);
   EXPECT_TRUE(std::filesystem::is_directory(target));
   EXPECT_EQ(FilesIn(folder), 2U);
+}
+
+// Too little space: refused before the first byte by the estimate, and before a part once the
+// volume fills while the file is written. The file at the path stays.
+TEST_F(CsvExporterRingTest, AnExportThatWouldFillTheVolumeEndsAndKeepsTheOldFile) {
+  constexpr std::uint32_t kErrorFileTooLarge = 223;
+  constexpr std::uint64_t kLarge = std::uint64_t{1} << 40;
+  constexpr CsvSpaceLimits kLimits{.always = 1, .kept = 1};
+  Fill(0);
+  const ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"rows.csv").wstring();
+  constexpr std::array kOld{std::byte{'o'}, std::byte{'l'}, std::byte{'d'}};
+  ASSERT_TRUE(native::WriteFileReplacing(path, kOld).has_value());
+  for (const int full_from :
+       {1, 3}) {  // The calls of Space: before the estimate, then a part each.
+    int asked = 0;
+    int written = 0;
+    Result<native::ReplacingFile> file = native::ReplacingFile::Create(
+        path, {.before_step =
+                   [&written](native::ReplacingStep /*step*/) {
+                     ++written;
+                     return std::uint32_t{0};
+                   },
+               .space =
+                   [&asked, full_from] {
+                     return native::VolumeSpace{.free = ++asked < full_from ? kLarge : 0,
+                                                .total = kLarge};
+                   }});
+    ASSERT_TRUE(file.has_value()) << file.error().ToString();
+    const Result<CsvFile> done =
+        CsvExporter(Format(), nullptr, kLimits)
+            .Write(store_.View(), *std::move(file), {},
+                   [](std::uint64_t /*written*/, std::uint64_t /*total*/) {});
+    ASSERT_FALSE(done.has_value());
+    EXPECT_EQ(done.error().code(), kErrorFileTooLarge) << done.error().ToString();
+    EXPECT_EQ(written, full_from == 1 ? 0 : 1);
+    EXPECT_EQ(BytesAt(path), "old");
+    EXPECT_EQ(FilesIn(folder), 1U);
+  }
 }
 
 TEST_F(CsvExporterRingTest, AFailedExportLeavesNoFile) {
