@@ -135,6 +135,25 @@ TEST(EndpointDiffTest, AListenerAndAUdpSocketKeepTheirPidInTheKey) {
   EXPECT_TRUE(diff.changed.empty());
 }
 
+// Sockets sharing one address and port: known times pair with their equals, then unknown ones in
+// order.
+TEST(EndpointDiffTest, ManySocketsOfOneKeyPairInOrder) {
+  constexpr std::uint64_t kSockets = 100'000;
+  std::vector<EndpointRow> old_rows;
+  std::vector<EndpointRow> new_rows;
+  for (std::uint64_t i = 1; i <= kSockets; ++i) {
+    old_rows.push_back(CreatedAt(Udp(kLocalPort), i));
+    new_rows.push_back(CreatedAt(Udp(kLocalPort), i + 1));
+  }
+  const EndpointDiff moved = Diff(SnapshotOf(old_rows), SnapshotOf(new_rows));
+  EXPECT_EQ(moved.added, std::vector<EndpointId>{IdOf(new_rows.back())});
+  EXPECT_EQ(moved.closed, std::vector<EndpointId>{IdOf(old_rows.front())});
+  new_rows.push_back(CreatedAt(Udp(kLocalPort), 0));
+  const EndpointDiff unknown = Diff(SnapshotOf(old_rows), SnapshotOf(new_rows));
+  EXPECT_EQ(unknown.added, moved.added) << "the unknown time takes the row that was left";
+  EXPECT_TRUE(unknown.closed.empty());
+}
+
 // A connection's TIME_WAIT row reads PID 0 and creation time 0. Windows refuses a connection on a
 // four-tuple in TIME_WAIT, so connections of two processes always differ in their addresses.
 TEST(EndpointDiffTest, AConnectionsKeyHasNoPid) {

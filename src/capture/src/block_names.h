@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "front_list.h"
 #include "name_table.h"
 #include "qi/capture/key_block_names.h"
 
@@ -64,11 +65,11 @@ class BlockNames {
   [[nodiscard]] std::size_t RetainedBytes() const noexcept;
 
  private:
-  using Lives = std::vector<Life>;  // One address's, the oldest first.
+  using Lives = FrontList<Life>;  // One address's, the oldest first.
 
   // Adds a life in its place; false at the limit of blocks.
   bool Add(std::uint64_t block, Life life);
-  void Remove(Lives& lives, std::size_t at);
+  void RemoveFirst(Lives& lives);
 
   Limits limits_;
   std::int64_t slack_;

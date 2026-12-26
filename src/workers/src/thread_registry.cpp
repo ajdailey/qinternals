@@ -53,6 +53,12 @@ ThreadEntry* ThreadRegistry::Start(std::wstring name, Body body, JoinGroup group
   return entry;  // `exited` joins threads that have already exited: each join returns at once.
 }
 
+bool ThreadRegistry::Holds(const ThreadEntry* entry) {
+  const std::scoped_lock lock(mutex_);
+  return std::ranges::any_of(entries_,
+                             [entry](const ThreadEntry& candidate) { return &candidate == entry; });
+}
+
 void ThreadRegistry::Ended(ThreadEntry* entry) {
   const std::scoped_lock lock(mutex_);
   entry->ended = true;
@@ -76,17 +82,22 @@ void ThreadRegistry::SetTask(ThreadEntry* entry, std::wstring_view task) {
   entry->task.assign(task);
 }
 
-Result<void> ThreadRegistry::Terminate(ThreadEntry* entry) {
+Result<std::optional<native::OwnedThreadHandle>> ThreadRegistry::Terminate(ThreadEntry* entry) {
   // A duplicate: once the thread ends, a concurrent join can join it and close its own handle.
-  const Result<native::OwnedThreadHandle> handle = [this, entry] {
+  Result<native::OwnedThreadHandle> handle = [this, entry] {
     const std::scoped_lock lock(mutex_);
     return native::OwnedThreadHandle::Duplicate(entry->thread.native_handle());
   }();
   if (!handle) {
     return std::unexpected(handle.error());
   }
-  if (Result<void> ended = native::TerminateThreadAndWait(handle->get()); !ended) {
-    return ended;
+  const Result<bool> ended = native::TerminateThreadAndWait(handle->get(), kTerminateBound);
+  if (!ended) {
+    return std::unexpected(ended.error());
+  }
+  std::optional<native::OwnedThreadHandle> running;
+  if (!*ended) {
+    running = *std::move(handle);
   }
   std::list<ThreadEntry> removed;
   const std::scoped_lock lock(mutex_);
@@ -94,11 +105,14 @@ Result<void> ThreadRegistry::Terminate(ThreadEntry* entry) {
   const auto it = std::ranges::find_if(
       entries_, [entry](const ThreadEntry& candidate) { return &candidate == entry; });
   if (it == entries_.end()) {
-    return {};
+    return running;
   }
   it->ended = true;
+  if (running) {
+    it->thread.detach();
+  }
   removed.splice(removed.end(), entries_, it);
-  return {};  // `removed` joins the ended thread, which returns at once.
+  return running;  // `removed` joins an ended thread, which returns at once.
 }
 
 bool ThreadRegistry::IsRegistered(std::uint32_t thread_id) {
@@ -150,9 +164,10 @@ std::vector<Survivor> ThreadRegistry::JoinUntil(std::chrono::steady_clock::time_
     const auto until = std::min(deadline, std::chrono::steady_clock::now() + kRaisePeriod);
     waiting = false;
     for (Waited& item : waited) {
-      if (item.handle && !item.exited) {
+      if (item.handle && !item.exited && !item.removed) {
         item.exited = item.handle->WaitForExitUntil(until);
-        waiting = waiting || !item.exited;
+        item.removed = !item.exited && !Holds(item.entry);
+        waiting = waiting || !(item.exited || item.removed);
       }
     }
     waiting = waiting && until < deadline;

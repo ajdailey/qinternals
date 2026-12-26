@@ -52,22 +52,24 @@ const Table& CoverageTable() {
       {"module auto-refresh", Busy::kContinuous},  // ModuleService::RunEvery: the interval.
       {"dotnet check", Busy::kContinuous},         // DotNetService::Detect: rows on screen.
       {"names", Busy::kContinuous},                // HandleService's qi-names terminable worker.
-      {"token-sid", Busy::kContinuous},            // HandleService's token account lookups.
-      {"ambient refresh", Busy::kContinuous},      // AmbientRefresh's Every: the ambient tick.
-      {"sid", Busy::kContinuous},                  // AmbientRefresh's qi-sid account lookups.
-      {"symbol lookup", Busy::kContinuous},        // SymbolEngine::Find: one request.
-      {"symbol download", Busy::kContinuous},      // SymbolDownloader::Fetch: one transfer.
-      {"symbol test", Busy::kBusy},                // SymbolService::Test, Options > Symbols.
-      {"clear symbol cache", Busy::kBusy},         // SymbolService::ClearCache.
-      {"open symbol cache", Busy::kBusy},          // SymbolService::OpenCache.
-      {"verify-{}", Busy::kContinuous},            // Enricher's qi-verify-<n> threads.
-      {"file facts", Busy::kContinuous},           // Enricher: the answers of one check.
-      {"file facts updates", Busy::kContinuous},   // FileFactsService's feeds: rows on screen.
-      {"verify signature", Busy::kBusy},           // FileFactsService::Verify: one row's file.
-      {"qi log", Busy::kContinuous},               // The log writer thread.
-      {"qi startup", Busy::kContinuous},           // qi --version: Start and the About facts.
-      {"qi handles startup", Busy::kContinuous},   // qi handles: Start, probes, the service.
-      {"qi modules startup", Busy::kContinuous},   // qi modules: Start, probes, the service.
+      {"qi process-reads", Busy::kContinuous},     // Reads of other processes' memory: their
+      {"qinternals process-reads", Busy::kContinuous},  // qi-process-reads terminable worker.
+      {"token-sid", Busy::kContinuous},                 // HandleService's token account lookups.
+      {"ambient refresh", Busy::kContinuous},           // AmbientRefresh's Every: the ambient tick.
+      {"sid", Busy::kContinuous},                       // AmbientRefresh's qi-sid account lookups.
+      {"symbol lookup", Busy::kContinuous},             // SymbolEngine::Find: one request.
+      {"symbol download", Busy::kContinuous},           // SymbolDownloader::Fetch: one transfer.
+      {"symbol test", Busy::kBusy},                     // SymbolService::Test, Options > Symbols.
+      {"clear symbol cache", Busy::kBusy},              // SymbolService::ClearCache.
+      {"open symbol cache", Busy::kBusy},               // SymbolService::OpenCache.
+      {"verify-{}", Busy::kContinuous},                 // Enricher's qi-verify-<n> threads.
+      {"file facts", Busy::kContinuous},                // Enricher: the answers of one check.
+      {"file facts updates", Busy::kContinuous},        // FileFactsService's feeds: rows on screen.
+      {"verify signature", Busy::kBusy},                // FileFactsService::Verify: one row's file.
+      {"qi log", Busy::kContinuous},                    // The log writer thread.
+      {"qi startup", Busy::kContinuous},                // qi --version: Start and the About facts.
+      {"qi handles startup", Busy::kContinuous},        // qi handles: Start, probes, the service.
+      {"qi modules startup", Busy::kContinuous},        // qi modules: Start, probes, the service.
       {"qinternals log", Busy::kContinuous},
       {"qinternals startup", Busy::kContinuous},  // Start, probes and UI icons, before any window.
       {"icon cache", Busy::kContinuous},     // MainWindow::RequestIcons: the icons for a new DPI.
@@ -105,12 +107,14 @@ const Table& CoverageTable() {
       {"capture-flush", Busy::kContinuous},  // Capture::Start: the sessions' flushes.
       {"capture release", Busy::kContinuous},  // Capture: a replaced store's memory.
       {"capture-names", Busy::kContinuous},    // CaptureService's name queries of the open handles.
-      {"capture start", Busy::kBusy},          // CaptureService::Start.
-      {"capture updates", Busy::kContinuous},  // Start: the running capture's state.
-      {"capture stop", Busy::kBusy},           // CaptureService::Stop, the user's.
-      {"capture end", Busy::kContinuous},      // Stop of a capture that ended by itself.
-      {"capture export", Busy::kBusy},         // CaptureService::Export.
-      {"capture load", Busy::kBusy},           // CaptureService::Load.
+      {"capture-reads", Busy::kContinuous},    // CaptureService's qi-capture-reads worker.
+      {"capture command lines", Busy::kContinuous},   // Capture's merge: whole command lines.
+      {"capture start", Busy::kBusy},                 // CaptureService::Start.
+      {"capture updates", Busy::kContinuous},         // Start: the running capture's state.
+      {"capture stop", Busy::kBusy},                  // CaptureService::Stop, the user's.
+      {"capture end", Busy::kContinuous},             // Stop of a capture that ended by itself.
+      {"capture export", Busy::kBusy},                // CaptureService::Export.
+      {"capture load", Busy::kBusy},                  // CaptureService::Load.
       {"loaded capture release", Busy::kContinuous},  // CaptureService::Clear of a loaded one.
       {"qi capture startup", Busy::kContinuous},      // qi capture: Start, probes, the service.
   };

@@ -42,6 +42,7 @@
 #include "qi/startup/startup.h"
 #include "qi/startup/usage.h"
 #include "qi/workers/console_dispatcher.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/workers.h"
 
 namespace {
@@ -218,14 +219,17 @@ struct ModulesRun {
         }
         run.debug_privilege = qi::startup::EnableDebugPrivilege(log, kComponent);
         run.report = qi::native::RunProbes();
+        const auto reads = std::make_shared<qi::workers::BoundedProcessReads>(
+            workers.Terminable(L"process-reads", qi::workers::BoundedProcessReads::kDeadline));
         run.enricher = std::make_unique<qi::enrich::Enricher>(
-            workers, std::make_shared<qi::enrich::SystemFiles>());
+            workers, std::make_shared<qi::enrich::SystemFiles>(reads));
         std::unique_ptr<qi::services::ModuleService> service =
             qi::services::MakeModuleService({.workers = &workers,
                                              .dispatcher = &dispatcher,
                                              .log = &log,
                                              .report = &run.report,
-                                             .enricher = run.enricher.get()});
+                                             .enricher = run.enricher.get(),
+                                             .reads = reads});
         dispatcher.Post(
             L"modules start", [&command_line, &dispatcher, &run, service = std::move(service),
                                words = *std::move(texts)]() mutable {

@@ -471,7 +471,8 @@ The first use of any undocumented interface resolves all of them from `ntdll` wi
 `src/nt/ntdll.h` are written from the System Informer NT headers (phnt, MIT, license in
 `src/nt/LICENSE-phnt.txt`), only those in use. A query whose result varies in size runs through
 `nt::QueryGrowing`, which grows a `std::vector<std::byte>` on `STATUS_INFO_LENGTH_MISMATCH`,
-`STATUS_BUFFER_OVERFLOW` or `STATUS_BUFFER_TOO_SMALL` up to 64 MiB. Results are copied out with
+`STATUS_BUFFER_OVERFLOW` or `STATUS_BUFFER_TOO_SMALL` up to 64 MiB (256 MiB for the system handle
+table). Results are copied out with
 `nt::ReadAt` and `nt::StringInBuffer`, which check bounds and need no alignment.
 
 ### Probes
@@ -586,14 +587,16 @@ system with more than 64 logical processors the per-processor counters cover one
 ### Reading another process
 
 The loader readers read through `RemoteMemory` (`src/remote_memory.h`): `ProcessRemoteMemory`
-calls `ReadProcessMemory`, `BufferRemoteMemory` serves a byte buffer to the tests and the
+calls `ReadProcessMemory` through the `SystemCalls` (`system_calls.h`) its caller gives, which can
+end a read that does not return ([workers README](../workers/README.md#reads-of-other-processes));
+`BufferRemoteMemory` serves a byte buffer to the tests and the
 `loader_walk` fuzz target. `layouts::ReadLoaderList` walks `InLoadOrderModuleList` from a PEB and
 reports where the walk ended (`LoaderWalkEnd`), never a hang:
 
 | End | When |
 |---|---|
 | `kComplete` | Back at the head, whose Blink names the last entry |
-| `kTooLong` | The link cap reached (`kMaxLoaderEntries`, 16,384, for `ReadLoaderLists`) |
+| `kTooLong` | The link cap reached (`kMaxLoaderEntries`, 16,384, for `ReadLoaderLists`), or 8 MiB of names: 500 modules with paths of 200 characters have 0.2 MiB |
 | `kCycle` | A link to an entry already decoded |
 | `kChanged` | A link of 0, an entry or name that cannot be read, or a Blink that does not name the entry before it: the walk takes no loader lock |
 
@@ -601,7 +604,9 @@ reports where the walk ended (`LoaderWalkEnd`), never a hang:
 (`CheckedWow64Rows`), each once more when it ended `kChanged`, and `PEB.ImageBaseAddress`
 (`LoaderLists::image_base`). `ReadMappedRegions` walks
 `VirtualQueryEx` on a `PROCESS_QUERY_LIMITED_INFORMATION` handle, one entry per image or mapped
-allocation, named by `GetMappedFileNameW`. `ReadKernelDrivers` fails with
+allocation, named by `GetMappedFileNameW`, up to 262,144 allocations and 64 MiB of names a process
+(`RegionLimits`; a browser has some 5,000 with 1 MiB); past either the list is marked `cut`.
+`ReadKernelDrivers` fails with
 `ERROR_PRIVILEGE_NOT_HELD` when every base is 0 (withheld from a token without administrator
 rights; measured on 26300), and names only drivers with a nonzero base: the lookup by base would
 give a 0 base whichever driver it meets first.
@@ -659,7 +664,7 @@ The executable is `qi_native_test` where the area names no other.
 | Probe report (`native-access`) | Every probe is available on a build in `kVerifiedBuilds`; prints the report |
 | `SystemLayoutTest` (`native-access`) | The class 5 check refuses each offset moved by 8 bytes, naming the field. The decoder's 32-bit check refuses the shifted parent when any process on the host runs outside session 0, otherwise the Toolhelp32 comparison does |
 | `SuspendedProcessTest` (`native-access`) | The suspended state read from this build's thread records |
-| `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list; the file mapped at a base, and none at 0 |
+| `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list; the file mapped at a base, and none at 0; a region walk cut at its limits |
 | `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first; `FatVolumeTest`: on a FAT32 VHD that diskpart makes and detaches, a file's ID is the same through its path and an open handle, and is its file index where `FileIdInfo` fails there (skipped where it reads) |
 
 `qi_native_testing` (`testing/include`, sources in `src/testing`) holds the test fixtures:

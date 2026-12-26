@@ -35,6 +35,7 @@
 #include "qi/ui/icons.h"
 #include "qi/ui/main_window.h"
 #include "qi/ui/modal_shells.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/shutdown.h"
 #include "stall_file.h"
 
@@ -378,7 +379,8 @@ void GuiTest::Start(settings::ThemeSetting theme) {
                                          .dispatcher = dispatcher,
                                          .log = log_.get(),
                                          .report = &report,
-                                         .enricher = enricher_.get()});
+                                         .enricher = enricher_.get(),
+                                         .reads = std::make_shared<workers::DirectProcessReads>()});
         std::unique_ptr<services::NetworkService> network =
             services::MakeNetworkService({.workers = workers_.get(),
                                           .dispatcher = dispatcher,

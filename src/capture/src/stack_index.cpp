@@ -13,14 +13,30 @@
 
 namespace qi::capture {
 
-std::uint32_t StackIndex::HashOf(const Key& key) noexcept {
-  constexpr std::uint64_t kMultiplier = 0x9E37'79B9'7F4A'7C15;  // Odd: 2^64 over the golden ratio.
-  constexpr unsigned kShift = 32;
-  std::uint64_t hash = key.modules * kMultiplier;
+std::uint32_t StackIndex::HashOf(const Key& key) const noexcept {
+  std::uint64_t hash = MixBits(key.modules ^ seed_);
   for (const std::uint64_t address : key.addresses) {
-    hash = (hash ^ (hash >> kShift) ^ address) * kMultiplier;
+    hash = MixBits(hash ^ address);
   }
-  return static_cast<std::uint32_t>(MixBits(hash));
+  return static_cast<std::uint32_t>(hash);
+}
+
+std::size_t StackIndex::ProbesOf(const Key& key) const {
+  if (slots_.empty()) {
+    return 0;
+  }
+  const std::uint32_t hash = HashOf(key);
+  const std::size_t mask = slots_.size() - 1;
+  std::size_t probes = 1;
+  for (std::size_t at = hash & mask; slots_.at(at).at != 0; at = (at + 1) & mask) {
+    const std::span<const std::uint64_t> entry = At(slots_.at(at));
+    if (slots_.at(at).hash == hash && entry.front() == key.modules &&
+        std::ranges::equal(entry.subspan(kHeaderWords, entry.subspan(1).front()), key.addresses)) {
+      break;
+    }
+    ++probes;
+  }
+  return probes;
 }
 
 std::span<const std::uint64_t> StackIndex::At(const Slot& slot) const {

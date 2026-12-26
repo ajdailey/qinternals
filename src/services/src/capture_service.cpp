@@ -38,6 +38,7 @@
 #include "qi/services/busy.h"
 #include "qi/services/operation.h"
 #include "qi/workers/dispatcher.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/workers.h"
 
 namespace qi::services {
@@ -470,13 +471,17 @@ std::unique_ptr<CaptureService> MakeCaptureService(const CaptureContext& context
 
 std::unique_ptr<CaptureService> MakeCaptureService(const CaptureContext& context) {
   workers::TerminableWorker& names = context.workers->Terminable(L"capture-names");
+  // Shorter than elsewhere: the merge holds a start's row for 2 s.
+  constexpr std::chrono::milliseconds kCommandLineDeadline{250};
+  auto reads = std::make_shared<workers::BoundedProcessReads>(
+      context.workers->Terminable(L"capture-reads", kCommandLineDeadline));
   const auto paths =
       std::make_shared<const paths::PathMap>(std::make_unique<paths::SystemDeviceSource>());
   return detail::MakeCaptureService(
       context,
       {.backend = capture::MakeSystemCaptureBackend(
            capture::MakeSystemOpenObjects(names, *context.report, *context.log)),
-       .environment = capture::SystemCaptureEnvironment(),
+       .environment = capture::SystemCaptureEnvironment(std::move(reads)),
        .limits = SystemStoreLimits(),
        .path_text = [paths](std::wstring_view nt_path) { return paths->ToDisplay(nt_path); },
        .names = [paths](std::wstring_view missed) { return NamesOf(*paths, missed); }});

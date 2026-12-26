@@ -50,9 +50,10 @@ struct CompareOptions {
 // and step 2, gets no relocations and keeps its import address table: the loader writes neither.
 // The other read-only sections are left out: the loader writes their delay-load tables and
 // control-flow-guard pointers. nullopt when nothing differs. A failed read of `memory` is a
-// difference (ImageDifference::unreadable) at the RVA of that read. Fails with the error of a read
-// of the file or, under CompareOptions::il_only_as_loaded, of the headers in memory, and with
-// kErrorBadExeFormat for a relocation directory that does not parse.
+// difference (ImageDifference::unreadable) at the RVA of that read, but one that was given up
+// (workers::WasGivenUp) fails the comparison. Fails with the error of a read of the file or, under
+// CompareOptions::il_only_as_loaded, of the headers in memory, and with kErrorBadExeFormat for a
+// relocation directory that does not parse.
 [[nodiscard]] Result<std::optional<ImageDifference>> CompareImage(
     const pe::ImageHeaders& headers, std::uint64_t file_size, const pe::ReadRange& read,
     const ReadImage& memory, std::uint64_t base, const CompareOptions& options = {});

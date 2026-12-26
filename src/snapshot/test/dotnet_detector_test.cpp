@@ -27,6 +27,7 @@
 #include "qi/native/probes.h"
 #include "qi/native/processes.h"
 #include "qi/snapshot/dotnet.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::snapshot {
 namespace {
@@ -245,7 +246,8 @@ TEST(FileImageExportsTest, ReadsTheExportsOfASystemLibrary) {
 }
 
 TEST(DotNetDetectorSystemTest, ThisProcessRunsNoDotNet) {
-  const std::unique_ptr<DotNetDetector> detector = MakeDotNetDetector(native::RunProbes());
+  const std::unique_ptr<DotNetDetector> detector =
+      MakeDotNetDetector(native::RunProbes(), std::make_shared<workers::DirectProcessReads>());
   const native::ProcessHandle self = native::ProcessHandle::Current();
   const auto times = self.Times();
   const auto path = self.ImagePath();

@@ -50,19 +50,20 @@ struct QueryStatus {
   std::size_t needed;
 };
 
-// The largest buffer QueryGrowing allocates.
+// The largest buffer QueryGrowing allocates unless its caller sets another limit.
 inline constexpr std::size_t kMaxQueryBuffer = std::size_t{64} << 20U;
 
 // Runs query(data, size), which returns a QueryStatus, with a buffer that starts at `initial` bytes
 // (at least 1) and grows on STATUS_INFO_LENGTH_MISMATCH, STATUS_BUFFER_OVERFLOW and
-// STATUS_BUFFER_TOO_SMALL, up to kMaxQueryBuffer: to `needed` plus an eighth, or as much of it as
+// STATUS_BUFFER_TOO_SMALL, up to `most`: to `needed` plus an eighth, or as much of it as
 // fits, when the call reports a larger size, since a system-wide table can grow before the next
 // call, or else double.
 // Returns the buffer the successful call filled, or the last status as an Error naming
 // `operation`.
 template <typename Query>
 [[nodiscard]] Result<std::vector<std::byte>> QueryGrowing(std::size_t initial,
-                                                          const wchar_t* operation, Query query) {
+                                                          const wchar_t* operation, Query query,
+                                                          std::size_t most = kMaxQueryBuffer) {
   std::vector<std::byte> buffer(std::max<std::size_t>(initial, 1));
   for (;;) {
     const auto [status, needed] = query(buffer.data(), buffer.size());
@@ -71,10 +72,10 @@ template <typename Query>
     }
     const bool grow = status == kStatusInfoLengthMismatch || status == kStatusBufferOverflow ||
                       status == kStatusBufferTooSmall;
-    const std::size_t next =
-        needed > buffer.size() ? std::max(needed, std::min(needed + (needed / 8), kMaxQueryBuffer))
-                               : buffer.size() * 2;
-    if (!grow || next > kMaxQueryBuffer) {
+    const std::size_t next = needed > buffer.size()
+                                 ? std::max(needed, std::min(needed + (needed / 8), most))
+                                 : buffer.size() * 2;
+    if (!grow || next > most) {
       return std::unexpected(Error::NtStatus(status, operation));
     }
     buffer.assign(next, std::byte{0});

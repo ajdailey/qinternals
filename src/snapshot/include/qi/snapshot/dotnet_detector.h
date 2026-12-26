@@ -13,6 +13,7 @@
 #include "qi/snapshot/dotnet.h"
 #include "qi/snapshot/module_snapshotter.h"
 #include "qi/snapshot/sources.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::snapshot {
 
@@ -78,6 +79,7 @@ class DotNetDetector {
 };
 
 // The detector over this system, with the loader walk the probe report allows.
-[[nodiscard]] std::unique_ptr<DotNetDetector> MakeDotNetDetector(const native::ProbeReport& report);
+[[nodiscard]] std::unique_ptr<DotNetDetector> MakeDotNetDetector(
+    const native::ProbeReport& report, std::shared_ptr<workers::ProcessReads> reads);
 
 }  // namespace qi::snapshot

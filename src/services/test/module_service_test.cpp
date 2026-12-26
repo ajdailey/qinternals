@@ -31,6 +31,7 @@
 #include "qi/test_support/manual_dispatcher.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/workers.h"
 
 namespace qi::services {
@@ -56,7 +57,8 @@ class ModuleServiceTest : public ::testing::Test {
                                   .dispatcher = &dispatcher_,
                                   .log = &log_,
                                   .report = &report_,
-                                  .enricher = &enricher_});
+                                  .enricher = &enricher_,
+                                  .reads = std::make_shared<workers::DirectProcessReads>()});
   }
   void TearDown() override { workers_.Shutdown(workers::Trigger::kRunEnd); }
 
@@ -118,7 +120,8 @@ class ModuleServiceTest : public ::testing::Test {
  private:
   RecordingLogSink log_;
   workers::Workers workers_{{}, log_};
-  enrich::Enricher enricher_{workers_, std::make_shared<enrich::SystemFiles>()};
+  enrich::Enricher enricher_{workers_, std::make_shared<enrich::SystemFiles>(
+                                           std::make_shared<workers::DirectProcessReads>())};
   ModuleCheckProgress progress_;  // The last one reported.
   ManualDispatcher dispatcher_;
   native::ProbeReport report_;

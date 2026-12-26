@@ -143,6 +143,9 @@ HeldName NameResolver::ResolveHeld(const HandleRef& ref, const std::stop_token& 
     return {.name = FailedName(Error::Win32(kErrorCancelled, L"name query canceled")),
             .handle = std::nullopt};
   }
+  if (pending_.contains(ref.object)) {
+    return {.name = Reason(NameReason::kPendingIo), .handle = std::nullopt};
+  }
   const Holder& holder = HolderOf(ref.process, ref.listed);
   if (!holder.process) {
     return {.name = holder.refusal, .handle = std::nullopt};
@@ -154,6 +157,9 @@ HeldName NameResolver::ResolveHeld(const HandleRef& ref, const std::stop_token& 
     return {.name = RefusedDuplicate(holder, copy.error()), .handle = std::nullopt};
   }
   HandleName name = NameOf(*copy, type, stop);
+  if (name.reason == NameReason::kPendingIo && ref.object != 0) {
+    pending_.insert(ref.object);
+  }
   return {.name = std::move(name), .handle = *std::move(copy)};
 }
 

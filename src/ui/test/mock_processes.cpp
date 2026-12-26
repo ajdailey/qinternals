@@ -28,6 +28,7 @@
 #include "qi/snapshot/process_snapshotter.h"
 #include "qi/snapshot/sources.h"
 #include "qi/snapshot/system_snapshotter.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::ui::test {
 namespace {
@@ -286,7 +287,8 @@ std::function<std::optional<std::wstring>(const ProcessKey& process)> MockImages
 }
 
 Result<std::wstring> SystemMappedPath(const ProcessKey& process, std::uint64_t base) {
-  return enrich::SystemFiles().MappedPath(process, base);
+  return enrich::SystemFiles(std::make_shared<workers::DirectProcessReads>())
+      .MappedPath(process, base);
 }
 
 std::unique_ptr<history::AmbientRefresh> MockAmbient(workers::Workers& workers, LogSink& log,

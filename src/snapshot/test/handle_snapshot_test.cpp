@@ -119,6 +119,49 @@ TEST(HandleSnapshotTest, RowsTakeTheNewestProcessOfTheirPid) {
   EXPECT_EQ(FindHandleProcess(**snapshot, kOtherPid), nullptr);
 }
 
+// A process list whose one process is created while it is read, `ahead` later than then.
+class StartingProcess final : public ProcessList {
+ public:
+  explicit StartingProcess(std::uint64_t ahead) : ahead_(ahead) {}
+  [[nodiscard]] Result<RawProcesses> Take(ProcessHandleCache& /*handles*/) override {
+    FILETIME now{};
+    GetSystemTimePreciseAsFileTime(&now);
+    constexpr unsigned kHighShift = 32;
+    const std::uint64_t created =
+        ((std::uint64_t{now.dwHighDateTime} << kHighShift) | now.dwLowDateTime) + ahead_;
+    return RawProcesses{.rows = {Row(kMockPid, created, L"new.exe")},
+                        .system_times = {},
+                        .taken = {},
+                        .buffer_bytes = 0};
+  }
+
+ private:
+  std::uint64_t ahead_;
+};
+
+// The handles of a PID that a process created since the table read has are not that process's. A
+// create time still to come is of a clock set back, and the handles stay the process's.
+TEST(HandleSnapshotTest, AProcessCreatedDuringTheReadsHasNoneOfTheRows) {
+  constexpr std::uint64_t kOneDay = 864'000'000'000;
+  for (const std::uint64_t ahead : {std::uint64_t{0}, kOneDay}) {
+    HandleSnapshotter snapshotter(
+        std::make_unique<FakeHandleTable>(std::vector<native::SystemHandle>{{.pid = kMockPid,
+                                                                             .value = kMockHandle,
+                                                                             .object = 0,
+                                                                             .granted_access = 1,
+                                                                             .type_index = 2,
+                                                                             .attributes = 0}}),
+        std::make_unique<StartingProcess>(ahead),
+        std::make_unique<FakeOpener>(std::make_shared<FakeSystem>()));
+    const Result<std::shared_ptr<const HandleSnapshot>> snapshot =
+        snapshotter.Take(std::stop_token());
+    ASSERT_TRUE(snapshot);
+    ASSERT_EQ((*snapshot)->rows.size(), 1U);
+    EXPECT_EQ((*snapshot)->rows.front().listed, ahead != 0);
+    EXPECT_EQ((*snapshot)->rows.front().process.create_time == 0, ahead == 0);
+  }
+}
+
 TEST(HandleSnapshotTest, AStopRequestCancelsAndAnUnavailableTableFails) {
   HandleSnapshotter snapshotter = FakeSnapshotter({}, {});
   std::stop_source stop;

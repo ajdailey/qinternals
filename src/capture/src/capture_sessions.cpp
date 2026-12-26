@@ -20,6 +20,7 @@
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/decoders.h"
 #include "qi/capture/event.h"
+#include "qi/capture/header_processes.h"
 #include "qi/capture/key_block_names.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
@@ -97,6 +98,7 @@ std::uint64_t CaptureSessions::Shared::BeginStartLocked(const CaptureOptions& wi
   flush_warned = false;
   manifest_losses = {};
   kernel_losses = {};
+  headers = std::make_shared<HeaderProcesses>();
   // MarkEnded checks its generation under the same mutex.
   const std::scoped_lock view(view_mutex);
   ended.reset();
@@ -147,9 +149,10 @@ Result<void> CaptureSessions::Shared::StartSessionsLocked(
       }
     };
   };
-  Result<std::shared_ptr<etw::TraceSource>> manifest_source = manifest->Open(
-      std::make_shared<CaptureSink>(ManifestDecoders(), backend->Layouts(), manifest_records,
-                                    on_consumer(&Shared::MarkAttached, Channel::kManifest)));
+  Result<std::shared_ptr<etw::TraceSource>> manifest_source =
+      manifest->Open(std::make_shared<CaptureSink>(
+          ManifestDecoders(), backend->Layouts(), manifest_records,
+          on_consumer(&Shared::MarkAttached, Channel::kManifest), headers));
   if (!manifest_source) {
     return std::unexpected(manifest_source.error());
   }

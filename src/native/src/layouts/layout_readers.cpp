@@ -93,14 +93,14 @@ constexpr std::size_t kMaxFindLinks = 4096;
 }
 
 // Decodes the entries of InLoadOrderModuleList in order until the walk returns to the head,
-// `visit` returns true, `max_links` entries are decoded, or a check fails: each link must be new
+// `visit` returns true, `limits` are reached, or a check fails: each link must be new
 // and not 0, each entry readable, and its Blink must name the entry before it (the head first);
 // at the head, the head's Blink must name the last entry.
 template <typename Visit>
 [[nodiscard]] Result<LoaderWalkEnd> WalkLoaderEntries(const RemoteMemory& memory, std::uint64_t peb,
                                                       const PebLoaderOffsets& offsets,
-                                                      ProcessWidth width, std::size_t max_links,
-                                                      Visit visit) {
+                                                      ProcessWidth width,
+                                                      const LoaderLimits& limits, Visit visit) {
   Result<std::uint64_t> ldr = ReadPointer(memory, peb + offsets.peb_ldr, width);
   if (!ldr) {
     return std::unexpected(ldr.error());
@@ -113,10 +113,11 @@ template <typename Visit>
   const std::size_t blink_offset = PointerSize(width);
   std::vector<std::byte> bytes(offsets.entry_size);
   std::unordered_set<std::uint64_t> seen;
+  std::size_t name_bytes = 0;
   std::uint64_t previous = head;
   std::uint64_t link = *first;
   for (std::size_t links = 0; link != head; ++links) {
-    if (links == max_links) {
+    if (links == limits.links) {
       return LoaderWalkEnd::kTooLong;
     }
     if (link == 0) {
@@ -131,6 +132,10 @@ template <typename Visit>
     Result<LoaderEntry> entry = DecodeEntry(memory, link, bytes, offsets, width);
     if (!entry) {
       return LoaderWalkEnd::kChanged;
+    }
+    name_bytes += (entry->full_name.size() + entry->base_name.size()) * sizeof(wchar_t);
+    if (name_bytes > limits.name_bytes) {
+      return LoaderWalkEnd::kTooLong;
     }
     if (visit(*std::move(entry))) {
       return LoaderWalkEnd::kStopped;
@@ -163,10 +168,10 @@ Result<std::uint64_t> PebOfWidth(HANDLE process, ProcessWidth width) {
 
 Result<LoaderList> ReadLoaderList(const RemoteMemory& memory, std::uint64_t peb,
                                   const PebLoaderOffsets& offsets, ProcessWidth width,
-                                  std::size_t max_links) {
+                                  const LoaderLimits& limits) {
   LoaderList list;
   Result<LoaderWalkEnd> end =
-      WalkLoaderEntries(memory, peb, offsets, width, max_links, [&list](LoaderEntry entry) {
+      WalkLoaderEntries(memory, peb, offsets, width, limits, [&list](LoaderEntry entry) {
         list.entries.push_back(std::move(entry));
         return false;
       });
@@ -181,7 +186,7 @@ Result<std::vector<LoaderEntry>> ReadFirstLoaderEntries(const RemoteMemory& memo
                                                         std::uint64_t peb,
                                                         const PebLoaderOffsets& offsets,
                                                         ProcessWidth width, std::size_t count) {
-  Result<LoaderList> list = ReadLoaderList(memory, peb, offsets, width, count);
+  Result<LoaderList> list = ReadLoaderList(memory, peb, offsets, width, {.links = count});
   if (!list) {
     return std::unexpected(list.error());
   }
@@ -195,14 +200,14 @@ Result<LoaderEntry> FindLoaderEntry(const RemoteMemory& memory, std::uint64_t pe
                                     const PebLoaderOffsets& offsets, ProcessWidth width,
                                     std::uint64_t dll_base) {
   std::optional<LoaderEntry> found;
-  Result<LoaderWalkEnd> end = WalkLoaderEntries(memory, peb, offsets, width, kMaxFindLinks,
-                                                [&found, dll_base](LoaderEntry entry) {
-                                                  if (entry.dll_base != dll_base) {
-                                                    return false;
-                                                  }
-                                                  found = std::move(entry);
-                                                  return true;
-                                                });
+  Result<LoaderWalkEnd> end = WalkLoaderEntries(
+      memory, peb, offsets, width, {.links = kMaxFindLinks}, [&found, dll_base](LoaderEntry entry) {
+        if (entry.dll_base != dll_base) {
+          return false;
+        }
+        found = std::move(entry);
+        return true;
+      });
   if (!end) {
     return std::unexpected(end.error());
   }

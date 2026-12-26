@@ -10,6 +10,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -25,11 +26,14 @@
 #include "qi/etw/session_backend.h"
 #include "qi/native/elevation.h"
 #include "qi/native/files.h"
+#include "qi/native/open_file.h"
 #include "qi/native/processes.h"
+#include "qi/native/system_calls.h"
 #include "qi/native/text.h"
 #include "qi/paths/file_identity.h"
 #include "qi/paths/share.h"
 #include "qi/pe/pe_image.h"
+#include "row_bytes.h"
 
 namespace qi::snapshot {
 namespace {
@@ -111,18 +115,20 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
   return rows;
 }
 
+constexpr const wchar_t* kCutShort = L"it maps too many files: only some are listed";
+
 // The rows of one process other than System, from its region walk on `handle` (a HANDLE with
 // PROCESS_QUERY_LIMITED_INFORMATION), or the region walk's failure. `protection` is nullopt when
 // the protection level is unknown. The image path is read before and after the walk; a rename in
 // between takes the walk once more (detail::ImagePathReads).
-[[nodiscard]] Result<std::vector<ModuleRow>> ProcessRows(const ModuleProcess& process,
+[[nodiscard]] Result<std::vector<ModuleRow>> ProcessRows(ModuleProcess& process,
                                                          std::optional<bool> protection,
                                                          void* handle, const ModuleSources& sources,
                                                          const std::stop_token& stop) {
   constexpr int kTries = 2;
   for (int attempt = 1;; ++attempt) {
     detail::ImagePathReads image_path{.before = native::QueryNtImagePath(handle), .after = {}};
-    Result<std::vector<native::MappedRegion>> regions = native::ReadMappedRegions(handle, stop);
+    const Result<native::MappedRegionList> regions = native::ReadMappedRegions(handle, stop);
     if (!regions) {
       return std::unexpected(regions.error());
     }
@@ -131,14 +137,23 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
     if (image_path.Renamed() && attempt < kTries) {
       continue;
     }
+    if (regions->cut) {
+      process.failure = kCutShort;
+    }
     return detail::JoinModules(
-        process.key, *regions, lists, protection,
-        [&sources, handle](std::uint64_t base) -> std::optional<bool> {
+        process.key, regions->regions, lists, protection,
+        [&sources, handle, &stop](std::uint64_t base) -> std::optional<bool> {
+          if (stop.stop_requested()) {
+            return std::nullopt;
+          }
           Result<bool> flag = sources.image_flags->NotExecutable(handle, base);
           return flag ? std::optional<bool>(*flag) : std::nullopt;
         },
         image_path,
-        [](const std::wstring& nt_path) -> Result<paths::FileIdentity> {
+        [&stop](const std::wstring& nt_path) -> Result<paths::FileIdentity> {
+          if (stop.stop_requested()) {
+            return std::unexpected(Canceled());
+          }
           // A file on a share, which a process can map from a server of its choice, is not opened.
           if (paths::OnShare(nt_path)) {
             return std::unexpected(Error::Win32(kErrorNotSupported, L"a file on a share"));
@@ -148,6 +163,9 @@ constexpr std::uint64_t kHeaderBytes = std::uint64_t{8} << 10U;
   }
 }
 
+constexpr const wchar_t* kSnapshotFull =
+    L"not listed: the modules of the other processes take 1 GiB of memory";
+
 }  // namespace
 
 native::LoaderLists PebLoaderWalk::Read(std::uint32_t pid, const std::stop_token& stop) {
@@ -156,7 +174,21 @@ native::LoaderLists PebLoaderWalk::Read(std::uint32_t pid, const std::stop_token
   if (!handle) {
     return native::LoaderLists{.native = std::unexpected(handle.error()), .wow64 = std::nullopt};
   }
-  return native::ReadLoaderLists(*handle, stop);
+  const auto failed = [](const Error& error) {
+    return native::LoaderLists{.native = std::unexpected(error), .wow64 = std::nullopt};
+  };
+  const Result<native::ProcessTimes> times = handle->Times();
+  if (!times) {
+    return failed(times.error());
+  }
+  native::LoaderLists lists = failed(Error::Win32(kErrorNotSupported, L"loader lists"));
+  const Result<void> run = reads_->Run(
+      ProcessKey{.pid = pid, .create_time = times->create},
+      [&lists, &handle, &stop](const native::SystemCalls& calls) {
+        lists = native::ReadLoaderLists(*handle, calls, stop);
+      },
+      stop);
+  return run ? std::move(lists) : failed(run.error());
 }
 
 native::LoaderLists RegionOnlyLoaderWalk::Read(std::uint32_t /*pid*/,
@@ -174,12 +206,13 @@ Result<bool> UnavailableImageFlags::NotExecutable(void* /*process*/, std::uint64
   return std::unexpected(detail::Unavailable(L"image flags", reason_));
 }
 
-std::unique_ptr<LoaderWalk> ChooseLoaderWalk(const native::ProbeReport& report) {
+std::unique_ptr<LoaderWalk> ChooseLoaderWalk(const native::ProbeReport& report,
+                                             std::shared_ptr<workers::ProcessReads> reads) {
   if (std::optional<std::wstring> reason =
           native::UnavailableReason(report, native::kPebLoader64Probe)) {
     return std::make_unique<RegionOnlyLoaderWalk>(std::move(*reason));
   }
-  return std::make_unique<PebLoaderWalk>();
+  return std::make_unique<PebLoaderWalk>(std::move(reads));
 }
 
 std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report) {
@@ -191,8 +224,9 @@ std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report) 
 }
 
 RundownSystemViews::RundownSystemViews(workers::Workers& workers, LogSink& log)
-    : RundownSystemViews(etw::MakeMapFileRundownRun(workers, log, etw::MakeSystemSessionBackend()),
-                         log) {}
+    : RundownSystemViews(
+          etw::MakeMapFileRundownRun(workers, log, etw::MakeSystemSessionBackend(), kSystemPid),
+          log) {}
 
 RundownSystemViews::RundownSystemViews(etw::MapFileRundown::Run run, LogSink& log)
     : rundown_(std::move(run)), log_(&log) {}
@@ -228,7 +262,19 @@ std::unique_ptr<SystemViews> ChooseSystemViews(workers::Workers& workers, LogSin
 }
 
 Result<pe::ImageHeaders> FileHeaderReader::Read(const std::wstring& path) {
-  const Result<std::vector<std::byte>> bytes = native::ReadFileHead(path, kHeaderBytes);
+  const Result<native::OpenFile> file = native::OpenFile::Open(path);
+  if (!file) {
+    return std::unexpected(file.error());
+  }
+  if (!paths::OnShare(path)) {
+    // A link in the path can lead to a share.
+    const Result<std::wstring> reached = file->FinalPath();
+    if (!reached || paths::OnShare(*reached)) {
+      return std::unexpected(reached ? Error::Win32(kErrorNotSupported, L"a link to a share")
+                                     : reached.error());
+    }
+  }
+  const Result<std::vector<std::byte>> bytes = file->Read({.offset = 0, .count = kHeaderBytes});
   return bytes ? pe::ParseHeaders(*bytes) : std::unexpected(bytes.error());
 }
 
@@ -267,6 +313,7 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
   const auto duplicates = std::ranges::unique(snapshot->processes, {},
                                               [](const ModuleProcess& p) { return p.key.pid; });
   snapshot->processes.erase(duplicates.begin(), duplicates.end());
+  detail::RowBytes bytes;
   detail::HeaderCache headers(*sources_.headers, scope.share_headers);
   for (ModuleProcess& process : snapshot->processes) {
     if (stop.stop_requested()) {
@@ -319,6 +366,10 @@ Result<std::shared_ptr<const ModuleSnapshot>> ModuleSnapshotter::TakeModules(
         continue;
       }
       rows = *std::move(found);
+    }
+    if (!bytes.Add(rows)) {
+      process.failure = kSnapshotFull;
+      continue;
     }
     for (ModuleRow& row : rows) {
       if (row.kind == ModuleKind::kImage) {

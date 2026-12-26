@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "qi/capture/decoders.h"
+#include "qi/capture/header_processes.h"
 #include "qi/capture/raw_record.h"
 #include "qi/capture/record_channel.h"
 #include "qi/common/error.h"
@@ -102,6 +103,20 @@ TEST(CaptureSinkTest, EventsReachTheChannelWithTheirStacksAndFailuresAreCounted)
   const std::span<const std::byte> frames = std::as_bytes(std::span(kFrames));
   EXPECT_EQ(popped.at(0).second, std::vector<std::byte>(frames.begin(), frames.end()));
   EXPECT_TRUE(popped.at(1).second.empty());
+}
+
+TEST(CaptureSinkTest, AnEventLoggedByAnotherProcessIsKeptAndCounted) {
+  auto channel = std::make_shared<RecordChannel>(kManifestChannelLimits);
+  auto headers = std::make_shared<HeaderProcesses>();
+  // The scripted record's parent is 0.
+  CaptureSink sink(Scripted(Operation::kProcessStart), test::LookupOf(std::nullopt), channel, {},
+                   headers);
+  native::EtwEvent event;
+  event.provider = kMockProvider;
+  event.pid = test::kMockPid;
+  sink.OnEvent(event);
+  EXPECT_EQ(headers->Text(), L"process start 0/0/1");
+  EXPECT_TRUE(channel->TryPop([](const RawRecord& /*record*/, const PartReader& /*parts*/) {}));
 }
 
 TEST(CaptureSinkTest, OnlyARecordThatMakesARowKeepsItsStack) {

@@ -84,7 +84,7 @@ TEST(FuzzCorpusTest, ReplaysTheLoaderWalkCorpus) {
     const BufferRemoteMemory memory(kBase, std::as_bytes(std::span(seed).subspan(1)));
     const Result<layouts::LoaderList> list = layouts::ReadLoaderList(
         memory, kBase, layouts::FindRow(layouts::PebLoaderRows(), kBuild, width)->offsets, width,
-        kMaxLinks);
+        {.links = kMaxLinks});
     ASSERT_TRUE(list) << entry.path() << ": " << list.error().ToString();
     EXPECT_EQ((WalkOutcome{.end = list->end, .entries = list->entries.size()}), found->second)
         << entry.path();

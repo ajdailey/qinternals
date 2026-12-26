@@ -112,8 +112,7 @@ void KeyBlocks::Changed(const HeldRecord& held) {
     }
     return;
   }
-  const auto known = objects_.try_emplace(record.object, Epochs(1)).first;
-  Epochs& epochs = known->second;
+  Epochs& epochs = EpochsOf(record.object);
   const MergeOrder order = held.Order();
   Epoch* before = At(epochs, order);
   if (before == nullptr) {
@@ -128,7 +127,15 @@ void KeyBlocks::Changed(const HeldRecord& held) {
   if (Opens(record) && IsHostKey(Utf16Text(held.Bytes(Part::kName)))) {
     next.opener.pid = record.pid;
   }
-  epochs.insert(epochs.begin() + (before - epochs.data()) + 1, std::move(next));
+  epochs.Insert(std::next(epochs.begin(), std::distance(&epochs.front(), before) + 1),
+                std::move(next));
+  ++epochs_;
+}
+
+KeyBlocks::Epochs& KeyBlocks::EpochsOf(std::uint64_t object) {
+  const auto [known, added] = objects_.try_emplace(object, Epochs(1));
+  epochs_ += added ? 1U : 0U;
+  return known->second;
 }
 
 KeyBlocks::Epoch KeyBlocks::StartingAt(const MergeOrder& order) {
@@ -169,7 +176,7 @@ void KeyBlocks::Pair(Use& use, ContainerProcesses& containers) {
     return;
   }
   use.paired = true;
-  Epochs& epochs = objects_.try_emplace(use.object, Epochs(1)).first->second;
+  Epochs& epochs = EpochsOf(use.object);
   Epoch* epoch = At(epochs, use.order);
   if (epoch == nullptr) {
     return;
@@ -177,7 +184,7 @@ void KeyBlocks::Pair(Use& use, ContainerProcesses& containers) {
   const std::int64_t span = answer->several ? pairs_.span() : 0;
   if (span != 0) {
     // One of the operations alike can be on another key that had the address.
-    const Epoch* next = epoch == &epochs.back() ? nullptr : std::next(epoch);
+    const Epoch* next = epoch == &*std::prev(epochs.end()) ? nullptr : std::next(epoch);
     if (epoch->from.time >= use.order.time - span ||
         (next != nullptr && next->from.time <= use.order.time + span)) {
       return;
@@ -220,6 +227,7 @@ void KeyBlocks::Restart(Channel channel, std::int64_t time) {
     blocks_.Restart(time);
   } else {
     objects_ = {};
+    epochs_ = 0;
     names_from_ = std::max(names_from_, time);
   }
 }
@@ -288,7 +296,8 @@ void KeyBlocks::Taken(const HeldRecord& held, ContainerProcesses& containers) {
       Epochs& epochs = known->second;
       const auto begun = std::ranges::find(epochs, held.Order(), &Epoch::from);
       if (begun != epochs.end()) {
-        epochs.erase(epochs.begin(), begun);
+        epochs_ -= static_cast<std::size_t>(std::distance(epochs.begin(), begun));
+        epochs.DropBefore(begun);
       }
       if (IsIdle(epochs)) {
         idle_.push_back({.object = held.record.object, .time = held.record.time});
@@ -301,6 +310,7 @@ void KeyBlocks::Taken(const HeldRecord& held, ContainerProcesses& containers) {
     if (const auto known = objects_.find(idle_.front().object);
         known != objects_.end() && IsIdle(known->second)) {
       objects_.erase(known);
+      --epochs_;  // An idle object has one.
     }
   }
   pairs_.Prune(held.record.time);
@@ -314,8 +324,8 @@ bool KeyBlocks::IsIdle(const Epochs& epochs) noexcept {
 std::size_t KeyBlocks::RetainedBytes() const noexcept {
   constexpr std::size_t kNode = 48;
   return pairs_.RetainedBytes() + blocks_.RetainedBytes() + (uses_.size() * sizeof(Use)) +
-         (idle_.size() * sizeof(Change)) +
-         (objects_.size() * (kNode + sizeof(Epochs) + sizeof(Epoch)));
+         (idle_.size() * sizeof(Change)) + (objects_.size() * (kNode + sizeof(Epochs))) +
+         (epochs_ * sizeof(Epoch));
 }
 
 }  // namespace qi::capture::detail

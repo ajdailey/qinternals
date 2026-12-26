@@ -71,9 +71,12 @@ class ThreadRegistry : public std::enable_shared_from_this<ThreadRegistry> {
   [[nodiscard]] ThreadEntry* Start(std::wstring name, Body body,
                                    JoinGroup group = JoinGroup::kStep3);
   void SetTask(ThreadEntry* entry, std::wstring_view task);
+  // How long Terminate waits for the thread to end.
+  static constexpr std::chrono::milliseconds kTerminateBound{250};
   // TerminateThreadAndWait on a duplicate of the thread's handle, then the entry is joined and
-  // removed unless a join took it meanwhile.
-  [[nodiscard]] Result<void> Terminate(ThreadEntry* entry);
+  // removed unless a join took it meanwhile. A thread still inside a kernel call at kTerminateBound
+  // is detached and removed too, and its handle returned: no join waits for it.
+  [[nodiscard]] Result<std::optional<native::OwnedThreadHandle>> Terminate(ThreadEntry* entry);
   [[nodiscard]] bool IsRegistered(std::uint32_t thread_id);
 
   [[nodiscard]] std::stop_token token() const noexcept { return stop_.get_token(); }
@@ -96,10 +99,12 @@ class ThreadRegistry : public std::enable_shared_from_this<ThreadRegistry> {
     // A duplicate, so a terminable worker's Terminate can close the entry's handle meanwhile.
     Result<native::OwnedThreadHandle> handle;
     bool exited = false;
+    bool removed = false;  // By Terminate, with the thread still running.
     bool raise_failed = false;
   };
 
   void Ended(ThreadEntry* entry);
+  [[nodiscard]] bool Holds(const ThreadEntry* entry);
   // Without mutex_: a thread in background mode can hold it, and runs on once it is raised.
   void Raise(std::vector<Waited>& waited);
   // Removes entries whose thread has exited, with mutex_ held; the caller joins them after

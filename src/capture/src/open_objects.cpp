@@ -36,35 +36,12 @@ namespace {
 constexpr std::wstring_view kNotElevated =
     L"administrator rights needed: the handle table withholds object addresses";
 
-// Why a read takes no more names; empty while it does. One read's.
-class ReadBounds {
- public:
-  explicit ReadBounds(const std::stop_token& stop) : stop_(&stop) {}
-
-  [[nodiscard]] std::wstring Reached(std::size_t named) const {
-    if (stop_->stop_requested()) {
-      return L"stopped";
-    }
-    if (named >= kMaxOpenObjects) {
-      return std::format(L"cut at {} objects", kMaxOpenObjects);
-    }
-    if (std::chrono::steady_clock::now() >= deadline_) {
-      return std::format(L"cut at {} s", kOpenObjectsBound.count());
-    }
-    return {};
-  }
-
- private:
-  const std::stop_token* stop_;
-  std::chrono::steady_clock::time_point deadline_ =
-      std::chrono::steady_clock::now() + kOpenObjectsBound;
-};
-
 [[nodiscard]] names::HandleRef RefOf(const snapshot::HandleRow& row) {
   return {.process = row.process,
           .listed = row.listed,
           .handle = row.handle,
-          .type_index = row.type_index};
+          .type_index = row.type_index,
+          .object = row.object};
 }
 
 class SystemOpenObjects final : public OpenObjectSource {
@@ -81,7 +58,7 @@ class SystemOpenObjects final : public OpenObjectSource {
     }
     names::NameResolver resolver = ResolverOf(*taken);
     std::map<std::uint64_t, std::wstring> files;
-    const ReadBounds bounds(stop);
+    detail::ReadBounds bounds(stop);
     for (const snapshot::HandleRow& row : taken->rows) {
       if (row.object == 0 || resolver.types().Name(row.type_index) != names::kFileType) {
         continue;
@@ -90,13 +67,21 @@ class SystemOpenObjects final : public OpenObjectSource {
       if (files.contains(row.object) || !open.incomplete.empty()) {
         continue;
       }
-      open.incomplete = bounds.Reached(files.size());
+      open.incomplete = bounds.Reached();
       if (!open.incomplete.empty()) {
         continue;
       }
+      if (bounds.Skips(row.process.pid)) {
+        ++open.given_up;
+        continue;
+      }
       names::HandleName name = resolver.Resolve(RefOf(row), stop);
-      open.given_up += name.reason == names::NameReason::kPendingIo ? 1U : 0U;
+      if (name.reason == names::NameReason::kPendingIo) {
+        ++open.given_up;
+        bounds.GivenUp(row.process.pid);
+      }
       if (name.reason == names::NameReason::kNone && !name.name.empty()) {
+        bounds.Named(name.name);
         files.emplace(row.object, std::move(name.name));
       }
     }
@@ -157,19 +142,20 @@ class SystemOpenObjects final : public OpenObjectSource {
     std::vector<detail::OwnHandle> own;
     std::set<std::uint64_t> seen;
     std::set<std::uint64_t> refused;
-    const ReadBounds bounds(stop);
+    detail::ReadBounds bounds(stop);
     for (const snapshot::HandleRow& row : taken->rows) {
       if (row.object == 0 || resolver.types().Name(row.type_index) != names::kKeyType ||
           seen.contains(row.object)) {
         continue;
       }
-      open.incomplete = bounds.Reached(held.size());
+      open.incomplete = bounds.Reached();
       if (!open.incomplete.empty()) {
         break;
       }
       names::HeldName named = resolver.ResolveHeld(RefOf(row), stop);
       if (named.handle && named.name.reason == names::NameReason::kNone &&
           !named.name.name.empty()) {
+        bounds.Named(named.name.name);
         seen.insert(row.object);
         refused.erase(row.object);
         own.push_back({.value = std::bit_cast<std::uintptr_t>(named.handle->get()),

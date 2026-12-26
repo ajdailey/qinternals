@@ -9,6 +9,7 @@
 
 #include "layouts/layout_table.h"
 #include "qi/common/expected.h"
+#include "qi/native/system_calls.h"
 
 namespace qi::native {
 
@@ -28,14 +29,18 @@ class RemoteMemory {
                                           std::span<std::byte> out) const = 0;
 };
 
-// ReadProcessMemory on a process opened with PROCESS_VM_READ (ReadProcessBytes).
+// ReadProcessMemory on a process opened with PROCESS_VM_READ (ReadProcessBytes), through `calls`,
+// which outlives it.
 class ProcessRemoteMemory final : public RemoteMemory {
  public:
-  explicit ProcessRemoteMemory(HANDLE process) noexcept : process_(process) {}
+  ProcessRemoteMemory(HANDLE process, const SystemCalls& calls) noexcept
+      : process_(process), calls_(&calls) {}
+  ProcessRemoteMemory(HANDLE process, const SystemCalls&& calls) = delete;
   [[nodiscard]] Result<void> Read(std::uint64_t address, std::span<std::byte> out) const override;
 
  private:
   HANDLE process_;
+  const SystemCalls* calls_;
 };
 
 // `bytes` at addresses `base` to base + bytes.size(), for tests and fuzz targets. A read outside

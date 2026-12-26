@@ -166,8 +166,9 @@ the holder's `ProcessKey`, the handle value, object address, granted access, typ
 attributes, sorted by PID and handle value; `processes` holds one entry per PID, the newest when a
 PID is listed twice. A row whose PID the list lacks (the holder exited between the two reads) is
 not `listed` and has create time 0; a row of the Toolhelp32 list can be `listed` with create time 0.
-A process started between the reads has no rows. The table buffer starts at 1 MiB and
-grows on `STATUS_INFO_LENGTH_MISMATCH` up to 64 MiB (`nt::kMaxQueryBuffer`), about 1.67 million
+The rows of a PID whose process was created between the two reads are not `listed` either: they can
+be of the process that had the PID before. The table buffer starts at 1 MiB and
+grows on `STATUS_INFO_LENGTH_MISMATCH` up to 256 MiB, about 6.7 million
 handles; past that `Take` fails with that status. `Take` may run on several threads at once: the
 process lists keep no state of their own, and the handle cache serves the Toolhelp32 list's opens.
 Names are read by `src/names`.
@@ -181,7 +182,10 @@ prefix, or all), its image and mapped-view allocations:
    `PROCESS_QUERY_LIMITED_INFORMATION` alone, through the handle cache: a PID reused since the
    process list fails the open as an exited process. Without `PROCESS_VM_READ` the walk also reads
    protected processes other than System (Observed on 26300, elevated, 17 of 18). A process whose
-   open or walk fails has no rows and its `ModuleProcess::failure`.
+   open or walk fails has no rows and its `ModuleProcess::failure`. A walk cut at its
+   [limits](../native/README.md#reading-another-process) keeps its rows, with a failure that says so.
+   Past 1 GiB of rows in all, a process has none, with that failure (1,000 processes with 300 modules
+   each take some 400 MiB).
 2. The loader lists (`LoaderWalk`), joined by base: an image in both lists of a WOW64 process is one
    `LoaderMembership::kBoth` row with the native entry's fields. An image whose NT path is the one
    the kernel created the process from (`native::QueryNtImagePath`) is the main image
@@ -200,7 +204,8 @@ prefix, or all), its image and mapped-view allocations:
    is read only with `ModuleScope::share_headers`, since its server can hold the call without end. Otherwise its
    relocation is unknown, and its architecture too unless the WOW64 list gives it. An image without an
    NT path is read by its loader path, which the process writes, only on a local drive
-   (`native::OnLocalDrive`) and under `\\?\`, so `CON.dll` is a file, whatever the scope.
+   (`native::OnLocalDrive`) and under `\\?\`, so `CON.dll` is a file, whatever the scope. A path not
+   on a share whose links lead to one is opened, and then not read.
 
 `ReleaseHandles` closes the cached process handles; it may run beside `TakeModules`.
 
@@ -216,7 +221,7 @@ list that `ImageFlags` reports mapped not executable is an image-resource mappin
 | `kProtected` | A protected process refused `PROCESS_VM_READ` (no source without a driver gives these fields) |
 | `kAccessDenied` | Another process refused `PROCESS_VM_READ` |
 | `kUnavailable` | `RegionOnlyLoaderWalk`, or no loader row for the build |
-| `kIncomplete` | A list read ended at a cycle, at 16,384 entries, or changed twice in a row |
+| `kIncomplete` | A list read ended at a cycle, at 16,384 entries or 8 MiB of names, or changed twice in a row |
 | `kFailed` | Any other failure, or `PROCESS_VM_READ` refused with the protection level unread; the error in `loader_detail` |
 
 A protected process lists the images and views of its region walk. System (PID 4) lists the
@@ -467,9 +472,10 @@ every group.
 | `SystemTotalsTest`, `DiskActivePercentTest`, `NetworkBytesPerSecondTest` | Over planted readings: the mean of two disks, a disk in one reading only, a query time not advanced, idle above the query time (0), idle moved back, no disk; a hardware adapter beside its filter rows counted once, a virtual, a loopback, a disconnected and a down row left out, a counter moved back, no qualifying row (0); both totals in the second snapshot, and an unavailable source's error with no total |
 | `SystemTotalsLiveTest` | On this system, unelevated: a disk's query time advances between two reads, and no disk handle is open after a read; the interface table has a software loopback row (type 24), which the network total leaves out, and a row up, connected, hardware and not a filter, which counts |
 | `SystemSnapshotTest` | The delta rules above. Every wait is for the times to pass the previous snapshot by more than two ticks per processor, so that a later read inside the tolerance still advanced. Not tested: the `logical_processors` count `FillDeltas` passes to `SystemCpuUsage`, checked by reading |
-| `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error |
+| `HandleSnapshotTest` | This process's handle in a table grown from a one-byte buffer, with its key and name; a PID listed twice and one the list lacks; a stop request; the unavailable table's error; a process created during the reads, which has none of the rows |
 | `HeaderCacheTest` | Through a fake reader: one read per file; a file on a share read only when asked; a loader path that can lead to a server or a pipe never, and a device name or a last dot read as named |
-| `ModuleJoinTest` | The join on made-up regions and lists: the main image by the kernel's image path, not the loader list, and none after a rename during the walk, away and back, or with one read failing, the read's file found by identity, a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers |
+| `RowBytesTest` | The memory limit of a snapshot's rows |
+| `ModuleJoinTest` | The join on made-up regions and lists: the main image by the kernel's image path, not the loader list, and none after a rename during the walk, away and back, or with one read failing, the read's file found by identity, a WOW64 image in both lists, an unjoined loader entry, a protected process, each loader reason, and the fields read from file headers; lists as long as a walk gives |
 | `SystemViewsTest` | Through fakes: named views join the drivers by base as mapped rows, a nameless view is left out and counted, a failed view source keeps the drivers with `kFailed` and its error, an incomplete read keeps its rows with `kIncomplete`, a complete one that names no view, or has none, sets `kNoneNamed` and logs its counts once, the views are read only with System in scope and with the scope's `views_reuse`, and a null source is refused at construction |
 | `ModuleSnapshotTest` | On this process with the fixture DLLs (`test/support/modules`): a forced relocation (x64 only), an image-resource mapping, a module loaded without its references, one renamed after it loaded; a module mapped raises the process's virtual size; through fakes, a PID reused since the process list reads nothing and withheld driver addresses fail System; the kernel drivers; a name prefix |
 | `EndpointDiffTest`, `EndpointJoinTest`, `EndpointAddressTest` | The key rule (no PID for a connection), an active close to `TIME_WAIT` over IPv4 and IPv6 as one changed row, a new connection after `TIME_WAIT` as closed plus new, its creation time known or not, a state change, another creation time under a key, two sockets under one key in either order and one of them closing, UDP rows never changed, a failed table; the owner join (an exited owner, PID 0, a reused PID); `AddressText` in the RFC 5952 form, the addresses never looked up, and `IsLoopback` |

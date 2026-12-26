@@ -85,8 +85,10 @@ class NameSourcesTest : public ::testing::Test {
 
   [[nodiscard]] HandleName Query(bool refused, std::unique_ptr<DeviceNameFallback> devices,
                                  void* handle) {
-    TerminableNameQuery query(*worker_, std::make_unique<FailingNameCall>(refused),
-                              std::move(devices));
+    TerminableNameQuery query(*worker_, [refused, &devices] {
+      return TerminableNameQuery::Calls{.names = std::make_unique<FailingNameCall>(refused),
+                                        .devices = std::move(devices)};
+    });
     return query.Query(handle);
   }
   [[nodiscard]] workers::TerminableWorker& worker() noexcept { return *worker_; }
@@ -136,8 +138,14 @@ TEST_F(NameSourcesTest, AQueryWithADeadlineOfItsOwnEndsAtIt) {
   constexpr std::chrono::milliseconds kShort{20};
   const wil::unique_handle never(CreateEventW(nullptr, TRUE, FALSE, nullptr));
   ASSERT_TRUE(never);
-  TerminableNameQuery query(worker(), std::make_unique<HeldNameCall>(),
-                            std::make_unique<UnavailableDeviceNameFallback>(L"mock"), kShort);
+  TerminableNameQuery query(
+      worker(),
+      [] {
+        return TerminableNameQuery::Calls{
+            .names = std::make_unique<HeldNameCall>(),
+            .devices = std::make_unique<UnavailableDeviceNameFallback>(L"mock")};
+      },
+      kShort);
   EXPECT_EQ(query.Query(never.get()).reason, NameReason::kPendingIo);
   EXPECT_EQ(log().Count(L"after 20 ms"), 1U);
 }

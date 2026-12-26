@@ -20,6 +20,7 @@
 #include "qi/native/processes.h"
 #include "qi/native/text.h"
 #include "qi/pe/pe_image.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::snapshot {
 namespace {
@@ -168,10 +169,11 @@ Result<bool> DotNetDetector::InExports(const std::wstring& path) {
   return marked;
 }
 
-std::unique_ptr<DotNetDetector> MakeDotNetDetector(const native::ProbeReport& report) {
+std::unique_ptr<DotNetDetector> MakeDotNetDetector(const native::ProbeReport& report,
+                                                   std::shared_ptr<workers::ProcessReads> reads) {
   return std::make_unique<DotNetDetector>(
       DotNetSources{.opener = std::make_unique<NativeProcessOpener>(),
-                    .loader = ChooseLoaderWalk(report),
+                    .loader = ChooseLoaderWalk(report, std::move(reads)),
                     .exports = std::make_unique<FileImageExports>()});
 }
 

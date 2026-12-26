@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -84,6 +85,46 @@ TEST(RundownCollectorTest, ViewsAreNamedByTheirFileKeysNameEvent) {
       counts.first_failure ? counts.first_failure->ToString() : std::wstring();
   EXPECT_NE(first.find(L"map event"), std::wstring::npos) << first;
   EXPECT_EQ(counts.lost_notices, 0U);
+}
+
+// The image of another process names System's view of the file, whose views alone are asked for.
+TEST(RundownCollectorTest, TheViewsOfOneProcessAreNamedByAll) {
+  constexpr std::uint32_t kOther = 700;
+  const test::View system{.base = kLowBase, .key = kNamedKey};
+  const test::View other{.base = kHighBase, .key = kNamedKey, .pid = kOther};
+  RundownCollector collector;
+  for (const test::View& view : {system, other}) {
+    const std::vector<std::byte> map = MapPayload(view);
+    collector.Add(FileIo(file_io::kMapFileRundownStart, map));
+    collector.Add(FileIo(file_io::kMapFileRundownEnd, map));
+  }
+  const std::vector<std::byte> image =
+      ImagePayload({.base = kHighBase, .pid = kOther}, L"\\Device\\Mock\\a.dll");
+  collector.Add(Image(image));
+  const std::vector<MappedView> views = collector.Views(4);
+  ASSERT_EQ(views.size(), 1U);
+  EXPECT_EQ(views.at(0).base, kLowBase);
+  EXPECT_EQ(views.at(0).nt_path, L"\\Device\\Mock\\a.dll");
+  EXPECT_EQ(collector.Views().size(), 2U);
+}
+
+// Names of the largest size, each another: those past the limit leave their files unnamed, and the
+// rundown is not complete. The same name again takes nothing.
+TEST(RundownCollectorTest, NamesAreLimitedTogether) {
+  constexpr std::size_t kLength = 32'000;
+  constexpr std::size_t kFit = RundownCollector::kMostNameBytes / (kLength * sizeof(wchar_t));
+  RundownCollector collector;
+  std::wstring name(kLength, L'x');
+  for (std::size_t i = 0; i < kFit + 2; ++i) {
+    const std::uint64_t key = kNamedKey + i;
+    name.replace(0, 8, std::format(L"{:08}", std::min(i, kFit)));
+    const std::vector<std::byte> payload = NamePayload(key, name);
+    collector.Add(FileIo(file_io::kFileCreate, payload));
+    collector.Add(FileIo(file_io::kFileCreate, payload));
+  }
+  const RundownCounts counts = collector.Counts();
+  EXPECT_EQ(counts.decode_failures, 4U) << "the last two names, twice each";
+  EXPECT_FALSE(counts.Complete());
 }
 
 constexpr std::uint32_t kOtherPid = 700;

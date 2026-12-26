@@ -16,6 +16,7 @@
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/event.h"
+#include "qi/capture/header_processes.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
 #include "qi/capture/record_channel.h"
@@ -130,12 +131,15 @@ struct CaptureSessions::Shared {
   // Both channels' counts and the sessions' losses, reported to `warnings`. Under session_lock.
   [[nodiscard]] LossCounts LossesLocked();
   void ReportLossesLocked() noexcept;
+  // Logs `headers` at INFO, once a capture. Under session_lock.
+  void ReportHeadersLocked() noexcept;
 
   workers::Workers* workers;
   LogSink* log;
   // Its session calls run under session_lock; Elevated and ReadOpenObjects without it.
   std::shared_ptr<CaptureBackend> backend;
-  detail::KeyRundown key_rundown;  // Has its own lock.
+  std::shared_ptr<HeaderProcesses> headers;  // Of the manifest session. Under session_lock.
+  detail::KeyRundown key_rundown;            // Has its own lock.
   std::atomic<CaptureState> state{CaptureState::kStopped};
   // Advanced by each start and each stop, so a consumer's end and a start that ran its snapshot
   // without the lock can tell whether their capture is still the current one.

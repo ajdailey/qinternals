@@ -220,6 +220,35 @@ TEST(ModuleJoinTest, AnImageInBothListsOfAWow64ProcessIsOneRow) {
   EXPECT_EQ(RowAt(rows, kNtdll)->lists, LoaderMembership::kNative);
 }
 
+// As many modules as the walk of a loader list takes, in neither list's order.
+TEST(ModuleJoinTest, LongListsJoinEachRegionWithItsEntry) {
+  constexpr std::uint32_t kModules = 16'384;
+  native::LoaderModuleList native_list;
+  native::LoaderModuleList wow64_list;
+  std::vector<native::MappedRegion> regions;
+  for (std::uint32_t i = 0; i < kModules; ++i) {
+    const std::uint64_t base = kExe + (std::uint64_t{i} * kImageSize);
+    native_list.modules.insert(native_list.modules.end(), Entry(base, L"C:\\mock\\a.dll", i));
+    wow64_list.modules.push_back(Entry(kNtdll + base, L"C:\\mock\\b.dll", i));
+    regions.push_back({.base = base,
+                       .size = kImageSize,
+                       .kind = native::RegionKind::kImage,
+                       .nt_name = kExePath});
+  }
+  std::ranges::reverse(native_list.modules);
+  native::LoaderLists lists;
+  lists.native = std::move(native_list);
+  lists.wow64 = std::move(wow64_list);
+  const std::vector<ModuleRow> rows =
+      JoinModules(kProcess, regions, lists, false, nullptr, Read(kExePath));
+  ASSERT_EQ(rows.size(), std::size_t{2} * kModules);
+  for (std::uint32_t i = 0; i < kModules; ++i) {
+    ASSERT_EQ(rows.at(i).load_count, i);
+    ASSERT_EQ(rows.at(i).lists, LoaderMembership::kNative);
+    ASSERT_EQ(rows.at(kModules + i).lists, LoaderMembership::kWow64);
+  }
+}
+
 TEST(ModuleJoinTest, ALoaderEntryNoRegionHoldsIsStillARow) {
   native::LoaderLists lists;
   lists.native = native::LoaderModuleList{

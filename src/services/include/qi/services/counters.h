@@ -15,7 +15,7 @@ enum class CounterStatus : std::uint8_t {
   kStarting,       // Shown; no update has arrived yet and a pause kept no table.
   kAdministrator,  // Not elevated: no session is attempted.
   kCounting,       // The session runs, or a table a pause kept shows before its first update.
-  kUnavailable,    // The session did not start, or its consumer ended: CounterUpdateOf::error.
+  kUnavailable,    // No session, or no event it can decode: CounterUpdateOf::error.
 };
 
 // One delivery of CountersService::Count. `Table` is what the session counted.
@@ -24,7 +24,7 @@ struct CounterUpdateOf {
   CounterStatus status = CounterStatus::kOff;
   std::chrono::system_clock::time_point since{};  // The session's start, which counts run from.
   std::shared_ptr<const Table> table{};           // Null unless kCounting.
-  std::uint64_t events_lost = 0;                  // EventsLost plus RealTimeBuffersLost.
+  std::uint64_t events_lost = 0;                  // EventsLost, RealTimeBuffersLost and undecoded.
   std::optional<Error> error{};                   // Why the status is kUnavailable.
 };
 

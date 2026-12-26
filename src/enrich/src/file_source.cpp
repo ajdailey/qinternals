@@ -23,9 +23,11 @@
 #include "qi/native/open_file.h"
 #include "qi/native/process_image.h"
 #include "qi/native/processes.h"
+#include "qi/native/system_calls.h"
 #include "qi/native/text.h"
 #include "qi/paths/share.h"
 #include "qi/pe/pe_image.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::enrich {
 namespace {
@@ -176,6 +178,20 @@ Result<bool> SystemFiles::SecureProcess(const ProcessKey& process) {
 
 namespace {
 
+// What `read` gives for a SystemCalls of `reads`, or why it did not run whole.
+template <typename T, typename Read>
+[[nodiscard]] Result<T> ReadThrough(workers::ProcessReads& reads, const ProcessKey& process,
+                                    const std::stop_token& stop, const Read& read) {
+  std::optional<Result<T>> result;
+  if (Result<void> run = reads.Run(
+          process, [&result, &read](const native::SystemCalls& calls) { result = read(calls); },
+          stop);
+      !run) {
+    return std::unexpected(run.error());
+  }
+  return *std::move(result);
+}
+
 // Whether the process of `handle` is ending: IsProcessDeleting, or an exit time.
 [[nodiscard]] bool Ending(const native::ProcessHandle& handle) {
   const Result<native::ProcessFlags> flags = native::QueryProcessFlags(handle.get());
@@ -197,13 +213,18 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
   if (!handle) {
     return std::unexpected(handle.error());
   }
-  const Result<std::vector<native::MappedRegion>> regions =
-      native::ReadMappedRegions(handle->get(), stop);
+  const Result<native::MappedRegionList> regions = native::ReadMappedRegions(handle->get(), stop);
   if (!regions) {
     return std::unexpected(Ending(*handle) ? detail::ExitedError(L"memory") : regions.error());
   }
+  if (regions->cut) {
+    // The mapping of the file can be one of those left out.
+    constexpr std::uint32_t kErrorNotEnoughQuota = 1816;  // ERROR_NOT_ENOUGH_QUOTA
+    return std::unexpected(
+        Error::Win32(kErrorNotEnoughQuota, L"memory: the process maps too many files"));
+  }
   std::vector<detail::ImageRegion> images_only;
-  for (const native::MappedRegion& region : *regions) {
+  for (const native::MappedRegion& region : regions->regions) {
     if (region.kind == native::RegionKind::kImage) {
       images_only.push_back({.base = region.base, .nt_name = region.nt_name});
     }
@@ -211,12 +232,17 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
   const std::vector<std::uint64_t> mapped = detail::MappingsOf(
       images_only, name, file, [](const std::wstring& path) { return paths::Identify(path); });
   auto owned = std::make_shared<native::ProcessHandle>(*std::move(handle));
-  const auto image_at = [&owned](std::uint64_t base, bool of_file) {
+  const auto image_at = [&owned, &process, &stop, this](std::uint64_t base, bool of_file) {
     return ImageMemory{
         .base = base,
         .read =
-            [owned, base](std::uint32_t rva, std::uint32_t size) {
-              return native::ReadProcessRange(owned->get(), {.offset = base + rva, .count = size});
+            [owned, base, process, stop, reads = reads_](std::uint32_t rva, std::uint32_t size) {
+              return ReadThrough<std::vector<std::byte>>(
+                  *reads, process, stop,
+                  [&owned, range = native::ByteRange{.offset = base + rva, .count = size}](
+                      const native::SystemCalls& calls) {
+                    return native::ReadProcessRange(owned->get(), range, calls);
+                  });
             },
         .mapped = of_file,
         .exited = [owned] { return Ending(*owned); },
@@ -229,7 +255,11 @@ Result<std::vector<ImageMemory>> SystemFiles::ProcessImage(const ProcessKey& pro
     images.push_back(image_at(base, true));
   }
   // The base the PEB names, which the process writes, when no mapping of the file is there.
-  if (const Result<std::uint64_t> peb_base = native::QueryImageBase(owned->get());
+  if (const Result<std::uint64_t> peb_base =
+          ReadThrough<std::uint64_t>(*reads_, process, stop,
+                                     [&owned](const native::SystemCalls& calls) {
+                                       return native::QueryImageBase(owned->get(), calls);
+                                     });
       peb_base && !std::ranges::contains(mapped, *peb_base)) {
     images.push_back(image_at(*peb_base, false));
   }

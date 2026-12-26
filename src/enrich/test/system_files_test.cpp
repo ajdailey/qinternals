@@ -39,6 +39,7 @@
 #include "qi/native/processes.h"
 #include "qi/native/signatures.h"
 #include "qi/native/symbols.h"
+#include "qi/native/system_calls.h"
 #include "qi/native/system_info.h"
 #include "qi/native/testing/module_fixtures.h"
 #include "qi/paths/file_identity.h"
@@ -47,6 +48,7 @@
 #include "qi/test_support/result_value.h"
 #include "qi/test_support/scoped_temp_dir.h"
 #include "qi/test_support/suspended_child.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/workers.h"
 
 namespace qi::enrich {
@@ -83,7 +85,8 @@ class SystemFilesTest : public ::testing::Test {
  private:
   test_support::RecordingLogSink log_;
   workers::Workers workers_{{}, log_};
-  Enricher enricher_{workers_, std::make_shared<SystemFiles>()};
+  Enricher enricher_{
+      workers_, std::make_shared<SystemFiles>(std::make_shared<workers::DirectProcessReads>())};
 };
 
 void WriteUnsignedImage(const std::filesystem::path& path) {
@@ -318,7 +321,7 @@ TEST_F(SystemFilesTest, AFileHeldByTheLockCannotBeRenamed) {
   const test_support::ScopedTempDir dir;
   const std::filesystem::path path = dir.path() / L"mock.exe";
   WriteUnsignedImage(path);
-  SystemFiles files;
+  SystemFiles files(std::make_shared<workers::DirectProcessReads>());
   std::error_code renamed;
   std::wstring held_name;
   const Result<void> locked =
@@ -334,7 +337,7 @@ TEST_F(SystemFilesTest, AFileHeldByTheLockCannotBeRenamed) {
 // This process's image matches its file, relocated by ASLR. One byte written into the code of a
 // suspended copy of cmd.exe is found.
 TEST_F(SystemFilesTest, AProcessImageIsComparedWithItsFile) {
-  SystemFiles files;
+  SystemFiles files(std::make_shared<workers::DirectProcessReads>());
   const Result<native::ProcessTimes> times = native::ProcessHandle::Current().Times();
   ASSERT_TRUE(times);
   const ProcessKey self{.pid = GetCurrentProcessId(), .create_time = times->create};
@@ -365,7 +368,7 @@ TEST_F(SystemFilesTest, AProcessImageIsComparedWithItsFile) {
       PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION,
       FALSE, child.id()));
   ASSERT_TRUE(process);
-  const Result<std::uint64_t> base = native::QueryImageBase(process.get());
+  const Result<std::uint64_t> base = native::QueryImageBase(process.get(), native::DirectCalls());
   ASSERT_TRUE(base) << base.error().ToString();
   FILETIME created{};
   FILETIME unused{};
@@ -394,7 +397,7 @@ TEST_F(SystemFilesTest, AProcessImageIsComparedWithItsFile) {
 // A suspended copy of cmd.exe maps its image. Terminated, with its handle held so the PID stays its
 // own, it reads "memory: not read, the process has exited". This process is not secure.
 TEST_F(SystemFilesTest, AnEndedProcessImageIsNotRead) {
-  SystemFiles files;
+  SystemFiles files(std::make_shared<workers::DirectProcessReads>());
   const Result<native::ProcessTimes> own = native::ProcessHandle::Current().Times();
   ASSERT_TRUE(own);
   const Result<bool> secure =
@@ -428,8 +431,7 @@ TEST_F(SystemFilesTest, AnEndedProcessImageIsNotRead) {
   constexpr DWORD kWaitMs = 10000;
   ASSERT_EQ(WaitForSingleObject(child.process(), kWaitMs), WAIT_OBJECT_0);
   // Which exit return answers: a failed walk, or a walk that finds no image.
-  const Result<std::vector<native::MappedRegion>> walk =
-      native::ReadMappedRegions(handle->get(), none);
+  const Result<native::MappedRegionList> walk = native::ReadMappedRegions(handle->get(), none);
   std::cout << "region walk after the exit: Win32 error " << (walk ? 0U : walk.error().code())
             << "\n";
   const Result<std::vector<ImageMemory>> ended =

@@ -5,14 +5,20 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <latch>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "command_line_reads.h"
 #include "merge_rig.h"
 #include "merger.h"
 #include "qi/capture/event.h"
@@ -21,6 +27,8 @@
 #include "qi/capture/open_objects.h"
 #include "qi/capture/raw_record.h"
 #include "qi/capture/record_channel.h"
+#include "qi/test_support/recording_log_sink.h"
+#include "qi/workers/workers.h"
 #include "registry_records.h"
 
 namespace qi::capture {
@@ -31,9 +39,11 @@ using test::kKey;
 using test::kPid;
 using test::kWindow;
 using test::Make;
+using test::ProcessStart;
 using test::Rec;
 using test::Row;
 
+constexpr std::chrono::seconds kReadWait{30};
 constexpr std::int64_t kFarPast = 100'000'000;  // Every record's window has passed.
 
 [[nodiscard]] Rec Map(std::int64_t time) {
@@ -134,43 +144,48 @@ TEST(MergePumpTest, ATurnStoresABoundedPartOfWhatIsDue) {
   EXPECT_EQ(rig.stored(), kRecords);
 }
 
-// A capture starts beside many processes with long command lines.
-TEST(MergePumpTest, ATurnReadsAFewCommandLines) {
+// One process holds the read of its command line up: the others' rows are stored meanwhile, in time
+// order, and its own keeps the text the record has.
+TEST(MergePumpTest, ACommandLineThatIsNotReadHoldsNoRowUp) {
   constexpr std::size_t kCut = 1023;
-  constexpr std::uint32_t kProcesses = (2 * MergePump::kTurnReads) + 1;
   constexpr std::uint64_t kCreateTime = 7;
+  constexpr std::uint32_t kLater = kPid + 4;
   const std::wstring cut(kCut, L'x');
-  OpenObjects open;
-  for (std::uint32_t i = 0; i < kProcesses; ++i) {
-    open.processes.push_back({.key = {.pid = kPid + (4 * i), .create_time = kCreateTime},
-                              .parent_pid = 4,
-                              .name = L"mock.exe"});
-  }
-  std::size_t reads = 0;
+  std::latch reading(1);
+  std::latch answers(1);
+  test_support::RecordingLogSink log;
+  workers::Workers workers({}, log);
+  const auto reads = std::make_shared<detail::CommandLineReads>(
+      [&](std::uint32_t /*pid*/) -> std::optional<RunningCommandLine> {
+        reading.count_down();
+        answers.wait();
+        return RunningCommandLine{.create_time = kCreateTime, .text = cut + L" tail"};
+      },
+      [&workers](const std::shared_ptr<detail::CommandLineReads>& asked) {
+        static_cast<void>(
+            workers.Submit(workers::Pool::kIo, L"mock command lines",
+                           [asked](const std::stop_token& stop) { asked->Drain(stop); }));
+      });
   detail::MergeOptions options = test::MillisecondOptions();
-  options.read_command_line = [&](std::uint32_t /*pid*/) -> std::optional<RunningCommandLine> {
-    ++reads;
-    return RunningCommandLine{.create_time = kCreateTime, .text = cut + L" tail"};
-  };
-  PumpRig rig(options, open);
+  options.command_lines = reads.get();
+  PumpRig rig(options);
   rig.SetNow(kWindow);
-  for (const KnownProcess& process : open.processes) {
-    rig.Queue(
-        test::KernelProcess(Operation::kKernelProcessRundown, 1, process.key, L"mock.exe", cut));
-    Rec thread = Make(Operation::kThreadStart, Source::kProcess, 2);
-    thread.record.pid = process.key.pid;
-    rig.Queue(thread);
-  }
-  for (std::size_t turn = 1; turn <= 3; ++turn) {
-    EXPECT_EQ(rig.Run().idle, turn == 3);
-    EXPECT_EQ(reads, std::min<std::size_t>(turn * MergePump::kTurnReads, kProcesses));
-  }
+  rig.Queue(ProcessStart(1, {.pid = kLater, .create_time = kCreateTime}, L"\\Device\\Mock\\a.exe"));
+  rig.Queue(test::KernelProcess(Operation::kKernelProcessStart, 2, {.pid = kLater}, L"a.exe", cut));
+  rig.Queue(Make(Operation::kThreadStart, Source::kProcess, 3));
+  static_cast<void>(rig.Run());
+  reading.wait();
   rig.SetNow(kFarPast);
   EXPECT_TRUE(rig.Run().idle);
+  EXPECT_EQ(rig.stored(), 3U);
+  answers.count_down();
+  reads->Wait(kReadWait, {});
+  EXPECT_TRUE(rig.Run().idle);
   const std::vector<Row> rows = rig.Rows();
-  ASSERT_EQ(rows.size(), kProcesses);
-  EXPECT_TRUE(std::ranges::all_of(
-      rows, [&](const Row& row) { return row.command_line == cut + L" tail"; }));
+  ASSERT_EQ(rows.size(), 3U);
+  EXPECT_EQ(rows.at(1).command_line, cut);
+  EXPECT_TRUE(rows.at(1).Has(event_flag::kCutCommandLine));
+  workers.Shutdown(workers::Trigger::kRunEnd);
 }
 
 constexpr std::int64_t kRead = 1500;  // The read of the open keys,

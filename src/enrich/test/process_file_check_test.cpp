@@ -131,6 +131,23 @@ TEST_F(ProcessFileCheckTest, AMappingThatCannotBeComparedKeepsTheReason) {
   EXPECT_TRUE(found.reason.contains(L"mock OpenProcess")) << found.reason;
 }
 
+// No mapping is compared once the check is stopped.
+TEST_F(ProcessFileCheckTest, AStopEndsTheComparisonBetweenTwoMappings) {
+  std::stop_source stop;
+  int compared = 0;
+  files().Set(kPath, {.id = 1, .compare = [&](const ImageMemory& /*memory*/) {
+                        ++compared;
+                        stop.request_stop();
+                        return std::optional<std::wstring>();
+                      }});
+  files().SetImages(kProcess, {{.base = 0, .read = {}}, {.base = 1, .read = {}}});
+  const ProcessFileCheck::ImageFinding found =
+      check().CompareImages(Opened(), kProcess, kPath, stop.get_token());
+  EXPECT_EQ(compared, 1);
+  EXPECT_EQ(found.differs, std::nullopt);
+  EXPECT_TRUE(found.reason.contains(L"canceled")) << found.reason;
+}
+
 // A mapping unmapped before its read is not compared: alone it leaves no mapping of the file, and
 // beside one that matches it is the reason.
 TEST_F(ProcessFileCheckTest, AnUnmappedMappingIsNotCompared) {

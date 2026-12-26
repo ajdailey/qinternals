@@ -18,6 +18,7 @@
 #include "qi/native/devices.h"
 #include "qi/native/performance_clock.h"
 #include "qi/native/process_command_line.h"
+#include "qi/native/system_calls.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/result_value.h"
 #include "qi/test_support/scoped_temp_dir.h"
@@ -66,7 +67,7 @@ TEST(ProcessesTest, ALongCommandLineIsReadWhole) {
   const Result<ProcessHandle> handle =
       ProcessHandle::Open(child.id(), ProcessAccess::kQueryLimited);
   ASSERT_TRUE(handle);
-  EXPECT_EQ(ValueOf(QueryCommandLine(*handle)), command);
+  EXPECT_EQ(ValueOf(QueryCommandLine(*handle, DirectCalls())), command);
 }
 
 TEST(ProcessesTest, ThePerformanceClockPairsTheCounterWithTheSystemTime) {

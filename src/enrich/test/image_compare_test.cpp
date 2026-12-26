@@ -272,6 +272,27 @@ TEST(CompareImageTest, MemoryThatCannotBeReadDiffersInAMappingOfTheFile) {
       << "a difference read from memory";
 }
 
+// A read given up or not made says nothing about the memory: an error, not a difference.
+TEST(CompareImageTest, AReadGivenUpFailsTheComparison) {
+  constexpr std::uint32_t kErrorTimeout = 1460;
+  constexpr std::uint32_t kErrorNoSystemResources = 1450;
+  const MockImage image;
+  for (const std::uint32_t code : {kErrorTimeout, kErrorNoSystemResources}) {
+    const Result<std::optional<ImageDifference>> found = CompareImage(
+        image.headers, image.file.size(),
+        [&image](pe::FileRange range) -> Result<std::vector<std::byte>> {
+          const auto begin = image.file.begin() + static_cast<std::ptrdiff_t>(range.offset);
+          return std::vector<std::byte>(begin, begin + static_cast<std::ptrdiff_t>(range.size));
+        },
+        [code](std::uint32_t /*rva*/, std::uint32_t /*size*/) -> Result<std::vector<std::byte>> {
+          return std::unexpected(Error::Win32(code, L"mock read"));
+        },
+        kFileBase);
+    ASSERT_FALSE(found);
+    EXPECT_EQ(found.error().code(), code);
+  }
+}
+
 // A mapping gone by the time its read failed is not compared: no image region of its base at the
 // RVA, or a region query that fails.
 TEST(CompareImageTest, AMappingUnmappedBeforeItsReadIsNotCompared) {

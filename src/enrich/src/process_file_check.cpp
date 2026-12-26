@@ -17,6 +17,7 @@
 namespace qi::enrich::detail {
 namespace {
 
+constexpr std::uint32_t kErrorCancelled = 1223;       // ERROR_CANCELLED
 constexpr std::uint32_t kErrorFileInvalid = 1006;     // ERROR_FILE_INVALID: altered meanwhile.
 constexpr std::uint32_t kErrorSharingViolation = 32;  // ERROR_SHARING_VIOLATION
 
@@ -80,6 +81,10 @@ ProcessFileCheck::ImageFinding ProcessFileCheck::CompareImages(const OpenedFile&
   ImageFinding finding;
   bool compared = false;
   for (const ImageMemory& image : *images) {
+    if (stop.stop_requested()) {  // A process can map its file many times, each compared whole.
+      return {.differs = std::nullopt,
+              .reason = Error::Win32(kErrorCancelled, L"image comparison canceled").ToString()};
+    }
     const Result<std::optional<std::wstring>> difference = opened.file->CompareImage(image);
     if (!difference && finding.reason.empty()) {
       finding.reason = difference.error().ToString();

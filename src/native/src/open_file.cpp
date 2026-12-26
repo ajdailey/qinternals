@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "file_handles.h"
+#include "final_path.h"
 
 namespace qi::native {
 
@@ -47,6 +48,8 @@ OpenFile::~OpenFile() = default;
 Result<FileIdentityFields> OpenFile::Identity() const {
   return IdentityOfHandle(state_->file.get());
 }
+
+Result<std::wstring> OpenFile::FinalPath() const { return FinalPathOf(state_->file.get(), path()); }
 
 Result<std::wstring> OpenFile::VolumeName() const {
   // FILE_NAME_INFO: a DWORD length in bytes, then the name; grown on ERROR_MORE_DATA.

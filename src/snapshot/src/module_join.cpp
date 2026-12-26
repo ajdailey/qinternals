@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -34,14 +36,24 @@ constexpr std::wstring_view kGlobalRoot = L"\\\\?\\GLOBALROOT";
   return AbsentReason{.reason = LoaderReason::kFailed, .detail = error.ToString()};
 }
 
-// The entry of `list` at `base`; null when the list failed or lacks it.
-[[nodiscard]] const native::LoaderModule* FindEntry(const Result<native::LoaderModuleList>* list,
-                                                    std::uint64_t base) {
-  if (list == nullptr || !*list) {
-    return nullptr;
+// The entries of a loader list by base, the first of each; empty when the list failed.
+using EntriesByBase = std::map<std::uint64_t, const native::LoaderModule*>;
+
+[[nodiscard]] EntriesByBase ByBase(const Result<native::LoaderModuleList>* list) {
+  EntriesByBase entries;
+  if (list != nullptr && *list) {
+    for (const native::LoaderModule& entry : (*list)->modules) {
+      entries.emplace(entry.base, &entry);
+    }
   }
-  const auto found = std::ranges::find((*list)->modules, base, &native::LoaderModule::base);
-  return found != (*list)->modules.end() ? &*found : nullptr;
+  return entries;
+}
+
+// The entry at `base`, or null.
+[[nodiscard]] const native::LoaderModule* FindEntry(const EntriesByBase& entries,
+                                                    std::uint64_t base) {
+  const auto found = entries.find(base);
+  return found != entries.end() ? found->second : nullptr;
 }
 
 [[nodiscard]] LoaderMembership MembershipOf(bool native, bool wow64) noexcept {
@@ -100,7 +112,9 @@ std::vector<ModuleRow> JoinModules(const ProcessKey& process,
   const AbsentReason absent = ReasonForAbsent(lists, protected_process);
   const Result<native::LoaderModuleList>* wow64 = lists.wow64 ? &*lists.wow64 : nullptr;
   std::vector<ModuleRow> rows;
-  std::vector<std::uint64_t> joined;
+  const EntriesByBase native_entries = ByBase(&lists.native);
+  const EntriesByBase wow64_entries = ByBase(wow64);
+  std::set<std::uint64_t> joined;
   for (const native::MappedRegion& region : regions) {
     if (region.kind == native::RegionKind::kMapped) {
       if (!region.nt_name.empty()) {
@@ -122,12 +136,12 @@ std::vector<ModuleRow> JoinModules(const ProcessKey& process,
         .main_image = !renamed && image_path.before && named(image_path.after, region.nt_name),
         .main_image_unidentified = renamed && (named(image_path.before, region.nt_name) ||
                                                named(image_path.after, region.nt_name))};
-    const native::LoaderModule* in_native = FindEntry(&lists.native, region.base);
-    const native::LoaderModule* in_wow64 = FindEntry(wow64, region.base);
+    const native::LoaderModule* in_native = FindEntry(native_entries, region.base);
+    const native::LoaderModule* in_wow64 = FindEntry(wow64_entries, region.base);
     row.lists = MembershipOf(in_native != nullptr, in_wow64 != nullptr);
     if (const native::LoaderModule* entry = in_native != nullptr ? in_native : in_wow64) {
       SetLoaderFields(row, *entry);
-      joined.push_back(region.base);
+      joined.insert(region.base);
     } else {
       row.loader_reason = absent.reason;
       row.loader_detail = absent.detail;
@@ -141,13 +155,13 @@ std::vector<ModuleRow> JoinModules(const ProcessKey& process,
       return;
     }
     for (const native::LoaderModule& entry : (*list)->modules) {
-      if (std::ranges::find(joined, entry.base) != joined.end()) {
+      if (!joined.insert(entry.base).second) {
         continue;
       }
-      joined.push_back(entry.base);
       ModuleRow row{
           .process = process, .base = entry.base, .size = entry.size, .kind = ModuleKind::kImage};
-      const bool other = FindEntry(from_wow64 ? &lists.native : wow64, entry.base) != nullptr;
+      const bool other =
+          FindEntry(from_wow64 ? native_entries : wow64_entries, entry.base) != nullptr;
       row.lists = from_wow64 ? MembershipOf(other, true) : MembershipOf(true, other);
       SetLoaderFields(row, entry);
       rows.push_back(std::move(row));

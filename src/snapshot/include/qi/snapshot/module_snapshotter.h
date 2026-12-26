@@ -6,6 +6,7 @@
 #include <memory>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qi/common/expected.h"
@@ -18,6 +19,7 @@
 #include "qi/snapshot/module_snapshot.h"
 #include "qi/snapshot/process_handle_cache.h"
 #include "qi/snapshot/sources.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi {
 class LogSink;
@@ -46,10 +48,15 @@ class LoaderWalk {
 };
 
 // The PEB and PEB32 loader lists (native::ReadLoaderLists), through a handle opened with
-// PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ; a refused open fails the native list.
+// PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ; a refused open and a read that was given
+// up fail the native list.
 class PebLoaderWalk final : public LoaderWalk {
  public:
+  explicit PebLoaderWalk(std::shared_ptr<workers::ProcessReads> reads) : reads_(std::move(reads)) {}
   [[nodiscard]] native::LoaderLists Read(std::uint32_t pid, const std::stop_token& stop) override;
+
+ private:
+  std::shared_ptr<workers::ProcessReads> reads_;
 };
 
 // Where the PEB loader layout is unavailable: fails the native list with ERROR_NOT_SUPPORTED and
@@ -178,14 +185,16 @@ class HeaderReader {
   [[nodiscard]] virtual Result<pe::ImageHeaders> Read(const std::wstring& path) = 0;
 };
 
-// pe::ParseHeaders over the first 8 KiB of the file.
+// pe::ParseHeaders over the first 8 KiB of the file. A path not on a share whose links lead to one
+// fails with ERROR_NOT_SUPPORTED, without a read.
 class FileHeaderReader final : public HeaderReader {
  public:
   [[nodiscard]] Result<pe::ImageHeaders> Read(const std::wstring& path) override;
 };
 
 // PebLoaderWalk where the probe report lists the 64-bit PEB loader layout available.
-[[nodiscard]] std::unique_ptr<LoaderWalk> ChooseLoaderWalk(const native::ProbeReport& report);
+[[nodiscard]] std::unique_ptr<LoaderWalk> ChooseLoaderWalk(
+    const native::ProbeReport& report, std::shared_ptr<workers::ProcessReads> reads);
 // NtImageFlags where the probe report lists MemoryImageInformation available.
 [[nodiscard]] std::unique_ptr<ImageFlags> ChooseImageFlags(const native::ProbeReport& report);
 

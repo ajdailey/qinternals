@@ -4,6 +4,7 @@ qi_add_core_library(
   src/dispatch_watchdog.cpp
   src/operation.cpp
   src/pool.cpp
+  src/process_reads.cpp
   src/task_wrapper.cpp
   src/terminable.cpp
   src/thread_registry.cpp
@@ -21,6 +22,7 @@ qi_add_test(
   test/lifecycle_test.cpp
   test/loader_lock_fixture.cpp
   test/pool_test.cpp
+  test/process_reads_test.cpp
   test/shutdown_test.cpp
   test/stack_capture_lock_test.cpp
   test/task_wrapper_test.cpp

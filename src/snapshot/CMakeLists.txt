@@ -49,6 +49,7 @@ qi_add_test(
   test/network_columns_test.cpp
   test/process_activity_test.cpp
   test/process_snapshot_test.cpp
+  test/row_bytes_test.cpp
   test/system_snapshot_test.cpp
   test/system_totals_live_test.cpp
   test/system_totals_test.cpp

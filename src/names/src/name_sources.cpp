@@ -15,9 +15,10 @@
 namespace qi::names {
 namespace {
 
-constexpr std::uint32_t kErrorNotSupported = 50;  // ERROR_NOT_SUPPORTED
-constexpr std::uint32_t kErrorCancelled = 1223;   // ERROR_CANCELLED
-constexpr std::uint32_t kErrorInternal = 1359;    // ERROR_INTERNAL_ERROR
+constexpr std::uint32_t kErrorNotSupported = 50;         // ERROR_NOT_SUPPORTED
+constexpr std::uint32_t kErrorCancelled = 1223;          // ERROR_CANCELLED
+constexpr std::uint32_t kErrorInternal = 1359;           // ERROR_INTERNAL_ERROR
+constexpr std::uint32_t kErrorNoSystemResources = 1450;  // ERROR_NO_SYSTEM_RESOURCES
 
 [[nodiscard]] HandleName UnavailableName(const std::wstring& reason) {
   return HandleName{.name = {}, .reason = NameReason::kUnavailable, .detail = reason};
@@ -43,20 +44,20 @@ Result<std::wstring> UnavailableDeviceNameFallback::Name() const {
 
 HandleName TerminableNameQuery::Query(void* handle) {
   const workers::CallOutcome outcome = worker_->Call(
-      [this, handle](workers::InCall& in_call) {
-        in_call.Run([this, handle]() noexcept {
-          names_->Run(handle);
-          if (names_->RefusedByDriver()) {
-            devices_->Run(handle);
+      [calls = calls_.get(), handle](workers::InCall& in_call) {
+        in_call.Run([calls, handle]() noexcept {
+          calls->names->Run(handle);
+          if (calls->names->RefusedByDriver()) {
+            calls->devices->Run(handle);
           }
         });
       },
-      deadline_);
+      deadline_, calls_);
   switch (outcome) {
     case workers::CallOutcome::kCompleted: {
-      Result<std::wstring> name = names_->Name();
-      if (!name && names_->RefusedByDriver()) {
-        if (Result<std::wstring> device = devices_->Name()) {
+      Result<std::wstring> name = calls_->names->Name();
+      if (!name && calls_->names->RefusedByDriver()) {
+        if (Result<std::wstring> device = calls_->devices->Name()) {
           name = *std::move(device);
         }
       }
@@ -66,9 +67,15 @@ HandleName TerminableNameQuery::Query(void* handle) {
       return HandleName{.name = *std::move(name), .reason = NameReason::kNone, .detail = {}};
     }
     case workers::CallOutcome::kAbandoned:
+      if (calls_.use_count() > 1) {  // The kernel can still write to them.
+        calls_ = std::make_shared<Calls>(make_());
+      }
       return HandleName{.name = {}, .reason = NameReason::kPendingIo, .detail = {}};
     case workers::CallOutcome::kFailed:
       return FailedName(Error::Win32(kErrorInternal, L"name query failed"));
+    case workers::CallOutcome::kRefused:
+      return FailedName(
+          Error::Win32(kErrorNoSystemResources, L"name query: too many earlier ones still run"));
     case workers::CallOutcome::kStopped:
       break;
   }
@@ -100,15 +107,19 @@ NameSources ChooseNameSources(const native::ProbeReport& report, workers::Termin
           native::UnavailableReason(report, native::kObjectNameProbe)) {
     sources.names = std::make_unique<UnavailableNameQuery>(std::move(*reason));
   } else {
-    std::unique_ptr<DeviceNameFallback> devices;
-    if (std::optional<std::wstring> device_reason =
-            native::UnavailableReason(report, native::kVolumeNameProbe)) {
-      devices = std::make_unique<UnavailableDeviceNameFallback>(std::move(*device_reason));
-    } else {
-      devices = std::make_unique<NtDeviceNameFallback>();
-    }
     sources.names = std::make_unique<TerminableNameQuery>(
-        worker, std::make_unique<NtObjectNameCall>(), std::move(devices), deadline);
+        worker,
+        [no_devices = native::UnavailableReason(report, native::kVolumeNameProbe)] {
+          TerminableNameQuery::Calls calls{.names = std::make_unique<NtObjectNameCall>(),
+                                           .devices = nullptr};
+          if (no_devices) {
+            calls.devices = std::make_unique<UnavailableDeviceNameFallback>(*no_devices);
+          } else {
+            calls.devices = std::make_unique<NtDeviceNameFallback>();
+          }
+          return calls;
+        },
+        deadline);
   }
   if (std::optional<std::wstring> reason =
           native::UnavailableReason(report, native::kKeyNameProbe)) {

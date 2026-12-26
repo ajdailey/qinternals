@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -19,6 +20,7 @@ namespace qi::etw {
 namespace {
 
 constexpr std::uint32_t kErrorNotFound = 1168;  // ERROR_NOT_FOUND: TDH has no schema.
+constexpr std::uint32_t kErrorNotEnoughQuota = 1816;
 constexpr std::uint16_t kEventId = 10;
 constexpr std::uint16_t kOtherId = 11;
 
@@ -82,6 +84,49 @@ TEST(SchemaCacheTest, ABuiltInLayoutNeedsNoLookupAndAnotherVersionNeedsOne) {
     EXPECT_EQ((*found)->fields.at(0).name, L"looked up");
   }
   EXPECT_EQ(lookups, 1);
+}
+
+// Past the limit of one id nothing is looked up; the known keys and other ids still answer.
+TEST(SchemaCacheTest, OneEventsVersionsAreLimited) {
+  constexpr unsigned kOpcodeValues = 256;
+  std::size_t lookups = 0;
+  SchemaCache cache([&lookups](const native::EtwEvent& /*event*/) {
+    ++lookups;
+    return Result<native::EtwLayout>(native::EtwLayout());
+  });
+  native::EtwEvent event;
+  event.id = kEventId;
+  for (unsigned i = 0; i < SchemaCache::kMostOfOneId; ++i) {
+    event.version = static_cast<std::uint8_t>(i / kOpcodeValues);
+    event.opcode = static_cast<std::uint8_t>(i % kOpcodeValues);
+    ASSERT_TRUE(cache.Find(event).has_value());
+  }
+  ++event.version;
+  const auto past = cache.Find(event);
+  ASSERT_FALSE(past.has_value());
+  EXPECT_EQ(past.error().code(), kErrorNotEnoughQuota);
+  EXPECT_EQ(lookups, SchemaCache::kMostOfOneId);
+  --event.version;
+  EXPECT_TRUE(cache.Find(event).has_value());
+  EXPECT_EQ(lookups, SchemaCache::kMostOfOneId);
+  event.id = kOtherId;
+  EXPECT_TRUE(cache.Find(event).has_value());
+}
+
+TEST(SchemaCacheTest, AllKeysAreLimited) {
+  std::size_t lookups = 0;
+  SchemaCache cache([&lookups](const native::EtwEvent& /*event*/) {
+    ++lookups;
+    return Result<native::EtwLayout>(native::EtwLayout());
+  });
+  native::EtwEvent event;
+  for (std::size_t i = 0; i < SchemaCache::kMostKeys; ++i) {
+    event.id = static_cast<std::uint16_t>(i);
+    ASSERT_TRUE(cache.Find(event).has_value());
+  }
+  ++event.id;
+  EXPECT_FALSE(cache.Find(event).has_value());
+  EXPECT_EQ(lookups, SchemaCache::kMostKeys);
 }
 
 TEST(SchemaCacheTest, AFailureIsKept) {

@@ -84,7 +84,8 @@ std::wstring ToText(const RundownCounts& counts) {
 }
 
 MapFileRundown::Run MakeMapFileRundownRun(workers::Workers& workers, LogSink& log,
-                                          std::unique_ptr<SessionBackend> backend) {
+                                          std::unique_ptr<SessionBackend> backend,
+                                          std::optional<std::uint32_t> pid) {
   const std::shared_ptr<SessionBackend> shared = std::move(backend);
   const auto session =
       std::make_shared<RundownSession>(workers, log, shared,
@@ -92,7 +93,7 @@ MapFileRundown::Run MakeMapFileRundownRun(workers::Workers& workers, LogSink& lo
                                                                .spec = MapFileRundownSession(),
                                                                .attach_bound = kDrainBound,
                                                                .drain_bound = kDrainBound});
-  return [shared, session, &log](const std::stop_token& stop) -> Result<RundownViews> {
+  return [shared, session, &log, pid](const std::stop_token& stop) -> Result<RundownViews> {
     if (!shared->Elevated()) {
       return std::unexpected(
           Error::Win32(kErrorAccessDenied, L"map-file rundown: administrator rights needed"));
@@ -103,7 +104,7 @@ MapFileRundown::Run MakeMapFileRundownRun(workers::Workers& workers, LogSink& lo
     if (!end) {
       return std::unexpected(end.error());
     }
-    RundownViews result{.views = collector->Views(), .counts = collector->Counts()};
+    RundownViews result{.views = collector->Views(pid), .counts = collector->Counts()};
     result.counts.losses = end->losses;
     result.counts.start_to_stop = end->start_to_stop;
     result.counts.stop_to_drained = end->stop_to_drained;

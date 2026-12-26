@@ -14,6 +14,7 @@
 #include "qi/common/error.h"
 #include "qi/common/one_line.h"
 #include "qi/native/process_image.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::enrich::detail {
 namespace {
@@ -204,6 +205,9 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
       const Result<std::vector<std::byte>> image =
           memory(static_cast<std::uint32_t>(rva), static_cast<std::uint32_t>(count));
       if (!image) {
+        if (workers::WasGivenUp(image.error())) {
+          return std::unexpected(image.error());
+        }
         return ImageDifference{
             .rva = static_cast<std::uint32_t>(rva), .part = part.name, .unreadable = true};
       }

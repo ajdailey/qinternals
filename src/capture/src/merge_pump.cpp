@@ -23,13 +23,13 @@ MergePump::Turn MergePump::Run() {
   Turn turn{.taken = kernel.records + manifest.records,
             .emptied = kernel.records < kChannelRecords && manifest.records < kChannelRecords};
   // Before the stores: a record stored first keeps its cut command line.
-  const bool cut = merger_->ReadCommandLines(kTurnReads);
+  merger_->TakeCommandLines();
   const std::int64_t safe = std::min({now, kernel.safe, manifest.safe});
   turn.now = now;
   turn.gap_unmarked = gap_unmarked;
   turn.keys_due = !gap_unmarked && merger_->OpenKeysDue(safe);
   const bool due = merger_->Advance(safe, {.count = kTurnStores});
-  turn.idle = turn.emptied && !cut && !due;
+  turn.idle = turn.emptied && !due;
   return turn;
 }
 

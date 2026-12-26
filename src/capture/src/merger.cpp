@@ -20,6 +20,9 @@ constexpr std::int64_t kMillisecondsPerSecond = 1000;
 // The least length of a command line that the kernel's Process record can have cut: 512 characters
 // (build 20348) with a terminator. A whole one from here up costs one read.
 constexpr std::size_t kCutCommandLine = 511;
+constexpr unsigned kSlotBits = 32;
+// A node of the asked reads' map: its key, value, next pointer and bucket.
+constexpr std::size_t kAskedBytes = 4 * sizeof(std::uint64_t);
 
 [[nodiscard]] std::wstring NameText(const HeldRecord& held) {
   return (held.record.flags & record_flag::kAnsiName) != 0 ? AnsiText(held.Bytes(Part::kName))
@@ -83,10 +86,13 @@ void Merger::Add(Channel channel, const RawRecord& record, const PartReader& par
   key_blocks_.Arrived(channel, held);
   const bool names_command_line = record.operation == Operation::kKernelProcessStart ||
                                   record.operation == Operation::kKernelProcessRundown;
-  if (names_command_line && options_.read_command_line &&
+  if (names_command_line && options_.command_lines != nullptr &&
       held.Bytes(Part::kDetail).size() >= kCutCommandLine * 2) {
-    cut_.push_back(slot);
-    held.cut = true;
+    const std::uint64_t ticket = (std::uint64_t{++reads_asked_} << kSlotBits) | slot;
+    held.cut = options_.command_lines->Ask(ticket, record.pid);
+    if (held.cut) {
+      asked_.insert_or_assign(slot, ticket);
+    }
   }
   // It was loaded before the rundown came to it, and so for the rows before the record too.
   if (record.operation == Operation::kKernelImageRundown) {
@@ -116,17 +122,24 @@ bool Merger::Advance(std::int64_t now, MostRows most) {
   return false;
 }
 
-bool Merger::ReadCommandLines(std::size_t most) {
-  for (; most != 0 && !cut_.empty(); --most) {
-    HeldRecord& held = held_.At(cut_.front());
-    cut_.pop_front();
+void Merger::TakeCommandLines() {
+  if (options_.command_lines == nullptr) {
+    return;
+  }
+  for (CommandLineReads::Answer& answer : options_.command_lines->Take()) {
+    const auto slot = static_cast<std::uint32_t>(answer.ticket);
+    const auto asked = asked_.find(slot);
+    if (asked == asked_.end() || asked->second != answer.ticket) {
+      continue;  // Its record is stored.
+    }
+    asked_.erase(asked);
+    HeldRecord& held = held_.At(slot);
     held.cut = false;
-    if (std::optional<RunningCommandLine> whole = options_.read_command_line(held.record.pid)) {
-      held_.SetJoined(held, std::move(whole->text));
-      held.joined_create_time = whole->create_time;
+    if (answer.line) {
+      held_.SetJoined(held, std::move(answer.line->text));
+      held.joined_create_time = answer.line->create_time;
     }
   }
-  return !cut_.empty();
 }
 
 bool Merger::Flush(std::size_t count) {
@@ -156,7 +169,7 @@ MergeCounters Merger::Counters() const noexcept {
 
 MergeBytes Merger::RetainedBytes() const noexcept {
   return {
-      .window = held_.RetainedBytes() + (cut_.size() * sizeof(std::uint32_t)),
+      .window = held_.RetainedBytes() + (asked_.size() * kAskedBytes),
       .names = names_.RetainedBytes() + open_keys_.RetainedBytes() + key_blocks_.RetainedBytes(),
       .processes = processes_.RetainedBytes() + containers_.RetainedBytes(),
       .filter_passes = filter_passes_.RetainedBytes()};
@@ -167,7 +180,7 @@ void Merger::ProcessFirst() {
   HeldRecord& held = held_.At(slot);
   held_.TakeFirst();
   if (held.cut) {
-    std::erase(cut_, slot);
+    asked_.erase(slot);
   }
   open_keys_.Before(held.record.time, names_);
   if (held.record.dropped_before != 0) {

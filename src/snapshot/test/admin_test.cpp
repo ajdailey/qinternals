@@ -9,18 +9,23 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
 #include <stop_token>
+#include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 #include "qi/common/expected.h"
 #include "qi/etw/map_file_rundown.h"
+#include "qi/native/devices.h"
 #include "qi/native/processes.h"
 #include "qi/native/scoped_privilege.h"
 #include "qi/native/text.h"
+#include "qi/pe/pe_image.h"
 #include "qi/snapshot/module_snapshotter.h"
 #include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/process_snapshotter.h"
@@ -29,6 +34,8 @@
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/result_value.h"
 #include "qi/test_support/rundown_report.h"
+#include "qi/test_support/scoped_temp_dir.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
 
@@ -102,14 +109,14 @@ TEST(SnapshotAdminTest, KernelDriversHaveBasesAndSizes) {
   const Result<native::ScopedPrivilege> debug =
       native::ScopedPrivilege::Enable(native::Privilege::kDebug);
   ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
-  ModuleSnapshotter snapshotter(
-      ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                    .opener = std::make_unique<NativeProcessOpener>(),
-                    .loader = std::make_unique<PebLoaderWalk>(),
-                    .image_flags = std::make_unique<NtImageFlags>(),
-                    .drivers = std::make_unique<NativeKernelDriverList>(),
-                    .headers = std::make_unique<FileHeaderReader>(),
-                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
+  ModuleSnapshotter snapshotter(ModuleSources{
+      .processes = std::make_unique<NtProcessList>(),
+      .opener = std::make_unique<NativeProcessOpener>(),
+      .loader = std::make_unique<PebLoaderWalk>(std::make_shared<workers::DirectProcessReads>()),
+      .image_flags = std::make_unique<NtImageFlags>(),
+      .drivers = std::make_unique<NativeKernelDriverList>(),
+      .headers = std::make_unique<FileHeaderReader>(),
+      .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot = ValueOf(
       snapshotter.TakeModules(ModuleScope{.pid = kSystemPid, .process = {}}, std::stop_token()));
   ASSERT_TRUE(snapshot.has_value());
@@ -128,14 +135,14 @@ TEST(SnapshotAdminTest, AProtectedProcessKeepsItsRegionsWithoutLoaderFields) {
   const Result<native::ScopedPrivilege> debug =
       native::ScopedPrivilege::Enable(native::Privilege::kDebug);
   ASSERT_TRUE(debug.has_value()) << debug.error().ToString();
-  ModuleSnapshotter snapshotter(
-      ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                    .opener = std::make_unique<NativeProcessOpener>(),
-                    .loader = std::make_unique<PebLoaderWalk>(),
-                    .image_flags = std::make_unique<NtImageFlags>(),
-                    .drivers = std::make_unique<NativeKernelDriverList>(),
-                    .headers = std::make_unique<FileHeaderReader>(),
-                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
+  ModuleSnapshotter snapshotter(ModuleSources{
+      .processes = std::make_unique<NtProcessList>(),
+      .opener = std::make_unique<NativeProcessOpener>(),
+      .loader = std::make_unique<PebLoaderWalk>(std::make_shared<workers::DirectProcessReads>()),
+      .image_flags = std::make_unique<NtImageFlags>(),
+      .drivers = std::make_unique<NativeKernelDriverList>(),
+      .headers = std::make_unique<FileHeaderReader>(),
+      .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   const std::optional<std::shared_ptr<const ModuleSnapshot>> snapshot =
       ValueOf(snapshotter.TakeModules(ModuleScope{.pid = std::nullopt, .process = L"csrss.exe"},
                                       std::stop_token()));
@@ -185,7 +192,7 @@ TEST(SnapshotAdminTest, SystemListsItsNamedViewsFromTheRundown) {
     ModuleSnapshotter snapshotter(ModuleSources{
         .processes = std::make_unique<NtProcessList>(),
         .opener = std::make_unique<NativeProcessOpener>(),
-        .loader = std::make_unique<PebLoaderWalk>(),
+        .loader = std::make_unique<PebLoaderWalk>(std::make_shared<workers::DirectProcessReads>()),
         .image_flags = std::make_unique<NtImageFlags>(),
         .drivers = std::make_unique<NativeKernelDriverList>(),
         .headers = std::make_unique<FileHeaderReader>(),
@@ -211,6 +218,32 @@ TEST(SnapshotAdminTest, SystemListsItsNamedViewsFromTheRundown) {
   }
   workers.Shutdown(workers::Trigger::kRunEnd);
   EXPECT_TRUE(test_support::QiThreadsAfter(std::chrono::seconds(30)).empty());
+}
+
+// A local link to a file on this computer's administrative share: its headers are not read, those
+// of the file at a local path and through a local link are.
+TEST(SnapshotAdminTest, ALocalLinkToAShareGivesNoHeaders) {
+  const test_support::ScopedTempDir dir;
+  const std::filesystem::path image =
+      std::filesystem::path(ValueOf(native::WindowsDirectory()).value_or(std::wstring())) /
+      L"System32" / L"ntdll.dll";
+  std::wstring shared = L"\\\\localhost\\" + image.wstring();
+  shared.replace(shared.find(L':'), 1, L"$");
+  std::error_code error;
+  if (!std::filesystem::exists(shared, error)) {
+    GTEST_SKIP() << "no administrative share: " << error.message();
+  }
+  const std::filesystem::path local_link = dir.path() / L"local.dll";
+  const std::filesystem::path share_link = dir.path() / L"share.dll";
+  std::filesystem::create_symlink(image, local_link);
+  std::filesystem::create_symlink(shared, share_link);
+  FileHeaderReader reader;
+  EXPECT_TRUE(reader.Read(image.wstring()));
+  EXPECT_TRUE(reader.Read(local_link.wstring()));
+  const Result<pe::ImageHeaders> refused = reader.Read(share_link.wstring());
+  ASSERT_FALSE(refused);
+  constexpr std::uint32_t kErrorNotSupported = 50;
+  EXPECT_EQ(refused.error().code(), kErrorNotSupported) << refused.error().ToString();
 }
 
 }  // namespace

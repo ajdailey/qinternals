@@ -51,6 +51,7 @@ struct Record {
   bool elevated = true;
   std::optional<Error> start_error;  // For every start.
   std::optional<Error> first_error;  // For the first start only.
+  std::optional<Error> undecoded;    // CounterRun::Undecoded.
   bool hold_starts = false;  // Each start waits, at most kCountingBound, for `released` to pass it.
   int released = 0;          // Starts let through while held.
   int starts = 0;
@@ -79,6 +80,10 @@ class FakeRun final : public CounterRun {
     --record_->runs_alive;
   }
   Result<std::uint64_t> Lost() override { return kLost; }
+  std::optional<Error> Undecoded() override {
+    const std::scoped_lock lock(record_->mutex);
+    return record_->undecoded;
+  }
 
  private:
   std::shared_ptr<Record<Event>> record_;

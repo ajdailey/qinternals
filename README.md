@@ -184,7 +184,8 @@ handle when no pattern is given. File names show drive letters, and registry key
 
 Each row shows the process, PID, type, handle value and name. A handle whose name cannot be read
 shows the reason: pending synchronous I/O, a protected process, access denied, a process that
-exited, or a handle closed since the handle list was read.
+exited, or a handle closed since the handle list was read. If the handles found take more than 1 GiB
+of memory, the search stops with an error; search by process or type instead.
 
 | Exit code | Meaning |
 |---|---|
@@ -222,6 +223,8 @@ CSV adds these columns:
 - Files mapped into the System process that Windows gives no name for are not listed; stderr reports
   their number, or why such files may be missing. The exit code stays 0.
 - A process whose memory cannot be read is reported on stderr, and the search continues.
+- A process with too many mapped files to list is reported on stderr. The files listed before the
+  limit are shown.
 
 These options add the signature and version of each row's file:
 

@@ -65,16 +65,17 @@ constexpr std::size_t kInitialDrivers = 512;
 // One list read through `offsets`, read once more when it changed during the walk.
 [[nodiscard]] Result<LoaderModuleList> ReadList(HANDLE process,
                                                 const layouts::PebLoaderOffsets& offsets,
-                                                ProcessWidth width) {
+                                                ProcessWidth width, const SystemCalls& calls) {
   Result<std::uint64_t> peb = layouts::PebOfWidth(process, width);
   if (!peb) {
     return std::unexpected(peb.error());
   }
-  const ProcessRemoteMemory memory(process);
-  Result<layouts::LoaderList> list =
-      layouts::ReadLoaderList(memory, *peb, offsets, width, kMaxLoaderEntries);
+  const ProcessRemoteMemory memory(process, calls);
+  constexpr layouts::LoaderLimits kLimits{.links = kMaxLoaderEntries};
+  Result<layouts::LoaderList> list = layouts::ReadLoaderList(memory, *peb, offsets, width, kLimits);
   if (list && list->end == layouts::LoaderWalkEnd::kChanged) {
-    list = layouts::ReadLoaderList(memory, *peb, offsets, width, kMaxLoaderEntries);
+    list = layouts::LoaderList();  // Freed before the second is read.
+    list = layouts::ReadLoaderList(memory, *peb, offsets, width, kLimits);
   }
   if (!list) {
     return std::unexpected(list.error());
@@ -126,7 +127,8 @@ Result<std::wstring> QueryMappedFileName(void* process, std::uint64_t base) {
   return name;
 }
 
-LoaderLists ReadLoaderLists(const ProcessHandle& process, const std::stop_token& stop) {
+LoaderLists ReadLoaderLists(const ProcessHandle& process, const SystemCalls& calls,
+                            const std::stop_token& stop) {
   auto* const handle = static_cast<HANDLE>(process.get());
   LoaderLists lists;
   const Result<WindowsBuild> build = QueryWindowsBuild();
@@ -135,9 +137,9 @@ LoaderLists ReadLoaderLists(const ProcessHandle& process, const std::stop_token&
     return lists;
   }
   const auto* row = layouts::FindRow(layouts::PebLoaderRows(), build->build, ProcessWidth::k64);
-  lists.native = row != nullptr ? ReadList(handle, row->offsets, ProcessWidth::k64)
+  lists.native = row != nullptr ? ReadList(handle, row->offsets, ProcessWidth::k64, calls)
                                 : Result<LoaderModuleList>(std::unexpected(NoRow(build->build)));
-  if (const Result<std::uint64_t> base = QueryImageBase(handle)) {
+  if (const Result<std::uint64_t> base = QueryImageBase(handle, calls)) {
     lists.image_base = *base;
   }
   const Result<std::uint64_t> peb32 = QueryPebAddress(handle, ProcessWidth::kWow64);
@@ -149,14 +151,16 @@ LoaderLists ReadLoaderLists(const ProcessHandle& process, const std::stop_token&
     return lists;
   }
   const Result<layouts::Wow64Rows> rows = layouts::CheckedWow64Rows(build->build, stop);
-  lists.wow64 = rows ? ReadList(handle, rows->loader->offsets, ProcessWidth::kWow64)
+  lists.wow64 = rows ? ReadList(handle, rows->loader->offsets, ProcessWidth::kWow64, calls)
                      : Result<LoaderModuleList>(std::unexpected(rows.error()));
   return lists;
 }
 
-Result<std::vector<MappedRegion>> ReadMappedRegions(void* process, const std::stop_token& stop) {
+Result<MappedRegionList> ReadMappedRegions(void* process, const std::stop_token& stop,
+                                           const RegionLimits& limits) {
   auto* const handle = static_cast<HANDLE>(process);
-  std::vector<MappedRegion> regions;
+  MappedRegionList list;
+  std::vector<MappedRegion>& regions = list.regions;
   std::uint64_t address = 0;
   for (std::size_t count = 0;; ++count) {
     if (count % kStopInterval == kStopInterval - 1 && stop.stop_requested()) {
@@ -177,6 +181,9 @@ Result<std::vector<MappedRegion>> ReadMappedRegions(void* process, const std::st
     if (info.State != MEM_FREE && (info.Type == MEM_IMAGE || info.Type == MEM_MAPPED)) {
       if (!regions.empty() && regions.back().base == allocation) {
         regions.back().size += info.RegionSize;
+      } else if (regions.size() >= limits.regions) {
+        list.cut = true;
+        break;
       } else {
         regions.push_back(
             MappedRegion{.base = allocation,
@@ -191,13 +198,20 @@ Result<std::vector<MappedRegion>> ReadMappedRegions(void* process, const std::st
     }
     address = next;
   }
+  std::size_t name_bytes = 0;
   for (MappedRegion& region : regions) {
     if (stop.stop_requested()) {
       return std::unexpected(Error::Win32(ERROR_CANCELLED, L"region walk canceled"));
     }
-    region.nt_name = MappedFileName(handle, region.base);
+    std::wstring name = MappedFileName(handle, region.base);
+    name_bytes += name.size() * sizeof(wchar_t);
+    if (name_bytes > limits.name_bytes) {
+      list.cut = true;
+      break;
+    }
+    region.nt_name = std::move(name);
   }
-  return regions;
+  return list;
 }
 
 Result<bool> QueryImageNotExecutable(void* process, std::uint64_t base) {

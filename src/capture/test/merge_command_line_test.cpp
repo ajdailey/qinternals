@@ -5,10 +5,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "command_line_reads.h"
 #include "merge_rig.h"
 #include "qi/capture/event.h"
 #include "qi/capture/known_process.h"
@@ -17,6 +20,7 @@
 namespace qi::capture {
 namespace {
 
+using detail::CommandLineReads;
 using test::KernelProcess;
 using test::kPid;
 using test::kT;
@@ -39,6 +43,12 @@ struct CutCase {
   bool taken = false;
 };
 
+// Reads that run when the test drains them.
+[[nodiscard]] std::shared_ptr<CommandLineReads> Lines(CommandLineReads::Read read) {
+  return std::make_shared<CommandLineReads>(
+      std::move(read), [](const std::shared_ptr<CommandLineReads>& /*reads*/) {});
+}
+
 TEST(MergeCommandLineTest, ACutCommandLineIsReadFromTheProcessItIsOf) {
   constexpr std::size_t kCut = 1023;
   const std::wstring cut(kCut, L'x');
@@ -51,25 +61,28 @@ TEST(MergeCommandLineTest, ACutCommandLineIsReadFromTheProcessItIsOf) {
     SCOPED_TRACE(with.name);
     detail::MergeOptions options = test::MillisecondOptions();
     int reads = 0;
-    options.read_command_line = [&](std::uint32_t pid) -> std::optional<RunningCommandLine> {
+    const auto lines = Lines([&](std::uint32_t pid) -> std::optional<RunningCommandLine> {
       EXPECT_EQ(pid, kChild);
       ++reads;
       return RunningCommandLine{.create_time = with.create_time,
                                 .text = std::wstring(kCut, with.text) + L" tail"};
-    };
+    });
+    options.command_lines = lines.get();
     MergeRig rig(options);
     rig.AddAll({ProcessStart(kT, {.pid = kChild, .create_time = kCreateTime}, kImage),
                 KernelProcess(Operation::kKernelProcessStart, with.kernel_time, {.pid = kChild},
                               L"mock.exe", cut),
                 KernelProcess(Operation::kKernelProcessStart, kT + 2, {.pid = kChild + 4}, L"b.exe",
                               L"short")});
-    EXPECT_EQ(reads, 0) << "a read waits for ReadCommandLines";
+    EXPECT_EQ(reads, 0) << "a read waits for Drain";
     if (with.read) {
-      EXPECT_FALSE(rig.merger().ReadCommandLines(1));
+      lines->Drain({});
+      rig.merger().TakeCommandLines();
     }
     const std::vector<Row> rows = rig.Finish();
-    EXPECT_FALSE(rig.merger().ReadCommandLines(1));
-    EXPECT_EQ(reads, with.read ? 1 : 0);
+    lines->Drain({});
+    rig.merger().TakeCommandLines();
+    EXPECT_EQ(reads, 1);
     EXPECT_EQ(rows.at(1).command_line, with.taken ? cut + L" tail" : cut);
     EXPECT_FALSE(rows.at(0).Has(event_flag::kCutCommandLine)) << "the parent's";
     EXPECT_EQ(rows.at(1).Has(event_flag::kCutCommandLine), !with.taken);
@@ -88,15 +101,17 @@ TEST(MergeCommandLineTest, ARunningProcessTakesItsWholeCommandLine) {
       {.key = {.pid = kPid, .create_time = kCreateTime}, .parent_pid = 4, .name = L"mock.exe"});
   for (const bool same : {true, false}) {
     detail::MergeOptions options = test::MillisecondOptions();
-    options.read_command_line = [&](std::uint32_t /*pid*/) -> std::optional<RunningCommandLine> {
+    const auto lines = Lines([&](std::uint32_t /*pid*/) -> std::optional<RunningCommandLine> {
       return RunningCommandLine{.create_time = kCreateTime + (same ? 0U : 1U),
                                 .text = cut + L" tail"};
-    };
+    });
+    options.command_lines = lines.get();
     MergeRig rig(options, open);
     rig.AddAll(
         {KernelProcess(Operation::kKernelProcessRundown, kT, {.pid = kPid}, L"mock.exe", cut),
          Make(Operation::kThreadStart, Source::kProcess, kT + 1)});
-    EXPECT_FALSE(rig.merger().ReadCommandLines(1));
+    lines->Drain({});
+    rig.merger().TakeCommandLines();
     const Row row = rig.Finish().at(0);
     EXPECT_EQ(row.command_line, same ? cut + L" tail" : cut);
     EXPECT_EQ(row.Has(event_flag::kCutCommandLine), !same);
@@ -120,24 +135,26 @@ TEST(MergeCommandLineTest, ACutParentStartsAProcessWhoseLineIsWhole) {
   EXPECT_FALSE(rows.at(1).Has(event_flag::kCutDetail));
 }
 
-struct Lines {
+struct LineTexts {
   std::wstring recorded;  // The record's.
   std::wstring whole;     // The process's; empty when it is gone.
 };
 
-[[nodiscard]] Row StartRow(const Lines& lines, int& reads) {
+[[nodiscard]] Row StartRow(const LineTexts& texts, int& reads) {
   detail::MergeOptions options = test::MillisecondOptions();
-  options.read_command_line = [&](std::uint32_t /*pid*/) -> std::optional<RunningCommandLine> {
+  const auto lines = Lines([&](std::uint32_t /*pid*/) -> std::optional<RunningCommandLine> {
     ++reads;
-    return lines.whole.empty()
+    return texts.whole.empty()
                ? std::nullopt
-               : std::optional(RunningCommandLine{.create_time = kCreateTime, .text = lines.whole});
-  };
+               : std::optional(RunningCommandLine{.create_time = kCreateTime, .text = texts.whole});
+  });
+  options.command_lines = lines.get();
   MergeRig rig(options);
   rig.AddAll({ProcessStart(kT, {.pid = kChild, .create_time = kCreateTime}, kImage),
               KernelProcess(Operation::kKernelProcessStart, kT + 1, {.pid = kChild}, L"mock.exe",
-                            lines.recorded)});
-  EXPECT_FALSE(rig.merger().ReadCommandLines(1));
+                            texts.recorded)});
+  lines->Drain({});
+  rig.merger().TakeCommandLines();
   return rig.Finish().at(1);
 }
 

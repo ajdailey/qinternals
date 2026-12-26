@@ -38,6 +38,9 @@ class OpenFile {
   // The file's name on its volume as the handle reached it (FileNameInfo): "\\x\\a.exe", no
   // volume. Another name of the file, a hard link, gives another one.
   [[nodiscard]] Result<std::wstring> VolumeName() const;
+  // The path the handle reached, links resolved (GetFinalPathNameByHandleW, normalized): the DOS
+  // form, or the volume GUID form for a volume without a drive letter.
+  [[nodiscard]] Result<std::wstring> FinalPath() const;
   // Whether the file's volume identifies a file by the place of its directory entry, which another
   // file can take: FAT and exFAT (GetVolumeInformationByHandleW's file system name).
   [[nodiscard]] Result<bool> EntryPlaceIds() const;

@@ -24,6 +24,7 @@ class LogSink;
 }  // namespace qi
 
 namespace qi::workers {
+class ProcessReads;
 class Workers;
 }  // namespace qi::workers
 
@@ -75,7 +76,9 @@ struct CaptureView {
 struct CaptureEnvironment {
   std::function<native::PerformanceClock()> clock;
   std::function<std::int64_t()> now;  // Performance counter.
-  // MergeOptions::read_command_line.
+  // The whole command line of a running process, for one the kernel's record cut; nullopt when it
+  // cannot be read. Called on the I/O pool: a process can hold the read up, which must have a
+  // deadline (workers::BoundedProcessReads).
   std::function<std::optional<RunningCommandLine>(std::uint32_t pid)> read_command_line;
   // The time by which a stop and the merge it ends keep to the stop's bound.
   std::function<std::chrono::steady_clock::time_point()> stop_clock =
@@ -84,7 +87,9 @@ struct CaptureEnvironment {
   // Set by tests only.
   std::function<void()> after_threads_start{};
 };
-[[nodiscard]] CaptureEnvironment SystemCaptureEnvironment();
+// Command lines are read through `reads`.
+[[nodiscard]] CaptureEnvironment SystemCaptureEnvironment(
+    std::shared_ptr<workers::ProcessReads> reads);
 
 // The activity capture: both sessions (CaptureSessions), the merge of their channels into an
 // EventStore on qi-capture-merge, and qi-capture-flush, which hands the sessions' partly filled
@@ -94,7 +99,7 @@ struct CaptureEnvironment {
 class Capture {
  public:
   Capture(workers::Workers& workers, LogSink& log, std::unique_ptr<CaptureBackend> backend,
-          CaptureEnvironment environment = SystemCaptureEnvironment());
+          CaptureEnvironment environment);
   Capture(const Capture&) = delete;
   Capture& operator=(const Capture&) = delete;
   Capture(Capture&&) = delete;

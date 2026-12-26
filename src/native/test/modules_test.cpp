@@ -26,6 +26,7 @@
 #include "qi/native/devices.h"
 #include "qi/native/process_image.h"
 #include "qi/native/processes.h"
+#include "qi/native/system_calls.h"
 #include "qi/native/testing/module_fixtures.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
@@ -63,7 +64,8 @@ constexpr std::uint64_t kFourGiB = std::uint64_t{1} << 32U;
 }
 
 TEST(ModulesTest, ReadsThisProcessLoaderList) {
-  const LoaderLists lists = ReadLoaderLists(OpenSelf(ProcessAccess::kQueryLimitedAndVmRead));
+  const LoaderLists lists =
+      ReadLoaderLists(OpenSelf(ProcessAccess::kQueryLimitedAndVmRead), DirectCalls());
   ASSERT_TRUE(lists.native) << lists.native.error().ToString();
   EXPECT_FALSE(lists.wow64.has_value());
   EXPECT_EQ(lists.native->end, LoaderListEnd::kComplete);
@@ -91,16 +93,16 @@ TEST(ModulesTest, TheRegionWalkFindsImagesAndAMappedDataView) {
     ASSERT_TRUE(view);
   }
   // The file and mapping handles are closed: only the view holds the file.
-  const Result<std::vector<MappedRegion>> regions =
+  const Result<MappedRegionList> regions =
       ReadMappedRegions(OpenSelf(ProcessAccess::kQueryLimited).get(), std::stop_token());
   ASSERT_TRUE(regions) << regions.error().ToString();
-  const MappedRegion* image = RegionAt(*regions, BaseOf(GetModuleHandleW(nullptr)));
+  const MappedRegion* image = RegionAt(regions->regions, BaseOf(GetModuleHandleW(nullptr)));
   ASSERT_NE(image, nullptr);
   EXPECT_EQ(image->kind, RegionKind::kImage);
   const Result<std::wstring> path = ModuleFileName(nullptr);
   ASSERT_TRUE(path);
   EXPECT_TRUE(EqualsIgnoringCase(FileNamePart(image->nt_name), FileNamePart(*path)));
-  const MappedRegion* mapped = RegionAt(*regions, BaseOf(view.get()));
+  const MappedRegion* mapped = RegionAt(regions->regions, BaseOf(view.get()));
   ASSERT_NE(mapped, nullptr);
   EXPECT_EQ(mapped->kind, RegionKind::kMapped);
   EXPECT_TRUE(EqualsIgnoringCase(FileNamePart(mapped->nt_name), L"mock_data.bin"));
@@ -169,16 +171,18 @@ TEST(ModulesTest, AnUnlinkedModuleIsInTheRegionsOnly) {
   {
     Result<testing::UnlinkedModule> unlinked = testing::UnlinkedModule::Unlink(base);
     ASSERT_TRUE(unlinked) << unlinked.error().ToString();
-    const LoaderLists lists = ReadLoaderLists(OpenSelf(ProcessAccess::kQueryLimitedAndVmRead));
+    const LoaderLists lists =
+        ReadLoaderLists(OpenSelf(ProcessAccess::kQueryLimitedAndVmRead), DirectCalls());
     ASSERT_TRUE(lists.native) << lists.native.error().ToString();
     EXPECT_EQ(lists.native->end, LoaderListEnd::kComplete);
     EXPECT_FALSE(Lists(*lists.native, base));
-    const Result<std::vector<MappedRegion>> regions =
+    const Result<MappedRegionList> regions =
         ReadMappedRegions(OpenSelf(ProcessAccess::kQueryLimited).get(), std::stop_token());
     ASSERT_TRUE(regions) << regions.error().ToString();
-    EXPECT_NE(RegionAt(*regions, base), nullptr);
+    EXPECT_NE(RegionAt(regions->regions, base), nullptr);
   }
-  const LoaderLists relinked = ReadLoaderLists(OpenSelf(ProcessAccess::kQueryLimitedAndVmRead));
+  const LoaderLists relinked =
+      ReadLoaderLists(OpenSelf(ProcessAccess::kQueryLimitedAndVmRead), DirectCalls());
   ASSERT_TRUE(relinked.native);
   EXPECT_TRUE(Lists(*relinked.native, base));
 }
@@ -193,7 +197,7 @@ TEST(ModulesTest, ACycleInAChildsLoaderListIsReported) {
   Result<ProcessHandle> handle =
       ProcessHandle::Open(GetProcessId(child->process()), ProcessAccess::kQueryLimitedAndVmRead);
   ASSERT_TRUE(handle) << handle.error().ToString();
-  const LoaderLists lists = ReadLoaderLists(*handle);
+  const LoaderLists lists = ReadLoaderLists(*handle, DirectCalls());
   ASSERT_TRUE(lists.native) << lists.native.error().ToString();
   EXPECT_EQ(lists.native->end, LoaderListEnd::kCycle);
   EXPECT_FALSE(lists.native->modules.empty());
@@ -211,7 +215,7 @@ TEST(ModulesTest, AWow64ChildHasTwoListsSharingItsExecutable) {
   Result<ProcessHandle> handle =
       ProcessHandle::Open(GetProcessId(child->process()), ProcessAccess::kQueryLimitedAndVmRead);
   ASSERT_TRUE(handle) << handle.error().ToString();
-  const LoaderLists lists = ReadLoaderLists(*handle);
+  const LoaderLists lists = ReadLoaderLists(*handle, DirectCalls());
   ASSERT_TRUE(lists.native) << lists.native.error().ToString();
   const Result<LoaderModuleList> wow64 = lists.wow64.value_or(
       std::unexpected(Error::Win32(ERROR_NOT_FOUND, L"the WOW64 process has no WOW64 list")));
@@ -237,6 +241,25 @@ TEST(ModulesTest, KernelDriversAreListed) {
   EXPECT_FALSE(drivers->empty());
   EXPECT_TRUE(std::ranges::any_of(drivers->begin(), drivers->end(),
                                   [](const KernelDriver& driver) { return driver.base != 0; }));
+}
+
+// One region past each limit; the walk without them has more.
+TEST(ModulesTest, ARegionWalkKeepsToItsLimits) {
+  const ProcessHandle self = ProcessHandle::Current();
+  const Result<MappedRegionList> whole = ReadMappedRegions(self.get(), {});
+  ASSERT_TRUE(whole) << whole.error().ToString();
+  EXPECT_FALSE(whole->cut);
+  ASSERT_GT(whole->regions.size(), 2U);
+  const Result<MappedRegionList> few =
+      ReadMappedRegions(self.get(), {}, {.regions = whole->regions.size() / 2});
+  ASSERT_TRUE(few) << few.error().ToString();
+  EXPECT_TRUE(few->cut);
+  EXPECT_EQ(few->regions.size(), whole->regions.size() / 2);
+  const Result<MappedRegionList> unnamed = ReadMappedRegions(self.get(), {}, {.name_bytes = 0});
+  ASSERT_TRUE(unnamed) << unnamed.error().ToString();
+  EXPECT_TRUE(unnamed->cut);
+  EXPECT_TRUE(std::ranges::all_of(
+      unnamed->regions, [](const MappedRegion& region) { return region.nt_name.empty(); }));
 }
 
 }  // namespace

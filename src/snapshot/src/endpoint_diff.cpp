@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -26,24 +27,51 @@ struct KeyRun {
   return run;
 }
 
-// Diffs the rows of one key.
-void DiffKey(const KeyRun& old_rows, const KeyRun& new_rows, EndpointDiff& diff) {
-  std::vector<std::optional<std::size_t>> partner(new_rows.size);  // Index into old_rows.
-  std::vector<bool> paired(old_rows.size, false);
-  const auto pair_by = [&](auto same) {
-    for (std::size_t n = 0; n < new_rows.size; ++n) {
-      for (std::size_t o = 0; o < old_rows.size && !partner.at(n); ++o) {
-        if (!paired.at(o) && same(old_rows.at(o), new_rows.at(n))) {
-          partner.at(n) = o;
-          paired.at(o) = true;
-        }
+// For each row of `new_rows` the index of its partner in `old_rows`, or nullopt; `paired` marks the
+// partners. A program can have tens of thousands of sockets under one key: both runs are in
+// creation order, so each pass walks them once.
+[[nodiscard]] std::vector<std::optional<std::size_t>> PartnersOf(const KeyRun& old_rows,
+                                                                 const KeyRun& new_rows,
+                                                                 std::vector<bool>& paired) {
+  std::vector<std::optional<std::size_t>> partner(new_rows.size);
+  // Pairs the new row `n` with the first unpaired old row from `first` on that is its socket, of
+  // those `in_reach` accepts; moves `first` past the paired rows.
+  const auto pair = [&](std::size_t n, std::size_t& first, auto in_reach) {
+    while (first < old_rows.size && paired.at(first)) {
+      ++first;
+    }
+    for (std::size_t o = first; o < old_rows.size && in_reach(old_rows.at(o)); ++o) {
+      if (!paired.at(o) && SameSocket(old_rows.at(o), new_rows.at(n))) {
+        partner.at(n) = o;
+        paired.at(o) = true;
+        return;
       }
     }
   };
-  pair_by([](const EndpointRow& prev, const EndpointRow& next) {
-    return prev.created == next.created && SameSocket(prev, next);
-  });
-  pair_by(SameSocket);
+  // Equal creation times.
+  std::size_t first = 0;
+  for (std::size_t n = 0; n < new_rows.size; ++n) {
+    const std::uint64_t created = new_rows.at(n).created;
+    while (first < old_rows.size && old_rows.at(first).created < created) {
+      ++first;
+    }
+    pair(n, first, [created](const EndpointRow& prev) { return prev.created == created; });
+  }
+  // One of the two times unknown (0, which is first in the order).
+  first = 0;
+  for (std::size_t n = 0; n < new_rows.size; ++n) {
+    if (!partner.at(n)) {
+      const bool unknown = new_rows.at(n).created == 0;
+      pair(n, first, [unknown](const EndpointRow& prev) { return unknown || prev.created == 0; });
+    }
+  }
+  return partner;
+}
+
+// Diffs the rows of one key.
+void DiffKey(const KeyRun& old_rows, const KeyRun& new_rows, EndpointDiff& diff) {
+  std::vector<bool> paired(old_rows.size, false);
+  const std::vector<std::optional<std::size_t>> partner = PartnersOf(old_rows, new_rows, paired);
   for (std::size_t o = 0; o < old_rows.size; ++o) {
     if (!paired.at(o)) {
       diff.closed.push_back(IdOf(old_rows.at(o)));

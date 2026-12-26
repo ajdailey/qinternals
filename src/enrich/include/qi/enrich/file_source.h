@@ -7,6 +7,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qi/common/error.h"
@@ -17,6 +18,7 @@
 #include "qi/native/signatures.h"
 #include "qi/native/values.h"
 #include "qi/paths/file_identity.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::enrich {
 
@@ -112,9 +114,10 @@ class FileSource {
       const std::stop_token& stop) = 0;
 };
 
-// The files of this system, through native::OpenFile.
+// The files of this system, through native::OpenFile, and its processes' memory through `reads`.
 class SystemFiles final : public FileSource {
  public:
+  explicit SystemFiles(std::shared_ptr<workers::ProcessReads> reads) : reads_(std::move(reads)) {}
   [[nodiscard]] Result<std::unique_ptr<SourceFile>> Open(const std::wstring& path) override;
   [[nodiscard]] Result<std::wstring> ImagePath(const ProcessKey& process) override;
   [[nodiscard]] Result<std::wstring> MappedPath(const ProcessKey& process,
@@ -125,6 +128,9 @@ class SystemFiles final : public FileSource {
                                                               const paths::FileIdentity& file,
                                                               const std::wstring& name,
                                                               const std::stop_token& stop) override;
+
+ private:
+  std::shared_ptr<workers::ProcessReads> reads_;
 };
 
 }  // namespace qi::enrich

@@ -13,12 +13,20 @@ constexpr std::uint32_t kLengthMask = 0xFFFFU;
 
 }  // namespace
 
-Result<void> ReadProcessBytes(HANDLE process, std::uint64_t address, std::span<std::byte> out) {
+Result<void> ReadProcessBytes(HANDLE process, std::uint64_t address, std::span<std::byte> out,
+                              const SystemCalls& calls) {
   SIZE_T read = 0;
+  BOOL done = FALSE;
+  DWORD error = ERROR_SUCCESS;
   const auto* source = std::bit_cast<const void*>(static_cast<std::uintptr_t>(address));
-  if (ReadProcessMemory(process, source, out.data(), out.size(), &read) == 0 ||
-      read != out.size()) {
-    const DWORD error = GetLastError();
+  if (Result<void> made = calls.Run([&] {
+        done = ReadProcessMemory(process, source, out.data(), out.size(), &read);
+        error = done == FALSE ? GetLastError() : ERROR_SUCCESS;
+      });
+      !made) {
+    return made;
+  }
+  if (done == FALSE || read != out.size()) {
     return std::unexpected(
         Error::Win32(error == ERROR_SUCCESS ? ERROR_PARTIAL_COPY : error,
                      std::format(L"ReadProcessMemory(0x{:X}, {} bytes)", address, out.size())));

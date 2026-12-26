@@ -22,7 +22,7 @@
 
 namespace qi::native {
 
-Result<std::uint64_t> QueryImageBase(void* process) {
+Result<std::uint64_t> QueryImageBase(void* process, const SystemCalls& calls) {
   auto* const handle = static_cast<HANDLE>(process);
   const Result<WindowsBuild> build = QueryWindowsBuild();
   if (!build) {
@@ -38,7 +38,8 @@ Result<std::uint64_t> QueryImageBase(void* process) {
   if (!peb) {
     return std::unexpected(peb.error());
   }
-  return ReadImageBase(ProcessRemoteMemory(handle), *peb, row->offsets, layouts::ProcessWidth::k64);
+  return ReadImageBase(ProcessRemoteMemory(handle, calls), *peb, row->offsets,
+                       layouts::ProcessWidth::k64);
 }
 
 Result<ProcessFlags> QueryProcessFlags(void* process) {
@@ -68,9 +69,11 @@ Result<ProcessFlags> QueryProcessFlags(void* process) {
                       .deleting = (info.flags & nt::kIsProcessDeleting) != 0};
 }
 
-Result<std::vector<std::byte>> ReadProcessRange(void* process, ByteRange range) {
+Result<std::vector<std::byte>> ReadProcessRange(void* process, ByteRange range,
+                                                const SystemCalls& calls) {
   std::vector<std::byte> bytes(static_cast<std::size_t>(range.count));
-  const Result<void> read = ReadProcessBytes(static_cast<HANDLE>(process), range.offset, bytes);
+  const Result<void> read =
+      ReadProcessBytes(static_cast<HANDLE>(process), range.offset, bytes, calls);
   if (!read) {
     return std::unexpected(read.error());
   }

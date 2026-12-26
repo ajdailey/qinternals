@@ -32,7 +32,8 @@ the session stopped is a new attempt, counting from zero:
 |---|---|---|
 | Not elevated | `kAdministrator` | None attempted |
 | The start fails | `kUnavailable`, the error, one WARN | None |
-| The consumer ends or an event fails to decode | `kUnavailable` at the next update, one WARN | Stopped by that update |
+| The consumer ends | `kUnavailable` at the next update, one WARN | Stopped by that update |
+| Events come and none decodes | `kUnavailable` with the first one's error, one WARN | Runs on: the first event that decodes gives `kCounting` |
 | Running | `kCounting`, `since` the start, the lost count | Runs until the last `Stop`'s task or shutdown step 4 |
 
 The start, each update and the stop run on the I/O pool under the attempt's lock
@@ -43,7 +44,8 @@ submitted the task, so a show never receives an earlier show's state. Shutdown s
 (`Phase::kStopSessions`) stops a session still running; when a worker has not returned from a
 session call within 1 s, one bound for every session the shutdown stops
 ([Session lock](../../etw/README.md#session-lock)), it logs WARN and stops the session by its name.
-The lost count is `EventsLost` plus `RealTimeBuffersLost`, read at each update.
+The lost count is `EventsLost`, `RealTimeBuffersLost` and the events that did not decode, read at
+each update. A program can write a malformed event, so one does not end the counting.
 
 ## Network counts
 
@@ -117,5 +119,6 @@ the process whose thread issued the transfer. The PIDs are capped as the network
   memory to a USB drive counted for the process, a file copy to the system drive for System.
 - A process's own page faults on mapped files, its image included, count for the process (assumed).
 - A read served from the cache reaches no disk and counts nowhere.
-- A transfer event of a layout the decoder does not read is a decode error: the session ends as
-  `kUnavailable`, and the notice and the WARN name the event and this Windows build.
+- A transfer event of a layout the decoder does not read is a decode error. On a build where
+  every one has it the counters read `kUnavailable`, and the notice and the WARN name the event and
+  this Windows build.

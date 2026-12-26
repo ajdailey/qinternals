@@ -34,7 +34,7 @@ using detail::TicketOf;
 [[nodiscard]] snapshot::ModuleSources SystemSources(const ModuleContext& context) {
   return {.processes = snapshot::ChooseProcessList(*context.report, *context.log),
           .opener = std::make_unique<snapshot::NativeProcessOpener>(),
-          .loader = snapshot::ChooseLoaderWalk(*context.report),
+          .loader = snapshot::ChooseLoaderWalk(*context.report, context.reads),
           .image_flags = snapshot::ChooseImageFlags(*context.report),
           .drivers = std::make_unique<snapshot::NativeKernelDriverList>(),
           .headers = std::make_unique<snapshot::FileHeaderReader>(),

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -14,6 +15,7 @@
 
 #include "delivering_task.h"
 #include "delivery.h"
+#include "found_bytes.h"
 #include "handle_filter.h"
 #include "qi/common/log_sink.h"
 #include "qi/names/name_resolver.h"
@@ -34,11 +36,13 @@ namespace qi::services {
 namespace {
 
 using detail::DeliveringTask;
+using detail::FoundBytes;
 using detail::HandleFilter;
 using detail::TicketOf;
 
 constexpr std::chrono::milliseconds kBatchInterval{100};
 constexpr std::size_t kBatchRows = 4096;
+constexpr std::uint32_t kErrorNotEnoughQuota = 1816;  // ERROR_NOT_ENOUGH_QUOTA
 
 // What the search tasks share with the service; held by shared_ptr so a queued task keeps it.
 struct HandleSources {
@@ -113,7 +117,7 @@ class BatchPoster {
                                                    std::uint64_t generation,
                                                    std::shared_ptr<Updates<HandleBatch>> updates,
                                                    const std::stop_token& stop) {
-  const auto canceled = [] {
+  const auto canceled = []() -> std::unexpected<Error> {
     return std::unexpected(Error::Win32(kErrorCancelled, L"handle search canceled"));
   };
   std::expected<HandleFilter, query::RegexError> filter = HandleFilter::Make(query, sources.fold);
@@ -135,8 +139,9 @@ class BatchPoster {
         return process != nullptr ? process->name : std::wstring();
       },
       sources.accounts.Callback());
-  const auto process_name = [&snapshot](std::uint32_t pid) {
-    const snapshot::HandleProcess* process = snapshot::FindHandleProcess(*snapshot, pid);
+  const auto process_name = [&snapshot](const snapshot::HandleRow& row) {
+    const snapshot::HandleProcess* process =
+        row.listed ? snapshot::FindHandleProcess(*snapshot, row.process.pid) : nullptr;
     return process != nullptr ? std::wstring_view(process->name) : std::wstring_view();
   };
   // Tokens last: their account lookup can wait on a domain controller.
@@ -144,8 +149,7 @@ class BatchPoster {
   std::vector<const snapshot::HandleRow*> tokens;
   for (const snapshot::HandleRow& row : snapshot->rows) {
     const std::wstring_view type = resolver.types().Name(row.type_index);
-    if (filter->Selects(
-            {.pid = row.process.pid, .process = process_name(row.process.pid), .type = type})) {
+    if (filter->Selects({.pid = row.process.pid, .process = process_name(row), .type = type})) {
       (type == names::kTokenType ? tokens : selected).push_back(&row);
     }
   }
@@ -156,21 +160,32 @@ class BatchPoster {
                             .types = resolver.types().Names(),
                             .taken = snapshot->taken};
   BatchPoster poster(*sources.dispatcher, generation, std::move(updates), result.searched);
-  const auto name_rows = [&](const std::vector<const snapshot::HandleRow*>& rows) {
+  FoundBytes bytes;
+  // The rows found so far stay shown, with this error.
+  const auto full = [&poster] {
+    poster.Flush();
+    return std::unexpected(Error::Win32(
+        kErrorNotEnoughQuota,
+        std::format(L"handle search ended: the handles found take more than {} MiB of memory; "
+                    L"search by process or type",
+                    FoundBytes::kMost >> 20U)));
+  };
+  const auto name_rows = [&](const std::vector<const snapshot::HandleRow*>& rows) -> Result<void> {
     for (const snapshot::HandleRow* row : rows) {
       if (stop.stop_requested()) {
-        return false;
+        return canceled();
       }
       names::HandleName name = resolver.Resolve({.process = row->process,
                                                  .listed = row->listed,
                                                  .handle = row->handle,
-                                                 .type_index = row->type_index},
+                                                 .type_index = row->type_index,
+                                                 .object = row->object},
                                                 stop);
       if (name.reason == names::NameReason::kPendingIo) {
         ++result.pending_io;
       }
       FoundHandle found{.process = row->process,
-                        .process_name = std::wstring(process_name(row->process.pid)),
+                        .process_name = std::wstring(process_name(*row)),
                         .handle = row->handle,
                         .type = std::wstring(resolver.types().Name(row->type_index)),
                         .access = row->access,
@@ -181,17 +196,20 @@ class BatchPoster {
                         .reason = name.reason,
                         .detail = std::move(name.detail)};
       const bool shown = filter->Shows(found, stop);
+      if (shown && !bytes.Add(found)) {
+        return full();
+      }
       poster.Add(shown ? std::optional<FoundHandle>(std::move(found)) : std::nullopt);
     }
-    return true;
+    return {};
   };
-  if (!name_rows(selected)) {
-    return canceled();
+  if (Result<void> named = name_rows(selected); !named) {
+    return std::unexpected(named.error());
   }
   {
     const native::BackgroundModeScope background;
-    if (!name_rows(tokens)) {
-      return canceled();
+    if (Result<void> named = name_rows(tokens); !named) {
+      return std::unexpected(named.error());
     }
   }
   poster.Flush();

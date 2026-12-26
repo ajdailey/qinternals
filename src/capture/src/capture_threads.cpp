@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "capture_run.h"
+#include "command_line_reads.h"
 #include "merge_pump.h"
 #include "qi/common/error.h"
 #include "qi/common/exception_text.h"
@@ -180,7 +181,8 @@ void Capture::Shared::Merge(Run& run, const std::stop_token& stop) noexcept {
   try {
     detail::MergeOptions options;
     options.frequency = run.clock.frequency;
-    options.read_command_line = environment.read_command_line;
+    run.command_lines = CommandLines();
+    options.command_lines = run.command_lines.get();
     options.await_open_keys = true;
     options.capture_thread = run.starter;
     detail::Merger merger(options, *run.open, run.open->processes, *run.store);
@@ -191,6 +193,7 @@ void Capture::Shared::Merge(Run& run, const std::stop_token& stop) noexcept {
     MergeFailed(run.id);
   }
   // The task holds the run until it is destroyed.
+  run.command_lines.reset();
   run.manifest.reset();
   run.kernel.reset();
   run.open.reset();
@@ -274,6 +277,7 @@ bool Capture::Shared::FinishStore(Run& run, detail::Merger& merger, const Orders
     merger.SettleOpenKeys(missing);
     LogOpenKeys(merger);
   }
+  AwaitCommandLines(run, merger, ordered, stop);  // A process that started just before the stop.
   while (merger.Flush(kFlushRecords)) {
     if (stop.stop_requested() || environment.stop_clock() >= ordered.deadline) {
       return false;

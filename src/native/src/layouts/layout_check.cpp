@@ -305,7 +305,8 @@ Result<void> CheckLoadCountInThisProcess(const PebLoaderOffsets& offsets) {
     return std::unexpected(first.error());
   }
   const auto base = static_cast<std::uint64_t>(std::bit_cast<std::uintptr_t>(first->get()));
-  const ProcessRemoteMemory memory(GetCurrentProcess());
+  const DirectCalls calls;
+  const ProcessRemoteMemory memory(GetCurrentProcess(), calls);
   Result<std::uint64_t> peb = PebOfWidth(GetCurrentProcess(), ProcessWidth::k64);
   if (!peb) {
     return std::unexpected(peb.error());
@@ -340,7 +341,8 @@ Result<void> CheckPebLoaderRow(HANDLE process, const PebLoaderOffsets& offsets, 
   if (!peb) {
     return std::unexpected(peb.error());
   }
-  const ProcessRemoteMemory memory(process);
+  const DirectCalls calls;
+  const ProcessRemoteMemory memory(process, calls);
   Result<std::vector<LoaderEntry>> entries =
       ReadFirstLoaderEntries(memory, *peb, offsets, width, kCheckedEntries);
   if (!entries) {

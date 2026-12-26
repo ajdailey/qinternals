@@ -130,7 +130,9 @@ display form of the NT name, which `nt_name` keeps. The pattern is a substring (
 without case) or a `query::Regex` over the upper-case table, matched against both forms. A row
 without a name, with or without a reason, shows only with `HandleQuery::unnamed`, and the pattern
 does not filter it. A refused pattern fails with `ERROR_INVALID_PARAMETER`; a canceled search with
-`ERROR_CANCELLED`, after any batch already posted.
+`ERROR_CANCELLED`, after any batch already posted. One whose rows take more than 1 GiB (500,000
+handles take some 300 MiB) ends with `ERROR_NOT_ENOUGH_QUOTA` and a text that asks for a narrower
+search; the rows found until then stay.
 
 The pattern compiles once per search, and one `query::Regex::Workspace` serves every name the search
 matches.
@@ -166,7 +168,7 @@ its filters (`ModuleFilter`) show:
 | `mapped_file` | The mapped file's display form when `path` names another file ([Mapped file](#mapped-file)), else empty |
 | `file` | The mapped file as a drive or UNC path, for Open File Location: from the NT path, else the loader path; empty without one |
 | `facts` | The signature and version of the file, for a query with a `check`; null for a row without a file |
-| `failure` | Why the process's modules could not be read. Such a row stands for its process under `failed_processes`, while neither a pattern nor `relocated_only` filters the rows |
+| `failure` | Why the process's modules could not be read, or why some are missing. Such a row stands for its process under `failed_processes`, while neither a pattern nor `relocated_only` filters the rows |
 
 `ModuleSearchResult::system_views` states what the rows leave out of the files mapped into the
 System process: that the views could not be read, with the error, that some may be missing, that
@@ -450,6 +452,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `loaded capture release` | Continuous | `CaptureService::Clear` of a loaded capture |
 | `capture updates` | Continuous | `CaptureService`'s 100 ms timer while a capture runs |
 | `capture-names` | Continuous | `CaptureService`'s terminable `qi-capture-names` thread |
+| `capture-reads` | Continuous | `CaptureService`'s terminable `qi-capture-reads` thread: the command lines of other processes |
+| `capture command lines` | Continuous | `capture::Capture`: the task that asks for them |
 | `handle search` | Busy | `HandleService::Search` with a busy guard: Search, Refresh |
 | `handle refresh` | Continuous | `HandleService::Search` without one: Auto-refresh, the lower pane |
 | `handle sort` | Busy | `HandleService::Sort` with a busy guard: a header click, Show NT Paths |
@@ -479,6 +483,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `qi startup` | Continuous | `qi --version`: `startup::Start` and the About facts |
 | `qi handles startup` | Continuous | `qi handles`: `startup::Start`, the probes and `MakeHandleService` |
 | `qi modules startup` | Continuous | `qi modules`: `startup::Start`, the probes and `MakeModuleService` |
+| `qi process-reads`, `qinternals process-reads` | Continuous | The program's terminable `qi-process-reads` thread: reads of other processes' memory |
 | `qinternals log` | Continuous | `qinternals.exe`'s log writer thread |
 | `qinternals startup` | Continuous | `qinternals.exe`'s start-up before any window ([startup README](../startup/README.md#start)) |
 | `icon cache` | Continuous | `MainWindow::RequestIcons`: the UI icons for a new DPI |
@@ -528,6 +533,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `AbandonableCallTest` | The answer, also after the waiting task gave up (its process is closed); no call after a stop; what the call holds released before the answer |
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
+| `FoundBytesTest` | The memory limit of the rows found |
 | `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, one with a check and its progress, a loaded DLL renamed behind its path, the timer; the two `ntdll.dll` files of a 32-bit child |
 | `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks; what is missing of System's mapped files, and nothing for a query that leaves them out |
 | `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest`, `CaptureLoadTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file; a loaded capture's state, its CSV and its second save, a failed and a canceled load, a clear and a start after one, the facts in a recording's file |
@@ -547,7 +553,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `NetworkServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's loopback listener with its owner, busy, with the busy count back to 0; the watch until stopped, and a snapshot read across a stop reaching no later watch (a gated `EndpointSource`); `Arrange`; a loopback address answered without a lookup |
 | `EventRatesTest` | Planted time stamps and arrivals: a steady stream in batches 1.1 to 2.1 s late at one rate in every update, each byte in one interval, slice edges included, an event later than the wait in no rate, an update that closes no slice, slices out of order, the first interval from the session's start |
 | `NetworkCountersTest` | Over Kernel-Network payloads built and decoded as the consumer decodes them, 100,000 events: sums per key, packets without the zero-size events, one connection's counts under its ESTABLISHED and TIME_WAIT rows, a UDP socket on any address, an IPv4-mapped row, the rates by event time, unknown before the first interval, the key limit; the sums and rates per PID, TCP and UDP, no rate for a process that began after the rate's first byte, the PID limit; 127.0.0.1, 127.255.255.254, `::1` and `::ffff:127.0.0.1` counted by key and not per PID, 10.0.0.1 and an IPv6 address of another host per PID |
-| `DiskCountersTest`, `DiskCountingTest` | Over planted events: the sums and rates per PID, read and write; one start over 50 hides and shows of the Processes tab; unelevated, no start; an unknown event layout ending the counting once, unavailable with one WARN; the WARN and each task name the disk counters; a PID used again starts at 0; a clock set back keeps a running process's rate |
+| `DiskCountersTest`, `DiskCountingTest` | Over planted events: the sums and rates per PID, read and write; one start over 50 hides and shows of the Processes tab; unelevated, no start; an event that does not decode counted as lost while the others count, and unavailable with one WARN while none decodes; the WARN and each task name the disk counters; a PID used again starts at 0; a clock set back keeps a running process's rate |
 | `NetworkOrderTest`, `NetworkTextTest`, `NetworkViewSettingTest` | The arrangement's sort either way with equal rows in key order and a counter column from the request's counts; the shared endpoint text and each counter status's cell; the `network.` keys read back, the defaults written as no key, an unknown column and a bad sort left out |
 | `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; the last `Stop` after its task and step 4 stop it; a second `Count` keeps it; a start of an earlier show delivers nothing to the next; a start that hangs leaves the stop to go by name within the bound; two subscribers on one session, a hide of one keeping it; a hand-over before the drain keeping it and its counts; a `Stop` after the Dispatcher closed leaving the stop to step 4; each task names the network counters |
 | `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way per connection, and none in this process's traffic; one session, started once, across a hand-over; no session of this process after the last `Stop`'s task, the shutdown, a failed consumer, and no `qi-etw-network` thread; a shutdown during the start, in a child process with a 500 ms join bound: the survivor WARN, one stop by name with its WARN, and no session after (a session the child left is stopped by name and fails the test) |

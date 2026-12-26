@@ -115,17 +115,20 @@ TEST_F(DiskCountingTest, APidUsedAgainStartsAtZero) {
 }
 
 // The system's CounterSource over a fake session, whose trace delivers a read of a layout the
-// decoder does not know, twice, then one it reads.
+// decoder does not know, twice, then with `one_known` one it reads.
 class DiskSourceTest : public DiskCountingTest {
  public:
   // `after` runs on the consumer thread once the events are delivered, before the trace ends.
-  std::unique_ptr<CounterSource<etw::DiskEvent>> Source(std::function<void()> after = {}) {
+  std::unique_ptr<CounterSource<etw::DiskEvent>> Source(std::function<void()> after = {},
+                                                        bool one_known = true) {
     auto backend = std::make_unique<capture::test::FakeBackend>(calls_);
     trace_ = backend->manifest_source;  // Every session but the capture's kernel one opens it.
-    trace_->DeliverAtStop([after = std::move(after)](native::EtwEventSink& sink) {
+    trace_->DeliverAtStop([after = std::move(after), one_known](native::EtwEventSink& sink) {
       sink.OnEvent(ReadOf(1));
       sink.OnEvent(ReadOf(1));
-      sink.OnEvent(ReadOf(0));
+      if (one_known) {
+        sink.OnEvent(ReadOf(0));
+      }
       if (after) {
         after();
       }
@@ -156,31 +159,54 @@ class DiskSourceTest : public DiskCountingTest {
   std::shared_ptr<capture::test::FakeSource> trace_;
 };
 
-TEST_F(DiskSourceTest, AnUnknownLayoutEndsTheCountingOnce) {
+TEST_F(DiskSourceTest, AnEventNotDecodedIsCountedAndTheNextOnesCount) {
   const auto source = Source([this] { delivered_.set_value(seen_); });
   const Result<std::unique_ptr<CounterRun>> run = source->Start(
       [this](const etw::DiskEvent& /*event*/, std::int64_t /*timestamp*/) { ++seen_.events; },
       [this](const Error& error) { seen_.ends.push_back(error); });
   ASSERT_TRUE(run.has_value());
+  const std::uint64_t before = (*run)->Lost().value_or(0);
   trace_->Drain();
   std::future<Seen> result = delivered_.get_future();
   ASSERT_EQ(result.wait_for(kCountingBound), std::future_status::ready);
   const Seen at_end = result.get();
-  EXPECT_EQ(at_end.events, 0) << "an event after the unknown one";
-  EXPECT_EQ(at_end.ends, std::vector<Error>{etw::DecodeKernelDisk(ReadOf(1)).error()});
+  EXPECT_EQ(at_end.events, 1);
+  EXPECT_TRUE(at_end.ends.empty());
+  EXPECT_EQ((*run)->Lost().value_or(0), before + 2);
+  EXPECT_EQ((*run)->Undecoded(), std::nullopt) << "one was decoded";
 }
 
-// The column and the notice say so instead of showing no activity.
-TEST_F(DiskSourceTest, AnUnknownLayoutIsUnavailable) {
-  DiskCounting counting(workers_, dispatcher_, log_, Source());
-  Count(counting, kProcesses);
+// While none is decoded the counts say so instead of showing no activity, and count once one is.
+TEST_F(DiskCountingTest, NothingDecodedIsUnavailableUntilAnEventIs) {
+  const Error unknown = Error::Win32(13, L"mock layout");
+  const auto counting = Make();
+  Count(*counting, kProcesses);
   ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
-  trace_->Drain();
+  {
+    const std::scoped_lock lock(record_->mutex);
+    record_->undecoded = unknown;
+  }
   ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kUnavailable); }));
-  EXPECT_EQ(updates_.back().error, etw::DecodeKernelDisk(ReadOf(1)).error());
-  EXPECT_EQ(log_.Count(L"disk counters unavailable: on this Windows build"), 1U);
-  EXPECT_EQ(log_.Count(L"WARN"), 1U);
-  EXPECT_TRUE(calls_->Came(L"close capture")) << "the session's trace";
+  EXPECT_EQ(updates_.back().error, unknown);
+  {
+    const std::scoped_lock lock(record_->mutex);
+    record_->undecoded.reset();
+  }
+  ASSERT_TRUE(DrainUntil([this] { return LastIs(CounterStatus::kCounting); }));
+  EXPECT_EQ(updates_.back().error, std::nullopt);
+  EXPECT_EQ(log_.Count(L"unavailable: mock layout"), 1U);
+}
+
+TEST_F(DiskSourceTest, AnUnknownLayoutIsTheReasonNothingIsCounted) {
+  const auto source = Source([this] { delivered_.set_value(seen_); }, false);
+  const Result<std::unique_ptr<CounterRun>> run =
+      source->Start([](const etw::DiskEvent& /*event*/, std::int64_t /*timestamp*/) {},
+                    [](const Error& /*error*/) {});
+  ASSERT_TRUE(run.has_value());
+  EXPECT_EQ((*run)->Undecoded(), std::nullopt);
+  trace_->Drain();
+  ASSERT_EQ(delivered_.get_future().wait_for(kCountingBound), std::future_status::ready);
+  EXPECT_EQ((*run)->Undecoded(), etw::DecodeKernelDisk(ReadOf(1)).error());
 }
 
 }  // namespace

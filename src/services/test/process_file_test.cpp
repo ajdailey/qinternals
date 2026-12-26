@@ -27,6 +27,7 @@
 #include "qi/test_support/result_value.h"
 #include "qi/test_support/scoped_temp_dir.h"
 #include "qi/test_support/suspended_child.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/workers.h"
 
 namespace qi::services {
@@ -63,7 +64,8 @@ TEST(ProcessFileTest, ASnapshotBeforeARenameGivesTheFileTheProgramRuns) {
 
   test_support::RecordingLogSink log;
   workers::Workers workers({}, log);
-  enrich::Enricher enricher(workers, std::make_shared<enrich::SystemFiles>());
+  enrich::Enricher enricher(workers, std::make_shared<enrich::SystemFiles>(
+                                         std::make_shared<workers::DirectProcessReads>()));
   const auto facts_of = [&enricher](const CheckedFile& file) {
     enrich::test::Answer answer;
     static_cast<void>(enricher.Request({.file = detail::TargetOf(file),

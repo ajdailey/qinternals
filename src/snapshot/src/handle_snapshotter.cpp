@@ -6,6 +6,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <ratio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,17 @@
 #include "probe_choice.h"
 
 namespace qi::snapshot {
+namespace {
+
+// The system time in the unit of ProcessKey::create_time: 100 ns since 1601.
+[[nodiscard]] std::uint64_t FileTimeNow() {
+  using FileTime = std::chrono::duration<std::uint64_t, std::ratio<1, 10'000'000>>;
+  constexpr std::chrono::seconds kFrom1601To1970{11'644'473'600};
+  const auto now = std::chrono::system_clock::now().time_since_epoch() + kFrom1601To1970;
+  return std::chrono::duration_cast<FileTime>(now).count();
+}
+
+}  // namespace
 
 const HandleProcess* FindHandleProcess(const HandleSnapshot& snapshot, std::uint32_t pid) {
   const auto found = std::ranges::lower_bound(
@@ -45,6 +57,7 @@ Result<std::shared_ptr<const HandleSnapshot>> HandleSnapshotter::Take(const std:
   const auto canceled = [] {
     return std::unexpected(Error::Win32(kErrorCancelled, L"handle snapshot canceled"));
   };
+  const std::uint64_t before = FileTimeNow();
   Result<native::SystemHandleList> table = table_->Read();
   if (!table) {
     return std::unexpected(table.error());
@@ -56,6 +69,7 @@ Result<std::shared_ptr<const HandleSnapshot>> HandleSnapshotter::Take(const std:
   if (!raw) {
     return std::unexpected(raw.error());
   }
+  const std::uint64_t after = FileTimeNow();
   auto snapshot = std::make_shared<HandleSnapshot>();
   snapshot->taken = std::chrono::system_clock::now();
   snapshot->buffer_bytes = table->buffer_bytes;
@@ -81,6 +95,12 @@ Result<std::shared_ptr<const HandleSnapshot>> HandleSnapshotter::Take(const std:
   snapshot->rows.reserve(table->handles.size());
   for (const native::SystemHandle& handle : table->handles) {
     const HandleProcess* process = FindHandleProcess(*snapshot, handle.pid);
+    // A process created during the two reads can have the PID of the one that had the handle. A
+    // later time than `after` is the clock set back, not a new process.
+    if (process != nullptr && process->key.create_time > before &&
+        process->key.create_time <= after) {
+      process = nullptr;
+    }
     snapshot->rows.push_back(HandleRow{
         .process = ProcessKey{.pid = handle.pid,
                               .create_time = process != nullptr ? process->key.create_time : 0},

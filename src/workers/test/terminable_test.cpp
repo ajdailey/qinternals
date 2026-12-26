@@ -8,11 +8,14 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <thread>
+#include <utility>
 
+#include "qi/common/expected.h"
 #include "qi/native/threads.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/qi_threads.h"
@@ -152,6 +155,101 @@ TEST(TerminableTest, ShutdownEndsABlockedCall) {
   EXPECT_EQ(log.Count(L"still running"), 0U);
   EXPECT_EQ(CallQuick(worker), CallOutcome::kStopped);
   EXPECT_TRUE(test_support::QiThreadsAfter(milliseconds(5000)).empty());
+}
+
+// The kernel can write to what the call uses until its thread has ended.
+TEST(TerminableTest, WhatAnAbandonedCallWritesToLivesAsLongAsItsThread) {
+  RecordingLogSink log;
+  Workers workers({}, log);
+  TerminableWorker& worker = workers.Terminable(L"test-names", kShortDeadline);
+  auto written = std::make_shared<int>(0);
+  const std::weak_ptr<int> kept = written;
+  EXPECT_EQ(
+      worker.Call([](InCall& in_call) { in_call.Run([]() noexcept {}); }, std::nullopt, written),
+      CallOutcome::kCompleted);
+  EXPECT_EQ(kept.use_count(), 1) << "a completed call keeps nothing";
+  EXPECT_EQ(
+      worker.Call(
+          [](InCall& in_call) { in_call.Run([]() noexcept { native::ParkCurrentThread(); }); },
+          std::nullopt, std::exchange(written, nullptr)),
+      CallOutcome::kAbandoned);
+  EXPECT_EQ(kept.expired(), log.Count(L"its thread ends when the system call does") == 0);
+  workers.Shutdown(Trigger::kRunEnd);
+}
+
+// Each step has the whole deadline: many short ones run past it, and the call is whole.
+TEST(TerminableTest, ACallOfManyStepsIsNotEndedBetweenThem) {
+  constexpr int kSteps = 40;
+  RecordingLogSink log;
+  Workers workers({}, log);
+  TerminableWorker& worker = workers.Terminable(L"test-reads", kShortDeadline);
+  int ran = 0;
+  EXPECT_EQ(worker.CallSteps(
+                [&ran](const Steps& steps) {
+                  for (int i = 0; i < kSteps; ++i) {
+                    if (steps.Run([] { std::this_thread::sleep_for(milliseconds(2)); })) {
+                      ++ran;
+                    }
+                  }
+                },
+                {}),
+            CallOutcome::kCompleted);
+  EXPECT_EQ(ran, kSteps);
+  EXPECT_EQ(worker.abandoned(), 0U);
+  workers.Shutdown(Trigger::kRunEnd);
+}
+
+TEST(TerminableTest, AStepThatDoesNotReturnAbandonsTheCall) {
+  RecordingLogSink log;
+  Workers workers({}, log);
+  TerminableWorker& worker = workers.Terminable(L"test-reads", kShortDeadline);
+  std::atomic<int> after{0};
+  EXPECT_EQ(worker.CallSteps(
+                [&after](const Steps& steps) {
+                  static_cast<void>(steps.Run([] {}));
+                  static_cast<void>(steps.Run([] { native::ParkCurrentThread(); }));
+                  ++after;
+                },
+                {}),
+            CallOutcome::kAbandoned);
+  EXPECT_EQ(after.load(), 0);
+  EXPECT_EQ(log.Count(L"INFO qi-test-reads: call abandoned after 50 ms"), 1U);
+  EXPECT_EQ(CallQuick(worker), CallOutcome::kCompleted);
+  workers.Shutdown(Trigger::kRunEnd);
+  EXPECT_EQ(log.Count(L"still running"), 0U);
+}
+
+// The call itself ends: what it did until then is whole.
+TEST(TerminableTest, NoStepRunsOnceTheCallIsStoppedOrItsTimeIsSpent) {
+  constexpr milliseconds kStep{3};
+  constexpr milliseconds kMost{2};
+  RecordingLogSink log;
+  Workers workers({}, log);
+  TerminableWorker& worker = workers.Terminable(L"test-reads");
+  std::stop_source stop;
+  stop.request_stop();
+  std::uint32_t stopped = 0;
+  EXPECT_EQ(worker.CallSteps(
+                [&stopped](const Steps& steps) {
+                  if (const Result<void> run = steps.Run([] {}); !run) {
+                    stopped = run.error().code();
+                  }
+                },
+                stop.get_token()),
+            CallOutcome::kCompleted);
+  EXPECT_EQ(stopped, 1223U);  // ERROR_CANCELLED
+  std::uint32_t spent = 0;
+  EXPECT_EQ(worker.CallSteps(
+                [&](const Steps& steps) {
+                  EXPECT_TRUE(steps.Run([&] { std::this_thread::sleep_for(kStep); }));
+                  if (const Result<void> run = steps.Run([] {}); !run) {
+                    spent = run.error().code();
+                  }
+                },
+                {}, kMost),
+            CallOutcome::kCompleted);
+  EXPECT_EQ(spent, 1460U);  // ERROR_TIMEOUT
+  workers.Shutdown(Trigger::kRunEnd);
 }
 
 }  // namespace

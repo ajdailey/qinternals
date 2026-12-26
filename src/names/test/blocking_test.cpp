@@ -128,6 +128,30 @@ TEST_F(BlockingTest, APendingPipeReadGivesThePendingIoReason) {
   workers().Shutdown(workers::Trigger::kRunEnd);
 }
 
+// Another handle to an object whose query was given up costs no second deadline.
+TEST_F(BlockingTest, AnotherHandleToAPendingObjectIsNotQueried) {
+  const auto pipe = std::make_shared<PipeFixture>();
+  wil::unique_handle second;
+  ASSERT_NE(DuplicateHandle(GetCurrentProcess(), pipe->read.get(), GetCurrentProcess(),
+                            second.put(), 0, FALSE, DUPLICATE_SAME_ACCESS),
+            FALSE);
+  static_cast<void>(
+      workers().Dedicated(L"fixture", [pipe](const std::stop_token& /*stop*/) { pipe->Hold(); }));
+  const std::shared_ptr<const snapshot::HandleSnapshot> taken = TakeSnapshot();
+  const std::optional<HandleRef> first = RefOf(*taken, pipe->read.get());
+  const std::optional<HandleRef> other = RefOf(*taken, second.get());
+  ASSERT_TRUE(first && other);
+  EXPECT_EQ(first->object, other->object);
+  NameResolver resolver(ChooseNameSources(AvailableReport(), worker()), NamesOf(taken),
+                        test::LocalAccounts());
+  EXPECT_TRUE(ResolvesPending(resolver, *first));
+  const std::uint64_t abandoned = worker().abandoned();
+  EXPECT_EQ(resolver.Resolve(*other, std::stop_token()).reason, NameReason::kPendingIo);
+  EXPECT_EQ(worker().abandoned(), abandoned);
+  pipe->Release();
+  workers().Shutdown(workers::Trigger::kRunEnd);
+}
+
 TEST_F(BlockingTest, APendingDirectoryWaitGivesThePendingIoReason) {
   const ScopedTempDir directory;
   auto watched = std::make_shared<wil::unique_hfile>(
@@ -165,7 +189,8 @@ TEST_F(BlockingTest, ThreeHundredTerminationsLeaveNoThreadOrHandle) {
   const std::shared_ptr<const snapshot::HandleSnapshot> taken = TakeSnapshot();
   const std::optional<HandleRef> found = RefOf(*taken, pipe->read.get());
   ASSERT_TRUE(found);
-  const HandleRef ref = *found;
+  HandleRef ref = *found;
+  ref.object = 0;  // Each resolve queries: the resolver remembers no object.
   NameResolver resolver(ChooseNameSources(AvailableReport(), worker()), NamesOf(taken),
                         test::LocalAccounts());
   ASSERT_TRUE(ResolvesPending(resolver, ref));
@@ -194,7 +219,8 @@ TEST_F(BlockingTest, AShutdownWithABlockedQueryEndsItInTime) {
   const std::shared_ptr<const snapshot::HandleSnapshot> taken = TakeSnapshot();
   const std::optional<HandleRef> found = RefOf(*taken, pipe->read.get());
   ASSERT_TRUE(found);
-  const HandleRef ref = *found;
+  HandleRef ref = *found;
+  ref.object = 0;  // Each resolve queries: the resolver remembers no object.
   NameResolver resolver(ChooseNameSources(AvailableReport(), worker()), NamesOf(taken),
                         test::LocalAccounts());
   ASSERT_TRUE(ResolvesPending(resolver, ref));

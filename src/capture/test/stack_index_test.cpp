@@ -75,6 +75,35 @@ TEST(StackIndexTest, PartsWithOneHashAreToldApart) {
   }
 }
 
+// Stacks whose last address undoes a multiplication by a fixed odd number, so that a hash of such
+// steps alone ends the same for all.
+TEST(StackIndexTest, ChosenAddressesDoNotShareSlots) {
+  constexpr std::uint64_t kMultiplier = 0x9E37'79B9'7F4A'7C15;
+  constexpr unsigned kHalf = 32;
+  constexpr std::uint64_t kModules = 7;
+  constexpr std::uint64_t kEnd = 0x1234'5678'0000'0055;
+  constexpr std::uint32_t kStacks = 2000;
+  constexpr std::size_t kMostProbes = 64;
+  const auto step = [](std::uint64_t hash, std::uint64_t address) {
+    return (hash ^ (hash >> kHalf) ^ address) * kMultiplier;
+  };
+  const auto stack = [&step](std::uint32_t number) {
+    const std::uint64_t first = kApart + number;
+    const std::uint64_t hash = step(kModules * kMultiplier, first);
+    return std::array<std::uint64_t, 2>{first, hash ^ (hash >> kHalf) ^ kEnd};
+  };
+  StackIndex index(kMost);
+  for (std::uint32_t number = 0; number < kStacks; ++number) {
+    const auto addresses = stack(number);
+    const StackIndex::Key key{.modules = kModules, .addresses = addresses};
+    ASSERT_LT(index.ProbesOf(key), kMostProbes) << number;
+    index.Add(key, Frames{number, number});
+  }
+  const auto last = stack(kStacks - 1);
+  EXPECT_EQ(Found(index, {.modules = kModules, .addresses = last}),
+            (Frames{kStacks - 1, kStacks - 1}));
+}
+
 // Parts of the greatest length and of one frame, by turns, so that blocks end short.
 TEST(StackIndexTest, AFullIndexTakesNoMoreAndKeepsWhatItHas) {
   constexpr std::size_t kBound = std::size_t{256} << 10;

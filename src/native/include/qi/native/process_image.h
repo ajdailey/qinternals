@@ -6,13 +6,15 @@
 
 #include "qi/common/expected.h"
 #include "qi/native/files.h"
+#include "qi/native/system_calls.h"
 
 namespace qi::native {
 
 // The base of the main image of `process` (a process HANDLE with PROCESS_QUERY_LIMITED_INFORMATION
 // and PROCESS_VM_READ): PEB.ImageBaseAddress of the native PEB, which a WOW64 process has too.
 // Fails with ERROR_NOT_SUPPORTED on a Windows build without a PEB layout row.
-[[nodiscard]] Result<std::uint64_t> QueryImageBase(void* process);
+// The process can hold the read up: `calls` makes it.
+[[nodiscard]] Result<std::uint64_t> QueryImageBase(void* process, const SystemCalls& calls);
 
 // Flags the kernel keeps for a process (PROCESS_EXTENDED_BASIC_INFORMATION).
 struct ProcessFlags {
@@ -25,8 +27,9 @@ struct ProcessFlags {
 [[nodiscard]] Result<ProcessFlags> QueryProcessFlags(void* process);
 
 // The bytes of `process`'s memory at `range` (ReadProcessMemory, from range.offset, range.count of
-// them); fails unless every byte is read.
-[[nodiscard]] Result<std::vector<std::byte>> ReadProcessRange(void* process, ByteRange range);
+// them); fails unless every byte is read. The process can hold the read up: `calls` makes it.
+[[nodiscard]] Result<std::vector<std::byte>> ReadProcessRange(void* process, ByteRange range,
+                                                              const SystemCalls& calls);
 
 // The memory region of a process at an address.
 struct MemoryRegion {

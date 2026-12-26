@@ -13,7 +13,8 @@ reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` 
 |---|---|
 | `workers.h` | `Workers`, `Config`, `Pool`, `Priority`, `AtStop`, `TimerHandle` |
 | `operation.h` | `OperationHandle`, `OperationStatus` |
-| `terminable.h` | `TerminableWorker`, `InCall`, `CallOutcome` |
+| `terminable.h` | `TerminableWorker`, `InCall`, `Steps`, `CallOutcome` |
+| `process_reads.h` | `ProcessReads`, `BoundedProcessReads`, `DirectProcessReads`, `WasGivenUp` |
 | `shutdown.h` | `Trigger`, `TriggerFor`, `Phase`, `kShutdownIncompleteExitCode` |
 | `dispatcher.h` | `Dispatcher`, `TaskName` |
 | `console_dispatcher.h` | `ConsoleDispatcher`, the dispatcher of `qi.exe` |
@@ -32,7 +33,7 @@ reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` 
 | `qi-<role>` | `Dedicated(role)`, for a loop that blocks: the ETW consumers `qi-etw-<kind>` in `ProcessTrace` (`etw`): `qi-etw-network` (`services`), `qi-etw-manifest` and `qi-etw-kernel` (`capture`), `qi-etw-rundown` (`snapshot`, through `etw`); the capture's `qi-capture-merge` and `qi-capture-flush` | Its task returns |
 | `qi-<role>` | `DedicatedUntilRelease(role)`, for a thread the other shutdown steps log through: the log writer `qi-log` | [After step 5](#after-step-5) |
 | `qi-<role>` | `DedicatedAbandonable(role)`, for a call that can block past the join bound and must not be terminated: the account-name lookups `qi-sid` (`history`) and `qi-token-sid` (`services`, the handle search's token names), the administrator prompt `qi-elevate` and Open File Location `qi-file-location` (both `services`), the signature checks `qi-verify-<n>`, up to 4, and the address-name lookups `qi-dns-<n>`, up to 4 (both `enrich`) | [After step 5](#after-step-5), or with the process |
-| `qi-<role>` | `Terminable(role)`, for a call that can block without end: the name queries `qi-names` (`services`) | Shutdown step 2, or `TerminateThread` at its deadline |
+| `qi-<role>` | `Terminable(role)`, for a call that can block without end: the name queries `qi-names` (`services`), the reads of other processes' memory `qi-process-reads` (`apps`) and `qi-capture-reads` (`services`) | Shutdown step 2, or `TerminateThread` at its deadline |
 | `qi-timer` | The first `Every` | Shutdown step 1 |
 | `qi-watchdog` | `DispatchWatchdog`, in `qinternals.exe` under `-d debug` or finer | Shutdown step 2 |
 
@@ -91,17 +92,35 @@ with pending synchronous I/O) on a dedicated thread. The call wraps the system c
 `InCall::Run`; what it wraps must not throw, allocate or take a lock. `Run` runs at most once per
 call, since the deadline is armed once: a second `Run` does not run and fails the call.
 
-The deadline (default 250 ms; a call can shorten its own) starts when the call enters
-`InCall::Run`. Past it the thread is
-ended with `TerminateThread`, a replacement thread starts, INFO is logged and the call returns
-`kAbandoned`. A call that has not entered is never ended, however long it runs: a thread in start-up
-or outside the call can hold the loader or heap lock, and ending it hangs every later thread start
-in the loader.
+The deadline (default 250 ms; a call can shorten its own) starts when the call enters `InCall::Run`.
+Past it the thread is ended with `TerminateThread`, a replacement thread starts, INFO is logged and
+the call returns `kAbandoned`. The wait for the thread's end is 250 ms: a thread inside a kernel
+call that does not return runs on until it does, outside the join, and the worker keeps what the
+call writes to (`written`) until then. At 256 such threads no replacement starts, and each later
+call is `kRefused` until one has ended. A call that has not entered is never ended, however long it
+runs: a thread in start-up or outside the call can hold the loader or heap lock, and ending it hangs
+every later thread start in the loader.
 
 `Run` enters and leaves with a compare-and-swap on the call state, and the caller ends the thread
 only after winning that swap. A thread that leaves after the caller won parks in `Leave` until it is
 ended, so it is never ended holding a lock. The entered and done signals are kernel events:
 `SetEvent` is one system call, so a thread ended inside it holds no user-mode lock.
+
+`CallSteps` runs a function that makes many system calls and allocates between them, such as a walk
+of another process's memory. Each call goes through `Steps::Run`, which has the deadline for itself;
+the thread is ended only inside one. What `Steps::Run` wraps has the same rules as above. A thread
+ended there leaks what the function holds. After a stop, or 5 s of calls in all, `Steps::Run` makes
+no more of them and fails, and the function returns.
+
+### Reads of other processes
+
+A read of another process's memory waits for a page as long as the page's provider does not answer:
+a file on a server, or a page another program supplies. `ReadProcessMemory` and the command line
+query of another process therefore run through a `ProcessReads`. `BoundedProcessReads` runs them on
+a terminable thread with 1 s a system call (250 ms for the capture's command lines). A process whose
+read was given up is not read again for 60 s, at most 1,024 processes at a time. `DirectProcessReads` runs them on the
+calling thread, for this process and its own children. A failure for which `WasGivenUp` holds says
+nothing about the memory: do not report it as a difference or an unreadable page.
 
 ## Shutdown
 
@@ -169,7 +188,7 @@ A survivor is never joined. Returning from `main` would run static destructors a
 the survivor holds state.
 
 The bound is the sum: `Config::join_bound` (5 s), the longest terminable deadline (250 ms with
-`qi-names`, 0 without a terminable worker), the survivor stack captures, steps 4 and 5, and
+`qi-names`, 1 s with `qi-process-reads`, 0 without a terminable worker), the survivor stack captures, steps 4 and 5, and
 `Config::release_bound` (500 ms), once more while an abandonable call is blocked. The code enforces
 each part, not the total.
 
@@ -219,7 +238,8 @@ the test instead of hanging it.
 | `ThreadRegistryTest`, `ShutdownPriorityTest` | Over a counted raise: a join raises its threads before it waits and again while they run, not the abandonable ones, also while another thread holds the registry's lock; a failed raise is one DEBUG line; the first raise comes after the stop request |
 | `TaskWrapperTest` | A task whose stop came first is skipped, or runs as a `DedicatedUntilRelease` task does |
 | `PoolTest` | A task still queued at the stop runs only with `AtStop::kRun`, and not in background mode; a thread that cannot start neither runs a refused task later nor stops an `Every` entry |
-| `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended; a call shortens its deadline and does not lengthen it. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report |
+| `TerminableTest` | A blocked call is abandoned and its thread replaced, and a call that has not entered is never ended; a call shortens its deadline and does not lengthen it. Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of a normal report; a call of many steps is ended inside one that blocks and not between them, and makes none after a stop or its time; a thread whose end does not come within the bound is left, and calls are refused past the most of those |
+| `ProcessReadsTest` | A read given up fails as such, and its process rests while others are read; the end of the rest; the bound of resting processes; a stop |
 | `ShutdownTest` | Step order, the same steps for every trigger, later calls, stop during work, and a stop that comes before a dedicated thread first runs. In a child process: Ctrl+C and Ctrl+Break, join expiry with exit code 70 within 6 s, also with the loader lock held, and the sessions stopped within 5 s of a console close, a logoff, a system shutdown and `WM_ENDSESSION` |
 | `AbandonableTest` | A blocked abandonable thread is left running without a WARN, and writes nothing once the `LogSink` is gone |
 | `StackCaptureLockTest` | The walker does not wait on a heap lock another thread holds, the module list and capture not on a held loader lock, nor `Submit` on the loader lock. Allocations are counted in Debug only |
