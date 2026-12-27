@@ -33,9 +33,9 @@ class FrontList {
   // The items held, dropped ones whose places were not given back included.
   [[nodiscard]] std::size_t Places() const noexcept { return items_.size(); }
 
-  void Insert(Iterator before, T item) { items_.insert(before, std::move(item)); }
+  void Insert(const Iterator& before, T item) { items_.insert(before, std::move(item)); }
   // Drops the items before `first`.
-  void DropBefore(Iterator first) {
+  void DropBefore(const Iterator& first) {
     for (auto item = begin(); item != first; ++item) {
       *item = T{};
       ++dropped_;

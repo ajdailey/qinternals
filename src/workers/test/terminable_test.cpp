@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <stop_token>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "qi/common/expected.h"
@@ -206,12 +207,11 @@ TEST(TerminableTest, ACallAfterAnAbandonedOneIsNotEndedBeforeItsFirstStep) {
   RecordingLogSink log;
   Workers workers({}, log);
   TerminableWorker& worker = workers.Terminable(L"test-reads", kShortDeadline);
-  EXPECT_EQ(worker.CallSteps(
-                [](const Steps& steps) {
-                  static_cast<void>(steps.Run([] { native::ParkCurrentThread(); }));
-                },
-                {}),
-            CallOutcome::kAbandoned);
+  EXPECT_EQ(
+      worker.CallSteps(
+          [](const Steps& steps) { std::ignore = steps.Run([] { native::ParkCurrentThread(); }); },
+          {}),
+      CallOutcome::kAbandoned);
   bool ran = false;
   EXPECT_EQ(worker.CallSteps(
                 [&ran](const Steps& steps) {
@@ -300,8 +300,8 @@ TEST(TerminableTest, AStepThatDoesNotReturnAbandonsTheCall) {
   std::atomic<int> after{0};
   EXPECT_EQ(worker.CallSteps(
                 [&after](const Steps& steps) {
-                  static_cast<void>(steps.Run([] {}));
-                  static_cast<void>(steps.Run([] { native::ParkCurrentThread(); }));
+                  std::ignore = steps.Run([] {});
+                  std::ignore = steps.Run([] { native::ParkCurrentThread(); });
                   ++after;
                 },
                 {}),

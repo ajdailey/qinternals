@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <stop_token>
+#include <tuple>
 
 #include "qi/common/expected.h"
 #include "qi/common/process_key.h"
@@ -34,12 +35,12 @@ class ProcessReadsTest : public ::testing::Test {
 
   // The error of a read of `process` whose system call never returns.
   [[nodiscard]] static std::uint32_t Hold(ProcessReads& reads, const ProcessKey& process) {
-    const Result<void> run =
-        reads.Run(process,
-                  [](const SystemCalls& calls) {
-                    static_cast<void>(calls.Run([] { native::ParkCurrentThread(); }));
-                  },
-                  {});
+    const Result<void> run = reads.Run(process,
+                                       [](const SystemCalls& calls) {
+                                         std::ignore =
+                                             calls.Run([] { native::ParkCurrentThread(); });
+                                       },
+                                       {});
     return run ? 0 : run.error().code();
   }
   // Whether a read of `process` ran.

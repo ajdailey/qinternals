@@ -349,7 +349,7 @@ TEST(ManifestDecodersTest, UnknownEventsLeaveTheKnownOnesTheirLayouts) {
   constexpr std::uint16_t kFirstUnknown = 1000;
   constexpr std::uint16_t kUnknown = 5000;
   EventBuilder built = FileOperation();
-  const native::EtwLayout layout = built.layout();
+  const native::EtwLayout& layout = built.layout();
   etw::SchemaCache schemas([&layout](const native::EtwEvent& event) -> Result<native::EtwLayout> {
     if (event.id >= kFirstUnknown) {
       return std::unexpected(Error::Win32(kErrorNotFound, L"mock lookup"));
