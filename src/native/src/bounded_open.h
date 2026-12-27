@@ -70,10 +70,10 @@ struct Renaming {
 [[nodiscard]] NTSTATUS SetName(const Renaming& renaming);
 
 // SetName within `folder`, not null, which holds the file. ERROR_SUCCESS or the Win32 error:
-// `in_use` while another program has the file to be replaced open or mapped as an image, whatever its
-// access, // ERROR_ALREADY_EXISTS for a taken name without `replace`. A file to be replaced is first opened
-// without sharing, so that one with an opportunistic lock does not hold the rename up; a lock taken
-// between the two calls still can.
+// `in_use` while another program has the file to be replaced open or mapped as an image, whatever
+// its access, ERROR_ALREADY_EXISTS for a taken name without `replace`. A file to be replaced is
+// first opened without sharing, so that one with an opportunistic lock does not hold the rename up;
+// a lock taken between the two calls still can.
 [[nodiscard]] std::uint32_t RenameWithin(const Renaming& renaming);
 
 // Marks the open `file` (DELETE access) for deletion when its handles close.
