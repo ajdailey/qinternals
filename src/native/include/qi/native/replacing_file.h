@@ -84,8 +84,8 @@ class ReplacingFile {
   // file, ERROR_DIRECTORY_NOT_SUPPORTED for a folder, else the error of opening it with DELETE
   // access and no sharing (ERROR_SHARING_VIOLATION for a file another program has open to read,
   // write or delete it, whatever it shares), tried as often as Commit tries its rename. Success
-  // when nothing is there. A program that opens the file later, or has it open or mapped without
-  // such access now, still makes the Commit fail.
+  // when nothing is there. A program that opens the file later, or has it open without such
+  // access or mapped as an image now, still makes the Commit fail.
   [[nodiscard]] Result<void> CheckTarget() const;
   // The space of the file's volume now (GetDiskFreeSpaceExW).
   [[nodiscard]] Result<VolumeSpace> Space() const;
@@ -94,8 +94,8 @@ class ReplacingFile {
   // were written. Flushes the file after each 16 MiB, so that Commit has little left to flush.
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes);
   // Flushes the file and renames it to the path, over a file there. A rename that fails because
-  // another program has that file open or mapped, whatever its access and sharing, or holds an
-  // opportunistic lock on it is tried 10 times, about 280 ms in all, and then
+  // another program has that file open or mapped as an image, whatever its access and sharing, or
+  // holds an opportunistic lock on it is tried 10 times, about 280 ms in all, and then
   // ERROR_SHARING_VIOLATION. `stop` is looked at after the flush and before each try:
   // ERROR_CANCELLED once requested. The last call: after a failure the path is unchanged and the
   // temporary file is deleted.

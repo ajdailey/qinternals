@@ -108,7 +108,9 @@ class ThreadRegistry : public std::enable_shared_from_this<ThreadRegistry> {
   };
 
   void Ended(ThreadEntry* entry);
-  [[nodiscard]] bool Holds(const ThreadEntry* entry);
+  // False only when `entry` is gone. Does not wait for mutex_: a join that waits raises no thread,
+  // and the lock's holder can need the raise.
+  [[nodiscard]] bool CanHold(const ThreadEntry* entry);
   // Without mutex_: a thread in background mode can hold it, and runs on once it is raised.
   void Raise(std::vector<Waited>& waited);
   // Removes entries whose thread has exited, with mutex_ held; the caller joins them after

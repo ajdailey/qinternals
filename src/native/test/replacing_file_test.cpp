@@ -7,6 +7,7 @@
 #include <wil/resource.h>
 #include <windows.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -307,12 +308,15 @@ TEST(ReplacingFileTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
   EXPECT_EQ(guard.Delta(), kUnchanged);
 }
 
-// Neither handle takes part in the share check: the rename alone finds them. The file is in use,
-// which a caller can wait out, and not refused.
-TEST(ReplacingFileTest, ATargetOpenForItsAttributesOrMappedIsInUse) {
+// Neither the handle nor the image takes part in the share check: the rename alone finds them. The
+// file is in use, which a caller can wait out, and not refused. A mapped data view stops no rename.
+TEST(ReplacingFileTest, ATargetOpenForItsAttributesOrMappedAsAnImageIsInUse) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"rows.csv").wstring();
-  ASSERT_TRUE(WriteFileReplacing(path, Bytes("old")));
+  std::array<wchar_t, MAX_PATH> system{};
+  ASSERT_NE(GetSystemDirectoryW(system.data(), MAX_PATH), 0U);
+  const std::filesystem::path image = std::filesystem::path(system.data()) / L"version.dll";
+  ASSERT_TRUE(std::filesystem::copy_file(image, path));
   const auto commit = [&path] {
     Result<ReplacingFile> file = ReplacingFile::Create(path);
     const Result<void> done = file ? file->Commit() : std::unexpected(file.error());
@@ -331,14 +335,14 @@ TEST(ReplacingFileTest, ATargetOpenForItsAttributesOrMappedIsInUse) {
                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     ASSERT_TRUE(reader);
     const wil::unique_handle mapping(
-        CreateFileMappingW(reader.get(), nullptr, PAGE_READONLY, 0, 0, nullptr));
+        CreateFileMappingW(reader.get(), nullptr, PAGE_READONLY | SEC_IMAGE, 0, 0, nullptr));
     ASSERT_TRUE(mapping);
     const wil::unique_mapview_ptr<void> view(MapViewOfFile(mapping.get(), FILE_MAP_READ, 0, 0, 0));
     ASSERT_TRUE(view);
     reader.reset();
     EXPECT_EQ(commit(), DWORD{ERROR_SHARING_VIOLATION});
   }
-  EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
+  EXPECT_EQ(std::filesystem::file_size(path), std::filesystem::file_size(image));
   EXPECT_EQ(commit(), DWORD{ERROR_SUCCESS});
 }
 

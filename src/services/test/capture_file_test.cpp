@@ -25,6 +25,7 @@
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/event_store.h"
 #include "qi/capture/qic_reader.h"
+#include "qi/capture/record_channel.h"
 #include "qi/common/expected.h"
 #include "qi/etw/classic_events.h"
 #include "qi/native/etw_calls.h"
@@ -49,6 +50,9 @@ constexpr std::uint32_t kErrorNetnameGone = 64;  // ERROR_NETNAME_DELETED
 constexpr std::uint32_t kErrorFullDisk = 112;    // ERROR_DISK_FULL
 constexpr std::uint32_t kErrorQuota = 1295;      // ERROR_DISK_QUOTA_EXCEEDED
 constexpr std::uint64_t kRows = 1500;
+// Room for all of them at once.
+constexpr capture::ChannelLimits kRoomForRows{
+    .records = 2048, .bytes = std::size_t{1} << 18, .max_record_bytes = 1024};
 constexpr std::size_t kLongPath = 1000;  // So that a CSV file of the rows takes several writes.
 
 // Which calls of the files made fail, in the order the files are made.
@@ -79,9 +83,11 @@ class CaptureFileTest : public test::CaptureServiceFixture {
         sink.OnEvent(event);
       }
     });
+    capture::CaptureOptions options = capture::test::SmallOptions();
+    options.kernel_channel = kRoomForRows;
     Make(std::move(backend),
          [](std::wstring_view /*nt_path*/) { return std::wstring(kLongPath, L'x'); },
-         {.file_step = std::move(file_step)});
+         {.file_step = std::move(file_step), .options = options});
     path_ = (folder_.path() / name).wstring();
     static_cast<void>(Start({.file = path_}));
     ASSERT_TRUE(Done(started_));

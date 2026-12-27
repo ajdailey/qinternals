@@ -57,10 +57,11 @@ ThreadEntry* ThreadRegistry::Start(std::wstring name, Body body, JoinGroup group
   return entry;  // `exited` joins threads that have already exited: each join returns at once.
 }
 
-bool ThreadRegistry::Holds(const ThreadEntry* entry) {
-  const std::scoped_lock lock(mutex_);
-  return std::ranges::any_of(entries_,
-                             [entry](const ThreadEntry& candidate) { return &candidate == entry; });
+bool ThreadRegistry::CanHold(const ThreadEntry* entry) {
+  const std::unique_lock lock(mutex_, std::try_to_lock);
+  return !lock || std::ranges::any_of(entries_, [entry](const ThreadEntry& candidate) {
+    return &candidate == entry;
+  });
 }
 
 void ThreadRegistry::Ended(ThreadEntry* entry) {
@@ -170,7 +171,7 @@ std::vector<Survivor> ThreadRegistry::JoinUntil(std::chrono::steady_clock::time_
     for (Waited& item : waited) {
       if (item.handle && !item.exited && !item.removed) {
         item.exited = item.handle->WaitForExitUntil(until);
-        item.removed = !item.exited && !Holds(item.entry);
+        item.removed = !item.exited && !CanHold(item.entry);
         waiting = waiting || !(item.exited || item.removed);
       }
     }

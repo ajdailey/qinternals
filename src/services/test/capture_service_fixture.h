@@ -47,12 +47,13 @@ struct Outcome {
   Result<T> result = std::unexpected(Error::Win32(kErrorNoResult, L"no result yet"));
 };
 
-// The clocks and the hooks a test sets; a clock left empty stands, or is the system's.
+// The clocks, the hooks and the options a test sets; a clock left empty stands, or is the system's.
 struct Clocks {
   std::function<std::int64_t()> now{};
   std::function<std::chrono::steady_clock::time_point()> stop{};
   std::function<void()> after_threads_start{};
   std::function<std::uint32_t(native::ReplacingStep)> file_step{};
+  capture::CaptureOptions options = capture::test::SmallOptions();
 };
 
 // A CaptureService over a fake backend on Workers and a ManualDispatcher.
@@ -83,7 +84,7 @@ class CaptureServiceFixture : public capture::test::CaptureFixture {
                          .stop_clock =
                              clocks.stop ? std::move(clocks.stop) : &std::chrono::steady_clock::now,
                          .after_threads_start = std::move(clocks.after_threads_start)},
-         .options = capture::test::SmallOptions(),
+         .options = clocks.options,
          .path_text = std::move(path_text),
          .before_file_step = std::move(clocks.file_step)});
   }
