@@ -64,6 +64,10 @@ struct SymbolTestResult {
   friend bool operator==(const SymbolTestResult&, const SymbolTestResult&) = default;
 };
 
+// Test's and OpenCache's error code (ERROR_CANNOT_MAKE) for a missing cache folder that a run as
+// administrator does not create, since the folder above it is not confirmed to be the user's.
+inline constexpr std::uint32_t kErrorCacheNotCreated = 82;
+
 struct SymbolCacheCleared {
   std::size_t removed = 0;
   std::size_t kept = 0;  // In use, so not deleted.

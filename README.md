@@ -184,7 +184,7 @@ these cases:
 - Your user account owns the local application data folder. Ownership by the Administrators group does
   not count.
 
-Otherwise the run uses the default settings and saves no settings and no log file. `qi` prints the
+In other cases, and when the folder cannot be opened, the run uses the default settings and saves no settings and no log file. `qi` prints the
 reason to stderr, and QInternals shows a message in the status bar. To keep settings, do one of the
 following:
 
@@ -488,9 +488,14 @@ If the dialog rejects the URL or the cache folder, it states the reason. The req
 
 - The URL must start with `https://` and must not contain a user name, password, query, fragment,
   space, backslash or control character.
-- The cache folder must be a full path on a drive, without `;` or a control character. QInternals creates a missing folder readable by
-  your account only. It uses an existing folder only when no other account owns it or can write to
-  it, and a folder you choose only when no other account can rename a folder above it.
+- The cache folder must be a full path on a drive, without `;` or a control character. QInternals
+  creates a missing folder readable by your account only. It uses an existing folder only when no
+  other account owns it or can write to it, and a folder you choose only when no other account can
+  rename a folder above it.
+- When QInternals runs as administrator, it creates a missing folder that you choose only inside your
+  user profile folder or in a folder that your user account owns. For another place, select **Open**
+  once when QInternals runs without administrator rights, or create the folder yourself. A folder that
+  you create must meet the requirements above. The dialog tells you when this is necessary.
 
 Requests go through the proxy Windows is set to use. A request carries the PDB file name and its
 key (GUID and age) in the URL and the user agent `QInternals/<version>`; nothing in it identifies

@@ -14,6 +14,7 @@
 namespace qi::native {
 
 class PrivateFile;
+class RunUser;
 
 // A folder held open whose security is checked: its owner is this process's user, SYSTEM or the
 // Administrators group, and no other account can write, create or delete in it or change its
@@ -35,9 +36,15 @@ class PrivateFolder {
   // folder above it: owner-only under kChecked, else with the security that folder gives it. Fails
   // with ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND for a missing folder under kNo,
   // ERROR_INVALID_OWNER for another owner, ERROR_ACCESS_DENIED naming the account that can write,
-  // or under kChecked a folder above it that fails its check.
+  // or under kChecked a folder above it that fails its check. Under kChecked the nearest existing
+  // folder above a missing one must pass CheckFolderOfUser (run_user.h) for the process's user, on
+  // the handle the missing folders are then made through: else kCannotMake, and nothing is made.
   [[nodiscard]] static Result<PrivateFolder> Open(const std::wstring& path, Create create,
                                                   Ancestors ancestors);
+  // Open for `user`, for tests.
+  [[nodiscard]] static Result<PrivateFolder> Open(const std::wstring& path, Create create,
+                                                  Ancestors ancestors, const RunUser& user);
+  static constexpr std::uint32_t kCannotMake = 82;  // ERROR_CANNOT_MAKE
 
   PrivateFolder(PrivateFolder&& other) noexcept;
   PrivateFolder& operator=(PrivateFolder&& other) noexcept;

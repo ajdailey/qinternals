@@ -91,17 +91,29 @@ TEST(StartupTest, WithoutASettingsFolderTheLineSaysWhetherDashLIsLost) {
   }
 }
 
+TEST(StartupTest, AFolderThatCouldNotBeOpenedIsNamedWithItsError) {
+  log::Log log({});
+  const Error error = Error::Win32(kPathNotFound, L"mock folder");
+  const Started started =
+      Start({}, log, L"qinternals", LogFileSetting::kFollow,
+            std::unexpected(settings::NoLocation{.error = error, .unusable_folder = L"C:\\mock"}));
+  EXPECT_EQ(started.unusable_folder, L"C:\\mock");
+  EXPECT_EQ(started.folder_error, error);
+}
+
 TEST(StartupTest, AFolderARunMayNotUseIsNamedAndNothingIsWritten) {
   const ScopedTempDir dir;
   log::Log log({});
   const Started started = Start(
       {.log_file = true}, log, L"qinternals", LogFileSetting::kFollow,
       std::unexpected(settings::NoLocation{.error = Error::Win32(kInvalidOwner, L"mock folder"),
-                                           .unusable_folder = dir.path().wstring()}));
+                                           .unusable_folder = dir.path().wstring(),
+                                           .not_of_user = true}));
   EXPECT_FALSE(started.location);
   EXPECT_FALSE(started.store);
   EXPECT_FALSE(started.log_file);
   EXPECT_EQ(started.unusable_folder, dir.path().wstring());
+  EXPECT_FALSE(started.folder_error);
   ASSERT_EQ(log.RecentLines().size(), 1U);
   EXPECT_NE(log.RecentLines().front().find(L"mock folder"), std::wstring::npos);
   EXPECT_TRUE(fs::is_empty(dir.path()));

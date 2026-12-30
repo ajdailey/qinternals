@@ -127,7 +127,9 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
     if (context().store != nullptr && context().store->disabled()) {
       unsavable_ = {.error = context().store->disabled(), .for_the_run = true};
     } else if (!context().unusable_folder.empty()) {
-      unsavable_ = {.for_the_run = true, .unusable_folder = context().unusable_folder};
+      unsavable_ = {.error = context().folder_error,
+                    .for_the_run = true,
+                    .unusable_folder = context().unusable_folder};
     }
     shared_->SetSaveListener([watch = saves_](const SaveState& state) { watch.Offer(state); });
   }

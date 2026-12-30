@@ -55,7 +55,8 @@ state shows the banner until `HideBanner`.
 
 A settings save that fails gives one warning notice, `kSettingsUnsaved`, until a save succeeds, which
 clears it; `kSettingsUnsavable` says that nothing is saved for the rest of the run, and
-`kSettingsFolderUnusable` that a run as administrator has no settings folder, which it names.
+`kSettingsFolderUnusable` and `kSettingsFolderNotOpened` that a run as administrator has no settings
+folder, since the local application data folder is not confirmed to be the user's or could not be opened.
 
 `OpenFileLocation` shows a module's file in its folder through `FileService`, busy, one at a time; a
 failure is a warning notice.
@@ -100,7 +101,8 @@ first drops them. A failed read or link is a warning notice.
 Behind `SymbolsView`: Options > Symbols. Test, Clear Cache, Open and OK take the dialog's fields as
 typed, trim the spaces around them and read an empty cache field as the default folder. Each checks
 the choice first (`services::CheckSymbolChoice`; Clear Cache and Open the cache folder only), and a
-refused choice is an outcome the dialog shows, with nothing run. A field change clears the outcome
+refused choice is an outcome the dialog shows, with nothing run. A missing cache folder that a run as
+administrator does not create has an outcome of its own (`kCacheNotCreated`). A field change clears the outcome
 shown, but for "Testing". OK applies an accepted choice and returns a refused one's
 problem, so the dialog stays open. The first server set, over none, gives a notice that symbol
 requests go to it. Test is busy and shows "Testing..." until its result; Stop cancels it, and a

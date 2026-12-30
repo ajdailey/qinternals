@@ -10,13 +10,13 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/folders.h"
-#include "qi/settings/run_user.h"
+#include "qi/native/run_user.h"
 
-namespace qi::settings {
+namespace qi::test_support {
 
 // Answers as it is told, and counts the questions about the folder. Without a profile folder, not
 // elevated and the owner of nothing until a test says otherwise.
-class FakeRunUser final : public RunUser {
+class FakeRunUser final : public native::RunUser {
  public:
   static constexpr std::uint32_t kNoProfile = 2;
 
@@ -39,8 +39,8 @@ class FakeRunUser final : public RunUser {
 };
 
 // A user without administrator rights.
-[[nodiscard]] inline std::shared_ptr<const RunUser> UnelevatedUser() {
+[[nodiscard]] inline std::shared_ptr<const native::RunUser> UnelevatedUser() {
   return std::make_shared<FakeRunUser>();
 }
 
-}  // namespace qi::settings
+}  // namespace qi::test_support

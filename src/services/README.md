@@ -394,8 +394,9 @@ worker waits for each answer; a cancel or the shutdown cancels the download and 
 while a lookup already in DbgHelp runs to its end. A failure is logged at WARN without the server,
 then given the server's host for the dialog. Without a downloader and engine (the GUI tests' App)
 it fails with `ERROR_NOT_SUPPORTED`. A cache folder another account owns or can write fails Test,
-Clear Cache and Open with the reason ([native](../native/README.md#private-folders)); a cache other
-than the default one also when another account can rename a folder above it.
+Clear Cache and Open with the reason ([native](../native/README.md#private-folders)); a missing one
+that a run as administrator does not create fails Test and Open with `kErrorCacheNotCreated`. A cache
+other than the default one fails also when another account can rename a folder above it.
 
 Save Diagnostics adds `Symbol server: set` or `none` and the cache folder to `windows.txt`, and its
 copy of `qinternals.conf` reads `symbols.server=<set>` ([log README](../log/README.md)): the bundle

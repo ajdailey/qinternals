@@ -53,6 +53,7 @@ qi_add_core_library(
   src/replacing_file.cpp
   src/restart_event.cpp
   src/restricted_descriptor.cpp
+  src/run_user.cpp
   src/reverse_name.cpp
   src/scoped_impersonation.cpp
   src/scoped_privilege.cpp

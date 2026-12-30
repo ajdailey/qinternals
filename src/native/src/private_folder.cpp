@@ -23,6 +23,7 @@
 #include "folder_security.h"
 #include "nt/ntdll.h"
 #include "qi/native/folders.h"
+#include "qi/native/run_user.h"
 #include "qi/native/system_info.h"
 
 namespace qi::native {
@@ -122,15 +123,30 @@ const std::wstring& PrivateFolder::path() const noexcept { return state_->path; 
   return {};
 }
 
+// Holds the existing folder `path`, to make a folder in it. Under kChecked it must be one the run
+// may create in.
+[[nodiscard]] Result<HeldDirectory> HoldToMakeIn(const std::wstring& path,
+                                                 PrivateFolder::Ancestors ancestors,
+                                                 const RunUser& user) {
+  Result<HeldDirectory> held = HeldDirectory::Open(path, FinalPath::kMustMatch);
+  if (held && ancestors == PrivateFolder::Ancestors::kChecked) {
+    if (const Result<void> usable = CheckFolderOfUser(*held, user); !usable) {
+      return std::unexpected(Error::Win32(PrivateFolder::kCannotMake, usable.error().operation()));
+    }
+  }
+  return held;
+}
+
 // Holds the folder `parent`, made through its own held parent when it is missing: owner-only under
 // kChecked, so that it passes the check itself, and otherwise with the security its parent gives it
 // (the settings folder's rule).
 [[nodiscard]] Result<HeldDirectory> HoldParent(const std::wstring& parent,
-                                               PrivateFolder::Ancestors ancestors) {
+                                               PrivateFolder::Ancestors ancestors,
+                                               const RunUser& user) {
   if (QueryPathKind(parent) != PathKind::kMissing) {
-    return HeldDirectory::Open(parent, FinalPath::kMustMatch);
+    return HoldToMakeIn(parent, ancestors, user);
   }
-  const Result<HeldDirectory> above = HeldDirectory::Open(FolderOf(parent), FinalPath::kMustMatch);
+  const Result<HeldDirectory> above = HoldToMakeIn(FolderOf(parent), ancestors, user);
   if (!above) {
     return std::unexpected(above.error());
   }
@@ -142,6 +158,11 @@ const std::wstring& PrivateFolder::path() const noexcept { return state_->path; 
 
 Result<PrivateFolder> PrivateFolder::Open(const std::wstring& path, Create create,
                                           Ancestors ancestors) {
+  return Open(path, create, ancestors, ProcessRunUser());
+}
+
+Result<PrivateFolder> PrivateFolder::Open(const std::wstring& path, Create create,
+                                          Ancestors ancestors, const RunUser& user) {
   const Result<PathKind> kind = QueryPathKind(path);
   if (!kind) {
     return std::unexpected(kind.error());
@@ -156,7 +177,7 @@ Result<PrivateFolder> PrivateFolder::Open(const std::wstring& path, Create creat
     }
   }
   if (*kind == PathKind::kMissing) {
-    const Result<HeldDirectory> held = HoldParent(FolderOf(path), ancestors);
+    const Result<HeldDirectory> held = HoldParent(FolderOf(path), ancestors, user);
     if (!held) {
       return std::unexpected(held.error());
     }

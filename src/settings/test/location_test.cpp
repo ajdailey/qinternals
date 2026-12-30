@@ -12,18 +12,20 @@
 #include <memory>
 #include <string>
 
-#include "fake_run_user.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/folders.h"
 #include "qi/native/system_info.h"
+#include "qi/test_support/fake_run_user.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
 namespace qi::settings {
 namespace {
 
 namespace fs = std::filesystem;
+using test_support::FakeRunUser;
 using test_support::ScopedTempDir;
+using test_support::UnelevatedUser;
 
 constexpr std::uint32_t kMockError = 2;
 constexpr std::uint32_t kInvalidOwner = 1307;  // ERROR_INVALID_OWNER
@@ -200,6 +202,7 @@ TEST(LocationTest, AnElevatedRunRefusesAFolderThatIsNotTheUsers) {
         ASSERT_FALSE(location);
         EXPECT_EQ(location.error().error.code(), kInvalidOwner);
         EXPECT_EQ(location.error().unusable_folder, local.path().wstring());
+        EXPECT_TRUE(location.error().not_of_user);
         EXPECT_TRUE(fs::equivalent(user->owner_of, local.path())) << "asked of the held folder";
         EXPECT_TRUE(fs::is_empty(local.path()));
       }
@@ -259,6 +262,7 @@ TEST(LocationTest, AFolderThatCannotBeOpenedIsNotUsedElevated) {
   const auto location = ChooseLocation(exe.path().wstring(), missing, user);
   ASSERT_FALSE(location);
   EXPECT_EQ(location.error().unusable_folder, missing);
+  EXPECT_FALSE(location.error().not_of_user) << "not opened";
   EXPECT_TRUE(fs::is_empty(dir.path()));
 }
 

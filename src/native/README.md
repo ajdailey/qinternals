@@ -52,6 +52,7 @@ zeros.
 | `compression.h` | `Compressor` and `Decompressor`: XPRESS with Huffman coding through the Compression API's buffer mode (a load-time `cabinet` import, documented since Windows 8, no probe). `Decompress` writes into a buffer of the size the caller expects and refuses any other. Damaged input can give other bytes without an error: compare a hash first |
 | `sha256.h` | `DigestOf`: the SHA-256 of bytes in memory |
 | `known_folder.h` | The user's local application data folder and profile folder ([below](#files-and-folders)) |
+| `run_user.h` | `RunUser`, `ProcessRunUser`, `CheckFolderOfUser`: where a run as administrator may create a folder ([below](#files-and-folders)) |
 | `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)) |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
@@ -187,7 +188,14 @@ rename the folder away and put another in its place; `DELETE` on the drive root 
 counted, as a root cannot be renamed. The check runs before anything is made, and a missing parent
 is then made owner-only, so a refusal leaves no folder behind. With `Ancestors::kTrusted` a missing
 parent takes the security of the folder above it. Either way it is made through the handle of that
-folder, which must exist and be no junction. Below it nothing is resolved by path:
+folder, which must exist and be no junction.
+
+With `Ancestors::kChecked`, `CheckFolderOfUser` (`run_user.h`) decides on that same handle whether the
+run may make the missing folder or two: with administrator rights, or when these cannot be read, only
+below a folder in the user's profile or owned by the user. Otherwise `Open` fails with
+`ERROR_CANNOT_MAKE` and makes nothing. An existing folder is not asked about.
+
+Below a private folder nothing is resolved by path:
 
 | Call | Does |
 |---|---|
@@ -290,6 +298,16 @@ registry can move that folder. `UserProfileFolder` (`GetUserProfileDirectoryW`, 
 from the computer's list of profiles, which only an administrator can change.
 `HeldDirectory::BelongsToUser` reads the owner of a held folder through its handle; a group is never
 the user.
+
+`CheckFolderOfUser(folder, user)` decides whether the run may create something in a held folder whose
+path the user's settings or registry chose. `RunUser` gives its facts, `ProcessRunUser` those of the
+process:
+
+| Run | Passes |
+|---|---|
+| Without administrator rights | Every folder, unasked |
+| With them, or when the elevation cannot be read | A folder in the profile folder, or one the user owns. A fact that cannot be read counts against the folder (`kFolderNotOfUser`) |
+
 
 `OnLocalDrive` accepts `X:\...`, with or without `\\?\`, and `\\?\Volume{...}\...`, on a root
 `GetDriveTypeW` calls fixed, removable, CD-ROM or RAM disk. Every other form is refused unread: Windows reaches a
@@ -718,7 +736,7 @@ The executable is `qi_native_test` where the area names no other.
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
 | Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, keeps its temporary name without one, and leaves nothing after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
 | `ListDirectoryTest`, `EmptyFolderTest` | A folder of more names than one read returns, listed twice; an empty folder removed by its name in the held folder; one that holds a file, a mount point and one another program has open or locks stay |
-| `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a missing parent made with the security of the folder above, never through a junction; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
+| `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a missing parent made with the security of the folder above, never through a junction; under `kChecked` an elevated run makes one or two missing folders below a folder of the user only, and uses an existing one; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back; the user's own folder told from another account's; the environment does not choose the profile folder |
 | Restart event | Each way the wait ends, and the names it refuses |
 | Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache, which keeps no canceled check |

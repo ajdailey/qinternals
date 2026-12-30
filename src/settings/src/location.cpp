@@ -10,15 +10,14 @@
 #include "qi/native/files.h"
 #include "qi/native/folders.h"
 #include "qi/native/known_folder.h"
+#include "qi/native/run_user.h"
 #include "qi/native/system_info.h"
-#include "qi/settings/run_user.h"
 
 namespace qi::settings {
 namespace {
 
-constexpr std::uint32_t kPathNotFound = 3;     // ERROR_PATH_NOT_FOUND
-constexpr std::uint32_t kBadPathname = 161;    // ERROR_BAD_PATHNAME
-constexpr std::uint32_t kInvalidOwner = 1307;  // ERROR_INVALID_OWNER
+constexpr std::uint32_t kPathNotFound = 3;   // ERROR_PATH_NOT_FOUND
+constexpr std::uint32_t kBadPathname = 161;  // ERROR_BAD_PATHNAME
 constexpr std::wstring_view kInstalledName = L"QInternals";
 
 // `folder`\`name`; a root that already ends in a separator gets no second one.
@@ -39,36 +38,11 @@ constexpr std::wstring_view kInstalledName = L"QInternals";
   return *kind == native::PathKind::kFile;
 }
 
-// Fails unless `folder` is in the profile folder of `user` or belongs to `user`. What cannot be
-// read counts as neither.
-[[nodiscard]] Result<void> CheckOfUser(const native::HeldDirectory& folder, const RunUser& user) {
-  // Followed: the list of profiles names it, and a computer can keep the profiles behind a link.
-  const Result<native::HeldDirectory> profile =
-      user.ProfileFolder().and_then([](const std::wstring& path) {
-        return native::HeldDirectory::Open(path, native::FinalPath::kFollow);
-      });
-  if (profile && folder.IsAtOrUnder(*profile).value_or(false)) {
-    return {};
-  }
-  const Result<bool> owned = user.Owns(folder);
-  if (owned.value_or(false)) {
-    return {};
-  }
-  return std::unexpected(Error::Win32(
-      kInvalidOwner,
-      std::format(
-          L"{}: not used as administrator: not in the user's profile folder{} and not owned "
-          L"by the user{}",
-          folder.path(),
-          profile ? std::wstring() : std::format(L" ({})", profile.error().ToString()),
-          owned ? std::wstring() : std::format(L" ({})", owned.error().ToString()))));
-}
-
 }  // namespace
 
 InstalledLocation::InstalledLocation(std::wstring_view local_app_data,
                                      std::wstring executable_folder,
-                                     std::shared_ptr<const RunUser> user)
+                                     std::shared_ptr<const native::RunUser> user)
     : local_app_data_(local_app_data),
       executable_folder_(std::move(executable_folder)),
       user_(std::move(user)),
@@ -81,8 +55,8 @@ std::unique_ptr<SettingsLocation> InstalledLocation::Clone() const {
 Result<native::HeldDirectory> InstalledLocation::HoldLocalAppData() const {
   Result<native::HeldDirectory> held =
       native::HeldDirectory::Open(local_app_data_, native::FinalPath::kMustMatch);
-  if (held && user_->Elevated().value_or(true)) {
-    if (const Result<void> usable = CheckOfUser(*held, *user_); !usable) {
+  if (held) {
+    if (const Result<void> usable = native::CheckFolderOfUser(*held, *user_); !usable) {
       return std::unexpected(usable.error());
     }
   }
@@ -144,7 +118,7 @@ Result<native::HeldDirectory> PortableLocation::Hold(Create /*create*/) const {
 
 LocationChoice ChooseLocation(const std::wstring& executable_folder,
                               const Result<std::wstring>& local_app_data,
-                              std::shared_ptr<const RunUser> user) {
+                              std::shared_ptr<const native::RunUser> user) {
   for (const std::wstring_view marker : {kPortableMarker, kSettingsFileName}) {
     const Result<bool> found = IsFile(Join(executable_folder, marker));
     if (!found) {
@@ -164,7 +138,10 @@ LocationChoice ChooseLocation(const std::wstring& executable_folder,
   auto installed =
       std::make_unique<InstalledLocation>(*local_app_data, executable_folder, std::move(user));
   if (const Result<void> usable = installed->CheckUsable(); !usable) {
-    return std::unexpected(NoLocation{.error = usable.error(), .unusable_folder = *local_app_data});
+    return std::unexpected(
+        NoLocation{.error = usable.error(),
+                   .unusable_folder = *local_app_data,
+                   .not_of_user = usable.error().code() == native::kFolderNotOfUser});
   }
   return installed;
 }
@@ -175,7 +152,7 @@ LocationChoice SelectLocation() {
     return std::unexpected(NoLocation{.error = executable_folder.error()});
   }
   return ChooseLocation(*executable_folder, native::LocalAppDataFolder(),
-                        std::make_shared<const ProcessRunUser>());
+                        std::make_shared<const native::ProcessRunUser>());
 }
 
 }  // namespace qi::settings

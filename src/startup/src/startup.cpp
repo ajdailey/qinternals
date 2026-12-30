@@ -33,6 +33,9 @@ Started Start(const log::CommandLine& command_line, log::Log& log, std::wstring_
     log.DiscardPending();
     Started none;
     none.unusable_folder = std::move(selected.error().unusable_folder);
+    if (!none.unusable_folder.empty() && !selected.error().not_of_user) {
+      none.folder_error = std::move(selected.error().error);
+    }
     return none;
   }
   std::unique_ptr<settings::SettingsLocation> location = *std::move(selected);

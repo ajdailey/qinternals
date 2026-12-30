@@ -7,9 +7,11 @@
 #include "qi/ui/symbols_dialog.h"
 
 #include <gtest/gtest.h>
+#include <wil/resource.h>
 #include <windows.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <string>
@@ -120,6 +122,30 @@ TEST_F(SymbolsDialogTest, ARefusedCacheFolderRunsNothing) {
   EXPECT_EQ(TextOf(dialog()->result()),
             L"The cache folder must be a full path on a drive, such as C:\\Symbols.");
   EXPECT_EQ(app().symbols().state().busy_count, 0U);
+  Click(IDCANCEL);
+  ASSERT_TRUE(Pump([this] { return dialog() == nullptr; }));
+}
+
+TEST_F(SymbolsDialogTest, ACacheFolderNotCreatedSaysWhatToDoAndFits) {
+  Start();
+  OpenDialog();
+  const HWND result = dialog()->result();
+  dialog()->Show({.open = true,
+                  .outcome = {.kind = controllers::SymbolsOutcomeKind::kCacheNotCreated},
+                  .enablement = {}});
+  const std::wstring text = TextOf(result);
+  EXPECT_EQ(text,
+            L"The cache folder is missing, and QInternals does not create it there as "
+            L"administrator. Create the folder yourself, or select Open once when QInternals runs "
+            L"without administrator rights.");
+  RECT room{};
+  static_cast<void>(GetClientRect(result, &room));
+  RECT needed = room;
+  const wil::unique_hdc_window dc = wil::GetDC(result);
+  const auto font =
+      wil::SelectObject(dc.get(), std::bit_cast<HFONT>(SendMessageW(result, WM_GETFONT, 0, 0)));
+  static_cast<void>(DrawTextW(dc.get(), text.c_str(), -1, &needed, DT_CALCRECT | DT_WORDBREAK));
+  EXPECT_LE(needed.bottom, room.bottom);
   Click(IDCANCEL);
   ASSERT_TRUE(Pump([this] { return dialog() == nullptr; }));
 }

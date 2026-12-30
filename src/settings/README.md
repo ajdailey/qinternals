@@ -33,15 +33,13 @@ writes nothing outside the executable's folder.
   is held. Final paths are compared, the executable's folder followed through any junction; two in
   different forms (a DOS name and a volume GUID name) count as inside;
 - in a run as administrator, a local application data folder that is neither in the user's profile
-  folder nor owned by the user (`ERROR_INVALID_OWNER`). Any program of the user can change which
-  folder that is, in the user's registry. `RunUser` gives the three facts: the elevation, where unknown
-  counts as elevated; the profile folder from the computer's list of profiles; and the owner, read
-  through the held handle, where the Administrators group does not count as the user. A fact that
-  cannot be read counts against the folder. `Hold` checks this each time, before it creates anything.
+  folder nor owned by the user (`native::CheckFolderOfUser`,
+  [native](../native/README.md#files-and-folders)), since the user's registry chooses that folder.
+  `Hold` checks this each time, before it creates anything.
 
 `ChooseLocation` runs the last check too, also when the folder cannot be opened, so such a run gets no
-location (`NoLocation::unusable_folder`): no settings file, no `logs` folder and no default symbol
-cache. A run without administrator rights and portable mode skip it.
+location (`NoLocation::unusable_folder`, with `not_of_user` for the reason): no settings file, no
+`logs` folder and no default symbol cache. A run without administrator rights and portable mode skip it.
 
 The folder comes from Windows (`native::LocalAppDataFolder`), not from the environment, which the
 program that starts QInternals sets. When Windows names none, installed mode fails and both programs

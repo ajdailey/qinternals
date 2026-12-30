@@ -9,7 +9,7 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/native/folders.h"
-#include "qi/settings/run_user.h"
+#include "qi/native/run_user.h"
 
 namespace qi::settings {
 
@@ -55,15 +55,13 @@ class SettingsLocation {
 // folder at or under that folder before anything is created, and a held settings folder that lands
 // there (a data folder that is its parent). Installed mode never writes into the executable's
 // folder, where a qinternals.conf is the portable marker for every user of that copy.
-// Any program of the user can change which folder is the local application data folder. A run as
-// administrator, or one whose rights cannot be read, therefore uses it only when it is in the
-// user's profile folder or belongs to the user; each Hold looks at the folder it holds, before
-// anything is created, and refuses another one (ERROR_INVALID_OWNER).
+// The user's registry chooses the local application data folder, so each Hold asks
+// native::CheckFolderOfUser about the folder it holds, before anything is created.
 class InstalledLocation final : public SettingsLocation {
  public:
   // `local_app_data` is the local application data folder of `user`, which is not null.
   InstalledLocation(std::wstring_view local_app_data, std::wstring executable_folder,
-                    std::shared_ptr<const RunUser> user);
+                    std::shared_ptr<const native::RunUser> user);
 
   [[nodiscard]] const std::wstring& folder() const noexcept override { return folder_; }
   [[nodiscard]] bool portable() const noexcept override { return false; }
@@ -78,7 +76,7 @@ class InstalledLocation final : public SettingsLocation {
 
   std::wstring local_app_data_;
   std::wstring executable_folder_;
-  std::shared_ptr<const RunUser> user_;
+  std::shared_ptr<const native::RunUser> user_;
   std::wstring folder_;
 };
 
@@ -101,8 +99,10 @@ class PortableLocation final : public SettingsLocation {
 // Why a run has no settings folder.
 struct NoLocation {
   Error error;
-  // The local application data folder, when a run as administrator may not use it; else empty.
+  // The local application data folder, when a run as administrator does not use it; else empty.
   std::wstring unusable_folder{};
+  // Why it does not: the folder is not the user's; otherwise it could not be opened.
+  bool not_of_user = false;
 };
 
 using LocationChoice = std::expected<std::unique_ptr<SettingsLocation>, NoLocation>;
@@ -113,10 +113,10 @@ using LocationChoice = std::expected<std::unique_ptr<SettingsLocation>, NoLocati
 // check or that of InstalledLocation::CheckUsable.
 [[nodiscard]] LocationChoice ChooseLocation(const std::wstring& executable_folder,
                                             const Result<std::wstring>& local_app_data,
-                                            std::shared_ptr<const RunUser> user);
+                                            std::shared_ptr<const native::RunUser> user);
 
 // ChooseLocation for this process: its executable's folder, native::LocalAppDataFolder and
-// ProcessRunUser.
+// native::ProcessRunUser.
 [[nodiscard]] LocationChoice SelectLocation();
 
 }  // namespace qi::settings

@@ -24,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-#include "fake_run_user.h"
+#include "qi/test_support/fake_run_user.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
@@ -36,6 +36,7 @@ namespace fs = std::filesystem;
 using test_support::HandleCountGuard;
 using test_support::RecordingLogSink;
 using test_support::ScopedTempDir;
+using test_support::UnelevatedUser;
 
 [[nodiscard]] std::string ReadAll(const fs::path& path) {
   std::ifstream file(path, std::ios::binary);

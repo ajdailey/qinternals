@@ -66,8 +66,8 @@ struct SaveState {
   // The error lasts for the run: no choice is saved. Otherwise the choices are kept and a later
   // save writes them.
   bool for_the_run = false;
-  // Not empty: the run has no settings folder, because it runs as administrator and could not
-  // confirm that this folder is the user's. `error` is then empty, and nothing is saved.
+  // Not empty: the run has no settings folder and saves nothing, because it runs as administrator
+  // and this folder could not be opened (`error`) or is not confirmed to be the user's (no error).
   std::wstring unusable_folder{};
 };
 

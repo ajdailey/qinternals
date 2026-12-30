@@ -23,12 +23,14 @@
 #include "folder_security.h"
 #include "qi/common/expected.h"
 #include "qi/native/folders.h"
+#include "qi/test_support/fake_run_user.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
 namespace qi::native {
 namespace {
 
 namespace fs = std::filesystem;
+using test_support::FakeRunUser;
 using Create = PrivateFolder::Create;
 using Ancestors = PrivateFolder::Ancestors;
 
@@ -194,6 +196,53 @@ TEST(PrivateFolderTest, ARefusedAncestorLeavesNothingMade) {
   const fs::path root = bad / L"Team" / L"Symbols";
   EXPECT_FALSE(PrivateFolder::Open(root.wstring(), Create::kIfMissing, Ancestors::kChecked));
   EXPECT_FALSE(fs::exists(bad / L"Team"));
+}
+
+// With administrator rights, or when they cannot be read, one or two missing folders of a chosen
+// path are made only in a folder of the user.
+TEST(PrivateFolderTest, AnElevatedRunMakesNothingBelowAFolderThatIsNotTheUsers) {
+  FakeRunUser user;
+  for (const Result<bool>& elevated :
+       {Result<bool>(true), Result<bool>(std::unexpected(Error::Win32(1, L"mock elevation")))}) {
+    user.elevated = elevated;
+    const test_support::ScopedTempDir dir;
+    for (const fs::path& root : {dir.path() / L"Symbols", dir.path() / L"Team" / L"Symbols"}) {
+      const Result<PrivateFolder> refused =
+          PrivateFolder::Open(root.wstring(), Create::kIfMissing, Ancestors::kChecked, user);
+      EXPECT_EQ(CodeOf(refused), PrivateFolder::kCannotMake);
+      EXPECT_TRUE(fs::equivalent(user.owner_of, dir.path())) << "asked of the folder that exists";
+      EXPECT_TRUE(fs::is_empty(dir.path()));
+    }
+    // A folder that exists is used as in any run.
+    const fs::path made = dir.path() / L"Made";
+    ASSERT_TRUE(PrivateFolder::Open(made.wstring(), Create::kIfMissing, Ancestors::kTrusted));
+    user.asked = 0;
+    EXPECT_TRUE(PrivateFolder::Open(made.wstring(), Create::kIfMissing, Ancestors::kChecked, user));
+    EXPECT_EQ(user.asked, 0);
+  }
+}
+
+TEST(PrivateFolderTest, MissingFoldersAreMadeBelowAFolderOfTheUserOrUnelevated) {
+  const test_support::ScopedTempDir dir;
+  FakeRunUser in_profile;
+  in_profile.elevated = true;
+  in_profile.profile = dir.path().wstring();
+  FakeRunUser owner;
+  owner.elevated = true;
+  owner.owns = true;
+  FakeRunUser unelevated;
+  int number = 0;
+  for (const FakeRunUser* user : {&in_profile, &owner, &unelevated}) {
+    const fs::path one = dir.path() / std::format(L"One {}", ++number);
+    const fs::path two = dir.path() / std::format(L"Two {}", number) / L"Symbols";
+    for (const fs::path& root : {one, two}) {
+      const Result<PrivateFolder> made =
+          PrivateFolder::Open(root.wstring(), Create::kIfMissing, Ancestors::kChecked, *user);
+      ASSERT_TRUE(made) << made.error().ToString();
+      EXPECT_EQ(HasOwnerOnlyAcl(root.wstring()), Result<bool>(true));
+    }
+  }
+  EXPECT_EQ(unelevated.asked, 0);
 }
 
 // DELETE on a volume root grants nothing, so the root's check leaves it out; any other folder's

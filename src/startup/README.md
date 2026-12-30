@@ -9,8 +9,8 @@ The start-up work both programs share, the About facts and the usage lines. A co
 `Log` and `Workers`:
 
 1. `settings::SelectLocation`; without a location, defaults apply, one ERROR says why and the pending
-   log lines are dropped. `Started::unusable_folder` names a folder that a run as administrator may not
-   use ([settings](../settings/README.md#settings-location)).
+   log lines are dropped. `Started::unusable_folder` names a folder that a run as administrator does not
+   use, and `folder_error` why it could not be opened ([settings](../settings/README.md#settings-location)).
 2. `SettingsStore::Load`.
 3. `Log::AttachFile` when `-l` is given, or `log.file` is true under `LogFileSetting::kFollow`,
    creating the settings folder if missing; otherwise `Log::DiscardPending`. `qinternals.exe`
