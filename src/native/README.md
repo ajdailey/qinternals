@@ -227,6 +227,9 @@ to the held handles. One level of that is measured: `FoldersTest.AHeldFolderAndI
 asserts that the parent of a held folder cannot be renamed; the grandparent and above are not
 measured.
 
+In a shared cache whose read entry for users covers that folder alone, a file that an elevated run
+adds cannot be read by the same user's later unelevated run: access denied.
+
 ## Files and folders
 
 Files and folders refuse only name-surrogate reparse tags (junction, symbolic link, mount point),

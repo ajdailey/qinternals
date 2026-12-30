@@ -34,6 +34,7 @@
 #include "qi/ui/main_window.h"
 #include "qi/ui/process_cells.h"
 #include "qi/ui/processes_page.h"
+#include "window_text.h"
 
 namespace qi::ui::test {
 namespace {
@@ -65,14 +66,6 @@ constexpr ProcessKey kDenied{.pid = 1100, .create_time = 500};
   processes.at(3).name = L"mockdenied.exe";
   processes.at(3).denied = true;
   return processes;
-}
-
-[[nodiscard]] std::wstring TextOf(HWND window) {
-  const int length = GetWindowTextLengthW(window);
-  std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
-  text.resize(
-      static_cast<std::size_t>(std::max(0, GetWindowTextW(window, text.data(), length + 1))));
-  return text;
 }
 
 // The luminance range, 0 to 1, of `row`'s name cell in `captured`.

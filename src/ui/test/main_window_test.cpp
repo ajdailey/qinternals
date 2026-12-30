@@ -37,6 +37,7 @@
 #include "qi/workers/shutdown.h"
 #include "qi/workers/workers.h"
 #include "stall_file.h"
+#include "window_text.h"
 
 namespace qi::ui::test {
 namespace {
@@ -47,13 +48,6 @@ constexpr std::size_t kClassLength = 64;
 constexpr std::chrono::milliseconds kHeldRead{200};
 
 [[nodiscard]] int IdOf(CommandId id) { return static_cast<int>(id); }
-
-[[nodiscard]] std::wstring TextOf(HWND window) {
-  const int length = GetWindowTextLengthW(window);
-  std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
-  text.resize(static_cast<std::size_t>(GetWindowTextW(window, text.data(), length + 1)));
-  return text;
-}
 
 [[nodiscard]] UINT MenuState(HWND window, CommandId id) {
   return GetMenuState(GetMenu(window), static_cast<UINT>(id), MF_BYCOMMAND);

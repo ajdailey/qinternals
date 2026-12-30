@@ -17,9 +17,9 @@
 #include <vector>
 
 #include "gui_fixture.h"
-#include "page_controls.h"
 #include "qi/controllers/notice.h"
 #include "qi/ui/main_window.h"
+#include "window_text.h"
 
 namespace qi::ui::test {
 namespace {
@@ -87,7 +87,7 @@ TEST_F(ElevationBannerTest, AnElevatedRunWithoutASettingsFolderNamesIt) {
   Start();
   app().shell().Notify(controllers::NoticeKind::kSettingsFolderUnusable, L"C:\\mock local", true);
   Settle();
-  EXPECT_EQ(detail::WindowText(app().window().notice()),
+  EXPECT_EQ(TextOf(app().window().notice()),
             L"QInternals uses the default settings and saves no settings or log file. It runs as "
             L"administrator and could not confirm that this folder is yours: C:\\mock local");
 }

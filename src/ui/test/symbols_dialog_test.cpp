@@ -22,17 +22,10 @@
 #include "qi/services/symbol_service.h"
 #include "qi/settings/settings.h"
 #include "qi/ui/main_window.h"
+#include "window_text.h"
 
 namespace qi::ui::test {
 namespace {
-
-// A control's text.
-[[nodiscard]] std::wstring TextOf(HWND window) {
-  std::wstring text(static_cast<std::size_t>(GetWindowTextLengthW(window)) + 1, L'\0');
-  text.resize(static_cast<std::size_t>(
-      std::max(GetWindowTextW(window, text.data(), static_cast<int>(text.size())), 0)));
-  return text;
-}
 
 // Long enough for a command's state to reach the dialog.
 constexpr std::chrono::milliseconds kSettle{100};
