@@ -83,7 +83,9 @@ TEST(StackIndexTest, ChosenAddressesDoNotShareSlots) {
   constexpr std::uint64_t kModules = 7;
   constexpr std::uint64_t kEnd = 0x1234'5678'0000'0055;
   constexpr std::uint32_t kStacks = 2000;
-  constexpr std::size_t kMostProbes = 64;
+  // Keys that shared a slot would take up to kStacks. With the seed of a run these take up to 246
+  // (measured over 200,000 seeds).
+  constexpr std::size_t kMostProbes = 512;
   const auto step = [](std::uint64_t hash, std::uint64_t address) {
     return (hash ^ (hash >> kHalf) ^ address) * kMultiplier;
   };
