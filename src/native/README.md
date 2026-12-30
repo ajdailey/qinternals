@@ -52,7 +52,7 @@ zeros.
 | `compression.h` | `Compressor` and `Decompressor`: XPRESS with Huffman coding through the Compression API's buffer mode (a load-time `cabinet` import, documented since Windows 8, no probe). `Decompress` writes into a buffer of the size the caller expects and refuses any other. Damaged input can give other bytes without an error: compare a hash first |
 | `sha256.h` | `DigestOf`: the SHA-256 of bytes in memory |
 | `known_folder.h` | The user's local application data folder ([below](#files-and-folders)) |
-| `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
+| `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)) |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
 
@@ -185,7 +185,9 @@ folder above it up to the drive root must have a trusted owner and let no other 
 delete what it holds or change its security (`CheckNoOtherRenamer`), since such an account could
 rename the folder away and put another in its place; `DELETE` on the drive root itself is not
 counted, as a root cannot be renamed. The check runs before anything is made, and a missing parent
-is then made owner-only, so a refusal leaves no folder behind. Below it nothing is resolved by path:
+is then made owner-only, so a refusal leaves no folder behind. With `Ancestors::kTrusted` a missing
+parent takes the security of the folder above it. Either way it is made through the handle of that
+folder, which must exist and be no junction. Below it nothing is resolved by path:
 
 | Call | Does |
 |---|---|
@@ -220,6 +222,9 @@ verified on a OneDrive folder).
   is tried 10 times 25 ms apart (`FILE_COMPLETE_IF_OPLOCKED`), then fails with
   `ERROR_SHARING_VIOLATION`. A lock taken between the look at a rename's target and the rename can
   still hold the rename.
+- `ListDirectory` lists a held folder through its handle. `RemoveEmptyFolder` deletes an empty folder
+  in a held one and refuses a junction or link. It opens the folder without sharing, so a folder
+  another program has open stays, and a lock on it does not hold the call.
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
 - `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target; the
@@ -241,13 +246,15 @@ verified on a OneDrive folder).
   WARN with its name in `ReplacingOptions::log`, or in the log given to `Discard`. `WriteFileReplacing` is one write of it, without a log.
 - `Readers::kUserAndAdministrators` gives the file, from its creation, an access list of its own: this
   user, the Administrators group and SYSTEM. When every allow entry of the file it replaces is for one
-  of these, the file gets that list instead, which admits the same accounts or fewer. A volume without
+  of these and the user's own entries allow reading, the file gets that list instead, which admits the
+  same accounts or fewer. A list with an entry that denies reading is not taken over. A volume without
   access lists takes the file without one. With a list on a server the entry `OWNER RIGHTS` is added,
   since the server can know the user under another SID (assumed, not run).
 - `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it renames the file to
   the first free name of `<name> (2)<extension>` to `(999)`, never over an existing file, and returns
-  the path. When no name is free or that move fails too, it deletes the file and returns the
-  replace's error.
+  the path. When each name is taken, or one is refused with `ERROR_ACCESS_DENIED`, the file stays
+  under its temporary name (`PlacedFile::held`). When that move fails for another reason, such as a full
+  disk, it deletes the file and returns the replace's error.
 - After `Commit`'s tries, `CommitOrKeep` makes a move to the target's own name that replaces nothing,
   because the replace fails alike when the temporary file is the one in use, for example by a virus
   scanner. Each move has `Commit`'s tries, but on `ERROR_SHARING_VIOLATION` a move that replaces
@@ -706,8 +713,9 @@ The executable is `qi_native_test` where the area names no other.
 | `ConsoleOutputTest` | Into a file as stdout: a lone surrogate replaced and the output going on, exact CSV, marked text; marks in every line for a console |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
-| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, and leaves nothing without one or after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
-| `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
+| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, keeps its temporary name without one, and leaves nothing after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
+| `ListDirectoryTest`, `EmptyFolderTest` | A folder of more names than one read returns, listed twice; an empty folder removed by its name in the held folder; one that holds a file, a mount point and one another program has open or locks stay |
+| `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a missing parent made with the security of the folder above, never through a junction; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
 | Restart event | Each way the wait ends, and the names it refuses |
 | Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache, which keeps no canceled check |

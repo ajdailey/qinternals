@@ -19,4 +19,5 @@ void PlantedSystem(HWND window, HANDLE process, HKEY key, STARTUPINFOW& start) {
   DWORD ignored = SECURITY_FLAG_IGNORE_UNKNOWN_CA;
   SetSecurityDescriptorDacl(nullptr, TRUE, nullptr, FALSE);
   std::array<wchar_t, MAX_PATH> name{};
+  CreateDirectoryW(L"mock", nullptr);
 }

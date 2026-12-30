@@ -48,9 +48,9 @@ struct DiagnosticsInput {
 // Bytes of the debug log file a bundle holds: its end, when a failed roll let it grow.
 inline constexpr std::uint64_t kBundleLogBytes = 16ULL * 1024 * 1024;
 
-// Writes qinternals-diagnostics-<yyyyMMdd-HHmmss>.zip in `settings_folder`, held by the caller
-// (settings::SettingsLocation::Hold), through a temporary file and a replace, and returns its
-// path. The logs folder is held for the log read; reads refuse a link (native::ReadFileCapped).
+// Writes qinternals-diagnostics-<yyyyMMdd-HHmmss>-<pid>.zip in `settings_folder`, held by the
+// caller (settings::SettingsLocation::Hold), through a temporary file and a replace, and returns
+// its path. The logs folder is held for the log read; reads refuse a link (native::ReadFileCapped).
 // Entries: log.txt (the debug log file's last kBundleLogBytes, or the recent lines),
 // qinternals.conf with the withheld keys' values replaced, windows.txt, probes.txt and
 // capture-statistics.txt, stored without compression. A part that cannot be read becomes an entry

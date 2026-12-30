@@ -76,7 +76,7 @@ TEST(FoldersTest, OwnerOnlyRepairsAnExistingFolder) {
   ASSERT_NO_FATAL_FAILURE(WarmUpOwnerOnly(dir));
   const HandleCountGuard guard;
   {
-    ASSERT_TRUE(CreateDirectoryIfMissing((dir.path() / L"logs").wstring()));
+    ASSERT_TRUE(fs::create_directory(dir.path() / L"logs"));
     ASSERT_FALSE(HasOwnerOnlyAcl((dir.path() / L"logs").wstring()).value_or(true));
     const Result<HeldDirectory> parent = HeldDirectory::Open(dir.path().wstring());
     ASSERT_TRUE(parent) << parent.error().ToString();

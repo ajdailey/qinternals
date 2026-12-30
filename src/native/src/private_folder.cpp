@@ -122,6 +122,24 @@ const std::wstring& PrivateFolder::path() const noexcept { return state_->path; 
   return {};
 }
 
+// Holds the folder `parent`, made through its own held parent when it is missing: owner-only under
+// kChecked, so that it passes the check itself, and otherwise with the security its parent gives it
+// (the settings folder's rule).
+[[nodiscard]] Result<HeldDirectory> HoldParent(const std::wstring& parent,
+                                               PrivateFolder::Ancestors ancestors) {
+  if (QueryPathKind(parent) != PathKind::kMissing) {
+    return HeldDirectory::Open(parent, FinalPath::kMustMatch);
+  }
+  const Result<HeldDirectory> above = HeldDirectory::Open(FolderOf(parent), FinalPath::kMustMatch);
+  if (!above) {
+    return std::unexpected(above.error());
+  }
+  const std::wstring_view name = std::wstring_view(parent).substr(parent.find_last_of(L'\\') + 1);
+  return ancestors == PrivateFolder::Ancestors::kChecked
+             ? HeldDirectory::CreateOwnerOnly(*above, name)
+             : HeldDirectory::OpenIn(*above, name, IfMissing::kCreate);
+}
+
 Result<PrivateFolder> PrivateFolder::Open(const std::wstring& path, Create create,
                                           Ancestors ancestors) {
   const Result<PathKind> kind = QueryPathKind(path);
@@ -138,26 +156,7 @@ Result<PrivateFolder> PrivateFolder::Open(const std::wstring& path, Create creat
     }
   }
   if (*kind == PathKind::kMissing) {
-    const std::wstring parent = FolderOf(path);
-    // A missing parent of a checked folder is made owner-only, so it passes the check itself;
-    // otherwise it takes the security its own parent gives it (the settings folder's rule).
-    if (QueryPathKind(parent) == PathKind::kMissing && ancestors == Ancestors::kChecked) {
-      const Result<HeldDirectory> grandparent =
-          HeldDirectory::Open(FolderOf(parent), FinalPath::kMustMatch);
-      if (!grandparent) {
-        return std::unexpected(grandparent.error());
-      }
-      const std::wstring_view parent_name =
-          std::wstring_view(parent).substr(parent.find_last_of(L'\\') + 1);
-      if (const Result<HeldDirectory> made =
-              HeldDirectory::CreateOwnerOnly(*grandparent, parent_name);
-          !made) {
-        return std::unexpected(made.error());
-      }
-    } else if (const Result<void> made = CreateDirectoryIfMissing(parent); !made) {
-      return std::unexpected(made.error());
-    }
-    const Result<HeldDirectory> held = HeldDirectory::Open(parent, FinalPath::kMustMatch);
+    const Result<HeldDirectory> held = HoldParent(FolderOf(path), ancestors);
     if (!held) {
       return std::unexpected(held.error());
     }

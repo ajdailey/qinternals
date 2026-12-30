@@ -324,8 +324,8 @@ The file is complete when `qi` prints the number of rows written.
 
 The events of a recording are those of every user of the computer. A new CSV or capture file can
 therefore be opened only by you, by administrators and by Windows itself, whatever the folder allows.
-When the file replaces one that already admits fewer of these accounts, it keeps that file's
-permissions. To give the file to another user, copy it or change its permissions. A drive without
+When the file replaces one that admits fewer of these accounts and that you can read, it keeps that
+file's permissions. To give the file to another user, copy it or change its permissions. A drive without
 file permissions, such as a FAT32 or exFAT USB stick, does not restrict who can open it.
 
 While `qi` records, the folder holds an empty file such as `mock.csv.1a2b3c4d.tmp`, and the folder
@@ -347,10 +347,13 @@ The exit code is 1.
 A new recording has no such limit: `qi` writes until the disk is full. If the disk becomes full, the
 recording is lost. For a large recording, choose `.qic` and convert it when there is enough space.
 
-If another program, for example a virus scanner, has the new file open when `qi` completes it, `qi`
-waits up to 5 seconds. If the file is still open then, it keeps a temporary name such as
-`mock.csv.1a2b3c4d.tmp`, which `qi` prints. The file is complete and the exit code is 0. When the other
-program has closed the file, rename it to the name you gave.
+The new file keeps a temporary name such as `mock.csv.1a2b3c4d.tmp`, which `qi` prints, in two cases:
+
+- Another program, for example a virus scanner, has the new file open when `qi` completes it, and does
+  not close it within 5 seconds.
+- `qi` cannot replace the existing file and cannot use a name from `mock (2).csv` to `mock (999).csv`.
+
+The file is complete and the exit code is 0. When no other program uses the file, rename it.
 
 | Option | Effect |
 |---|---|

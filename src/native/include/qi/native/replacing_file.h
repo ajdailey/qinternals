@@ -19,7 +19,8 @@ class HeldDirectory;
 // Where ReplacingFile::CommitOrKeep left the file.
 struct PlacedFile {
   std::wstring path{};
-  bool held = false;  // `path` is the temporary name: another program has the file open.
+  // `path` is the temporary name: another program has the file open, or no name could be had.
+  bool held = false;
 
   friend bool operator==(const PlacedFile&, const PlacedFile&) = default;
 };
@@ -28,9 +29,9 @@ struct PlacedFile {
 enum class Readers : std::uint8_t {
   kAsFolder,  // Whoever the folder's access list lets read a new file in it.
   // This process's user, the Administrators group and SYSTEM, with full access, and nobody else. A
-  // file at the path whose access list lets in none but these hands its own list on: it lets in
-  // the same accounts or fewer. As kAsFolder on a volume without access lists (FAT, exFAT, some
-  // shares).
+  // file at the path whose access list lets in none but these, and lets the user read, hands its
+  // own list on: it lets in the same accounts or fewer. As kAsFolder on a volume without access
+  // lists (FAT, exFAT, some shares).
   kUserAndAdministrators,
 };
 
@@ -106,8 +107,9 @@ class ReplacingFile {
   // Commit's tries, a rename that replaces nothing, and Commit's tries again if a file is there.
   // Each rename is tried as Commit's. While the temporary file itself is in use (a file system
   // filter can have it open), a rename that replaces nothing is tried until 5 s after the first
-  // one; the file then keeps its temporary name (PlacedFile::held). When no free name can be had,
-  // the error of the replace; ERROR_CANCELLED as in Commit.
+  // one; the file then keeps its temporary name (PlacedFile::held). It keeps it too when each of
+  // those names is taken or one is refused with ERROR_ACCESS_DENIED. Any other failure, such as a
+  // full disk, and a stop (ERROR_CANCELLED) delete the file, as in Commit.
   [[nodiscard]] Result<PlacedFile> CommitOrKeep(const std::stop_token& stop = {});
 
   // Whether a Write, a flush or a rename of this file failed, a cancel included: tells a caller

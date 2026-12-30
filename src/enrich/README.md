@@ -352,7 +352,7 @@ Options > Symbols' Test.
 | Held for the lookup | `FetchedPdb::hold` keeps the cache folder, the two folders below it and the checked PDB open, the PDB shared for read only, until the lookup that opens it by path returns: the engine holds it across its `Find`, and Test passes it into its lookup's callback, so a stopped Test still holds it until the lookup ends |
 | PDB in use | A PDB held open by a reader (DbgHelp, here or in another QInternals) is not replaced: the rename into place fails with `STATUS_ACCESS_DENIED` or `STATUS_SHARING_VIOLATION`, the downloader reads the cache again and uses the PDB there when it is the one asked for, otherwise fails with `ERROR_SHARING_VIOLATION` ("in use"). Any other rename failure is returned as it is. The partial file is deleted, the PDB in place left whole |
 | Leftovers | `RemoveLeftovers` deletes `qi-download-<digits>-<digits>.partial` files not written for 2 minutes: a transfer writes at least once per receive limit, so a younger one can be another program's download. Other files are never leftovers |
-| Clear | `ClearSymbolCache` deletes `<name>\<key>\<name>` files, the folders they leave empty and leftovers; other files stay, and a junction or link is not followed |
+| Clear | `ClearSymbolCache` deletes `<name>\<key>\<name>` files, the folders they leave empty and leftovers. It works through the handles of the cache and the folders in it. Other files stay, and so do a junction or link, which is not followed, and an empty folder another program has open |
 
 No log line names the server or its host: Save Diagnostics bundles the log. `HttpsGet`'s errors name
 the call and the status only; `SymbolService` adds the host for the dialog after it has logged.

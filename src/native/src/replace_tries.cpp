@@ -119,11 +119,17 @@ Result<PlacedFile> MoveOrKeep(const FinishedFile& file, const std::wstring& path
     if (moved == ERROR_CANCELLED) {
       return std::unexpected(MoveError(moved, beside));
     }
-    if (!Exists(moved)) {
+    if (InUse(moved)) {
       break;
     }
+    if (!Exists(moved)) {
+      return std::unexpected(MoveError(refused, path));
+    }
   }
-  return std::unexpected(MoveError(refused, path));
+  if (stop.stop_requested()) {
+    return std::unexpected(MoveError(ERROR_CANCELLED, path));
+  }
+  return PlacedFile{.path = file.temporary, .held = true};
 }
 
 }  // namespace qi::native

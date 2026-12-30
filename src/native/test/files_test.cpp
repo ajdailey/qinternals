@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -187,6 +189,41 @@ TEST(OnLocalDriveTest, OnlyADriveOfThisComputerIsRead) {
   EXPECT_FALSE(on_drive(LR"(Q:\mock)", DRIVE_NO_ROOT_DIR));
   EXPECT_TRUE(on_drive(LR"(R:\mock)", DRIVE_CDROM));
   EXPECT_TRUE(on_drive(LR"(S:\mock)", DRIVE_RAMDISK));
+}
+
+// More names than one read of the folder returns, listed twice through one handle.
+TEST(ListDirectoryTest, EveryEntryIsListedEachTime) {
+  constexpr std::size_t kFiles = 200;
+  const ScopedTempDir dir;
+  const std::wstring tail(200, L'm');
+  std::set<std::wstring> names;
+  for (std::size_t number = 0; number < kFiles; ++number) {
+    names.insert(std::format(L"{}-{}", number, tail));
+  }
+  const Result<HeldDirectory> folder = HeldDirectory::Open(dir.path().wstring());
+  ASSERT_TRUE(folder) << folder.error().ToString();
+  EXPECT_TRUE(ListDirectory(*folder).value_or(std::vector<DirectoryEntry>(1)).empty());
+  const auto before = std::chrono::file_clock::now() - std::chrono::hours(1);
+  for (const std::wstring& name : names) {
+    // The names are long: the path goes past 260 characters.
+    const std::wstring path = LR"(\\?\)" + (dir.path() / name).wstring();
+    ASSERT_TRUE(WriteFileReplacing(path, {}));
+  }
+  ASSERT_TRUE(std::filesystem::create_directory(dir.path() / L"folder"));
+  for (int pass = 0; pass < 2; ++pass) {
+    const Result<std::vector<DirectoryEntry>> entries = ListDirectory(*folder);
+    ASSERT_TRUE(entries) << entries.error().ToString();
+    std::set<std::wstring> files;
+    for (const DirectoryEntry& entry : *entries) {
+      EXPECT_GT(entry.last_write, before);
+      EXPECT_EQ(entry.directory, entry.name == L"folder");
+      if (!entry.directory) {
+        files.insert(entry.name);
+      }
+    }
+    EXPECT_EQ(files, names);
+    EXPECT_EQ(entries->size(), kFiles + 1);
+  }
 }
 
 TEST(QueryFileStampTest, AWriteChangesTheStamp) {

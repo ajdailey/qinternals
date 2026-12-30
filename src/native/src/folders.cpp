@@ -333,22 +333,19 @@ std::wstring HeldDirectory::Child(std::wstring_view name) const {
   return detail::JoinPath(state_->path, name);
 }
 
-Result<void> CreateDirectoryIfMissing(const std::wstring& folder) {
-  if (CreateDirectoryW(folder.c_str(), nullptr) == 0) {
-    const DWORD error = GetLastError();
-    if (error != ERROR_ALREADY_EXISTS) {
-      return std::unexpected(Error::Win32(error, std::format(L"CreateDirectoryW({})", folder)));
-    }
+Result<void> RemoveEmptyFolder(const HeldDirectory& parent, std::wstring_view name) {
+  const std::wstring path = parent.Child(name);
+  // Without sharing: the delete can wait for a program that holds an opportunistic lock on the
+  // folder. Its handle refuses this open instead, and no other opens the folder before the delete.
+  const Result<wil::unique_hfile> folder = detail::OpenRelative(
+      detail::HeldDirectoryAccess::HandleOf(parent), name, path,
+      {.access = DELETE, .options = nt::kFileDirectoryFile, .wait_for_oplock = false});
+  if (!folder) {
+    return std::unexpected(folder.error());
   }
-  return {};
-}
-
-Result<void> RemoveEmptyDirectory(const std::wstring& folder) {
-  if (RemoveDirectoryW(folder.c_str()) == 0) {
-    const DWORD error = GetLastError();
-    return std::unexpected(Error::Win32(error, std::format(L"RemoveDirectoryW({})", folder)));
-  }
-  return {};
+  return CheckFolder(folder->get(), path, true).and_then([&folder, &path] {
+    return detail::DeleteByHandle(folder->get(), path);
+  });
 }
 
 Result<bool> HasOwnerOnlyAcl(const std::wstring& folder) {

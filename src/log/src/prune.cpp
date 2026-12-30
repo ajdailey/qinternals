@@ -53,7 +53,7 @@ constexpr std::wstring_view kRolledSuffix = L".log.1";
 
 std::vector<std::wstring> PruneEndedProcessFiles(const native::HeldDirectory& logs) {
   std::vector<std::wstring> lines;
-  const Result<std::vector<native::DirectoryEntry>> entries = native::ListDirectory(logs.path());
+  const Result<std::vector<native::DirectoryEntry>> entries = native::ListDirectory(logs);
   if (!entries) {
     lines.push_back(entries.error().ToString());
     return lines;

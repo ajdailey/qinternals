@@ -134,7 +134,8 @@ struct DirectoryEntry {
   std::chrono::file_clock::time_point last_write;
 };
 
-// The entries of `folder`, without "." and "..".
-[[nodiscard]] Result<std::vector<DirectoryEntry>> ListDirectory(const std::wstring& folder);
+// The entries of `folder`, without "." and "..", read through its handle. The handle keeps the
+// place in the listing: one call at a time for a HeldDirectory.
+[[nodiscard]] Result<std::vector<DirectoryEntry>> ListDirectory(const HeldDirectory& folder);
 
 }  // namespace qi::native

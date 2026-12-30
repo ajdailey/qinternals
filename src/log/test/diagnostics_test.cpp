@@ -20,6 +20,7 @@
 
 #include "qi/log/zip.h"
 #include "qi/native/folders.h"
+#include "qi/native/system_info.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
 namespace qi::log {
@@ -160,7 +161,10 @@ TEST(DiagnosticsTest, TheBundleHoldsTheRecentLinesSettingsAndFacts) {
   ASSERT_TRUE(folder);
   const Result<std::wstring> path = WriteDiagnostics(*folder, input, NoCaptureStatistics());
   ASSERT_TRUE(path) << path.error().ToString();
-  EXPECT_TRUE(fs::path(*path).filename().wstring().starts_with(L"qinternals-diagnostics-"));
+  const std::wstring name = fs::path(*path).filename().wstring();
+  EXPECT_TRUE(name.starts_with(L"qinternals-diagnostics-"));
+  EXPECT_TRUE(name.ends_with(std::format(L"-{}.zip", native::CurrentProcessId())))
+      << "a program that saves in the same second writes another file";
   const std::map<std::string, std::string> read = ReadZip(Reader(ReadFile(*path)));
   ASSERT_EQ(read.size(), 5U);
   EXPECT_EQ(read.at("log.txt"), "line one\r\nline two\r\n");

@@ -153,6 +153,38 @@ TEST(PrivateFolderTest, AnAncestorAnotherAccountCanRenameIsRefused) {
   EXPECT_TRUE(PrivateFolder::Open(root.wstring(), Create::kIfMissing, Ancestors::kTrusted));
 }
 
+// The first start of an installed QInternals: %LOCALAPPDATA% has no folder of it. The parent takes
+// the security of the folder above, the private folder is owner-only.
+TEST(PrivateFolderTest, AMissingParentIsMadeToo) {
+  const test_support::ScopedTempDir dir;
+  const fs::path parent = dir.path() / L"QInternals";
+  const fs::path root = parent / L"Symbols";
+  const Result<PrivateFolder> made =
+      PrivateFolder::Open(root.wstring(), Create::kIfMissing, Ancestors::kTrusted);
+  ASSERT_TRUE(made) << made.error().ToString();
+  EXPECT_EQ(HasOwnerOnlyAcl(root.wstring()), Result<bool>(true));
+  EXPECT_EQ(HasOwnerOnlyAcl(parent.wstring()), Result<bool>(false));
+}
+
+// Two missing levels are not made, and nothing is made through a junction above.
+TEST(PrivateFolderTest, AMissingParentIsMadeInItsOwnParentAlone) {
+  const test_support::ScopedTempDir dir;
+  const fs::path elsewhere = dir.path() / L"elsewhere";
+  const fs::path local = dir.path() / L"Local";
+  ASSERT_TRUE(fs::create_directory(elsewhere));
+  for (const Ancestors ancestors : {Ancestors::kTrusted, Ancestors::kChecked}) {
+    EXPECT_FALSE(PrivateFolder::Open((local / L"QInternals" / L"Symbols").wstring(),
+                                     Create::kIfMissing, ancestors));
+    EXPECT_FALSE(fs::exists(local));
+  }
+  ASSERT_NO_FATAL_FAILURE(MakeJunction(local, elsewhere));
+  EXPECT_EQ(CodeOf(PrivateFolder::Open((local / L"QInternals" / L"Symbols").wstring(),
+                                       Create::kIfMissing, Ancestors::kTrusted)),
+            static_cast<std::uint32_t>(ERROR_REPARSE_POINT_ENCOUNTERED));
+  EXPECT_TRUE(fs::is_empty(elsewhere));
+  fs::remove(local);  // The junction, not its target.
+}
+
 // A refused folder above leaves nothing made: the check runs before the missing folders are made.
 TEST(PrivateFolderTest, ARefusedAncestorLeavesNothingMade) {
   const test_support::ScopedTempDir dir;

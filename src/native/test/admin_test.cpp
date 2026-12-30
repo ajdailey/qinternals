@@ -17,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -243,7 +244,9 @@ class LogsFolder {
  public:
   explicit LogsFolder(const std::filesystem::path& folder) {
     const std::wstring path = (folder / L"logs").wstring();
-    EXPECT_TRUE(CreateDirectoryIfMissing(path));
+    std::error_code failed;  // None for a folder that exists.
+    std::filesystem::create_directory(path, failed);
+    EXPECT_FALSE(failed);
     handle_.reset(CreateFileW(path.c_str(), READ_CONTROL | WRITE_DAC | WRITE_OWNER,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                               OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));

@@ -7,6 +7,7 @@ qi_add_core_library(
   src/console_control.cpp
   src/console_output.cpp
   src/devices.cpp
+  src/directory_listing.cpp
   src/disk_counters.cpp
   src/dns_names.cpp
   src/elevation.cpp
@@ -100,6 +101,7 @@ qi_add_test(
   test/compression_test.cpp
   test/console_output_test.cpp
   test/disk_counters_test.cpp
+  test/empty_folder_test.cpp
   test/elevation_test.cpp
   test/endpoint_decoders_test.cpp
   test/endpoints_test.cpp

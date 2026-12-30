@@ -31,7 +31,8 @@ class PrivateFolder {
   enum class Ancestors : std::uint8_t { kTrusted, kChecked };
 
   // Opens `path` (no junction or link on the way: the final path must name it) and checks it. With
-  // kIfMissing a missing folder is created owner-only, its parent too when that is missing. Fails
+  // kIfMissing a missing folder is created owner-only. A missing parent is created too, through the
+  // folder above it: owner-only under kChecked, else with the security that folder gives it. Fails
   // with ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND for a missing folder under kNo,
   // ERROR_INVALID_OWNER for another owner, ERROR_ACCESS_DENIED naming the account that can write,
   // or under kChecked a folder above it that fails its check.

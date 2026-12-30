@@ -168,10 +168,38 @@ TEST(SymbolDownloaderTest, OldPartialFilesAreLeftoversAndClearCacheKeepsOtherFil
   EXPECT_EQ(cleared->removed, 1U);
   EXPECT_EQ(cleared->kept, 0U);
   EXPECT_FALSE(downloads.downloader().Cached(MockKey()));
+  EXPECT_FALSE(fs::exists(cache / L"mock.pdb" / MockKey().key)) << "left empty";
   std::vector<fs::path> left = downloads.Files();
   std::ranges::sort(left);
   EXPECT_EQ(left, (std::vector<fs::path>{L"mock.pdb\\readme.txt", L"qi-download-4-1.partial",
                                          L"report.partial"}));
+}
+
+// A key folder another program has open stays with the name folder above it; the next clear removes
+// both.
+TEST(SymbolDownloaderTest, ClearCacheLeavesAFolderInUse) {
+  const auto server = ServingMockPdb();
+  Downloads downloads(std::make_unique<FakeTransport>(server));
+  Answer answer;
+  static_cast<void>(downloads.downloader().Fetch(MockKey(), downloads.config(), answer.Done()));
+  ASSERT_TRUE(answer.Wait());
+  ASSERT_TRUE(answer.result) << answer.result.error().ToString();
+  answer.result->hold.reset();
+  const std::wstring cache = downloads.cache().wstring();
+  const fs::path name = downloads.cache() / L"mock.pdb";
+  {
+    const wil::unique_hfile reader(
+        CreateFileW((name / MockKey().key).c_str(), GENERIC_READ,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    ASSERT_TRUE(reader);
+    const Result<CacheCleared> cleared = ClearSymbolCache(cache, false, {});
+    ASSERT_TRUE(cleared) << cleared.error().ToString();
+    EXPECT_EQ(cleared->removed, 1U);
+  }
+  EXPECT_TRUE(fs::is_empty(name / MockKey().key));
+  EXPECT_TRUE(ClearSymbolCache(cache, false, {}));
+  EXPECT_FALSE(fs::exists(name));
 }
 
 TEST(SymbolDownloaderTest, ACacheFolderIsRefusedWithItsReason) {

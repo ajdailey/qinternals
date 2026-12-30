@@ -9,6 +9,7 @@
 #include <wil/resource.h>
 #include <winioctl.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -22,6 +23,7 @@
 
 #include "bounded_open.h"
 #include "file_text.h"
+#include "mount_point.h"
 #include "qi/common/expected.h"
 #include "qi/native/files.h"
 #include "qi/native/folders.h"
@@ -42,70 +44,6 @@ void MakeJunction(const fs::path& link, const fs::path& target) {
   const std::wstring command =
       std::format(L"cmd.exe /d /c mklink /J \"{}\" \"{}\" >nul", link.wstring(), target.wstring());
   ASSERT_EQ(_wsystem(command.c_str()), 0);
-}
-
-// The start of a mount point's reparse data, which the two names follow, each with its NUL.
-struct MountPointHeader {
-  std::uint32_t tag = IO_REPARSE_TAG_MOUNT_POINT;
-  std::uint16_t data_bytes = 0;  // What follows `reserved`.
-  std::uint16_t reserved = 0;
-  std::uint16_t substitute_offset = 0;  // From the end of the header, as `print_offset`.
-  std::uint16_t substitute_bytes = 0;
-  std::uint16_t print_offset = 0;
-  std::uint16_t print_bytes = 0;
-};
-constexpr std::size_t kHeaderBytes = 16;
-static_assert(sizeof(MountPointHeader) == kHeaderBytes);
-
-struct MountPoint {
-  fs::path folder;  // Empty; it may be open.
-  fs::path target;
-};
-
-// Makes the folder a mount point to the target; the error.
-[[nodiscard]] DWORD SetMountPoint(const MountPoint& mount) {
-  const std::wstring print = mount.target.wstring();
-  const std::wstring substitute = LR"(\??\)" + print;
-  const std::size_t substitute_size = (substitute.size() + 1) * sizeof(wchar_t);
-  const std::size_t print_size = (print.size() + 1) * sizeof(wchar_t);
-  std::vector<std::byte> buffer(sizeof(MountPointHeader) + substitute_size + print_size);
-  const MountPointHeader header{
-      .data_bytes =
-          static_cast<std::uint16_t>(buffer.size() - offsetof(MountPointHeader, substitute_offset)),
-      .substitute_bytes = static_cast<std::uint16_t>(substitute_size - sizeof(wchar_t)),
-      .print_offset = static_cast<std::uint16_t>(substitute_size),
-      .print_bytes = static_cast<std::uint16_t>(print_size - sizeof(wchar_t))};
-  std::memcpy(buffer.data(), &header, sizeof(header));
-  std::memcpy(&buffer.at(sizeof(header)), substitute.c_str(), substitute_size);
-  std::memcpy(&buffer.at(sizeof(header) + substitute_size), print.c_str(), print_size);
-  const wil::unique_hfile handle(
-      CreateFileW(mount.folder.c_str(), FILE_WRITE_ATTRIBUTES,
-                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                  FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  if (!handle) {
-    return GetLastError();
-  }
-  DWORD returned = 0;
-  return DeviceIoControl(handle.get(), FSCTL_SET_REPARSE_POINT, buffer.data(),
-                         static_cast<DWORD>(buffer.size()), nullptr, 0, &returned, nullptr) != FALSE
-             ? ERROR_SUCCESS
-             : GetLastError();
-}
-
-// Makes `folder` a plain folder again, so that what is in it can be deleted.
-void ClearMountPoint(const fs::path& folder) {
-  constexpr std::size_t kHeader = 8;
-  std::vector<std::byte> buffer(kHeader);
-  const std::uint32_t tag = IO_REPARSE_TAG_MOUNT_POINT;
-  std::memcpy(buffer.data(), &tag, sizeof(tag));
-  const wil::unique_hfile handle(CreateFileW(
-      folder.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  DWORD returned = 0;
-  EXPECT_NE(DeviceIoControl(handle.get(), FSCTL_DELETE_REPARSE_POINT, buffer.data(),
-                            static_cast<DWORD>(buffer.size()), nullptr, 0, &returned, nullptr),
-            FALSE)
-      << GetLastError();
 }
 
 [[nodiscard]] std::wstring TextOfDacl(PSECURITY_DESCRIPTOR descriptor) {
@@ -223,6 +161,10 @@ TEST(HeldNamesTest, ANameInAHeldFolderStaysInIt) {
     const Result<std::vector<std::byte>> read = ReadFileCapped(*logs, L"theirs.log", 100);
     EXPECT_NE(read ? Text(*read) : std::string(), "theirs");
     Tell(L"remove", RemoveFile(*logs, L"theirs.log"));
+    const Result<std::vector<DirectoryEntry>> listed = ListDirectory(*logs);
+    Tell(L"list", listed);
+    EXPECT_FALSE(listed && std::ranges::contains(*listed, std::wstring(L"theirs.log"),
+                                                 &DirectoryEntry::name));
   }
   ClearMountPoint(folder);
   const Result<std::vector<DirectoryEntry>> entries = ListDirectory(outside.wstring());
@@ -331,7 +273,8 @@ TEST(HeldNamesTest, TheOwnerOnlyRepairChangesTheFolderAlone) {
 }
 
 // In a folder everyone can read: a new file has the short list, a file that replaces one with a
-// wider list too, and one that replaces a file with a narrower list keeps that.
+// wider list or one that does not let the user read too, and one that replaces a file with a
+// narrower list keeps that.
 TEST(HeldNamesTest, ARestrictedFileIsReadByTheUserAndAdministrators) {
   const ScopedTempDir dir;
   ASSERT_NO_FATAL_FAILURE(SetDacl(dir.path(), L"D:P(A;OICI;FA;;;WD)"));
@@ -358,6 +301,15 @@ TEST(HeldNamesTest, ARestrictedFileIsReadByTheUserAndAdministrators) {
   ASSERT_NO_FATAL_FAILURE(SetDacl(path, L"D:P(A;;FA;;;WD)"));
   ASSERT_NO_FATAL_FAILURE(write());
   EXPECT_EQ(DaclOf(path), Restricted()) << "a wider list";
+
+  // The user may delete the file, not read it; and has full access but for a denied FILE_READ_DATA.
+  for (const std::wstring& unreadable :
+       {std::format(L"D:P(A;;0x130080;;;{})(A;;FA;;;BA)(A;;FA;;;SY)", UserSid()),
+        std::format(L"D:P(D;;0x1;;;{0})(A;;FA;;;{0})", UserSid())}) {
+    ASSERT_NO_FATAL_FAILURE(SetDacl(path, unreadable));
+    ASSERT_NO_FATAL_FAILURE(write());
+    EXPECT_EQ(DaclOf(path), Restricted()) << unreadable;
+  }
 
   const std::wstring narrow = std::format(L"D:P(A;;FA;;;{})", UserSid());
   ASSERT_NO_FATAL_FAILURE(SetDacl(path, narrow));
