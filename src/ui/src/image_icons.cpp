@@ -33,16 +33,13 @@ constexpr int kGrow = 64;  // Images the list makes room for at a time.
 }  // namespace
 
 wil::unique_hicon LoadImageIcon(const std::wstring& path, int side) {
-  if (path.empty() || !native::OnLocalDrive(path)) {
+  // PrivateExtractIconsW finds no icon under a path of MAX_PATH characters or more, with the \\?\
+  // prefix or without (measured on 26300, the system's long paths off).
+  if (path.empty() || path.size() >= MAX_PATH || !native::OnLocalDrive(path)) {
     return {};
   }
-  // The prefix opens a long path whatever the system's setting for long paths.
-  constexpr std::wstring_view kLongPath = LR"(\\?\)";
+  // The declaration reads MAX_PATH characters: NULs follow the path.
   std::wstring name = path;
-  if (name.size() >= MAX_PATH && !name.starts_with(kLongPath)) {
-    name.insert(0, kLongPath);
-  }
-  // The declaration reads MAX_PATH characters: a shorter path has NULs after it.
   name.resize(std::max<std::size_t>(name.size(), MAX_PATH));
   HICON icon = nullptr;
   UINT id = 0;

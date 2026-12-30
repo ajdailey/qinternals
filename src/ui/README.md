@@ -356,7 +356,9 @@ loop, which must not count as one UI task.
 executable's own icon by image path. Only the paths on screen load, on I/O workers in background
 mode (`Priority::kLazy`), at most two at a time, so a path that does not answer leaves the other
 workers free. The cache holds 512 paths; past that, the one longest off screen gives up its slot. A
-DPI change starts an empty list, and a result for the old size is destroyed unused.
+DPI change starts an empty list, and a result for the old size is destroyed unused. A program whose
+path has `MAX_PATH` characters or more keeps the generic icon: `PrivateExtractIconsW` finds none
+there, with the `\\?\` prefix or without (measured on 26300, the system's long paths off).
 
 The loader is `PrivateExtractIconsW`: it takes the exact size, needs no COM and loads no shell
 extension. These keep the generic icon:
@@ -653,7 +655,7 @@ is assumed, not measured.
 | `HighlightDialogTest` | A sample keeps its color in a selected or hot row; the focus on the list |
 | `ListThemeTest` | No unfilled column edge under Light after Dark, checked on the columns that end inside the list (at least the first eight, through Disk, or all); the column lines under Dark |
 | `ListColumnsTest`, `RedrawPauseTest` | A layout change sends only the messages it needs and paints once |
-| `ImageIconCacheTest`, `LoadImageIconTest` | The load limit, the bound, a DPI change or destruction during a load; a program under a path longer than `MAX_PATH`; shares and mapped drives refused |
+| `ImageIconCacheTest`, `LoadImageIconTest` | The load limit, the bound, a DPI change or destruction during a load; a path of `MAX_PATH` characters refused; shares and mapped drives refused |
 | `RowColorsTest`, `CellTextTest` | Dimmed text's contrast on every fill; a failed query's reason, with `ERROR_INVALID_PARAMETER` read as an exited process only where the open gave it; Start Time in the current zone, a time before 1970 included, blank for 0 |
 | `GuiResourcesTest` | The counts equal `GetGuiResources`; another session's process is refused before the call |
 | `ThemeTest` | The main window, About and Show Log follow a switch, also the owner a modal disabled; the app-mode read; GDI and USER counts and the icon cache over 50 switches |

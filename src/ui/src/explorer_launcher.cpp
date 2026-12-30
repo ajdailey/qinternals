@@ -71,9 +71,16 @@ namespace {
   if (const HRESULT result = browser->QueryActiveShellView(view.put()); FAILED(result) || !view) {
     return std::unexpected(Failed(FAILED(result) ? result : E_NOINTERFACE, target, L"IShellView"));
   }
+  // GetItemObject gives the view's automation object as IDispatch only; asked for
+  // IShellFolderViewDual it answers E_NOINTERFACE.
+  wil::com_ptr_nothrow<IDispatch> background;
+  if (const HRESULT result = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(background.put()));
+      FAILED(result) || !background) {
+    return std::unexpected(
+        Failed(FAILED(result) ? result : E_NOINTERFACE, target, L"SVGIO_BACKGROUND"));
+  }
   wil::com_ptr_nothrow<IShellFolderViewDual> folder_view;
-  if (const HRESULT result = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(folder_view.put()));
-      FAILED(result)) {
+  if (const HRESULT result = background.query_to(folder_view.put()); FAILED(result)) {
     return std::unexpected(Failed(result, target, L"IShellFolderViewDual"));
   }
   wil::com_ptr_nothrow<IDispatch> application;
