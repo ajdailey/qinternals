@@ -213,12 +213,10 @@ TEST(PrivateFolderTest, AnElevatedRunMakesNothingBelowAFolderThatIsNotTheUsers) 
       EXPECT_TRUE(fs::equivalent(user.owner_of, dir.path())) << "asked of the folder that exists";
       EXPECT_TRUE(fs::is_empty(dir.path()));
     }
-    // A folder that exists is used as in any run.
+    // A folder that exists is used (inherited_security_test.cpp).
     const fs::path made = dir.path() / L"Made";
     ASSERT_TRUE(PrivateFolder::Open(made.wstring(), Create::kIfMissing, Ancestors::kTrusted));
-    user.asked = 0;
     EXPECT_TRUE(PrivateFolder::Open(made.wstring(), Create::kIfMissing, Ancestors::kChecked, user));
-    EXPECT_EQ(user.asked, 0);
   }
 }
 

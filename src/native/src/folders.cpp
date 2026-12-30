@@ -342,6 +342,22 @@ Result<bool> HeldDirectory::BelongsToUser() const {
   return detail::OwnedBy(readable->get(), state_->path, user->sid());
 }
 
+Result<HeldDirectory> detail::HeldDirectoryAccess::HoldAgain(HANDLE folder,
+                                                             const std::wstring& path) {
+  Result<wil::unique_hfile> handle =
+      OpenAgain(folder, path,
+                {.access = kHeldAccess,
+                 .share = kHeldShare,
+                 .options = nt::kFileDirectoryFile | nt::kFileOpenForBackupIntent});
+  if (!handle) {
+    return std::unexpected(handle.error());
+  }
+  auto state = std::make_unique<HeldDirectory::State>();
+  state->path = path;
+  state->handle = *std::move(handle);
+  return HeldDirectory(std::move(state));
+}
+
 std::optional<bool> HeldDirectory::IsAtOrUnder(const HeldDirectory& folder) const {
   return PathIsAtOrUnder(state_->path, folder.state_->path);
 }

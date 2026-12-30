@@ -14,6 +14,8 @@
 #include <string_view>
 #include <vector>
 
+#include "qi/native/elevation.h"
+
 namespace qi::native::detail {
 namespace {
 
@@ -146,10 +148,20 @@ Result<void> CheckOwner(HANDLE folder, const std::wstring& name, PSID user) {
 
 namespace {
 
-// Fails with ERROR_ACCESS_DENIED, naming the account and `verb`, when an allow entry of `object`'s
-// DACL gives an untrusted account any right of `rights`.
+// The entries of a DACL that CheckNoOther reads: those for the object, or those its children take.
+enum class Entries : std::uint8_t { kOwn, kInherited };
+
+// Whether `ace_flags` puts an entry in `entries`.
+[[nodiscard]] bool IsIn(Entries entries, BYTE ace_flags) noexcept {
+  return entries == Entries::kOwn ? (ace_flags & INHERIT_ONLY_ACE) == 0
+                                  : (ace_flags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) != 0;
+}
+
+// Fails with ERROR_ACCESS_DENIED, naming the account and `verb`, when an allow entry in `entries`
+// of `object`'s DACL gives an untrusted account any right of `rights`.
 [[nodiscard]] Result<void> CheckNoOther(HANDLE object, const std::wstring& name, PSID user,
-                                        ACCESS_MASK rights, std::wstring_view verb) {
+                                        Entries entries, ACCESS_MASK rights,
+                                        std::wstring_view verb) {
   PACL dacl = nullptr;
   wil::unique_hlocal descriptor;
   const DWORD status = GetSecurityInfo(object, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr,
@@ -168,7 +180,7 @@ namespace {
       return std::unexpected(SecurityError(L"GetAce"));
     }
     const auto* header = static_cast<const ACE_HEADER*>(entry);
-    if ((header->AceFlags & INHERIT_ONLY_ACE) != 0 || header->AceType == ACCESS_DENIED_ACE_TYPE) {
+    if (!IsIn(entries, header->AceFlags) || header->AceType == ACCESS_DENIED_ACE_TYPE) {
       continue;
     }
     if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) {
@@ -177,7 +189,9 @@ namespace {
           std::format(L"{}: an access entry of type {} is not read", name, header->AceType)));
     }
     auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(entry);
-    if ((ace->Mask & rights) != 0 && !IsTrusted(&ace->SidStart, user)) {
+    const bool owner =
+        entries == Entries::kInherited && IsWellKnownSid(&ace->SidStart, WinCreatorOwnerSid) != 0;
+    if ((ace->Mask & rights) != 0 && !owner && !IsTrusted(&ace->SidStart, user)) {
       return std::unexpected(Error::Win32(
           ERROR_ACCESS_DENIED,
           std::format(L"{}: another account ({}) can {}", name, SidText(&ace->SidStart), verb)));
@@ -189,12 +203,17 @@ namespace {
 }  // namespace
 
 Result<void> CheckNoOtherWriter(HANDLE object, const std::wstring& name, PSID user) {
-  return CheckNoOther(object, name, user, kWriteAccess, L"write in it");
+  return CheckNoOther(object, name, user, Entries::kOwn, kWriteAccess, L"write in it");
+}
+
+Result<void> CheckNoOtherHeir(HANDLE folder, const std::wstring& name, PSID user) {
+  return CheckNoOther(folder, name, user, Entries::kInherited, kWriteAccess,
+                      L"write in what is made in it");
 }
 
 Result<void> CheckNoOtherRenamer(HANDLE object, const std::wstring& name, PSID user, bool root) {
   // A volume root cannot be renamed or deleted: DELETE on it grants nothing.
-  return CheckNoOther(object, name, user,
+  return CheckNoOther(object, name, user, Entries::kOwn,
                       root ? kRenameAccess & ~ACCESS_MASK{DELETE} : kRenameAccess,
                       L"rename or delete what it holds");
 }
@@ -213,6 +232,40 @@ Result<OwnerOnlyDescriptor> OwnerOnlyDescriptor::For(PSID user) {
       SetSecurityDescriptorDacl(&built.descriptor_, TRUE, dacl, FALSE) == 0 ||
       SetSecurityDescriptorControl(&built.descriptor_, SE_DACL_PROTECTED, SE_DACL_PROTECTED) == 0) {
     return std::unexpected(SecurityError(L"owner-only security descriptor"));
+  }
+  return built;
+}
+
+Result<InheritedDescriptor> InheritedDescriptor::Make() {
+  InheritedDescriptor built;
+  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"O:BAD:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", SDDL_REVISION_1, built.source_.put(),
+          nullptr) == 0) {
+    return std::unexpected(SecurityError(L"inherited security descriptor"));
+  }
+  PSID administrators = nullptr;
+  PACL dacl = nullptr;
+  BOOL present = FALSE;
+  BOOL defaulted = FALSE;
+  BOOL member = FALSE;
+  if (GetSecurityDescriptorOwner(built.source_.get(), &administrators, &defaulted) == 0 ||
+      GetSecurityDescriptorDacl(built.source_.get(), &present, &dacl, &defaulted) == 0 ||
+      CheckTokenMembership(nullptr, administrators, &member) == 0 ||
+      InitializeSecurityDescriptor(&built.descriptor_, SECURITY_DESCRIPTOR_REVISION) == 0 ||
+      // Defaulted: Windows takes it only where the folder has no entries for what is made in it.
+      SetSecurityDescriptorDacl(&built.descriptor_, TRUE, dacl, TRUE) == 0) {
+    return std::unexpected(SecurityError(L"inherited security descriptor"));
+  }
+  if (member != FALSE) {
+    if (SetSecurityDescriptorOwner(&built.descriptor_, administrators, FALSE) == 0) {
+      return std::unexpected(SecurityError(L"inherited security descriptor"));
+    }
+    return built;
+  }
+  const Result<Elevation> elevation = QueryElevation();
+  if (!elevation || elevation->elevated) {
+    return std::unexpected(Error::Win32(ERROR_INVALID_OWNER,
+                                        L"administrator rights without the Administrators group"));
   }
   return built;
 }

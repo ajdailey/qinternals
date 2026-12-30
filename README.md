@@ -495,8 +495,11 @@ If the dialog rejects the URL or the cache folder, it states the reason. The req
   rename a folder above it.
 - When QInternals runs as administrator, it creates a missing folder that you choose only inside your
   user profile folder or in a folder that your user account owns. For another place, select **Open**
-  once when QInternals runs without administrator rights, or create the folder yourself. A folder that
-  you create must meet the requirements above. The dialog tells you when this is necessary.
+  once when QInternals runs without administrator rights, or choose a folder in your user profile. The
+  dialog tells you when this is necessary.
+- When QInternals runs as administrator and you choose an existing folder that is not yours, such as a
+  shared cache, the PDB files and folders that it adds get the access rights of that folder. If those
+  rights let another account change them, QInternals adds nothing and states the reason.
 
 Requests go through the proxy Windows is set to use. A request carries the PDB file name and its
 key (GUID and age) in the URL and the user agent `QInternals/<version>`; nothing in it identifies

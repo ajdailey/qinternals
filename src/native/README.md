@@ -193,14 +193,26 @@ folder, which must exist and be no junction.
 With `Ancestors::kChecked`, `CheckFolderOfUser` (`run_user.h`) decides on that same handle whether the
 run may make the missing folder or two: with administrator rights, or when these cannot be read, only
 below a folder in the user's profile or owned by the user. Otherwise `Open` fails with
-`ERROR_CANNOT_MAKE` and makes nothing. An existing folder is not asked about.
+`ERROR_CANNOT_MAKE` and makes nothing.
+
+`Open` asks `CheckFolderOfUser` once more, on the opened folder itself under `Ancestors::kChecked`. The
+answer stays with the `PrivateFolder` and every `Child` of it, and decides the security of each new
+folder and file:
+
+| Folder | New folders and files |
+|---|---|
+| Passes: the user's, or any in a run without administrator rights | Owner-only |
+| Does not pass, such as a shared cache in a run as administrator | The entries of the folder they are made in, and the Administrators group as owner, since an owner can change the access list. Where that folder has no entries for children: full access for Administrators and SYSTEM. `ERROR_ACCESS_DENIED`, and nothing made, when the entries let another account write (`CheckNoOtherHeir`) |
+
+A subfolder that is there keeps its access list, and what is made in it takes that subfolder's
+entries. `MoveInto` leaves a file the entries it was made with.
 
 Below a private folder nothing is resolved by path:
 
 | Call | Does |
 |---|---|
-| `Child` | Opens or creates a subfolder with `NtCreateFile` relative to the folder's handle (`FILE_OPEN_REPARSE_POINT`); a junction or link is refused, and the subfolder is checked as the folder was |
-| `NewFile` | A new owner-only file (`FILE_CREATE`): a name taken fails, never appends |
+| `Child` | Opens or creates a subfolder with `NtCreateFile` relative to the folder's handle (`FILE_OPEN_REPARSE_POINT`); a junction or link is refused, and the subfolder is checked as the folder was. A new one gets the security above |
+| `NewFile` | A new file (`FILE_CREATE`) with the security above: a name taken fails, never appends |
 | `ExistingFile` | A file for reading, shared for read only, so nobody writes, renames, replaces or deletes it while it is open; a link, a second hard link or a file another account can write is refused |
 | `RemoveFile` | Deletes by handle (`FileDispositionInfo`); a link goes itself |
 | `PrivateFile::MoveInto` | Renames by handle into another `PrivateFolder`: `NtSetInformationFile` with `FileRenameInformation` and the folder as its root directory. `SetFileInformationByHandle` cannot do it: it makes a relative name a full path first, and a full path beside a root directory is `ERROR_INVALID_PARAMETER`. A target held open fails the rename and stays as it was |
@@ -736,6 +748,7 @@ The executable is `qi_native_test` where the area names no other.
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
 | Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, keeps its temporary name without one, and leaves nothing after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
 | `ListDirectoryTest`, `EmptyFolderTest` | A folder of more names than one read returns, listed twice; an empty folder removed by its name in the held folder; one that holds a file, a mount point and one another program has open or locks stay |
+| `InheritedSecurityTest` | In a chosen folder that is not the user's, an elevated run's new folders and file have inherited entries only, at each level; in the user's own, or unelevated, they are owner-only; entries that would let another account write leave nothing made; a subfolder that is there keeps its access list |
 | `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a missing parent made with the security of the folder above, never through a junction; under `kChecked` an elevated run makes one or two missing folders below a folder of the user only, and uses an existing one; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
 | `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back; the user's own folder told from another account's; the environment does not choose the profile folder |
 | Restart event | Each way the wait ends, and the names it refuses |
@@ -761,7 +774,7 @@ The executable is `qi_native_test` where the area names no other.
 | `SystemLayoutTest` (`native-access`) | The class 5 check refuses each offset moved by 8 bytes, naming the field. The decoder's 32-bit check refuses the shifted parent when any process on the host runs outside session 0, otherwise the Toolhelp32 comparison does |
 | `SuspendedProcessTest` (`native-access`) | The suspended state read from this build's thread records |
 | `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list; the file mapped at a base, and none at 0; a region walk cut at its limits |
-| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first; `FatVolumeTest`: on a FAT32 VHD that diskpart makes and detaches, a file's ID is the same through its path and an open handle, and is its file index where `FileIdInfo` fails there (skipped where it reads) |
+| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first; `FatVolumeTest`: on a FAT32 VHD that diskpart makes and detaches, a file's ID is the same through its path and an open handle, and is its file index where `FileIdInfo` fails there (skipped where it reads); `InheritedSecurityAdminTest`: in a folder of Administrators and SYSTEM, new folders and a file belong to Administrators and give the user nothing |
 
 `qi_native_testing` (`testing/include`, sources in `src/testing`) holds the test fixtures:
 

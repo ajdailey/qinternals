@@ -18,6 +18,7 @@
 #include "qi/native/files.h"
 #include "qi/native/folders.h"
 #include "qi/native/private_folder.h"
+#include "qi/native/run_user.h"
 #include "qi/pe/debug_info.h"
 #include "qi/pe/pe_image.h"
 
@@ -132,7 +133,8 @@ bool IsPartialName(std::wstring_view name) noexcept {
 }
 
 Result<native::PrivateFolder> OpenCache(const std::wstring& folder,
-                                        native::PrivateFolder::Create create, bool chosen) {
+                                        native::PrivateFolder::Create create, bool chosen,
+                                        const native::RunUser& user) {
   std::wstring path = folder;
   while (path.size() > 3 && path.ends_with(L'\\')) {
     path.pop_back();
@@ -144,7 +146,8 @@ Result<native::PrivateFolder> OpenCache(const std::wstring& folder,
   }
   return native::PrivateFolder::Open(path, create,
                                      chosen ? native::PrivateFolder::Ancestors::kChecked
-                                            : native::PrivateFolder::Ancestors::kTrusted);
+                                            : native::PrivateFolder::Ancestors::kTrusted,
+                                     user);
 }
 
 Result<void> CheckPdb(const native::PrivateFile& file, const PdbKey& pdb) {

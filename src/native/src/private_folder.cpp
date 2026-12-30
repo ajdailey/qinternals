@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "bounded_open.h"
@@ -29,8 +30,10 @@
 namespace qi::native {
 namespace {
 
+using detail::CheckNoOtherHeir;
 using detail::CheckNoOtherWriter;
 using detail::CheckOwner;
+using detail::InheritedDescriptor;
 using detail::JoinPath;
 using detail::OpenRelative;
 using detail::OwnerOnlyDescriptor;
@@ -75,11 +78,40 @@ constexpr ACCESS_MASK kReadFileAccess =
   });
 }
 
+// The security of a file or folder to be made in a PrivateFolder.
+class NewSecurity {
+ public:
+  // Owner-only for `user`, which must outlive it; or, for `inherit`, what `folder` gives, which
+  // must let no other account write (ERROR_ACCESS_DENIED).
+  [[nodiscard]] static Result<NewSecurity> For(HANDLE folder, const std::wstring& path,
+                                               bool inherit, PSID user) {
+    if (!inherit) {
+      return OwnerOnlyDescriptor::For(user).transform(
+          [](OwnerOnlyDescriptor&& own) { return NewSecurity(std::move(own)); });
+    }
+    return CheckNoOtherHeir(folder, path, user)
+        .and_then(InheritedDescriptor::Make)
+        .transform(
+            [](InheritedDescriptor&& inherited) { return NewSecurity(std::move(inherited)); });
+  }
+
+  [[nodiscard]] SECURITY_DESCRIPTOR* get() {
+    return std::visit([](auto& held) { return held.get(); }, descriptor_);
+  }
+
+ private:
+  explicit NewSecurity(std::variant<OwnerOnlyDescriptor, InheritedDescriptor> descriptor) noexcept
+      : descriptor_(std::move(descriptor)) {}
+  std::variant<OwnerOnlyDescriptor, InheritedDescriptor> descriptor_;
+};
+
 }  // namespace
 
 struct PrivateFolder::State {
   wil::unique_hfile handle;
   std::wstring path;
+  // What is made in the folder, at any level, takes the security of the folder it is made in.
+  bool inherit = false;
 };
 
 struct PrivateFile::State {
@@ -194,6 +226,14 @@ Result<PrivateFolder> PrivateFolder::Open(const std::wstring& path, Create creat
   if (const Result<void> checked = CheckPrivate(handle->get(), path); !checked) {
     return std::unexpected(checked.error());
   }
+  if (ancestors == Ancestors::kChecked) {
+    const Result<HeldDirectory> held =
+        detail::HeldDirectoryAccess::HoldAgain(handle->get(), state->path);
+    if (!held) {
+      return std::unexpected(held.error());
+    }
+    state->inherit = !CheckFolderOfUser(*held, user);
+  }
   state->handle = *std::move(handle);
   return PrivateFolder(std::move(state));
 }
@@ -201,13 +241,15 @@ Result<PrivateFolder> PrivateFolder::Open(const std::wstring& path, Create creat
 Result<PrivateFolder> PrivateFolder::Child(std::wstring_view name, Create create) const {
   auto state = std::make_unique<State>();
   state->path = JoinPath(path(), name);
-  std::optional<OwnerOnlyDescriptor> security;
+  state->inherit = state_->inherit;
+  std::optional<NewSecurity> security;
   const Result<ProcessUser> user = ProcessUser::Query();
   if (!user) {
     return std::unexpected(user.error());
   }
   if (create == Create::kIfMissing) {
-    Result<OwnerOnlyDescriptor> built = OwnerOnlyDescriptor::For(user->sid());
+    Result<NewSecurity> built =
+        NewSecurity::For(state_->handle.get(), path(), state_->inherit, user->sid());
     if (!built) {
       return std::unexpected(built.error());
     }
@@ -238,7 +280,8 @@ Result<PrivateFile> PrivateFolder::NewFile(std::wstring_view name) const {
   if (!user) {
     return std::unexpected(user.error());
   }
-  Result<OwnerOnlyDescriptor> security = OwnerOnlyDescriptor::For(user->sid());
+  Result<NewSecurity> security =
+      NewSecurity::For(state_->handle.get(), path(), state_->inherit, user->sid());
   if (!security) {
     return std::unexpected(security.error());
   }

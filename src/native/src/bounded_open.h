@@ -94,6 +94,8 @@ struct Renaming {
 // The handle a HeldDirectory owns. Defined in folders.cpp.
 struct HeldDirectoryAccess {
   [[nodiscard]] static HANDLE HandleOf(const HeldDirectory& folder) noexcept;
+  // Holds the open `folder` once more (OpenAgain); `path` is its final path.
+  [[nodiscard]] static Result<HeldDirectory> HoldAgain(HANDLE folder, const std::wstring& path);
 };
 
 }  // namespace qi::native::detail

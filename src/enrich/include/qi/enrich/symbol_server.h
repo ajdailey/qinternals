@@ -19,7 +19,8 @@ struct SymbolServerConfig {
   std::wstring server;
   std::wstring cache;
   // The cache folder was chosen in Options > Symbols, not the default: the folders above it are
-  // checked too (native::PrivateFolder::Ancestors::kChecked).
+  // checked too, and a run as administrator gives what it makes in a folder that is not the user's
+  // the security of that folder (native::PrivateFolder::Ancestors::kChecked).
   bool chosen = false;
 
   friend bool operator==(const SymbolServerConfig&, const SymbolServerConfig&) = default;

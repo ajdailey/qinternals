@@ -80,6 +80,10 @@ class ProcessUser {
 // are passed over.
 [[nodiscard]] Result<void> CheckNoOtherWriter(HANDLE object, const std::wstring& name, PSID user);
 
+// CheckNoOtherWriter for what will be made in `folder` with the security it inherits: the entries
+// that apply to children. CREATOR OWNER is passed over, since it stands for the new object's owner.
+[[nodiscard]] Result<void> CheckNoOtherHeir(HANDLE folder, const std::wstring& name, PSID user);
+
 // Fails with ERROR_ACCESS_DENIED, naming the account, when the DACL of `object` lets an untrusted
 // account delete it or what it holds (DELETE, FILE_DELETE_CHILD) or change its security: the
 // check of a folder above a PrivateFolder, which such an account could rename away and replace.
@@ -109,6 +113,25 @@ class OwnerOnlyDescriptor {
  private:
   OwnerOnlyDescriptor() = default;
   std::vector<std::byte> acl_;
+  SECURITY_DESCRIPTOR descriptor_{};
+};
+
+// A security descriptor for a new file or folder that takes the entries its folder gives it, and
+// full access for Administrators and SYSTEM where the folder gives none (a defaulted DACL). Its
+// owner is the Administrators group: an owner can change the DACL, so the user must not be it. A
+// process without that group and without administrator rights leaves the owner to Windows, since it
+// can make nothing the user could not.
+class InheritedDescriptor {
+ public:
+  // Fails with ERROR_INVALID_OWNER in a process that has administrator rights, or whose rights
+  // cannot be read, and not the Administrators group.
+  [[nodiscard]] static Result<InheritedDescriptor> Make();
+
+  [[nodiscard]] SECURITY_DESCRIPTOR* get() noexcept { return &descriptor_; }
+
+ private:
+  InheritedDescriptor() = default;
+  wil::unique_hlocal_security_descriptor source_;  // Holds the SID and DACL descriptor_ points at.
   SECURITY_DESCRIPTOR descriptor_{};
 };
 

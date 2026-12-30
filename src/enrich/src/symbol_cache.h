@@ -13,6 +13,7 @@
 #include "qi/enrich/symbol_downloader.h"
 #include "qi/enrich/symbol_server.h"
 #include "qi/native/private_folder.h"
+#include "qi/native/run_user.h"
 
 namespace qi::enrich::detail {
 
@@ -29,10 +30,11 @@ inline constexpr std::chrono::minutes kLeftoverAge{2};
 [[nodiscard]] bool IsPartialName(std::wstring_view name) noexcept;
 
 // The cache folder as a PrivateFolder: checked, the folders above it too when `chosen`, and created
-// owner-only under kIfMissing. A folder CheckCacheFolder refuses fails with ERROR_BAD_PATHNAME.
-[[nodiscard]] Result<native::PrivateFolder> OpenCache(const std::wstring& folder,
-                                                      native::PrivateFolder::Create create,
-                                                      bool chosen);
+// owner-only under kIfMissing, for `user`. A folder CheckCacheFolder refuses fails with
+// ERROR_BAD_PATHNAME.
+[[nodiscard]] Result<native::PrivateFolder> OpenCache(
+    const std::wstring& folder, native::PrivateFolder::Create create, bool chosen,
+    const native::RunUser& user = native::ProcessRunUser());
 
 // Fails with ERROR_INVALID_DATA unless `file` is an MSF 7.00 PDB that is the one `pdb` asks for
 // (pe::IsPdbFor); with the read's error when it cannot be read.
