@@ -7,7 +7,8 @@ the only library that includes NT headers, resolves exports at run time or uses
 `reinterpret_cast`; Semgrep rules `nt-headers-in-native`,
 `nt-calls-in-native`, `dynamic-loading-in-native` and `reinterpret-cast-in-native` fail those
 anywhere else, except that the last two also allow the undocumented UI interfaces in
-[`src/ui_native`](../ui_native/README.md).
+[`src/ui_native`](../ui_native/README.md). `process-opens-in-native` and `network-in-native` fail a
+process or thread open, a handle copy and network code outside `src/native/src`, tests exempt.
 
 ## Public interface
 
@@ -323,7 +324,6 @@ process:
 | Without administrator rights | Every folder, unasked |
 | With them, or when the elevation cannot be read | A folder in the profile folder, or one the user owns. A fact that cannot be read counts against the folder (`kFolderNotOfUser`) |
 
-
 `OnLocalDrive` accepts `X:\...`, with or without `\\?\`, and `\\?\Volume{...}\...`, on a root
 `GetDriveTypeW` calls fixed, removable, CD-ROM or RAM disk. Every other form is refused unread: Windows reaches a
 server or a pipe through many spellings (`\/server`, `\\?\GLOBALROOT\GLOBAL??\UNC\...`,
@@ -509,7 +509,7 @@ value its API returns.
 | `CreateToolhelp32Snapshot` | `wil::unique_tool_help_snapshot` | `INVALID_HANDLE_VALUE` |
 | `FindFirstFileExW` | `wil::unique_hfind` | `INVALID_HANDLE_VALUE` |
 | `CryptCATAdminAcquireContext2` | `wil::unique_hcatadmin` | null |
-| `CryptCATAdminEnumCatalogFromHash` | `CatalogContext` (`signatures.cpp`): `CryptCATAdminReleaseCatalogContext` with its admin context | null |
+| `CryptCATAdminEnumCatalogFromHash` | `SystemCatalogs` (`signatures.cpp`): `CryptCATAdminReleaseCatalogContext` with its admin context | null |
 | `WinVerifyTrust` (`WTD_STATEACTION_VERIFY`) | `wil::unique_wintrust_data`: `WTD_STATEACTION_CLOSE` | null state handle |
 | `RegOpenKeyExW` | `wil::unique_hkey` | null |
 | `GetModuleHandleExW` (adds a reference) | `wil::unique_hmodule` | null |

@@ -3,9 +3,11 @@
 Asynchronous adapters between the controllers and the components: each method starts a component
 call on the right `Workers` pool and delivers the result to the controller thread through the
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
-restart](#elevated-restart)), `qi-launch` ([Launcher calls](#launcher-calls)),
-`qi-names` and `qi-token-sid` ([HandleService](#handleservice)), and `qi-capture-names`
-([CaptureService](docs/capture.md)). The program's `Enricher`, which the
+restart](#elevated-restart)), `qi-launch` and `qi-open-<what>` ([Launcher
+calls](#launcher-calls)), `qi-names` and `qi-token-sid` ([HandleService](#handleservice)),
+`qi-capture-names` and `qi-capture-reads` ([CaptureService](docs/capture.md)), and, for the
+shutdown's [release work](../workers/README.md#release-work), `qi-settings-exit` and
+`qi-capture-file`. The program's `Enricher`, which the
 services are given, starts `qi-verify-<n>` for a check of a file,
 [NetworkService](#networkservice) starts `qi-dns-<n>` (its `AddressNames`) and
 the [counters services](docs/counters.md) start `qi-etw-network` and `qi-etw-disk` (their sessions'
@@ -121,7 +123,7 @@ process ([workers README](../workers/README.md#abandonable-threads)).
 | `CheckPattern` | The caller's thread | - | The refusal of a regular expression; compiling is bounded by the pattern length limit ([query README](../query/README.md)) |
 | `Search` | I/O, then `qi-names` for each name query | Busy or continuous, as the guard passed | Batches of matching rows with the progress, at least every 100 ms or 4,096 rows; then the result |
 | `Sort` | CPU | Busy or continuous, as the guard passed | `SortHandles` over the rows passed: their indexes in the order |
-| `Discard` | CPU | Nothing: drops the rows passed, so a large result is not freed on the controller thread |
+| `Discard` | CPU | Continuous | Nothing: drops the rows passed, so a large result is not freed on the controller thread |
 | `RunEvery` | CPU (`Workers::Every`), then the Dispatcher | Continuous | A tick every period until the ticket cancels the timer |
 
 A search takes one handle snapshot, keeps the rows of the query's processes (PID, or a prefix of the
@@ -333,11 +335,11 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `LogService::ReadRecentLines` | CPU | Busy | The recent lines |
 | `LogService::WatchWarnings` | The logging thread | Continuous | The WARN and ERROR count, coalesced, now and after each such line (the log's one warning listener) |
 | `LogService::SetDebugLogFile` | I/O | Busy | The attached file's path, or none once detached; saves `log.file` |
-| `LogService::OpenLogFolder` | I/O | Busy | `logs` created owner-only, then opened through the `Launcher` |
+| `LogService::OpenLogFolder` | [`Dedicated`](#launcher-calls) | Busy | `logs` created owner-only, then opened through the `Launcher` |
 | `LogService::SaveDiagnostics` | I/O | Busy | The zip's path (`log::WriteDiagnostics`, after the writer drains for up to 2 s when a log file is attached) |
 | `AboutService::ReadAbout` | I/O | Busy | The About lines (`startup::FormatAbout`) |
-| `AboutService::OpenProjectPage` | I/O | Busy | `kProjectUrl` opened through the `Launcher`; no other URL |
-| `FileService::OpenFileLocation` | I/O | Busy | The file's folder shown with the file selected, through `Launcher::ShowInFolder` |
+| `AboutService::OpenProjectPage` | [`Dedicated`](#launcher-calls) | Busy | `kProjectUrl` opened through the `Launcher`; no other URL |
+| `FileService::OpenFileLocation` | [`Dedicated`](#launcher-calls) | Busy | The file's folder shown with the file selected, through `Launcher::ShowInFolder` |
 | `SettingsService::ReadAppMode` | I/O | Continuous | Whether Windows' app mode is dark; the read logged at DEBUG |
 | `SettingsService::SaveTheme` | I/O | Continuous | Nothing: saves `view.theme` |
 | `SettingsService::SaveSignatureOptions` | I/O | Continuous | Nothing: saves the `signatures.` keys |
@@ -347,7 +349,7 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `RestartService::Restart` | I/O | Busy | Success once the elevated instance's window shows ([Elevated restart](#elevated-restart)) |
 | `SymbolService::Test` | I/O | Busy | The name of `NtClose` in this system's `ntdll.dll`, from its PDB found in the cache or downloaded ([Symbols](#symbols)) |
 | `SymbolService::ClearCache` | I/O | Busy | The files deleted (`enrich::ClearSymbolCache`) |
-| `SymbolService::OpenCache` | I/O | Busy | The cache folder, created owner-only when missing, opened through the `Launcher` |
+| `SymbolService::OpenCache` | [`Dedicated`](#launcher-calls) | Busy | The cache folder, created owner-only when missing, opened through the `Launcher` |
 
 ### Settings flush
 
