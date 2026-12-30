@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -31,7 +32,14 @@ inline constexpr std::wstring_view kProcessesOrderKey = L"processes.order";
 inline constexpr std::wstring_view kProcessesPseudoRowsKey = L"processes.pseudo_rows";
 inline constexpr std::wstring_view kProcessesColumnsKey = L"processes.columns";
 inline constexpr std::wstring_view kProcessesColumnSetsKey = L"processes.column_sets";  // A list.
-inline constexpr std::wstring_view kProcessesHighlightKey = L"processes.highlight";  // <key>.<name>
+// The switch of a category is <key>.<name>, its colors <key>.<name>.<theme>.
+inline constexpr std::wstring_view kProcessesHighlightKey = L"processes.highlight";
+// In the order of snapshot::kHighlightCategories.
+inline constexpr std::array<std::wstring_view, 10> kHighlightNames{
+    L"exiting",  L"new", L"suspended", L"protected", L"packed",
+    L"packaged", L"job", L"service",   L"dotnet",    L"own"};
+inline constexpr std::wstring_view kLightColor = L"light";
+inline constexpr std::wstring_view kDarkColor = L"dark";
 inline constexpr std::wstring_view kProcessesHeatmapKey = L"processes.heatmap";
 inline constexpr std::wstring_view kProcessesIntervalKey = L"processes.interval_ms";
 inline constexpr std::wstring_view kProcessesLowerPaneKey = L"processes.lower_pane";
@@ -41,6 +49,17 @@ inline constexpr std::wstring_view kProcessesLowerViewKey = L"processes.lower_vi
 inline constexpr std::wstring_view kNetworkResolveKey = L"network.resolve";
 inline constexpr std::wstring_view kNetworkColumnsKey = L"network.columns";
 inline constexpr std::wstring_view kNetworkOrderKey = L"network.order";
+
+// The column sets a file can hold: <kProcessesColumnSetsKey>.0 to .19.
+inline constexpr std::size_t kMostColumnSetKeys = 20;
+// The longest values this version writes, in characters. The symbols. keys: the longest path of
+// Windows, and the most text an edit control lets the user enter. The others: a column list.
+inline constexpr std::size_t kLongestSymbolValue = 32'767;
+inline constexpr std::size_t kLongestViewValue = 4096;
+
+// The longest value this version writes for `key`; nullopt for a key it does not read. A new key
+// goes in its list: a save that needs room leaves out the keys that are not read first.
+[[nodiscard]] std::optional<std::size_t> LongestValueOf(std::wstring_view key);
 
 // View > Theme: Light, Dark, or System, which follows Windows' app mode.
 enum class ThemeSetting : std::uint8_t { kLight, kDark, kSystem };

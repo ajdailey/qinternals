@@ -1,47 +1,16 @@
 #include "make_room.h"
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
-#include <cstdint>
-#include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 
+#include "qi/common/expected.h"
 #include "qi/native/text.h"
 #include "qi/settings/settings.h"
 
 namespace qi::settings::detail {
 namespace {
-
-enum class Group : std::uint8_t { kUnread, kFamily, kRead };
-
-[[nodiscard]] Group GroupOf(std::wstring_view key) noexcept {
-  constexpr std::array kRead{kLogFileKey,
-                             kThemeKey,
-                             kSymbolServerKey,
-                             kSymbolCacheKey,
-                             kSignaturesVerifyKey,
-                             kSignaturesOnlineKey,
-                             kProcessesOrderKey,
-                             kProcessesPseudoRowsKey,
-                             kProcessesColumnsKey,
-                             kProcessesHeatmapKey,
-                             kProcessesIntervalKey,
-                             kProcessesLowerPaneKey,
-                             kProcessesLowerViewKey,
-                             kNetworkResolveKey,
-                             kNetworkColumnsKey,
-                             kNetworkOrderKey};
-  if (std::ranges::contains(kRead, key)) {
-    return Group::kRead;
-  }
-  const auto in = [key](std::wstring_view family) {
-    return key.starts_with(family) && key.substr(family.size()).starts_with(L'.');
-  };
-  return in(kProcessesColumnSetsKey) || in(kProcessesHighlightKey) ? Group::kFamily
-                                                                   : Group::kUnread;
-}
 
 // The bytes of a line, "=" and its end included.
 [[nodiscard]] std::size_t LineBytes(const SettingsValues::value_type& entry) {
@@ -57,15 +26,23 @@ SettingsValues MakeRoom(SettingsValues values) {
   for (const auto& entry : values) {
     bytes += LineBytes(entry);
   }
-  for (const Group group : {Group::kUnread, Group::kFamily}) {
+  // The keys that are not read, then those with a value this version does not write.
+  for (const bool read : {false, true}) {
     for (auto it = values.end(); it != values.begin();) {
       if (values.size() <= kMostSettingsKeys && bytes <= kSettingsFileCap) {
         return values;
       }
       --it;
-      if (GroupOf(it->first) == group) {
+      const std::optional<std::size_t> longest = LongestValueOf(it->first);
+      if (read ? longest && it->second.size() > *longest : !longest) {
         bytes -= LineBytes(*it);
-        it = values.erase(it);
+        if (read && it->first.starts_with(kProcessesColumnSetsKey)) {
+          // Settings::List ends at the first number without a key.
+          it->second.clear();
+          bytes += LineBytes(*it);
+        } else {
+          it = values.erase(it);
+        }
       }
     }
   }

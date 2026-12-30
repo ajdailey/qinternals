@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <format>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qi/services/settings_service.h"
@@ -141,6 +142,41 @@ TEST(ProcessesViewSettingTest, TheColumnsAndHighlightsReadBack) {
   // A set taken away leaves no key.
   choice.column_sets.pop_back();
   EXPECT_EQ(WithProcessesView(saved, choice).List(L"processes.column_sets").size(), 1U);
+}
+
+// A set without a value, as a save leaves one too long for the file: the others are shown, and the
+// next save numbers them anew.
+TEST(ProcessesViewSettingTest, ASetWithoutAValueIsNotShown) {
+  const ProcessesViewChoice choice =
+      ProcessesViewOf(Settings()
+                          .WithValue(L"processes.column_sets.0", L"")
+                          .WithValue(L"processes.column_sets.1", L"pid:60 Mock one")
+                          .WithValue(L"processes.column_sets.2", L"pid:60 Mock two"));
+  ASSERT_EQ(choice.column_sets.size(), 2U);
+  EXPECT_EQ(choice.column_sets.front().name, L"Mock one");
+  EXPECT_EQ(choice.column_sets.back().name, L"Mock two");
+  EXPECT_EQ(WithProcessesView(Settings(), choice).List(L"processes.column_sets").size(), 2U);
+}
+
+// The names the file holds: another order of the categories must not change them.
+TEST(ProcessesViewSettingTest, EachCategoryHasItsName) {
+  constexpr std::uint32_t kColor = 0x123456;
+  for (const auto& [category, name] : {std::pair(HighlightCategory::kExiting, L"exiting"),
+                                       {HighlightCategory::kNew, L"new"},
+                                       {HighlightCategory::kSuspended, L"suspended"},
+                                       {HighlightCategory::kProtected, L"protected"},
+                                       {HighlightCategory::kPacked, L"packed"},
+                                       {HighlightCategory::kPackaged, L"packaged"},
+                                       {HighlightCategory::kJob, L"job"},
+                                       {HighlightCategory::kService, L"service"},
+                                       {HighlightCategory::kDotNet, L"dotnet"},
+                                       {HighlightCategory::kOwn, L"own"}}) {
+    ProcessesViewChoice choice;
+    choice.highlights.SetColor(category, false, kColor);
+    EXPECT_EQ(WithProcessesView(Settings(), choice)
+                  .Value(std::format(L"processes.highlight.{}.light", name)),
+              L"#123456");
+  }
 }
 
 // Only a switch or a color that differs from its default has a key, so a later version's default

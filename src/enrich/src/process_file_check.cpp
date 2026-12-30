@@ -1,5 +1,7 @@
 #include "process_file_check.h"
 
+#include <wil/resource.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <expected>
@@ -71,6 +73,7 @@ ProcessFileCheck::ImageFinding ProcessFileCheck::CompareImages(const OpenedFile&
                                                                const ProcessKey& process,
                                                                const std::wstring& path,
                                                                const std::stop_token& stop) const {
+  const auto end = wil::scope_exit([&opened]() noexcept { opened.file->EndImages(); });
   if (const Result<bool> secure = files_->SecureProcess(process); secure && *secure) {
     return {.differs = std::nullopt, .reason = kSecureProcess};
   }
@@ -86,7 +89,11 @@ ProcessFileCheck::ImageFinding ProcessFileCheck::CompareImages(const OpenedFile&
       return {.differs = std::nullopt,
               .reason = Error::Win32(kErrorCancelled, L"image comparison canceled").ToString()};
     }
-    finding.partly = finding.partly || image.left_out;
+    if (image.left_out) {
+      finding.left_out = image.not_read ? image.not_read->ToString() : std::wstring();
+      compared = true;  // Mappings of the file.
+      continue;
+    }
     const Result<std::optional<std::wstring>> difference =
         image.not_read ? std::unexpected(*image.not_read) : opened.file->CompareImage(image, stop);
     if (!difference && finding.reason.empty()) {
@@ -123,8 +130,11 @@ FileFactsDone ProcessFileCheck::WithFinding(FileFactsDone done, ImageFinding fin
                                   .mode = facts.signature->mode,
                                   .image = *finding.differs};
     } else {
-      facts.signature->image = finding.reason;
-      if (finding.partly && SignerKnown(*facts.signature)) {
+      const bool partly = finding.left_out && TrustsFile(*facts.signature);
+      facts.signature->image = finding.reason.empty() && !partly
+                                   ? finding.left_out.value_or(std::wstring())
+                                   : finding.reason;
+      if (partly) {
         facts.signature->revocation_known = facts.signature->verdict == Verdict::kVerified;
         facts.signature->verdict = Verdict::kPartlyCompared;
       }

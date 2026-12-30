@@ -16,6 +16,7 @@
 #include "image_compare.h"
 #include "image_headers.h"
 #include "image_regions.h"
+#include "image_relocations.h"
 #include "qi/common/error.h"
 #include "qi/common/process_key.h"
 #include "qi/enrich/version_facts.h"
@@ -75,9 +76,12 @@ class SystemFile final : public SourceFile {
           Error::Win32(pe::kErrorBadExeFormat, L"the file has no program headers"));
     }
     return detail::DescribeDifference(
-        detail::CompareImage(**headers, identity->size, Reader(), memory.read, memory.base, stop),
+        detail::CompareImage(**headers, identity->size, Reader(), relocations_, memory.read,
+                             memory.base, stop),
         memory);
   }
+
+  void EndImages() noexcept override { relocations_ = {}; }
 
   [[nodiscard]] Result<std::optional<PackedSign>> Packed() override {
     return Headers().transform([](const std::optional<pe::ImageHeaders>& headers) {
@@ -98,6 +102,7 @@ class SystemFile final : public SourceFile {
   }
 
   native::OpenFile file_;
+  detail::FileRelocations relocations_;
 };
 
 }  // namespace

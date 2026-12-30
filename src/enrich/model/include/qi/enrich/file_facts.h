@@ -60,20 +60,26 @@ struct Signature {
   std::wstring signer{};
   bool catalog = false;  // The signature is in a catalog of this system, not in the file.
   std::wstring error{};  // For kUnreadable.
-  // A process's image: where it differs from its file under kImageDiffers, else why it was not
-  // compared; empty when it matched or for no process.
+  // A process's image: where it differs from its file under kImageDiffers, else why it, or a
+  // mapping of it, was not compared; empty when it matched, for no process, and under
+  // kPartlyCompared when only the number of mappings was the reason.
   std::wstring image{};
   bool revocation_known = true;  // Under kPartlyCompared: false in place of kRevocationUnknown.
 
   friend bool operator==(const Signature&, const Signature&) = default;
 };
 
+// Whether the verdict trusts the file and, for a process, no part of its image was left out for the
+// number of its mappings.
+[[nodiscard]] inline bool TrustsFile(const Signature& signature) noexcept {
+  return signature.verdict == Verdict::kVerified ||
+         signature.verdict == Verdict::kRevocationUnknown;
+}
+
 // Whether the signer's name says who signed: anybody can put a name in a certificate, so only under
 // a verdict that trusts it.
 [[nodiscard]] inline bool SignerKnown(const Signature& signature) noexcept {
-  return signature.verdict == Verdict::kVerified ||
-         signature.verdict == Verdict::kRevocationUnknown ||
-         signature.verdict == Verdict::kPartlyCompared;
+  return TrustsFile(signature) || signature.verdict == Verdict::kPartlyCompared;
 }
 
 // What a file's version resource says of it, exact but for the blanks around it. Empty where it

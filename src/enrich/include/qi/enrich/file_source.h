@@ -72,6 +72,9 @@ class SourceFile {
   // most 1 MiB after `stop` is requested.
   [[nodiscard]] virtual Result<std::optional<std::wstring>> CompareImage(
       const ImageMemory& memory, const std::stop_token& stop) = 0;
+  // Frees what CompareImage keeps for the next image. Called after a process's last one, so that
+  // it is not held while Signature waits for a server; a later CompareImage reads it again.
+  virtual void EndImages() noexcept = 0;
 };
 
 // Opens files. Called from several threads at once, one of which the shutdown can leave blocked in

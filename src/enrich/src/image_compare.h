@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "image_relocations.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/enrich/file_source.h"
@@ -41,7 +42,7 @@ struct CompareOptions {
 };
 
 // Compares an image loaded at `base` with its file, `headers` of the file and `read` over its
-// `file_size` bytes, in this order:
+// `file_size` bytes, in this order. `relocated` is the file's, one for all its images:
 // 1. the headers, but ImageBase, which the loader sets; they hold no relocation;
 // 2. a file whose relocations were stripped cannot be at another base: a difference;
 // 3. every section that is executable and not writable but "fothk" (CompareOptions), with the
@@ -54,12 +55,11 @@ struct CompareOptions {
 // difference (ImageDifference::unreadable) at the RVA of that read, but one that was given up
 // (workers::WasGivenUp) fails the comparison. Fails with the error of a read of the file or, under
 // CompareOptions::il_only_as_loaded, of the headers in memory, with ERROR_CANCELLED once `stop` is
-// requested, looked at before each 1 MiB, and with kErrorBadExeFormat for a
-// relocation directory that does not parse.
+// requested, looked at before each 1 MiB, and with the errors of `relocated`.
 [[nodiscard]] Result<std::optional<ImageDifference>> CompareImage(
     const pe::ImageHeaders& headers, std::uint64_t file_size, const pe::ReadRange& read,
-    const ReadImage& memory, std::uint64_t base, const std::stop_token& stop,
-    const CompareOptions& options = {});
+    FileRelocations& relocated, const ReadImage& memory, std::uint64_t base,
+    const std::stop_token& stop, const CompareOptions& options = {});
 
 // The error of a read of `place` that failed because the process is ending: ERROR_PARTIAL_COPY,
 // "<place>: not read, the process has exited".

@@ -239,9 +239,9 @@ verified on a OneDrive folder).
   rename is tried 10 times 25 ms apart on a sharing violation or access denied. `Commit` fails with
   `ERROR_SHARING_VIOLATION` when another program has the target open or mapped as an image, and with
   `ERROR_ACCESS_DENIED` when the user may not replace it. A handle for the attributes alone and a
-  mapped image take no part in the share check, so only the rename finds them (a mapped data view
-  does not stop it): when it is denied
-  although the target, a writable file, opened with `DELETE` access, the target is in use. It flushes every
+  mapped image take no part in the share check, so only the rename finds them: when it is denied
+  although the target, a writable file, opened with `DELETE` access, the target is in use. Whether a
+  mapped data view denies the rename is not tested; a denial has the same error. It flushes every
   16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
   before each try.
 - `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes

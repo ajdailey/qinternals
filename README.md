@@ -89,7 +89,7 @@ which stays while the same file is mapped there.
 | `(could not be read: ...)` | The error |
 | `(changed during the check)` | The file's content, name, links or attributes changed during the check |
 | `image in memory differs from its file (...)` | A process's main image runs code its file does not contain |
-| `image in memory not fully compared` | The file has a trusted signature, but the process maps it too many times to compare each mapping. The compared ones match the file. With `, revocation unknown`, the revocation status is unknown too |
+| `image in memory not fully compared` | The file has a trusted signature, but the process maps it too many times to compare each mapping. No difference was found in the compared ones. With `, revocation unknown`, the revocation status is unknown too. An error in parentheses is the reason one of the compared ones could not be read or compared in full |
 | `(not checked: on a share)` | An automatic check (Auto-refresh, or **Options > Verify Signatures**) skipped a file on a network share, or the process reports a path that is not on a local drive |
 | `(no file)` | The row has no path |
 
@@ -360,8 +360,9 @@ a CSV file over 256 MB, it leaves 1 GB of the disk free, or 5% of a disk smaller
 file does not fit, `qi` prints the sizes, deletes what it wrote and leaves an existing file as it was.
 The exit code is 1.
 
-A new recording has no such limit: `qi` writes until the disk is full. If the disk becomes full, the
-recording is lost. For a large recording, choose `.qic` and convert it when there is enough space.
+A new recording has no such limit: `qi` writes until the disk is full or the file has the largest
+size the disk allows, which is 4 GB on a FAT32 disk. The recording is then lost. For a large
+recording, choose `.qic` and convert it when there is enough space.
 
 The new file keeps a temporary name such as `mock.csv.1a2b3c4d.tmp`, which `qi` prints, in two cases:
 

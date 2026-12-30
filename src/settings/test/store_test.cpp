@@ -119,6 +119,27 @@ TEST(StoreTest, AChangeIsSavedInAFileAtTheLimitOnKeys) {
   EXPECT_EQ(read.values().size(), kMostSettingsKeys);
 }
 
+// A file of 1 MiB whose one value belongs to a key that is read: a change is saved without it.
+TEST(StoreTest, AChangeIsSavedBesideAnOverlongValue) {
+  const ScopedTempDir dir;
+  const std::string key = "symbols.cache=";
+  WriteAll(dir.path() / L"qinternals.conf",
+           key + std::string(kSettingsFileCap - key.size() - 1, 'x') + "\n");
+  const PortableLocation location(dir.path().wstring());
+  RecordingLogSink log;
+  SettingsStore store(location, log);
+  const Settings changed = store.Load().WithTheme(ThemeSetting::kDark);
+  ASSERT_TRUE(changed.Value(kSymbolCacheKey));
+  ASSERT_TRUE(store.Save(changed));
+  ASSERT_TRUE(store.Save(changed.WithLogFile(true)));
+  EXPECT_EQ(log.Count(L"WARN"), 1U);
+  SettingsStore again(location, log);
+  const Settings read = again.Load();
+  EXPECT_EQ(read.theme(), ThemeSetting::kDark);
+  EXPECT_TRUE(read.log_file());
+  EXPECT_FALSE(read.Value(kSymbolCacheKey));
+}
+
 TEST(StoreTest, AMissingFileLoadsDefaultsAndASaveReadsBack) {
   const ScopedTempDir dir;
   const PortableLocation location(dir.path().wstring());

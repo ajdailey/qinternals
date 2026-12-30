@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "image_relocations.h"
 #include "qi/common/error.h"
 #include "qi/native/process_image.h"
 #include "qi/workers/process_reads.h"
@@ -21,11 +22,6 @@ namespace {
 
 constexpr std::uint64_t kChunk = std::uint64_t{1} << 20U;  // Bytes compared at a time.
 constexpr std::uint32_t kErrorCancelled = 1223;            // ERROR_CANCELLED
-constexpr std::uint64_t kMostRelocationBytes = std::uint64_t{16} << 20U;
-
-[[nodiscard]] Error BadImage(std::wstring what) {
-  return Error::Win32(pe::kErrorBadExeFormat, std::move(what));
-}
 
 [[nodiscard]] std::wstring NameOf(const pe::Section& section) {
   std::wstring name;
@@ -50,12 +46,12 @@ void Mask(std::span<std::byte> bytes, std::span<const std::byte> from, std::uint
   }
 }
 
-// Adds `delta` to each value `relocations` names in `bytes`, which start at `start`. A value cut by
-// either end takes `from`'s bytes: it is not compared.
+// Adds `delta` to each value `relocations` names in `bytes`, which start at `start`, as often as it
+// is named. A value cut by either end takes `from`'s bytes: it is not compared.
 void Relocate(std::span<std::byte> bytes, std::span<const std::byte> from, std::uint64_t start,
-              const std::vector<pe::Relocation>& relocations, std::uint64_t delta) {
+              std::span<const RelocatedValue> relocations, std::uint64_t delta) {
   const auto first = std::ranges::lower_bound(
-      relocations, start - std::min<std::uint64_t>(start, 8), {}, &pe::Relocation::rva);
+      relocations, start - std::min<std::uint64_t>(start, 8), {}, &RelocatedValue::rva);
   for (auto it = first; it != relocations.end() && it->rva < start + bytes.size(); ++it) {
     const std::uint64_t rva = it->rva;
     // Another type's bytes cannot be predicted: at most 8 of them are left out.
@@ -68,12 +64,12 @@ void Relocate(std::span<std::byte> bytes, std::span<const std::byte> from, std::
     if (it->width == sizeof(std::uint64_t)) {
       std::uint64_t word = 0;
       std::memcpy(&word, value, sizeof(word));
-      word += delta;
+      word += delta * it->times;
       std::memcpy(value, &word, sizeof(word));
     } else {
       std::uint32_t word = 0;
       std::memcpy(&word, value, sizeof(word));
-      word += static_cast<std::uint32_t>(delta);
+      word += static_cast<std::uint32_t>(delta * it->times);
       std::memcpy(value, &word, sizeof(word));
     }
   }
@@ -114,54 +110,6 @@ void Relocate(std::span<std::byte> bytes, std::span<const std::byte> from, std::
   return (value & kIlOnly) != 0 && loaded == kPe32PlusMagic;
 }
 
-// The places the file's function override entries name (pe::FunctionOverrideRelocations), by RVA;
-// empty for a file without a dynamic value relocation table.
-[[nodiscard]] Result<std::vector<pe::Relocation>> FunctionOverrides(const pe::ImageHeaders& headers,
-                                                                    std::uint64_t file_size,
-                                                                    const pe::ReadRange& read) {
-  constexpr std::uint64_t kMostLoadConfigBytes = 0x1000;
-  constexpr std::uint64_t kTableHeader = 8;
-  const std::optional<pe::FileRange> range = pe::FileRangeOf(headers, headers.load_config);
-  if (!range || range->offset >= file_size) {
-    return std::vector<pe::Relocation>{};
-  }
-  const Result<std::vector<std::byte>> config =
-      read({.offset = range->offset,
-            .size = std::min({range->size, kMostLoadConfigBytes, file_size - range->offset})});
-  if (!config) {
-    return std::unexpected(config.error());
-  }
-  const std::optional<std::uint64_t> table = pe::DynamicRelocationsOffset(headers, *config);
-  if (!table) {
-    return std::vector<pe::Relocation>{};
-  }
-  if (*table + kTableHeader > file_size) {
-    return std::unexpected(BadImage(L"dynamic value relocation table: past the end of the file"));
-  }
-  const Result<std::vector<std::byte>> header = read({.offset = *table, .size = kTableHeader});
-  if (!header) {
-    return std::unexpected(header.error());
-  }
-  std::uint32_t size = 0;
-  if (header->size() == kTableHeader) {
-    std::memcpy(&size, std::span(*header).subspan(sizeof(std::uint32_t)).data(), sizeof(size));
-  }
-  if (size > kMostRelocationBytes || *table + kTableHeader + size > file_size) {
-    return std::unexpected(BadImage(L"dynamic value relocation table: past the end of the file"));
-  }
-  const Result<std::vector<std::byte>> bytes =
-      read({.offset = *table, .size = kTableHeader + size});
-  if (!bytes) {
-    return std::unexpected(bytes.error());
-  }
-  Result<std::vector<pe::Relocation>> overrides =
-      pe::FunctionOverrideRelocations(*bytes, headers.pe32_plus);
-  if (overrides) {
-    std::ranges::sort(*overrides, {}, &pe::Relocation::rva);
-  }
-  return overrides;
-}
-
 // The first offset where `a` and `b` differ; nullopt when they do not.
 [[nodiscard]] std::optional<std::size_t> FirstDifferent(std::span<const std::byte> a,
                                                         std::span<const std::byte> b) {
@@ -171,12 +119,10 @@ void Relocate(std::span<std::byte> bytes, std::span<const std::byte> from, std::
 
 }  // namespace
 
-Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& headers,
-                                                    std::uint64_t file_size,
-                                                    const pe::ReadRange& read,
-                                                    const ReadImage& memory, std::uint64_t base,
-                                                    const std::stop_token& stop,
-                                                    const CompareOptions& options) {
+Result<std::optional<ImageDifference>> CompareImage(
+    const pe::ImageHeaders& headers, std::uint64_t file_size, const pe::ReadRange& read,
+    FileRelocations& relocated, const ReadImage& memory, std::uint64_t base,
+    const std::stop_token& stop, const CompareOptions& options) {
   struct Part {
     std::wstring name;
     std::uint64_t rva = 0;
@@ -190,8 +136,8 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
     return std::unexpected(rewritten.error());
   }
   const std::uint64_t delta = base - headers.image_base;
-  std::vector<pe::Relocation> relocations;
-  std::vector<pe::Relocation> overrides;
+  std::span<const RelocatedValue> relocations;
+  std::span<const RelocatedValue> overrides;
   // Each part in chunks: relocated, then the parts the loader writes set to memory's bytes.
   const auto compare = [&](const Part& part) -> Result<std::optional<ImageDifference>> {
     for (std::uint64_t done = 0; done < part.size; done += kChunk) {
@@ -227,7 +173,7 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
       // A place of another type: at most 8 bytes, as Relocate leaves out.
       constexpr std::uint64_t kWidest = sizeof(std::uint64_t);
       for (auto it = std::ranges::lower_bound(overrides, rva - std::min(rva, kWidest), {},
-                                              &pe::Relocation::rva);
+                                              &RelocatedValue::rva);
            it != overrides.end() && it->rva < rva + count; ++it) {
         Mask(*file, *image, rva, it->rva, it->width == 0 ? kWidest : it->width);
       }
@@ -254,28 +200,20 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
   }
   // The loader applies neither base relocations nor imports to an image whose headers it rewrote
   // (measured on 26100: three IL-only images at a moved base).
-  if (const std::optional<pe::FileRange> range = pe::FileRangeOf(headers, headers.base_relocations);
-      delta != 0 && range && !*rewritten) {
-    if (range->size > kMostRelocationBytes || range->offset + range->size > file_size) {
-      return std::unexpected(BadImage(L"base relocations: past the end of the file"));
-    }
-    const Result<std::vector<std::byte>> block = read(*range);
-    if (!block) {
-      return std::unexpected(block.error());
-    }
-    Result<std::vector<pe::Relocation>> parsed = pe::ParseRelocations(*block);
-    if (!parsed) {
-      return std::unexpected(parsed.error());
-    }
-    relocations = *std::move(parsed);
-    std::ranges::sort(relocations, {}, &pe::Relocation::rva);
-  }
-  if (options.function_overrides_only) {
-    Result<std::vector<pe::Relocation>> named = FunctionOverrides(headers, file_size, read);
+  if (delta != 0 && !*rewritten) {
+    const Result<std::span<const RelocatedValue>> named = relocated.Base(headers, file_size, read);
     if (!named) {
       return std::unexpected(named.error());
     }
-    overrides = *std::move(named);
+    relocations = *named;
+  }
+  if (options.function_overrides_only) {
+    const Result<std::span<const RelocatedValue>> named =
+        relocated.FunctionOverrides(headers, file_size, read);
+    if (!named) {
+      return std::unexpected(named.error());
+    }
+    overrides = *named;
   }
   for (const pe::Section& section : headers.sections) {
     // Windows writes its function override thunks into "fothk" as it maps the image (measured on
