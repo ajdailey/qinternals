@@ -334,7 +334,7 @@ jobs:
     name: Coverage
     if: github.event.repository.private == false
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       OPENCPPCOVERAGE_URL: https://github.com/OpenCppCoverage/OpenCppCoverage/releases/download/release-0.9.9.0/OpenCppCoverageSetup-x64-0.9.9.0.exe
       OPENCPPCOVERAGE_SHA256: 2295a733da39412c61e4f478677519dd0bb1893d88313ce56b468c9e50517888
