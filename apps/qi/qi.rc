@@ -145,7 +145,7 @@ BEGIN
     IDS_CAPTURE_READ_ONLY "the file is read-only. Clear its Read-only attribute or give -o another file name. (Win32 error {})"
     IDS_CAPTURE_IN_USE "the file is open in another program. Close it there or give -o another file name. (Win32 error {})"
     IDS_CAPTURE_ACCESS_DENIED "Windows denied access to it. Check that the file is not read-only or open in another program and that you can create files in its folder, or give -o another file name. (Win32 error {})"
-    IDS_CAPTURE_DISK_FULL "the disk is full. Free some space or give -o a file name on another disk. (Win32 error {})"
+    IDS_CAPTURE_DISK_FULL "the disk is full, or it does not allow a file this large. Give -o a file name on another disk, or free some space. (Win32 error {})"
     IDS_CAPTURE_READING "Reading {}"
     IDS_CAPTURE_LOAD_FAILED "qi: {0} could not be read: {1}"
     IDS_CAPTURE_LOAD_CANCELED "qi: canceled before {} was read"
@@ -158,7 +158,7 @@ BEGIN
     IDS_CAPTURE_LOAD_IN_USE "the file is open in another program. Close it there and run the command again. (Win32 error {})"
     IDS_CAPTURE_LOAD_ACCESS_DENIED "Windows denied access to it. Check that it is a file and that you can open it. (Win32 error {})"
     IDS_CAPTURE_LOAD_ELEVATED "qi: reading a capture file needs no administrator rights. You can run this command in a terminal without them."
-    IDS_CAPTURE_NO_SPACE "there is not enough free space. Free some space or give -o a file name on another disk. ({})"
+    IDS_CAPTURE_NO_SPACE "the file is too large for this disk. Give -o a file name on another disk, or free some space. ({})"
 END
 
 #include "../about_strings.rc"

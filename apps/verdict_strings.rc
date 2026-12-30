@@ -29,4 +29,5 @@ BEGIN
     IDS_FACTS_MAPPED_FILE "{0} (mapped file: {1})"
     IDS_FACTS_IMAGE_NOT_COMPARED "{0} (image not compared: {1})"
     IDS_FACTS_PARTLY_NO_REVOCATION "image in memory not fully compared, revocation unknown"
+    IDS_FACTS_PARTLY_REASON "{0} ({1})"
 END

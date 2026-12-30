@@ -55,9 +55,16 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 1,000 keys.
 `Settings` keeps keys this version does not read, so a save preserves them. When a change would make
 the file too large or give it too many keys, `SettingsStore::Save` leaves keys out until it fits
-(`detail::MakeRoom`), with one WARN for the run: first keys this version does not read, then column
-sets and highlight choices. Every other key it reads stays, so another program cannot stop the
-saves by filling the file.
+(`detail::MakeRoom`), with one WARN for the run:
+
+1. Keys this version does not read, from the last. `LongestValueOf` names those it reads: under
+   `processes.column_sets.` only `0` to `19`, under `processes.highlight.` only the categories and
+   their colors.
+2. Keys it reads whose value is longer than any it writes: 32,767 characters for the `symbols.` keys,
+   4,096 for the others.
+
+What is left always fits, so another program cannot stop the saves or push out a choice by filling
+the file.
 
 | Key | Values | Default |
 |---|---|---|
@@ -127,7 +134,7 @@ would replace them.
 |---|---|
 | `SettingsFileTest` | The format and each refusal, the cap, the limit on keys, and `view.theme`; replays the `settings` fuzz seeds |
 | `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes; `%LOCALAPPDATA%` changes nothing |
-| `MakeRoomTest` | The keys a save leaves out over the limits on keys and bytes, and those it keeps |
+| `MakeRoomTest` | The keys a save leaves out over the limits on keys and bytes, and those it keeps: a choice stays beside junk under its family's name, and an overlong value of a key that is read goes. In services, `SettingKeysTest` checks that `LongestValueOf` covers every key the program writes |
 | `StoreTest` | The file is never lost, a change is saved in a file at the limit on keys, and a folder or file that cannot be used logs one WARN or ERROR, not one per save; the executable's folder is never written in installed mode |
 
 The `settings` fuzz target (`fuzz/settings`) checks that what parses serializes and parses back to

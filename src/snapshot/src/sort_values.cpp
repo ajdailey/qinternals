@@ -59,8 +59,8 @@ template <typename Counts>
     return {};
   }
   const enrich::Signature& signature = *file->signature;
-  return enrich::SignerKnown(signature) ? SortValue(std::wstring_view(signature.signer))
-                                        : SortValue(static_cast<std::uint64_t>(signature.verdict));
+  return enrich::TrustsFile(signature) ? SortValue(std::wstring_view(signature.signer))
+                                       : SortValue(static_cast<std::uint64_t>(signature.verdict));
 }
 
 }  // namespace

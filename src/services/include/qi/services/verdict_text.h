@@ -20,6 +20,7 @@ struct VerdictWords {
   std::wstring mapped_file;           // {0} the path the process gives, {1} the file it mapped.
   std::wstring image_not_compared;    // {0} the verdict, {1} why.
   std::wstring partly_no_revocation;  // kPartlyCompared without a revocation status.
+  std::wstring partly_reason;         // {0} that verdict, {1} why a mapping was not compared.
 };
 
 // Every word from the running executable; fails with the first that cannot be read.

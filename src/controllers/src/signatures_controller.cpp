@@ -147,7 +147,7 @@ void SignaturesController::OnChecked(std::uint64_t generation,
   if (facts && facts->signature) {
     notices_.Notify(NoticeKind::kSignature,
                     done.name + L": " + services::SignerText(*facts->signature, words_),
-                    !enrich::SignerKnown(*facts->signature));
+                    !enrich::TrustsFile(*facts->signature));
   } else if (!result && result.error().code() != services::kErrorCancelled) {
     notices_.Notify(NoticeKind::kSignatureFailed, result.error().ToString(), true);
   }

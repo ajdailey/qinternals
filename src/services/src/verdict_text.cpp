@@ -77,6 +77,7 @@ Result<VerdictWords> LoadVerdictWords() {
   load(IDS_FACTS_MAPPED_FILE, {&words.mapped_file, 1});
   load(IDS_FACTS_IMAGE_NOT_COMPARED, {&words.image_not_compared, 1});
   load(IDS_FACTS_PARTLY_NO_REVOCATION, {&words.partly_no_revocation, 1});
+  load(IDS_FACTS_PARTLY_REASON, {&words.partly_reason, 1});
   if (failed) {
     return std::unexpected(*failed);
   }
@@ -84,11 +85,13 @@ Result<VerdictWords> LoadVerdictWords() {
 }
 
 std::wstring VerdictText(const enrich::Signature& signature, const VerdictWords& words) {
-  const std::wstring text = VerdictAlone(signature, words);
-  return signature.image.empty() || signature.verdict == enrich::Verdict::kImageDiffers ||
-                 signature.verdict == enrich::Verdict::kPartlyCompared
-             ? text
-             : Filled(words.image_not_compared, text, signature.image);
+  std::wstring text = VerdictAlone(signature, words);
+  if (signature.image.empty() || signature.verdict == enrich::Verdict::kImageDiffers) {
+    return text;
+  }
+  return Filled(signature.verdict == enrich::Verdict::kPartlyCompared ? words.partly_reason
+                                                                      : words.image_not_compared,
+                text, signature.image);
 }
 
 std::wstring SignerText(const enrich::Signature& signature, const VerdictWords& words) {

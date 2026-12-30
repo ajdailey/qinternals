@@ -24,7 +24,7 @@ namespace {
   return nt_paths && !module.row.nt_path.empty() ? module.row.nt_path : module.path;
 }
 
-// A row that was not checked first, then by verdict, the trusted signatures last and by signer.
+// A row that was not checked first, then by verdict, the trusted files last and by signer.
 [[nodiscard]] std::weak_ordering CompareVerdicts(const FoundModule& left,
                                                  const FoundModule& right) {
   const auto signature = [](const FoundModule& module) {
@@ -35,11 +35,12 @@ namespace {
   if (a == nullptr || b == nullptr) {
     return (a != nullptr) <=> (b != nullptr);
   }
-  const bool known = enrich::SignerKnown(*a);
-  if (known != enrich::SignerKnown(*b)) {
-    return known <=> enrich::SignerKnown(*b);
+  const bool trusted = enrich::TrustsFile(*a);
+  if (trusted != enrich::TrustsFile(*b)) {
+    return trusted <=> enrich::TrustsFile(*b);
   }
-  return known ? CompareText(a->signer, b->signer) : std::weak_ordering(a->verdict <=> b->verdict);
+  return trusted ? CompareText(a->signer, b->signer)
+                 : std::weak_ordering(a->verdict <=> b->verdict);
 }
 
 [[nodiscard]] std::weak_ordering Compare(const FoundModule& left, const FoundModule& right,

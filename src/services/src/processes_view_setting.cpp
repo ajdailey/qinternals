@@ -73,19 +73,17 @@ constexpr std::array<Named<ProcessColumn>, snapshot::kProcessColumnCount> kColum
     {L"network", ProcessColumn::kNetwork},
     {L"disk", ProcessColumn::kDisk},
 }};
-constexpr std::array<Named<HighlightCategory>, snapshot::kHighlightCategories.size()>
-    kCategoryNames{{
-        {L"exiting", HighlightCategory::kExiting},
-        {L"new", HighlightCategory::kNew},
-        {L"suspended", HighlightCategory::kSuspended},
-        {L"protected", HighlightCategory::kProtected},
-        {L"packed", HighlightCategory::kPacked},
-        {L"packaged", HighlightCategory::kPackaged},
-        {L"job", HighlightCategory::kJob},
-        {L"service", HighlightCategory::kService},
-        {L"dotnet", HighlightCategory::kDotNet},
-        {L"own", HighlightCategory::kOwn},
-    }};
+static_assert(LongestColumnsText(kColumnNames) + 1 + snapshot::kLongestSetName <=
+              settings::kLongestViewValue);
+static_assert(snapshot::kMostColumnSets == settings::kMostColumnSetKeys);
+static_assert(snapshot::kHighlightCategories.size() == settings::kHighlightNames.size());
+constexpr auto kCategoryNames = [] {
+  std::array<Named<HighlightCategory>, snapshot::kHighlightCategories.size()> names{};
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    names.at(i) = {settings::kHighlightNames.at(i), snapshot::kHighlightCategories.at(i)};
+  }
+  return names;
+}();
 constexpr std::wstring_view kTree = L"tree";
 constexpr std::wstring_view kAscending = L"asc";
 constexpr std::wstring_view kDescending = L"desc";
@@ -130,7 +128,7 @@ constexpr std::wstring_view kFalse = L"false";
 
 [[nodiscard]] std::wstring ColorKey(std::wstring_view category, bool dark) {
   return std::format(L"{}.{}.{}", settings::kProcessesHighlightKey, category,
-                     dark ? L"dark" : L"light");
+                     dark ? settings::kDarkColor : settings::kLightColor);
 }
 
 [[nodiscard]] std::wstring SwitchKey(std::wstring_view category) {

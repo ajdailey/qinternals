@@ -199,22 +199,33 @@ TEST_F(ProcessFileCheckTest, MappingsLeftOutAreNotVerified) {
   files().SetImages(kProcess, {{.base = 0, .read = {}}, left_out});
   const ProcessFileCheck::ImageFinding found = check().CompareImages(opened, kProcess, kPath, {});
   EXPECT_EQ(found.differs, std::nullopt);
-  EXPECT_TRUE(found.partly);
-  const auto given = [&found](Verdict verdict) {
+  EXPECT_EQ(found.reason, L"") << "every mapping compared matched";
+  const auto give = [](const ProcessFileCheck::ImageFinding& finding, Verdict verdict) {
     Signature signature;
     ProcessFileCheck::WithFinding(
         [&signature](const FileFactsResult& result) {
           signature = result ? test::SignatureIn(**result) : Signature{};
         },
-        found)(
+        finding)(
         std::make_shared<const FileFacts>(FileFacts{.signature = Signature{.verdict = verdict}}));
     return signature;
   };
+  const auto given = [&](Verdict verdict) { return give(found, verdict); };
   EXPECT_EQ(given(Verdict::kVerified).verdict, Verdict::kPartlyCompared);
+  EXPECT_EQ(given(Verdict::kVerified).image, L"") << "the verdict says it";
   EXPECT_TRUE(given(Verdict::kVerified).revocation_known);
   EXPECT_EQ(given(Verdict::kRevocationUnknown).verdict, Verdict::kPartlyCompared);
   EXPECT_FALSE(given(Verdict::kRevocationUnknown).revocation_known);
   EXPECT_EQ(given(Verdict::kUnsigned).verdict, Verdict::kUnsigned);
+  EXPECT_TRUE(given(Verdict::kUnsigned).image.contains(L"mock: not all"));
+
+  // One of the mappings that are compared fails: its error stands beside the verdict.
+  files().SetImages(kProcess, {{.base = test::kUncomparedImage, .read = {}}, left_out});
+  const Signature failed =
+      give(check().CompareImages(opened, kProcess, kPath, {}), Verdict::kVerified);
+  EXPECT_EQ(failed.verdict, Verdict::kPartlyCompared);
+  EXPECT_FALSE(failed.image.empty());
+  EXPECT_FALSE(failed.image.contains(L"mock: not all")) << failed.image;
 
   files().SetImages(kProcess, {{.base = test::kPatchedImage, .read = {}}, left_out});
   EXPECT_EQ(check().CompareImages(opened, kProcess, kPath, {}).differs, L"mock patch");

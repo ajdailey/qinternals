@@ -27,6 +27,7 @@
 #include "qi/common/error.h"
 #include "qi/common/version.h"
 #include "qi/native/files.h"
+#include "qi/native/replacing_file.h"
 #include "qi/services/busy.h"
 #include "qi/services/capture_service.h"
 #include "qi/services/operation.h"
@@ -142,6 +143,26 @@ TEST_F(CaptureLoadTest, AnExportOfALoadedCaptureHasTheFilesNamesZoneAndRows) {
   EXPECT_EQ(copy->facts.windows.build, loaded->facts.windows.build);
   EXPECT_EQ(copy->names, loaded->names);
   EXPECT_TRUE(capture::test::CsvOf(copy->rows, format) == want);
+}
+
+// The service asks for the volume's space for a CSV file of a loaded capture, not of a recording.
+TEST_F(CaptureLoadTest, OnlyALoadedCapturesCsvFileAsksForTheSpace) {
+  constexpr std::uint64_t kVolume = std::uint64_t{1} << 40;
+  const auto asked = std::make_shared<std::atomic<int>>(0);
+  Make(Backend(), {}, {.file_space = [asked] {
+         ++*asked;
+         return native::VolumeSpace{.free = kVolume, .total = kVolume};
+       }});
+  ASSERT_TRUE(Load(file_)->result.has_value());
+  EXPECT_TRUE(Export(InFolder(L"loaded.csv"))->result.has_value());
+  const int loaded = asked->load();
+  EXPECT_GT(loaded, 0);
+  static_cast<void>(Start());
+  ASSERT_TRUE(Done(started_));
+  Stop();
+  ASSERT_TRUE(Done(stopped_));
+  EXPECT_TRUE(Export(InFolder(L"recorded.csv"))->result.has_value());
+  EXPECT_EQ(asked->load(), loaded);
 }
 
 TEST_F(CaptureLoadTest, AFailedAndACanceledLoadKeepTheLastCapture) {

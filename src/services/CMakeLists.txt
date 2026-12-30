@@ -94,6 +94,7 @@ qi_add_test(
   test/process_service_test.cpp
   test/processes_view_setting_test.cpp
   test/services_test.rc
+  test/setting_keys_test.cpp
   test/shared_settings_test.cpp
   test/shell_launch_test.cpp
   test/shell_services_test.cpp

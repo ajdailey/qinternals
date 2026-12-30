@@ -435,6 +435,22 @@ TEST(SortModulesTest, EachColumnOrdersByItsValue) {
       << "stable";
 }
 
+// The rows whose file is trusted come last, by signer; an image not fully compared is before them.
+TEST(SortModulesTest, AnImageNotFullyComparedIsNotAmongTheTrustedOnes) {
+  const auto checked = [](enrich::Verdict verdict, const wchar_t* signer) {
+    FoundModule module = Module(L"C:\\mock.exe", L"\\Device\\mock.exe");
+    module.facts = std::make_shared<const enrich::FileFacts>(
+        enrich::FileFacts{.signature = enrich::Signature{.verdict = verdict, .signer = signer}});
+    return module;
+  };
+  const std::vector<FoundModule> rows{checked(enrich::Verdict::kVerified, L"Mock A"),
+                                      checked(enrich::Verdict::kPartlyCompared, L"Mock B"),
+                                      checked(enrich::Verdict::kUnsigned, L"")};
+  EXPECT_EQ(SortModules(
+                rows, {.column = ModuleColumn::kVerified, .descending = false, .nt_paths = false}),
+            (std::vector<std::uint32_t>{2, 1, 0}));
+}
+
 // The index orders by process, then base, and finds every row at a base in row order.
 TEST(IndexByBaseTest, FindsTheRowsAtABase) {
   std::vector<FoundModule> rows(4);

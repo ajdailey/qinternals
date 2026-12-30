@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "image_relocations.h"
 #include "pe_builder.h"
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
@@ -52,6 +53,7 @@ constexpr std::byte kWritten{0xEE};
 struct MockImage {
   pe::ImageHeaders headers;
   std::vector<std::byte> file = std::vector<std::byte>(kFileSize);
+  mutable int relocation_reads = 0;  // Of the relocation directory, by Compare.
 
   MockImage() {
     headers.image_base = kFileBase;
@@ -100,12 +102,21 @@ struct MockImage {
   [[nodiscard]] Result<std::optional<ImageDifference>> Compare(
       const std::vector<std::byte>& memory, std::uint64_t base,
       const CompareOptions& options = {}) const {
+    FileRelocations relocated;
+    return CompareWith(relocated, memory, base, options);
+  }
+  // As one of several images of the file, which share `relocated`.
+  [[nodiscard]] Result<std::optional<ImageDifference>> CompareWith(
+      FileRelocations& relocated, const std::vector<std::byte>& memory, std::uint64_t base,
+      const CompareOptions& options = {}) const {
     return CompareImage(
         headers, file.size(),
         [this](pe::FileRange range) -> Result<std::vector<std::byte>> {
+          relocation_reads += range.offset == kRelocOffset ? 1 : 0;
           const auto begin = file.begin() + static_cast<std::ptrdiff_t>(range.offset);
           return std::vector<std::byte>(begin, begin + static_cast<std::ptrdiff_t>(range.size));
         },
+        relocated,
         [&memory](std::uint32_t rva, std::uint32_t size) -> Result<std::vector<std::byte>> {
           if (std::size_t{rva} + size > memory.size()) {
             return std::unexpected(Error::Win32(kErrorPartialCopy, L"mock partial copy"));
@@ -121,6 +132,52 @@ TEST(CompareImageTest, AnImageAtItsOwnOrAnotherBaseMatchesItsFile) {
   EXPECT_EQ(image.Compare(image.Loaded(kFileBase), kFileBase), std::nullopt);
   EXPECT_EQ(image.Compare(image.Loaded(kLoadedBase), kLoadedBase), std::nullopt)
       << "relocated, ImageBase set to the base";
+}
+
+// A process can map its file 1,024 times: the relocations are read once for all of them, and not
+// for an image at the file's own base.
+TEST(CompareImageTest, TheRelocationsAreReadOnceForEveryImageOfAFile) {
+  constexpr std::uint64_t kApart = 0x10000;
+  const MockImage image;
+  FileRelocations relocated;
+  EXPECT_EQ(image.CompareWith(relocated, image.Loaded(kFileBase), kFileBase), std::nullopt);
+  EXPECT_EQ(image.relocation_reads, 0);
+  for (const std::uint64_t base : {kLoadedBase, kLoadedBase + kApart, kLoadedBase + (2 * kApart)}) {
+    EXPECT_EQ(image.CompareWith(relocated, image.Loaded(base), base), std::nullopt);
+  }
+  EXPECT_EQ(image.relocation_reads, 1);
+}
+
+// Relocations that do not parse are the error of each moved image, read once too.
+TEST(CompareImageTest, RelocationsThatDoNotParseFailEveryMovedImage) {
+  MockImage image;
+  image.Put(kRelocOffset, 0);  // A block of 0 bytes.
+  FileRelocations relocated;
+  for (int i = 0; i < 2; ++i) {
+    const auto found = image.CompareWith(relocated, image.Loaded(kLoadedBase), kLoadedBase);
+    EXPECT_EQ(found ? 0U : found.error().code(), pe::kErrorBadExeFormat);
+  }
+  EXPECT_EQ(image.relocation_reads, 1);
+  EXPECT_EQ(image.CompareWith(relocated, image.Loaded(kFileBase), kFileBase), std::nullopt);
+}
+
+// A value the table names twice is kept once and gets the base's difference twice.
+TEST(CompareImageTest, ARepeatedRelocationIsKeptOnceWithItsCount) {
+  MockImage image;
+  const std::array<std::uint16_t, 2> entries{
+      static_cast<std::uint16_t>(kDir64 | (kPointerRva - kTextRva)),
+      static_cast<std::uint16_t>(kDir64 | (kPointerRva - kTextRva))};
+  std::memcpy(std::span(image.file).subspan(kRelocOffset + kEntries).data(), entries.data(),
+              sizeof(entries));
+  std::vector<std::byte> memory = image.Loaded(kLoadedBase);
+  const std::uint64_t twice = kFileBase + kTextRva + (2 * (kLoadedBase - kFileBase));
+  std::memcpy(std::span(memory).subspan(kPointerRva).data(), &twice, sizeof(twice));
+  FileRelocations relocated;
+  EXPECT_EQ(image.CompareWith(relocated, memory, kLoadedBase), std::nullopt);
+  const auto named = relocated.Base(image.headers, image.file.size(), {});
+  ASSERT_TRUE(named);
+  ASSERT_EQ(named->size(), 1U);
+  EXPECT_EQ(named->front(), (RelocatedValue{.rva = kPointerRva, .times = 2, .width = 8}));
 }
 
 // The import address table and ImageBase are left out after the relocations, so a relocation
@@ -279,12 +336,14 @@ TEST(CompareImageTest, AReadGivenUpFailsTheComparison) {
   constexpr std::uint32_t kErrorNoSystemResources = 1450;
   const MockImage image;
   for (const std::uint32_t code : {kErrorTimeout, kErrorNoSystemResources}) {
+    FileRelocations relocated;
     const Result<std::optional<ImageDifference>> found = CompareImage(
         image.headers, image.file.size(),
         [&image](pe::FileRange range) -> Result<std::vector<std::byte>> {
           const auto begin = image.file.begin() + static_cast<std::ptrdiff_t>(range.offset);
           return std::vector<std::byte>(begin, begin + static_cast<std::ptrdiff_t>(range.size));
         },
+        relocated,
         [code](std::uint32_t /*rva*/, std::uint32_t /*size*/) -> Result<std::vector<std::byte>> {
           return std::unexpected(Error::Win32(code, L"mock read"));
         },
@@ -305,6 +364,7 @@ TEST(CompareImageTest, AStopEndsTheComparisonInsideASection) {
   image.file.resize(kTextOffset + kLargeText);
   std::stop_source stop;
   std::uint32_t text_read = 0;
+  FileRelocations relocated;
   const auto part = [&image](std::uint64_t offset, std::uint64_t size) {
     const auto begin = image.file.begin() + static_cast<std::ptrdiff_t>(offset);
     return std::vector<std::byte>(begin, begin + static_cast<std::ptrdiff_t>(size));
@@ -314,6 +374,7 @@ TEST(CompareImageTest, AStopEndsTheComparisonInsideASection) {
       [&part](pe::FileRange range) -> Result<std::vector<std::byte>> {
         return part(range.offset, range.size);
       },
+      relocated,
       [&](std::uint32_t rva, std::uint32_t size) -> Result<std::vector<std::byte>> {
         if (rva < kTextRva) {
           return part(rva, size);

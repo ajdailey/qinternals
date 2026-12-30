@@ -11,6 +11,7 @@ qi_add_core_library(
   src/facts_cache.cpp
   src/image_compare.cpp
   src/image_regions.cpp
+  src/image_relocations.cpp
   src/file_source.cpp
   src/image_headers.cpp
   src/process_file_check.cpp

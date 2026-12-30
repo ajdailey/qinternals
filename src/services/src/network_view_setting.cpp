@@ -36,6 +36,7 @@ constexpr std::array<Named<NetworkColumn>, snapshot::kNetworkColumnCount> kColum
     {L"packets_sent", NetworkColumn::kPacketsSent},
     {L"packets_received", NetworkColumn::kPacketsReceived},
 }};
+static_assert(LongestColumnsText(kColumnNames) <= settings::kLongestViewValue);
 constexpr std::wstring_view kAscending = L"asc";
 constexpr std::wstring_view kDescending = L"desc";
 constexpr std::wstring_view kTrue = L"true";

@@ -37,7 +37,8 @@ class ProcessFileCheck {
   struct ImageFinding {
     std::optional<std::wstring> differs;
     std::wstring reason;
-    bool partly = false;  // Mappings of the file were left out (ImageMemory::left_out).
+    // Why mappings of the file were left out (ImageMemory::left_out).
+    std::optional<std::wstring> left_out = std::nullopt;
   };
 
   explicit ProcessFileCheck(FileSource& files) noexcept : files_(&files) {}
@@ -72,7 +73,8 @@ class ProcessFileCheck {
 
   // `done` of a request for a process's image, given `finding` with every signature it gets:
   // kImageDiffers in place of the verdict where the image differs, kPartlyCompared in place of one
-  // that trusts the file where mappings were left out, else the reason in Signature::image. The
+  // that trusts the file where mappings were left out. Signature::image is the reason, and under a
+  // verdict that kPartlyCompared does not replace, without one, why mappings were left out. The
   // facts of the file itself stay as they are kept or shared.
   [[nodiscard]] static FileFactsDone WithFinding(FileFactsDone done, ImageFinding finding);
 
