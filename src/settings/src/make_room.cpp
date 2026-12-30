@@ -36,7 +36,13 @@ SettingsValues MakeRoom(SettingsValues values) {
       const std::optional<std::size_t> longest = LongestValueOf(it->first);
       if (read ? longest && it->second.size() > *longest : !longest) {
         bytes -= LineBytes(*it);
-        it = values.erase(it);
+        if (read && it->first.starts_with(kProcessesColumnSetsKey)) {
+          // Settings::List ends at the first number without a key.
+          it->second.clear();
+          bytes += LineBytes(*it);
+        } else {
+          it = values.erase(it);
+        }
       }
     }
   }

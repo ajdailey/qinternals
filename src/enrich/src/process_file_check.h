@@ -66,7 +66,8 @@ class ProcessFileCheck {
   // CompareImage); else a failure is the reason. When every mapping of the file was unmapped
   // (kErrorMappingUnmapped) or there is none, and the base the PEB names cannot be compared either,
   // the process runs no image of its file: a difference. Not so after a read that was given up
-  // (workers::WasGivenUp), which says nothing about the image: its error is the reason.
+  // (workers::WasGivenUp), which says nothing about the image: its error is the reason. Ends
+  // with SourceFile::EndImages, on an exception too.
   [[nodiscard]] ImageFinding CompareImages(const OpenedFile& opened, const ProcessKey& process,
                                            const std::wstring& path,
                                            const std::stop_token& stop) const;

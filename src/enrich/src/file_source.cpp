@@ -81,6 +81,8 @@ class SystemFile final : public SourceFile {
         memory);
   }
 
+  void EndImages() noexcept override { relocations_ = {}; }
+
   [[nodiscard]] Result<std::optional<PackedSign>> Packed() override {
     return Headers().transform([](const std::optional<pe::ImageHeaders>& headers) {
       return headers ? detail::PackedSignOf(*headers) : std::nullopt;

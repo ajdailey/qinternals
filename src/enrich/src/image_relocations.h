@@ -28,7 +28,8 @@ struct RelocatedValue {
 // The relocations of one file, by RVA, each value once. Each table is read and parsed at the first
 // call that asks for it, and its result, an error too, is given to every later one: a file can hold
 // 16 MiB of them, and a process can map it 1,024 times. Every call names the same file. One thread
-// at a time.
+// at a time. The values take up to 96 MiB and more, so the owner drops the object after the last
+// image (SourceFile::EndImages).
 class FileRelocations {
  public:
   // The base relocations; empty without a relocation directory. Fails with the error of the read,

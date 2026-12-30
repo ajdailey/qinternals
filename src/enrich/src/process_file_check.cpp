@@ -1,5 +1,7 @@
 #include "process_file_check.h"
 
+#include <wil/resource.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <expected>
@@ -71,6 +73,7 @@ ProcessFileCheck::ImageFinding ProcessFileCheck::CompareImages(const OpenedFile&
                                                                const ProcessKey& process,
                                                                const std::wstring& path,
                                                                const std::stop_token& stop) const {
+  const auto end = wil::scope_exit([&opened]() noexcept { opened.file->EndImages(); });
   if (const Result<bool> secure = files_->SecureProcess(process); secure && *secure) {
     return {.differs = std::nullopt, .reason = kSecureProcess};
   }

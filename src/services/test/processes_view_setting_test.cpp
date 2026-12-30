@@ -144,6 +144,20 @@ TEST(ProcessesViewSettingTest, TheColumnsAndHighlightsReadBack) {
   EXPECT_EQ(WithProcessesView(saved, choice).List(L"processes.column_sets").size(), 1U);
 }
 
+// A set without a value, as a save leaves one too long for the file: the others are shown, and the
+// next save numbers them anew.
+TEST(ProcessesViewSettingTest, ASetWithoutAValueIsNotShown) {
+  const ProcessesViewChoice choice =
+      ProcessesViewOf(Settings()
+                          .WithValue(L"processes.column_sets.0", L"")
+                          .WithValue(L"processes.column_sets.1", L"pid:60 Mock one")
+                          .WithValue(L"processes.column_sets.2", L"pid:60 Mock two"));
+  ASSERT_EQ(choice.column_sets.size(), 2U);
+  EXPECT_EQ(choice.column_sets.front().name, L"Mock one");
+  EXPECT_EQ(choice.column_sets.back().name, L"Mock two");
+  EXPECT_EQ(WithProcessesView(Settings(), choice).List(L"processes.column_sets").size(), 2U);
+}
+
 // The names the file holds: another order of the categories must not change them.
 TEST(ProcessesViewSettingTest, EachCategoryHasItsName) {
   constexpr std::uint32_t kColor = 0x123456;

@@ -10,6 +10,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 
@@ -129,6 +130,34 @@ TEST_F(ProcessFileCheckTest, AMappingThatCannotBeComparedKeepsTheReason) {
   found = check().CompareImages(opened, kDenied, kPath, {});
   EXPECT_EQ(found.differs, std::nullopt);
   EXPECT_TRUE(found.reason.contains(L"mock OpenProcess")) << found.reason;
+}
+
+// What the comparison keeps of the file is freed at each of its ends, before the signature check.
+TEST_F(ProcessFileCheckTest, EveryEndOfTheComparisonFreesWhatItKeeps) {
+  constexpr ProcessKey kPatched{.pid = 300, .create_time = 300};
+  constexpr ProcessKey kDenied{.pid = 400, .create_time = 400};
+  constexpr std::uint32_t kErrorAccessDenied = 5;
+  files().SetImagePatched(kPatched);
+  files().SetImageUnreadable(kDenied, Error::Win32(kErrorAccessDenied, L"mock OpenProcess"));
+  const ProcessFileCheck::OpenedFile opened = Opened();
+  int ended = 0;
+  for (const ProcessKey& process : {kProcess, kPatched, kDenied}) {
+    static_cast<void>(check().CompareImages(opened, process, kPath, {}));
+    EXPECT_EQ(files().counts().images_ended, ++ended) << process.pid;
+  }
+  std::stop_source stop;
+  stop.request_stop();
+  static_cast<void>(check().CompareImages(opened, kProcess, kPath, stop.get_token()));
+  EXPECT_EQ(files().counts().images_ended, ++ended) << "canceled";
+
+  files().Set(kPath,
+              {.id = 1,
+               .compare = [](const ImageMemory& /*memory*/) -> Result<std::optional<std::wstring>> {
+                 throw std::runtime_error("mock comparison");
+               }});
+  EXPECT_THROW(static_cast<void>(check().CompareImages(Opened(), kProcess, kPath, {})),
+               std::runtime_error);
+  EXPECT_EQ(files().counts().images_ended, ++ended) << "an exception";
 }
 
 // No mapping is compared once the check is stopped.

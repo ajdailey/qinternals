@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <fstream>
+#include <ios>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,12 +18,17 @@
 #include "qi/services/network_choices.h"
 #include "qi/services/settings_service.h"
 #include "qi/services/symbol_service.h"
+#include "qi/settings/location.h"
 #include "qi/settings/settings.h"
+#include "qi/settings/settings_file.h"
+#include "qi/settings/store.h"
 #include "qi/snapshot/arranged_rows.h"
 #include "qi/snapshot/column_choice.h"
 #include "qi/snapshot/column_layout.h"
 #include "qi/snapshot/highlight.h"
 #include "qi/snapshot/network_columns.h"
+#include "qi/test_support/recording_log_sink.h"
+#include "qi/test_support/scoped_temp_dir.h"
 #include "shell_services_fixture.h"
 
 namespace qi::services {
@@ -90,6 +97,28 @@ TEST(SettingKeysTest, TheOptionsKeysAreKnown) {
   constexpr std::size_t kKeys = 6;
   EXPECT_EQ(saved.values().size(), kKeys);
   ExpectKnown(saved);
+}
+
+// A file of 1 MiB whose first column set is too long: a change of the theme is saved without it,
+// and the next start shows the user's two sets.
+TEST(SettingKeysTest, AnOverlongColumnSetTakesNoOtherWithIt) {
+  const test_support::ScopedTempDir folder;
+  const std::string set = "processes.column_sets.";
+  const std::string others = std::format("\n{0}1=pid:60 Mock one\n{0}2=pid:60 Mock two\n", set);
+  const std::string first = set + "0=pid:60 ";
+  std::ofstream(folder.path() / L"qinternals.conf", std::ios::binary)
+      << first << std::string(settings::kSettingsFileCap - first.size() - others.size(), 'x')
+      << others;
+  const settings::PortableLocation location(folder.path().wstring());
+  test_support::RecordingLogSink log;
+  settings::SettingsStore store(location, log);
+  ASSERT_TRUE(store.Save(store.Load().WithTheme(settings::ThemeSetting::kDark)));
+  const Settings saved = settings::SettingsStore(location, log).Load();
+  EXPECT_EQ(saved.theme(), settings::ThemeSetting::kDark);
+  const snapshot::ColumnSets sets = detail::ProcessesViewOf(saved).column_sets;
+  ASSERT_EQ(sets.size(), 2U);
+  EXPECT_EQ(sets.front().name, L"Mock one");
+  EXPECT_EQ(sets.back().name, L"Mock two");
 }
 
 }  // namespace

@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "qi/settings/settings.h"
 #include "qi/settings/settings_file.h"
@@ -72,7 +73,6 @@ TEST(MakeRoomTest, JunkUnderAFamilyDoesNotPushOutAChoice) {
 // succeeds and the choices stay.
 TEST(MakeRoomTest, AnOverlongValueOfAKeyThatIsReadGoes) {
   for (const std::wstring& key : {std::wstring(kSymbolCacheKey), std::wstring(kNetworkOrderKey),
-                                  std::wstring(kProcessesColumnSetsKey) + L".3",
                                   std::wstring(kProcessesHighlightKey) + L".new"}) {
     const SettingsValues choices{{std::wstring(kLogFileKey), L"true"},
                                  {std::wstring(kSymbolServerKey), L"https://mock-host/symbols"},
@@ -84,6 +84,21 @@ TEST(MakeRoomTest, AnOverlongValueOfAKeyThatIsReadGoes) {
     EXPECT_EQ(kept, choices) << key;
     EXPECT_TRUE(SerializeSettings(kept));
   }
+}
+
+// The list ends at the first missing number, so the sets after an overlong one keep theirs.
+TEST(MakeRoomTest, TheColumnSetsAfterAnOverlongOneStay) {
+  const std::wstring sets(kProcessesColumnSetsKey);
+  const SettingsValues kept = MakeRoom({{std::wstring(kThemeKey), L"dark"},
+                                        {sets + L".0", std::wstring(kSettingsFileCap, L'x')},
+                                        {sets + L".1", L"pid:60 Mock one"},
+                                        {sets + L".2", L"pid:60 Mock two"}});
+  const auto file = SerializeSettings(kept);
+  ASSERT_TRUE(file);
+  const auto read = ParseSettings(*file);
+  ASSERT_TRUE(read);
+  EXPECT_EQ(Settings(*read).List(kProcessesColumnSetsKey),
+            (std::vector<std::wstring>{L"", L"pid:60 Mock one", L"pid:60 Mock two"}));
 }
 
 // The largest settings that are read, in the characters with the most bytes, fit a file.
