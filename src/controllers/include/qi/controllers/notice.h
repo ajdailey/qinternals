@@ -29,6 +29,9 @@ enum class NoticeKind : std::uint8_t {
   // checked. detail: how many are left.
   kSortReadsFiles,
   kSortChecksSignatures,
+  // No settings and no log file for the run, which is elevated: the folder is not confirmed to be
+  // the user's. detail: the folder.
+  kSettingsFolderUnusable,
   // The network or the disk counters session did not start, or its consumer ended. detail: the
   // error.
   kCountersUnavailable,

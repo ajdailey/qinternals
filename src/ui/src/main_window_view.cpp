@@ -65,6 +65,8 @@ constexpr SIZE kAboutSize{.cx = 560, .cy = 400};
       return IDS_NOTICE_SETTINGS_UNSAVED;
     case NoticeKind::kSettingsUnsavable:
       return IDS_NOTICE_SETTINGS_UNSAVABLE;
+    case NoticeKind::kSettingsFolderUnusable:
+      return IDS_NOTICE_SETTINGS_FOLDER;
     case NoticeKind::kRestartUnsaved:
       return IDS_NOTICE_RESTART_SETTINGS;
     case NoticeKind::kRestartDeclined:

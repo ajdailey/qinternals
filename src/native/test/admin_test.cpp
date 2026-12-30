@@ -363,6 +363,19 @@ TEST(AdminTest, AnOwnerOnlyFolderOfAdministratorsOrSystemIsTaken) {
   }
 }
 
+TEST(AdminTest, AFolderOfAGroupDoesNotBelongToTheUser) {
+  for (const wchar_t* owner : {kAdministrators, kSystem}) {
+    const ScopedTempDir dir;
+    LogsFolder logs(dir.path());
+    ASSERT_TRUE(logs.SetOwner(owner));
+    const Result<HeldDirectory> held = HeldDirectory::Open((dir.path() / L"logs").wstring());
+    ASSERT_TRUE(held) << held.error().ToString();
+    const Result<bool> belongs = held->BelongsToUser();
+    ASSERT_TRUE(belongs) << belongs.error().ToString();
+    EXPECT_FALSE(*belongs) << owner;
+  }
+}
+
 // Not the token's default owner, which in an elevated run can be a group.
 TEST(AdminTest, ANewOwnerOnlyFolderBelongsToTheUser) {
   const ScopedTempDir dir;

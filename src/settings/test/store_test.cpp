@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "fake_run_user.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
@@ -136,7 +137,7 @@ TEST(StoreTest, AMissingFileLoadsDefaultsAndASaveReadsBack) {
 TEST(StoreTest, AnInstalledLocationIsCreatedAtTheFirstSave) {
   const ScopedTempDir dir;
   const ScopedTempDir exe;
-  const InstalledLocation location(dir.path().wstring(), exe.path().wstring());
+  const InstalledLocation location(dir.path().wstring(), exe.path().wstring(), UnelevatedUser());
   RecordingLogSink log;
   SettingsStore store(location, log);
   EXPECT_EQ(store.Load(), Settings());
@@ -328,7 +329,7 @@ TEST(StoreTest, AJunctionAsTheSettingsFolderIsNeitherReadNorWritten) {
                   (local.path() / L"QInternals").wstring(), target.path().wstring());
   ASSERT_EQ(_wsystem(command.c_str()), 0);
   const ScopedTempDir exe;
-  const InstalledLocation location(local.path().wstring(), exe.path().wstring());
+  const InstalledLocation location(local.path().wstring(), exe.path().wstring(), UnelevatedUser());
   RecordingLogSink log;
   SettingsStore store(location, log);
   EXPECT_EQ(store.Load(), Settings());
@@ -347,7 +348,7 @@ TEST(StoreTest, InstalledModeNeverWritesIntoTheExecutablesFolder) {
     const fs::path local = inside ? exe.path() / L"profile" : exe.path();
     fs::create_directories(local / L"QInternals");
     WriteAll(local / L"QInternals" / L"qinternals.conf", "log.file=true\n");
-    const InstalledLocation location(local.wstring(), exe.path().wstring());
+    const InstalledLocation location(local.wstring(), exe.path().wstring(), UnelevatedUser());
     RecordingLogSink log;
     SettingsStore store(location, log);
     EXPECT_EQ(store.Load(), Settings());
@@ -366,7 +367,7 @@ TEST(StoreTest, InstalledModeNeverUsesTheExecutablesFolderAsTheSettingsFolder) {
   const ScopedTempDir root;
   const fs::path exe = root.path() / L"QInternals";
   fs::create_directory(exe);
-  const InstalledLocation location(root.path().wstring(), exe.wstring());
+  const InstalledLocation location(root.path().wstring(), exe.wstring(), UnelevatedUser());
   RecordingLogSink log;
   SettingsStore store(location, log);
   EXPECT_EQ(store.Load(), Settings());
@@ -383,7 +384,7 @@ TEST(StoreTest, AFolderRefusedAtTheFirstSaveDisablesSavingWithOneWarning) {
   const ScopedTempDir local;
   const ScopedTempDir target;
   const ScopedTempDir exe;
-  const InstalledLocation location(local.path().wstring(), exe.path().wstring());
+  const InstalledLocation location(local.path().wstring(), exe.path().wstring(), UnelevatedUser());
   RecordingLogSink log;
   SettingsStore store(location, log);
   EXPECT_EQ(store.Load(), Settings());

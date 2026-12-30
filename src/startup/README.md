@@ -8,8 +8,9 @@ The start-up work both programs share, the About facts and the usage lines. A co
 `Start(command_line, log, program, setting)` runs on a worker after the program has created its
 `Log` and `Workers`:
 
-1. `settings::SelectLocation`; without a location, defaults apply and the pending log lines are
-   dropped.
+1. `settings::SelectLocation`; without a location, defaults apply, one ERROR says why and the pending
+   log lines are dropped. `Started::unusable_folder` names a folder that a run as administrator may not
+   use ([settings](../settings/README.md#settings-location)).
 2. `SettingsStore::Load`.
 3. `Log::AttachFile` when `-l` is given, or `log.file` is true under `LogFileSetting::kFollow`,
    creating the settings folder if missing; otherwise `Log::DiscardPending`. `qinternals.exe`
@@ -84,7 +85,7 @@ ids are in `usage_resource_ids.h`; `qi.rc` and `qinternals.rc` each define the s
 
 | Test | Guards |
 |---|---|
-| `StartupTest` | When the log file is attached, under a portable location; a `qi` run without `-l` creates no `logs` folder |
+| `StartupTest` | When the log file is attached, under a portable location; a `qi` run without `-l` creates no `logs` folder; a folder the run may not use is named and stays empty |
 | `AboutTest` | `EditionName`, the formatted lines with missing facts, and the facts read on this system |
 | `EntryPointTest` | The first statement of both entry points applies the loader rules, and both images limit static imports to System32; the early symbol session opens after the command line is parsed and before any thread; planted sources and an image without the flag fail the checks |
 | `UsageTest` | Each refusal and the usage line |

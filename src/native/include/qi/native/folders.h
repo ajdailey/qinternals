@@ -69,6 +69,9 @@ class HeldDirectory {
   ~HeldDirectory();
 
   [[nodiscard]] const std::wstring& path() const noexcept;
+  // Whether the folder's owner, read through the handle, is this process's user. A folder that
+  // belongs to the Administrators group does not count, though an administrator made it.
+  [[nodiscard]] Result<bool> BelongsToUser() const;
   // PathIsAtOrUnder for the two final paths: nullopt when they are in different forms.
   [[nodiscard]] std::optional<bool> IsAtOrUnder(const HeldDirectory& folder) const;
   // path()\name, for a message or a call that has no form with a HeldDirectory.

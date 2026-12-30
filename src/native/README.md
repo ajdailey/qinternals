@@ -51,7 +51,7 @@ zeros.
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
 | `compression.h` | `Compressor` and `Decompressor`: XPRESS with Huffman coding through the Compression API's buffer mode (a load-time `cabinet` import, documented since Windows 8, no probe). `Decompress` writes into a buffer of the size the caller expects and refuses any other. Damaged input can give other bytes without an error: compare a hash first |
 | `sha256.h` | `DigestOf`: the SHA-256 of bytes in memory |
-| `known_folder.h` | The user's local application data folder ([below](#files-and-folders)) |
+| `known_folder.h` | The user's local application data folder and profile folder ([below](#files-and-folders)) |
 | `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)) |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
@@ -286,7 +286,10 @@ can still make an empty held folder a mount point, so names in it are used throu
 
 `LocalAppDataFolder` reads the user's local application data folder from Windows
 (`SHGetKnownFolderPath`, loaded from System32 at the call), not from `%LOCALAPPDATA%`. The user's own
-registry can move that folder.
+registry can move that folder. `UserProfileFolder` (`GetUserProfileDirectoryW`, loaded alike) comes
+from the computer's list of profiles, which only an administrator can change.
+`HeldDirectory::BelongsToUser` reads the owner of a held folder through its handle; a group is never
+the user.
 
 `OnLocalDrive` accepts `X:\...`, with or without `\\?\`, and `\\?\Volume{...}\...`, on a root
 `GetDriveTypeW` calls fixed, removable, CD-ROM or RAM disk. Every other form is refused unread: Windows reaches a
@@ -716,7 +719,7 @@ The executable is `qi_native_test` where the area names no other.
 | Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, keeps its temporary name without one, and leaves nothing after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
 | `ListDirectoryTest`, `EmptyFolderTest` | A folder of more names than one read returns, listed twice; an empty folder removed by its name in the held folder; one that holds a file, a mount point and one another program has open or locks stay |
 | `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a missing parent made with the security of the folder above, never through a junction; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
-| `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
+| `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back; the user's own folder told from another account's; the environment does not choose the profile folder |
 | Restart event | Each way the wait ends, and the names it refuses |
 | Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache, which keeps no canceled check |
 | `LoaderWalkTest` | Over a buffer: whole 64-bit and WOW64 lists, an empty list, each `LoaderWalkEnd`, an unreadable PEB, buffer reads outside the bytes |

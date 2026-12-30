@@ -54,7 +54,8 @@ is a notice and keeps the window open; a declined prompt's is not a warning. An 
 state shows the banner until `HideBanner`.
 
 A settings save that fails gives one warning notice, `kSettingsUnsaved`, until a save succeeds, which
-clears it; `kSettingsUnsavable` says that nothing is saved for the rest of the run.
+clears it; `kSettingsUnsavable` says that nothing is saved for the rest of the run, and
+`kSettingsFolderUnusable` that a run as administrator has no settings folder, which it names.
 
 `OpenFileLocation` shows a module's file in its folder through `FileService`, busy, one at a time; a
 failure is a warning notice.

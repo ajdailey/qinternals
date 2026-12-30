@@ -24,15 +24,16 @@ Started Start(const log::CommandLine& command_line, log::Log& log, std::wstring_
 }
 
 Started Start(const log::CommandLine& command_line, log::Log& log, std::wstring_view program,
-              LogFileSetting setting,
-              Result<std::unique_ptr<settings::SettingsLocation>> selected) {
+              LogFileSetting setting, settings::LocationChoice selected) {
   if (!selected) {
     log.Write(LogLevel::kError, kComponent,
               std::format(L"no settings folder, defaults apply{}: {}",
                           command_line.log_file ? L" and no debug log file" : L"",
-                          selected.error().ToString()));
+                          selected.error().error.ToString()));
     log.DiscardPending();
-    return {};
+    Started none;
+    none.unusable_folder = std::move(selected.error().unusable_folder);
+    return none;
   }
   std::unique_ptr<settings::SettingsLocation> location = *std::move(selected);
   Started started;

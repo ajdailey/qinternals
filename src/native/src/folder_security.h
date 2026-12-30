@@ -66,6 +66,10 @@ class ProcessUser {
 // The accounts the checks below trust: `user`, SYSTEM, the Administrators group and
 // TrustedInstaller, which owns the system's folders.
 
+// Whether the owner of `object`, open with READ_CONTROL, is `user` itself: no group, no other
+// trusted account.
+[[nodiscard]] Result<bool> OwnedBy(HANDLE object, const std::wstring& name, PSID user);
+
 // Fails with ERROR_INVALID_OWNER when `object` belongs to an account the checks do not trust: an
 // owner can open the object again whatever its DACL says.
 [[nodiscard]] Result<void> CheckOwner(HANDLE object, const std::wstring& name, PSID user);

@@ -31,7 +31,17 @@ writes nothing outside the executable's folder.
   the portable marker for every user of that copy. A local application data folder at or inside the executable's
   folder is refused before anything is created; one naming the executable's parent, once the folder
   is held. Final paths are compared, the executable's folder followed through any junction; two in
-  different forms (a DOS name and a volume GUID name) count as inside.
+  different forms (a DOS name and a volume GUID name) count as inside;
+- in a run as administrator, a local application data folder that is neither in the user's profile
+  folder nor owned by the user (`ERROR_INVALID_OWNER`). Any program of the user can change which
+  folder that is, in the user's registry. `RunUser` gives the three facts: the elevation, where unknown
+  counts as elevated; the profile folder from the computer's list of profiles; and the owner, read
+  through the held handle, where the Administrators group does not count as the user. A fact that
+  cannot be read counts against the folder. `Hold` checks this each time, before it creates anything.
+
+`ChooseLocation` runs the last check too, also when the folder cannot be opened, so such a run gets no
+location (`NoLocation::unusable_folder`): no settings file, no `logs` folder and no default symbol
+cache. A run without administrator rights and portable mode skip it.
 
 The folder comes from Windows (`native::LocalAppDataFolder`), not from the environment, which the
 program that starts QInternals sets. When Windows names none, installed mode fails and both programs
@@ -126,7 +136,7 @@ would replace them.
 | Test | Guards |
 |---|---|
 | `SettingsFileTest` | The format and each refusal, the cap, the limit on keys, and `view.theme`; replays the `settings` fuzz seeds |
-| `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes; `%LOCALAPPDATA%` changes nothing |
+| `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes; an elevated run uses a folder in the profile or of the user only, at each `Hold`, and creates nothing in another; `%LOCALAPPDATA%` changes nothing |
 | `MakeRoomTest` | The keys a save leaves out over the limits on keys and bytes, and those it keeps |
 | `StoreTest` | The file is never lost, a change is saved in a file at the limit on keys, and a folder or file that cannot be used logs one WARN or ERROR, not one per save; the executable's folder is never written in installed mode |
 

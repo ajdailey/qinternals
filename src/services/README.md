@@ -322,7 +322,8 @@ probe report, the run's arguments).
 They share one settings value: each change saves on the I/O pool, one save at a time, also when the
 program closes before the save ran, and a change during a save is saved by the running task. Without
 a settings folder, saving is skipped, and attaching the debug log file, Open Log Folder and Save
-Diagnostics fail with ERROR_PATH_NOT_FOUND. A failure is logged at WARN, with three exceptions: a
+Diagnostics fail with ERROR_PATH_NOT_FOUND. `WatchSaves` then delivers `ShellContext::unusable_folder`
+once, when a run as administrator may not use that folder. A failure is logged at WARN, with three exceptions: a
 failed read of the About strings (not logged), a failed attach (logged at ERROR by the log,
 `ERROR_BUSY` not at all) and a failed app-mode read (logged at DEBUG). The services, like
 `ProcessService`, must outlive the join of `Workers::Shutdown`.
@@ -539,7 +540,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk, a used-up quota and an error of the rows not tried again; a loaded capture's CSV file the disk has no room for neither begun nor tried again, a recording's written |
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
-| `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
+| `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder, and with one the run may not use |
 | `SymbolServiceTest` | Each refused choice, a hand-edited value read as its default, the keys `Apply` saves, the bundle's bytes without the URL (after the save is in the file) and without an empty withheld line, Test without an engine, a stopped Test keeping the PDB held until its lookup ends, Open creating the cache owner-only and Clear Cache emptying the layout |
 | `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location, the log folder, the project page or the symbol cache is opening without an answer, stays within the join bound; meanwhile the only I/O thread is free and a second open is refused, whichever service has it |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |

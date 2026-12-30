@@ -5,6 +5,7 @@
 #include "qi/native/folders.h"
 
 #include <gtest/gtest.h>
+#include <wil/resource.h>
 #include <windows.h>
 
 #include <cstdint>
@@ -16,6 +17,9 @@
 #include <string>
 #include <string_view>
 
+#include "qi/native/devices.h"
+#include "qi/native/known_folder.h"
+#include "qi/native/system_info.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
@@ -69,6 +73,39 @@ TEST(FoldersTest, OwnerOnlyFolderReadsBackOwnerOnly) {
     EXPECT_FALSE(HasOwnerOnlyAcl(dir.path().wstring()).value_or(true));
   }
   EXPECT_EQ(guard.Delta(), kUnchanged);
+}
+
+TEST(FoldersTest, AFolderMadeForTheUserBelongsToTheUser) {
+  const ScopedTempDir dir;
+  const Result<HeldDirectory> parent = HeldDirectory::Open(dir.path().wstring());
+  ASSERT_TRUE(parent) << parent.error().ToString();
+  const Result<HeldDirectory> made = HeldDirectory::CreateOwnerOnly(*parent, L"mine");
+  ASSERT_TRUE(made) << made.error().ToString();
+  const Result<bool> belongs = made->BelongsToUser();
+  ASSERT_TRUE(belongs) << belongs.error().ToString();
+  EXPECT_TRUE(*belongs);
+  // The computer's own folder is another account's, and admits a read of its owner.
+  const Result<std::wstring> windows_path = WindowsDirectory();
+  const Result<HeldDirectory> windows = HeldDirectory::Open(windows_path.value_or(std::wstring()));
+  ASSERT_TRUE(windows) << windows.error().ToString();
+  const Result<bool> other = windows->BelongsToUser();
+  ASSERT_TRUE(other) << other.error().ToString();
+  EXPECT_FALSE(*other);
+}
+
+// The profile list names it, whatever the program that started this one put in the environment.
+TEST(FoldersTest, TheEnvironmentDoesNotChooseTheProfileFolder) {
+  const Result<std::wstring> before = UserProfileFolder();
+  ASSERT_TRUE(before) << before.error().ToString();
+  EXPECT_TRUE(fs::is_directory(*before)) << *before;
+  EXPECT_FALSE(before->ends_with(L'\0'));
+  const ScopedTempDir other;
+  const std::wstring previous = EnvironmentVariable(L"USERPROFILE").value_or(std::wstring());
+  const auto restore = wil::scope_exit([&previous] {
+    SetEnvironmentVariableW(L"USERPROFILE", previous.empty() ? nullptr : previous.c_str());
+  });
+  ASSERT_TRUE(SetEnvironmentVariableW(L"USERPROFILE", other.path().c_str()));
+  EXPECT_EQ(UserProfileFolder(), before);
 }
 
 TEST(FoldersTest, OwnerOnlyRepairsAnExistingFolder) {

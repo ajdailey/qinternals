@@ -108,6 +108,14 @@ Result<wil::unique_hfile> OpenRelative(HANDLE folder, std::wstring_view name,
   return opened;
 }
 
+Result<wil::unique_hfile> OpenAgain(HANDLE folder, const std::wstring& path,
+                                    const FileOpening& opening) {
+  UNICODE_STRING none{};  // No name below `folder`: the folder itself.
+  OBJECT_ATTRIBUTES attributes{};
+  InitializeObjectAttributes(&attributes, &none, nt::kObjDontReparse, folder, nullptr);
+  return OpenName(attributes, path, opening);
+}
+
 Result<wil::unique_hfile> OpenByPath(const std::wstring& path, const FileOpening& opening) {
   const Result<std::wstring> full = FullPathOf(path);
   if (!full) {

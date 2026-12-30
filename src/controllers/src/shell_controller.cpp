@@ -138,7 +138,9 @@ void ShellController::OnSaves(std::uint64_t generation, const services::SaveStat
   if (stopped() || !IsCurrent(KindOf(Operation::kSaves), generation)) {
     return;
   }
-  if (state.error) {
+  if (!state.unusable_folder.empty()) {
+    Notify(NoticeKind::kSettingsFolderUnusable, state.unusable_folder, true);
+  } else if (state.error) {
     Notify(state.for_the_run ? NoticeKind::kSettingsUnsavable : NoticeKind::kSettingsUnsaved,
            state.error->ToString(), true);
   } else if (notice_ && notice_->kind == NoticeKind::kSettingsUnsaved) {

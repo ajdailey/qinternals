@@ -52,6 +52,8 @@ struct ShellContext {
   // Folder and Save Diagnostics fail with ERROR_PATH_NOT_FOUND.
   const settings::SettingsLocation* location = nullptr;
   settings::SettingsStore* store = nullptr;
+  // startup::Started::unusable_folder: why both are null, told once through WatchSaves.
+  std::wstring unusable_folder{};
   // For About and Save Diagnostics; null: no symbol engine was made.
   const native::SymbolEngineInfo* symbols = nullptr;
   // For Options > Symbols; null: Test fails, and a choice is only saved.

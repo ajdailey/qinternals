@@ -325,6 +325,23 @@ HeldDirectory::~HeldDirectory() = default;
 
 const std::wstring& HeldDirectory::path() const noexcept { return state_->path; }
 
+Result<bool> HeldDirectory::BelongsToUser() const {
+  const Result<ProcessUser> user = ProcessUser::Query();
+  if (!user) {
+    return std::unexpected(user.error());
+  }
+  // The held handle has no READ_CONTROL: a folder can be used without it.
+  const Result<wil::unique_hfile> readable =
+      detail::OpenAgain(state_->handle.get(), state_->path,
+                        {.access = READ_CONTROL,
+                         .share = kHeldShare,
+                         .options = nt::kFileDirectoryFile | nt::kFileOpenForBackupIntent});
+  if (!readable) {
+    return std::unexpected(readable.error());
+  }
+  return detail::OwnedBy(readable->get(), state_->path, user->sid());
+}
+
 std::optional<bool> HeldDirectory::IsAtOrUnder(const HeldDirectory& folder) const {
   return PathIsAtOrUnder(state_->path, folder.state_->path);
 }

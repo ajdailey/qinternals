@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "gui_fixture.h"
+#include "page_controls.h"
 #include "qi/controllers/notice.h"
 #include "qi/ui/main_window.h"
 
@@ -80,6 +81,15 @@ TEST_F(ElevationBannerTest, TheBannerShowsUnelevatedAndRestarts) {
   EXPECT_EQ(IsWindowVisible(banner.hwnd()), FALSE);
   EXPECT_LT(PageTop(), top) << "the page takes its place";
   EXPECT_EQ(RestartState() & MF_DISABLED, 0U) << "still under File";
+}
+
+TEST_F(ElevationBannerTest, AnElevatedRunWithoutASettingsFolderNamesIt) {
+  Start();
+  app().shell().Notify(controllers::NoticeKind::kSettingsFolderUnusable, L"C:\\mock local", true);
+  Settle();
+  EXPECT_EQ(detail::WindowText(app().window().notice()),
+            L"QInternals uses the default settings and saves no settings or log file. It runs as "
+            L"administrator and could not confirm that this folder is yours: C:\\mock local");
 }
 
 TEST_F(ElevationBannerTest, AnElevatedRunHasNeither) {

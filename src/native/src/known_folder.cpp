@@ -17,6 +17,8 @@ using SHGetKnownFolderPathFn = HRESULT(WINAPI*)(const GUID& folder, DWORD flags,
                                                 PWSTR* path);
 // ole32's: combaseapi.h, which declares it, needs window types that a core library leaves out.
 using CoTaskMemFreeFn = void(WINAPI*)(void* memory);
+// At run time: a core library does not import userenv.
+using GetUserProfileDirectoryFn = BOOL(WINAPI*)(HANDLE token, LPWSTR path, LPDWORD size);
 constexpr GUID kLocalAppData{.Data1 = 0xF1B32785,
                              .Data2 = 0x6FBA,
                              .Data3 = 0x4FCF,
@@ -61,6 +63,34 @@ Result<std::wstring> LocalAppDataFolder() {
     return std::unexpected(Error::HResult(result, L"SHGetKnownFolderPath(LocalAppData)"));
   }
   return std::wstring(path);
+}
+
+Result<std::wstring> UserProfileFolder() {
+  const auto get =
+      SystemFunction<GetUserProfileDirectoryFn>(L"userenv.dll", "GetUserProfileDirectoryW");
+  if (!get) {
+    return std::unexpected(get.error());
+  }
+  wil::unique_handle token;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, token.put()) == 0) {
+    const DWORD error = GetLastError();
+    return std::unexpected(Error::Win32(error, L"OpenProcessToken(TOKEN_QUERY)"));
+  }
+  // The size counts the terminating null, on the way in and out.
+  std::wstring path;
+  DWORD size = 0;
+  while ((*get)(token.get(), path.empty() ? nullptr : path.data(), &size) == 0) {
+    const DWORD error = GetLastError();
+    if (error != ERROR_INSUFFICIENT_BUFFER || size <= path.size()) {
+      return std::unexpected(Error::Win32(error, L"GetUserProfileDirectoryW"));
+    }
+    path.resize(size);
+  }
+  path.resize(path.find(L'\0') == std::wstring::npos ? path.size() : path.find(L'\0'));
+  if (path.empty()) {
+    return std::unexpected(Error::Win32(ERROR_PATH_NOT_FOUND, L"GetUserProfileDirectoryW"));
+  }
+  return path;
 }
 
 }  // namespace qi::native

@@ -101,25 +101,47 @@ Result<bool> AclIsOwnerOnly(HANDLE folder, const std::wstring& name, PSID user) 
   return EqualSid(&ace->SidStart, user) != 0;
 }
 
-Result<void> CheckOwner(HANDLE folder, const std::wstring& name, PSID user) {
-  PSID owner = nullptr;
+namespace {
+
+// An object's owner, in the descriptor that holds it.
+struct Owner {
   wil::unique_hlocal descriptor;
-  const DWORD status = GetSecurityInfo(folder, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner,
-                                       nullptr, nullptr, nullptr, descriptor.put());
+  PSID sid = nullptr;
+};
+
+[[nodiscard]] Result<Owner> OwnerOf(HANDLE object, const std::wstring& name) {
+  Owner owner;
+  const DWORD status =
+      GetSecurityInfo(object, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner.sid, nullptr,
+                      nullptr, nullptr, owner.descriptor.put());
   if (status != ERROR_SUCCESS) {
     return std::unexpected(Error::Win32(status, std::format(L"GetSecurityInfo({}, owner)", name)));
   }
-  if (owner == nullptr) {
+  if (owner.sid == nullptr) {
     return std::unexpected(Error::Win32(ERROR_INVALID_OWNER, std::format(L"{}: no owner", name)));
   }
-  if (IsTrusted(owner, user)) {
+  return owner;
+}
+
+}  // namespace
+
+Result<bool> OwnedBy(HANDLE object, const std::wstring& name, PSID user) {
+  return OwnerOf(object, name).transform([user](const Owner& owner) {
+    return EqualSid(owner.sid, user) != 0;
+  });
+}
+
+Result<void> CheckOwner(HANDLE folder, const std::wstring& name, PSID user) {
+  const Result<Owner> owner = OwnerOf(folder, name);
+  if (!owner) {
+    return std::unexpected(owner.error());
+  }
+  if (IsTrusted(owner->sid, user)) {
     return {};
   }
-  wil::unique_hlocal_string text;
-  const bool converted = ConvertSidToStringSidW(owner, text.put()) != 0;
-  return std::unexpected(Error::Win32(
-      ERROR_INVALID_OWNER, std::format(L"{}: owned by another account ({})", name,
-                                       converted && text ? text.get() : L"unknown SID")));
+  return std::unexpected(
+      Error::Win32(ERROR_INVALID_OWNER,
+                   std::format(L"{}: owned by another account ({})", name, SidText(owner->sid))));
 }
 
 namespace {

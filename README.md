@@ -175,6 +175,22 @@ code 2.
 | `-d <level>` | Writes log messages at `<level>` and above to stderr: `error`, `warn` (the default), `info`, `debug` or `trace` |
 | `-l` | Also writes the debug log file, in the `logs` folder of the settings folder: `%LOCALAPPDATA%\QInternals`, or the folder of `qi.exe` when that folder holds `portable.txt` or `qinternals.conf` |
 
+### Settings folder as administrator
+
+When `qi.exe` or `qinternals.exe` runs as administrator, it uses `%LOCALAPPDATA%\QInternals` only in
+these cases:
+
+- Your local application data folder is inside your user profile folder. This is the Windows default.
+- Your user account owns the local application data folder. Ownership by the Administrators group does
+  not count.
+
+Otherwise the run uses the default settings and saves no settings and no log file. `qi` prints the
+reason to stderr, and QInternals shows a message in the status bar. To keep settings, do one of the
+following:
+
+- Move your local application data folder back into your user profile folder.
+- Use a portable copy: create an empty file named `portable.txt` beside `qinternals.exe`.
+
 ### qi handles
 
 `qi handles` lists the handles whose name contains `<pattern>`, ignoring case, or every named
@@ -461,7 +477,8 @@ To set a server:
    enter `https://msdl.microsoft.com/download/symbols`.
 3. Optional: in **Cache folder**, enter or browse to the folder for downloaded files. The default
    is the `Symbols` folder in the settings folder (`%LOCALAPPDATA%\QInternals\Symbols`, or beside
-   `qinternals.exe` for a portable copy).
+   `qinternals.exe` for a portable copy). If QInternals cannot use the settings folder, there is no
+   default, and you must enter a folder.
 4. Select **Test**. QInternals downloads the PDB file of this computer's `ntdll.dll` and resolves
    one address in it. The result line names the address, the PDB file and its size, and states
    `downloaded` or `found in the cache`. **Stop** or **Cancel** ends the download at once.
