@@ -136,8 +136,8 @@ TEST_F(SymbolsDialogTest, ACacheFolderNotCreatedSaysWhatToDoAndFits) {
   const std::wstring text = TextOf(result);
   EXPECT_EQ(text,
             L"The cache folder is missing, and QInternals does not create it there as "
-            L"administrator. Create the folder yourself, or select Open once when QInternals runs "
-            L"without administrator rights.");
+            L"administrator. Select Open once when QInternals runs without administrator "
+            L"rights, or choose a folder in your user profile.");
   RECT room{};
   static_cast<void>(GetClientRect(result, &room));
   RECT needed = room;
