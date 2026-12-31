@@ -40,124 +40,81 @@ Each source is a seam with one implementation per case, chosen once from the pro
 | `SystemViews` | `RundownSystemViews` (`etw::MapFileRundown` over `etw::MakeMapFileRundownRun`), `UnavailableSystemViews` | - (`ChooseSystemViews`: the rundown when this process is elevated) |
 | `ImageExports` | `FileImageExports` (the headers and export directory of a file on a local drive) | - |
 
-`NativeDiskSource` and `NativeAdapterSource` log a failed read at WARN and the next successful one
-at INFO, nothing per tick.
-
-`ChooseProcessList` takes `ToolhelpProcessList` when the probe of the `SystemProcessInformation`
-(class 5) layout is unavailable or absent, appends "; process list from Toolhelp32" to that probe's
-reason in the report, and logs the choice at INFO. Without the processor counters the process
-snapshot has no Interrupts row and the system snapshot no per-processor or interrupt figures.
+Without the class 5 layout of `SystemProcessInformation` the process list is `ToolhelpProcessList`,
+which the probe report and the log state. Without the processor counters the process snapshot has no
+Interrupts row and the system snapshot no per-processor or interrupt figures.
 
 ### Toolhelp32 list
 
-`ToolhelpProcessList` reads PID, parent PID, image name and thread count from
-`CreateToolhelp32Snapshot`, then opens each process through the handle cache
-(`ProcessHandleCache::OpenByPid`) for its create time and counters:
+`ToolhelpProcessList` takes PID, parent PID, image name and thread count from
+`CreateToolhelp32Snapshot` and the rest through a handle per process. Compared with the class 5
+list:
 
-| Field | Source |
-|---|---|
-| Key create time | `GetProcessTimes`; 0 when the open fails |
-| Kernel and user time, memory, handle count, I/O | `GetProcessTimes`, `GetProcessMemoryInfo`, `GetProcessHandleCount`, `GetProcessIoCounters`; nullopt when the open or the call fails |
-| Private working set, virtual size, session, base priority | Always nullopt |
-| Idle (PID 0) | Kernel time is `GetSystemTimes`' idle time |
-
-An open handle keeps its PID from reuse. When any open in a `Take` is new, `Take` reads a second
-listing while it holds the new handles: each newly opened row takes its name, parent PID and thread
-count from it, and a row whose PID it lacks (the process exited) is left out.
-
-A failed open is retried on every `Take`. A process that cannot be opened has create time 0, so a
-second one that takes its PID between two snapshots reads as the same process.
+- A process that cannot be opened has create time 0 and no counters. A second one that takes its PID
+  between two snapshots reads as the same process.
+- Private working set, virtual size, session and base priority are always nullopt.
+- `Take` reads a second listing when it opened a process anew, since the PID can have been reused
+  after the first one. Keep the new handles open across that read: an open handle keeps its PID from
+  reuse.
 
 ## Process snapshot
 
-`ProcessSnapshotter::Take(columns, stop)` returns rows sorted by `ProcessKey` (PID and create
-time). Every field but the requested columns comes from the process list. The class 5 list fills
-every counter with no per-process query, so protected processes get their counters too; the
-Toolhelp32 list leaves the counters it cannot read nullopt.
+`ProcessSnapshotter::Take(columns, stop)` returns rows sorted by `ProcessKey` (PID and create time).
+Every field but the requested columns comes from the process list. The class 5 list opens no
+process, so protected processes get their counters too.
 
-The Idle row (PID 0) is the list's PID 0 entry, whose kernel time is the idle time. The Interrupts
-row (`kInterruptsPid`), under System (PID 4), sums DPC and interrupt time and counts over the
-processor counters. Both carry an empty name, which the presentation supplies.
-
-A row's `parent` is the row of its parent PID only when that process was created no later than the
-row, since the PID of an exited creator can be reused. A row with create time 0 has no order: it
-links to no parent and no row links to it. Idle and System are roots.
-
-`cpu_percent` is the row's kernel plus user time since the previous snapshot over the system's
-(`GetSystemTimes` kernel plus user, idle included), so 100 is every logical processor busy, the most
-it can be. `io_bytes_per_second` is read, write and other bytes since the previous snapshot over the
-elapsed time. Both are nullopt, never 0, for a key or a counter the previous snapshot lacks.
-`cpu_percent` is also nullopt when two snapshots fall inside one clock tick (15.6 ms by default).
+- Idle (PID 0) and Interrupts (`kInterruptsPid`) are pseudo rows with an empty name, which the
+  presentation supplies.
+- `parent` names a process created no later than the row, since the PID of an exited creator can be
+  reused. A row with create time 0 links to no parent and is none.
+- `cpu_percent` is of all logical processors, `io_bytes_per_second` of read, write and other bytes.
+  Both are nullopt, never 0, when they are not known: for a key or a counter the previous snapshot
+  lacks, and `cpu_percent` for two snapshots inside one clock tick (15.6 ms by default).
 
 `Take` runs one call at a time. `ResolveAccounts` and `RunAccountLookups` may run beside it.
 `ReleaseHandles` must run after the last `Take`, which would reopen what it closes: the ambient task
 calls it in shutdown step 5, after the step-3 join.
 
-`Diff` lists added, exited and changed keys; a row with any field different is changed.
-
 ## Columns and the handle cache
 
-A `Column` needs a query the process list does not answer: one of the process itself, or, for
-`kServices`, one read of the service control manager for every row. It runs only while the column is
-requested, for every process and System, not for Idle and Interrupts. A failed open or query is the
-column's error; the row stays.
+A `Column` needs a query the process list does not answer. It runs only while the column is
+requested. A failed open or query is the column's error; the row stays.
 
-| Column | Query | Read |
-|---|---|---|
-| `kUser` | `OpenProcessToken`, `GetTokenInformation(TokenUser)`; the account name looked up per SID | SID once per key |
-| `kImagePath` | `QueryFullProcessImageNameW`, Win32 form | Once per key: a rename of the running file does not show. A file check reads the path again ([enrich README](../enrich/README.md#the-file-of-a-request)) |
-| `kGuiObjects` | `GuiResources::Counts` on the cached handle | Each snapshot |
-| `kJob` | `IsProcessInJob` for any job | Each snapshot: a process can join a job later |
-| `kPackage` | `GetPackageFullName`; empty for a process without a package | Once per key |
-| `kProtection` | `GetProcessInformation(ProcessProtectionLevelInfo)` | Once per key |
-| `kServices` | `ServiceList::Active`: the active Win32 services, matched by PID | One read for every row, each snapshot; opens no process |
+| Column | Read |
+|---|---|
+| `kUser` | SID once per key; its account name [apart](#account-names) |
+| `kImagePath` | Once per key: a rename of the running file does not show. A file check reads the path again ([enrich README](../enrich/README.md#the-file-of-a-request)) |
+| `kPackage`, `kProtection` | Once per key |
+| `kGuiObjects` | Each snapshot. A process of another session gives `kErrorOtherSession` |
+| `kJob` | Each snapshot: a process can join a job later |
+| `kServices` | One read of the service control manager for every row, each snapshot. Windows leaves out, with no error, a service this process may not query, so a run without administrator rights can show a process that hosts only such services as hosting none |
 
-A row's `suspended` needs no column: the class 5 list reads it from the thread records of its one
-call (every thread waiting, suspended). It is nullopt from the Toolhelp32 list.
+A row's `suspended` comes with the class 5 list and is nullopt from the Toolhelp32 list.
+`open_error` is the row's failed open, apart from a query's error.
 
-`EnumServicesStatusExW` leaves out, with no error, a service this process may not query
-(Documented), so a run without administrator rights can show a process that hosts only such services
-as hosting none.
+`ProcessHandleCache` keeps one handle per key, opened with `PROCESS_QUERY_LIMITED_INFORMATION`
+(`PROCESS_VM_READ` only for a caller that asks), until the key leaves the snapshot. Each open is
+checked against the key's create time, so a reused PID fails and is never read as the old process. A
+failed open is kept per key and access and not tried again.
 
-`GetGuiResources` needs a process of the caller's session (Documented): `Win32GuiResources`
-compares the row's session first and gives another session's process `kErrorOtherSession` without
-the call.
+### Account names
 
-A failed open is also the row's `open_error`, which tells its `ERROR_INVALID_PARAMETER` (the process
-exited) from a query's.
-
-`ProcessHandleCache` keeps one handle per key, opened with `PROCESS_QUERY_LIMITED_INFORMATION` on
-first need (`PROCESS_VM_READ` added only for a caller that asks), and drops it when the key leaves
-the snapshot. Each open is checked against the key's create time: a PID reused between the snapshot
-and the open fails with `ERROR_INVALID_PARAMETER` instead of reading the new process. A failed open
-(access denied, a protected process, a reused PID) is recorded per key and access and returned on
-every later call without another open. `Retain` and `Clear` release handles outside the cache's
-lock; a caller holding a `shared_ptr` keeps its handle until it lets go.
-
-`Take` never looks up an account name: `LookupAccountSidW` can wait on a domain controller.
-`AccountNames` queues an unknown SID and its row's name is nullopt (pending). `RunAccountLookups`,
-the loop of the `qi-sid` thread (`Workers::DedicatedAbandonable`, started by `history`'s
-`AmbientRefresh`), looks queued SIDs up, and the next snapshot carries the name or the lookup's
-error. A lookup cannot be canceled: one blocked at shutdown is left to end with the process
-([workers README](../workers/README.md#abandonable-threads)). Names are kept for the life of the
-program. `WaitFor` queues a SID and waits for its result until a stop token is requested: the handle
-search's token names (`services`).
+`Take` never looks up an account name: `LookupAccountSidW` can wait on a domain controller and
+cannot be canceled. `AccountNames` queues an unknown SID; the `qi-sid` thread
+(`Workers::DedicatedAbandonable`, started by `history`'s `AmbientRefresh`) looks it up, and the next
+snapshot carries the name or the error. A lookup blocked at shutdown is left to end with the process
+([workers README](../workers/README.md#abandonable-threads)). The handle search waits for token
+names through `WaitFor`.
 
 The lookup covers every process's user, also with the User column hidden; on a domain member Windows
 can send it to a domain controller (Documented).
 
 ## Handle snapshot
 
-`HandleSnapshotter::Take` reads the handle table, then the process list. Each `HandleRow` carries
-the holder's `ProcessKey`, the handle value, object address, granted access, type index and
-attributes, sorted by PID and handle value; `processes` holds one entry per PID, the newest when a
-PID is listed twice. A row whose PID the list lacks (the holder exited between the two reads) is not
-`listed` and has create time 0; a row of the Toolhelp32 list can be `listed` with create time 0. The
-rows of a PID whose process was created between the two reads are not `listed` either. The table
-buffer starts at 1 MiB and grows on `STATUS_INFO_LENGTH_MISMATCH` up to 256 MiB; past that `Take`
-fails with that status. `Take` may run on several threads at once: the process lists keep no state
-of their own, and the handle cache serves the Toolhelp32 list's opens. Names are read by
-`src/names`.
+`HandleSnapshotter::Take` reads the handle table, then the process list, whose create times give
+each `HandleRow` its holder's `ProcessKey`. The rows of a process that exited or started between the
+two reads are not `listed`: do not take them for the process that has the PID now. A table over 256
+MiB fails `Take`. `Take` may run on several threads at once. Names are read by `src/names`.
 
 ## Module snapshot
 
@@ -222,10 +179,9 @@ is refused, lists:
   base.
 
 Concurrent snapshots share one rundown, and a snapshot reuses the last one's views while they are
-younger than `ModuleScope::views_reuse` (at most 60 s; the Modules tab's Auto-refresh passes its
-interval, the lower pane the process list's update interval). `ModuleProcess::views` tells how the
-read went, and `ModuleProcess::unnamed_views` counts the views left out for want of a name. The
-Modules tab's status and `qi modules` show both ([services](../services/docs/module-service.md)):
+younger than `ModuleScope::views_reuse` (at most 60 s). `ModuleProcess::views` tells how the read
+went, and `ModuleProcess::unnamed_views` counts the views left out for want of a name; the Modules
+tab's status and `qi modules` show both ([services](../services/docs/module-service.md)):
 
 | `views` | When |
 |---|---|
@@ -237,49 +193,30 @@ Modules tab's status and `qi modules` show both ([services](../services/docs/mod
 
 `EndpointSnapshotter::Take(stop)` reads the four tables through `EndpointSource`
 (`SystemEndpointSource`: [native](../native/README.md#endpoint-tables)). A table that fails is
-recorded in `EndpointSnapshot::failures` and its rows are absent; the other tables still show. Rows
-are sorted by `IdOf` (key, then creation time). `Take` may run on several threads at once, and fails
-only when `stop` is requested.
+recorded in `EndpointSnapshot::failures` and its rows are absent. `Take` may run on several threads
+at once, and fails only when `stop` is requested.
 
-- Owner: each row's PID joins one process list read per snapshot (`ProcessList`, as the probe report
-  chooses it): of that PID's processes, the newest created at or before the socket. None is
-  `owner_exited`: the socket outlived its process, whose PID is free or reused. PID 0 has no owner.
-  A failed list leaves every owner empty and sets `owners_failure`.
-- `TIME_WAIT` owner: a `TIME_WAIT` row reads PID 0. When `SameSocket` pairs it with a connection row
-  of the snapshotter's previous snapshot and that row's owner is in this snapshot's process list, it
-  takes that row's PID, owner, process name and service, so a PID or process filter keeps an active
-  close. It keeps PID 0 with no earlier row (the first snapshot, a one-shot `Take`, the first after
-  `ForgetConnections`, which a watch calls when it starts and stops) and when the owner has exited,
-  so a reused PID never shows it under another process.
-- Service: the owner module's name, looked up once for a socket (`IdOf`) absent from the snapshot
-  before and kept while the socket stays. A failed lookup, such as another account's process
-  without administrator rights, leaves it empty and is not repeated while the socket stays.
-- Port names: each port's service name looked up once for the snapshotter's life, in `port_names`.
+- Owner: the newest process of the row's PID created at or before the socket. None is
+  `owner_exited`. A failed process list leaves every owner empty and sets `owners_failure`.
+- A `TIME_WAIT` row reads PID 0. It takes the owner of the connection it follows in the snapshot
+  before while that process runs, so a PID or process filter keeps it. Call `ForgetConnections` when
+  a watch starts and stops.
+- Service: the owner module's name, looked up once for a socket. A failed lookup, such as another
+  account's process without administrator rights, leaves it empty.
 
-`endpoint_snapshot.h` also holds `AddressText` (the RFC 5952 form, without brackets),
-`IsLookedUp`, which refuses every unspecified and loopback address (the lookups in `enrich` and the
-controllers follow it), `IsOwnNetwork`, which decides by range whether a name lookup can ask the
-address itself, and `IsLoopback` (127.0.0.0/8, `::1`, IPv4-mapped 127.0.0.0/8), which keeps
-loopback traffic out of a process's Network rate.
+`endpoint_snapshot.h` also decides by range which addresses are looked up. `IsLookedUp` refuses
+every unspecified and loopback address, and `IsOwnNetwork` tells whether a name lookup can ask the
+address itself. `IsLoopback` keeps loopback traffic out of a process's Network rate.
 
 ### Diff key
 
-`KeyOf` and `SameSocket` decide which rows of two snapshots are one endpoint:
+`KeyOf` and `SameSocket` decide which rows of two snapshots are one endpoint; every comparison must
+go through them. The key has the PID for a listener and a UDP socket only, since a connection's
+`TIME_WAIT` row reads PID 0. A TCP state change is a changed row, and a UDP row is never changed.
+Several sockets can share a key, and two UDP sockets created under 1 ms apart an `EndpointId` too.
 
-- The key is the protocol, the local and remote address and port, and, for a listener and a UDP
-  socket only, the PID. A TCP state change is a changed row; so is a connection's `TIME_WAIT` row,
-  which reads PID 0 and creation time 0.
-- Rows of one key are different sockets (closed, then new) when both creation times are known and
-  differ, or when a row in another state follows a `TIME_WAIT` row.
-
-The creation time is the row's `liCreateTimestamp`. Two UDP sockets created under 1 ms apart can
-have the same one.
-
-`Diff(prev, next)` merges the two sorted lists into added, closed and changed rows (`EndpointId`).
-Rows that share a key, such as UDP sockets on one port with `SO_REUSEADDR`, pair by equal creation
-time first; two with equal times share an `EndpointId`, which a list then holds once per row. A UDP
-row is never changed. A row of a table that failed in either snapshot is in no list, so a table that
-stops reading shows no closed rows.
+`Diff(prev, next)` gives the added, closed and changed rows. A row of a table that failed in either
+snapshot is in no list, so a table that stops reading shows no closed rows.
 
 ## .NET check
 
@@ -308,15 +245,12 @@ a 32-bit process starts the 32-bit child of the layout check ([native README](..
 
 Values a controller holds and `Arrange` reads, with no query of their own.
 
-`ColumnLayout` is the shown columns, left to right, with widths at 96 DPI. The Process column is
-always shown. `ColumnLayout()` is the default list of thirteen: Process, PID, CPU, Memory %,
-Private, Working, I/O, Disk, Network, User, GDI Objects, USER Objects, Description. New columns
-append to `ProcessColumn`, whose order is the Columns dialog's. `Requested` gives the snapshot
-columns the shown ones read, so a hidden column's query stops at the next snapshot. `ColumnSets` are
-named layouts, at most 20, whose names hold at most 60 characters and compare without case;
-`SaveRefusal` and `RenameRefusal` name why a set is not saved or renamed. `NetworkLayout` is the
-Network tab's layout of `NetworkColumn`s, the Process column always shown. Both layouts keep their
-columns through `column_choice.h`.
+`ColumnLayout` is the shown columns, left to right, with widths at 96 DPI; the Process column is
+always shown. New columns append to `ProcessColumn`, whose order is the Columns dialog's; the
+default columns are a list of their own. `Requested` gives the snapshot columns the shown ones read,
+so a hidden column costs no query. `ColumnSets` are named layouts, at most 20, whose names hold at
+most 60 characters and compare without case. `NetworkLayout` is the Network tab's layout of
+`NetworkColumn`s.
 
 `Files` and `FileNeedsOf` name the columns that show a process's file: Description, Company and Version
 its version resource, Verified Signer its signature. No snapshot reads them: what
@@ -324,82 +258,53 @@ its version resource, Verified Signer its signature. No snapshot reads them: wha
 
 `Classify` gives a row one `HighlightCategory`: the first of exiting, new, suspended, protected,
 packed, packaged, job, service, .NET and own that holds and is switched on in the
-`HighlightPalette`. A value not read, or whose query failed, does not put the row in its category,
-and `ClassifyError` names the first failure. Whether a process runs .NET and whether its file has
-the sign of a packer (`enrich::PackedSign`) are not snapshot columns: the results come with the
-`ArrangeRequest` (`DotNetResults`, `FileFactsMap`). Nor are Memory %, Network and Disk: Memory % is
-the private working set over `ArrangeRequest::physical_bytes`, physical memory available to Windows;
-Network is the send plus receive rate and Disk the read plus write rate of the counters sessions'
-`ProcessTraffic` and `ProcessDisk` (`ProcessActivity`, by PID), which the request carries.
-`ArrangedRows` carries all three on to the cells. `ProcessActivity::RateOf` is 0 for a process that
-began after the rate's first byte, which belongs to an earlier process with the PID.
+`HighlightPalette`. A value not read, or whose query failed, does not put the row in its category.
 
-The palette has a switch per category and a color per category and theme (`kDefaults`,
-`highlight.cpp`). Text on a default color, dimmed text included (`DimmedText`), has a contrast of at
-least 4.5 (`kTextContrast`).
+What no snapshot reads comes with the `ArrangeRequest`: whether a process runs .NET
+(`DotNetResults`), the sign of a packer (`enrich::PackedSign`, in the `FileFactsMap`), the physical
+memory Memory % divides by, and the counters sessions' rates for Network and Disk
+(`ProcessActivity`, by PID; 0 for a process younger than the rate, which belongs to an earlier one
+with the PID).
 
-| Heatmap cell | Top of its scale |
-|---|---|
-| CPU | Every processor busy; Idle's row is not shaded, since idle time is not load |
-| Private bytes, working set, Memory % | Physical memory |
-| I/O | The largest rate among the rows shown |
-| Network, Disk | The largest send plus receive, or read plus write, rate among the rows shown; an uncounted row, Idle and Interrupts included, is not shaded |
+The palette's default colors are one table (`kDefaults`, `highlight.cpp`). A default color must give
+its theme's text, dimmed text included, a contrast of at least 4.5 (`kTextContrast`).
+
+A heatmap cell of CPU is shaded up to every processor busy, one of a memory column up to physical
+memory, and one of I/O, Network or Disk up to the largest rate among the rows shown. Idle's CPU and
+an uncounted rate are not shaded.
 
 ## Arranged rows
 
 `Arrange` turns a snapshot into the rows the Processes tab shows (`ArrangedRows`). It is a pure
 function over values and runs on a worker (`services::ProcessService::Arrange`).
 
-| | Tree | Flat |
-|---|---|---|
-| Order | Children under their parent; siblings by create time, with Idle, System and Interrupts first and an unknown create time last | The column's value, names and users compared without case; a row without a value last in both directions |
-| Equal values | By `ProcessKey` | By `ProcessKey`, in both directions |
-| Filter | The matches and their ancestors, an ancestor that does not match dimmed and not counted | The matches |
-
-Against the snapshot shown before, a process it lacks is new, and one that has left since keeps its
-row and place, exiting; a child it leaves behind stays under it. An exiting row is not counted, and
-is left out while its category is off. Pseudo rows are neither new nor exiting.
-
-A sort by a column of the files reads `ArrangeRequest::sort_files`, which the caller can keep older
-than the facts it shows, so that no answer alone moves a row. By Verified Signer, files without a
-trusted signature come before the signers. Memory % sorts as the private working set, Network by
-send plus receive rate and Disk by read plus write rate; a blank cell sorts as 0. The sort values
-are in `sort_values.cpp`.
-
-The filter is a case-insensitive substring of the shown name, the decimal PID, the shown user (the
-SID while the account name is pending or when its lookup failed) and the image path.
-
-Without the pseudo rows, a child of Idle or Interrupts goes to its nearest shown ancestor. The walk
-of parents does not recurse, and every member of a cycle of parent links becomes a root.
+- The tree has the matches of the filter and their ancestors, an ancestor that does not match dimmed
+  and not counted; the flat list has the matches alone. In the flat list a row without a value comes
+  last in both directions, and equal values are in `ProcessKey` order.
+- Against the snapshot shown before, a process it lacks is new, and one that has left since keeps
+  its row and place, exiting. An exiting row is not counted.
+- A sort by a column of the files reads `ArrangeRequest::sort_files`, which the caller can keep
+  older than the facts it shows, so that no answer alone moves a row. By Verified Signer, files
+  without a trusted signature come before the signers.
+- The filter is a case-insensitive substring of the shown name, the decimal PID, the shown user and
+  the image path.
+- The walk of parents must not recurse: a chain can have any length, and parent links can form a
+  cycle.
 
 ## System snapshot
 
-`SystemSnapshotter::Take` reads `GetSystemTimes`, the processor counters, `GetPerformanceInfo`
-(commit, physical memory, cache, pools, counts), the system I/O counters, the disks and the network
-interfaces; each field is a `Result`. Five figures are deltas against the previous snapshot,
-nullopt on the first:
+`SystemSnapshotter::Take` reads the system times, the processor counters, memory, I/O, the disks and
+the network interfaces; each field is a `Result`. `cpu`, `processor_usage`, `io_rates`,
+`disk_active_percent` and `network_bytes_per_second` are deltas against the previous snapshot,
+nullopt on the first.
 
-- `cpu`: busy, kernel, and DPC plus interrupt percent.
-- `processor_usage`: the same per processor; a processor whose times did not advance has a nullopt
-  entry.
-- `io_rates`.
-- `disk_active_percent` (`DiskActivePercent`): the mean active time over the disks in both readings,
-  matched by interface path, whose query time advanced: per disk 100 x (1 - idle delta / query
-  delta), clamped to 0-100. Nullopt with no disk to count. It is the mean, as in Task Manager's
-  Processes header, not the busiest disk.
-- `network_bytes_per_second` (`NetworkBytesPerSecond`): the in plus out octets over the elapsed time
-  of the interfaces in both readings, matched by LUID, that are up, connected, a hardware interface
-  and not a filter layer. `GetIfTable2` lists a hardware adapter once more per filter layer; these
-  rules count it once and leave out virtual switch adapters and the loopback interface.
-
-`cpu.interrupt_percent` is DPC and interrupt time over the processors' elapsed time as their own
-counters measure it: nullopt when those did not advance between the two snapshots or the processor
-count changed. It can be unknown while `cpu` is known.
-
-`GetSystemTimes` and the processor counters can report idle above kernel or a time lower than the
-previous read. `SystemCpuUsage` clamps idle to kernel, reads a time that moved back by at most one
-default clock tick (15.625 ms) per processor as no change, and gives an unknown figure for a larger
-move. `interrupt_percent` is unknown when its delta exceeds the processors' elapsed time.
+- `disk_active_percent` is the mean over the disks, as in Task Manager's Processes header, not the
+  busiest disk.
+- `network_bytes_per_second` counts the hardware interfaces that are up and connected. `GetIfTable2`
+  lists a hardware adapter once more per filter layer: count only rows that are no filter layer.
+- `GetSystemTimes` and the processor counters can report idle above kernel, or a time lower than the
+  previous read. `SystemCpuUsage` accepts a move back of one clock tick per processor and gives an
+  unknown figure for a larger one. `interrupt_percent` can be unknown while `cpu` is known.
 
 Known limit: with more than 64 logical processors, the processor counters, the per-processor usage,
 the interrupt percent and the Interrupts row cover the calling thread's processor group only

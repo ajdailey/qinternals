@@ -10,9 +10,7 @@ own, and opens a DbgHelp session. `msdia140.dll` reads the PDBs: without it `dbg
 nothing from a PDB. Nothing links `dbghelp.lib`: the functions are resolved from the loaded module.
 [`enrich`](../../enrich/README.md) owns the one session and runs its calls one at a time.
 
-`symsrv.dll` is neither shipped nor loaded: no search path names a symbol server, and
-`SYMOPT_DISABLE_SYMSRV_AUTODETECT` keeps a folder in store layout a plain folder. A session and a
-lookup run without it (`ASessionAndALookupNeedNoSymSrv`).
+`symsrv.dll` is neither shipped nor loaded: no search path names a symbol server.
 
 Each DLL is the pinned one or does not load. `PinnedFile` opens the file with read sharing only,
 hashes it through that handle, compares the SHA-256 compiled in from
@@ -42,18 +40,14 @@ telemetry, so it keeps the setting from the DLL. It changes no registry value.
 | `kOff`: each key or its value is absent, or a `REG_DWORD` of 0 | Nothing to hide |
 | `kOn`: anything else, a failed read included | `LocalMachineRedirect` covers the `SymInitializeW` call. When it cannot be set, `Open` fails; it never initializes without it |
 
-`LocalMachineRedirect` makes `HKEY_LOCAL_MACHINE` name `HKLM\HARDWARE`, which has no `SOFTWARE` key
-(`RegOverridePredefKey`), and restores it when it is destroyed. A failed restore ends the process
-with exit code 72 and a line on stderr and the debugger output; the GUI program's user sees it end
-only.
+`LocalMachineRedirect` makes `HKEY_LOCAL_MACHINE` name `HKLM\HARDWARE`, which has no `SOFTWARE` key,
+and restores it when it is destroyed. A failed restore ends the process with exit code 72.
 
 The redirect is process-wide: meanwhile an `HKLM` open on any thread fails. So with the setting on,
-the caller opens the session before it starts a thread
-([enrich](../../enrich/README.md#symbol-engine)). The DLL loads are left out.
-
-Measured on 26300 with the pinned DLL versions: the setting is read in the first `SymInitializeW`
-after `dbghelp.dll` is loaded and at no other step tried. Not measured: the programs themselves,
-whose redirect goes to `HKLM\HARDWARE`, and a machine where the setting is 1.
+the caller must open the session before it starts a thread
+([enrich](../../enrich/README.md#symbol-engine)). Only the `SymInitializeW` call is covered: with
+the pinned DLLs on 26300 it alone reads the setting. Not measured: the programs themselves, and a
+machine where the setting is 1.
 
 ### Loader rules
 
@@ -94,7 +88,6 @@ the symbol downloader:
 
 Only the worker closes a handle, so no handle value is used after its close, and the stop callback,
 which runs on the thread that requests the stop (the UI thread for Stop), calls no WinHTTP function.
-WinHTTP's status callback writes the request's state under a lock; after the close the worker waits
-for `WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING` before it frees that state, at most 4 s, past which it
-leaves the state allocated rather than free it under a callback still to come; 4 s keeps a close at
-shutdown step 2 inside step 3's 5 s join bound.
+After the close the worker waits at most 4 s for WinHTTP's last callback before it frees the
+request's state, and past that leaves it allocated; 4 s keeps a close at shutdown step 2 inside step
+3's 5 s join bound.

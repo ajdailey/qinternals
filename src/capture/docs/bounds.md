@@ -10,7 +10,7 @@ Every limit of [`capture`](../README.md) with what happens past it, and the memo
 | Parts, manifest channel | 64 MiB, provisional | Dropped, with a gap marker |
 | Parts per record | 128 KiB | Counted oversized, not stored |
 | Key rundown at a start | 1 s for its consumer's thread to run, 2 s for it to drain | No names from it, one WARN |
-| Open files, and open keys | 262,144 objects, 256 MiB of names and 10 s for each of the two; 50 ms a file name query, one query an object, and 20 objects given up a process | The rest unnamed; `incomplete` says why, or `given_up` counts the queries and `not_queried` the handles after them |
+| Open files, and open keys | 262,144 objects, 256 MiB of names and 10 s for each of the two; 50 ms a file name query | The rest unnamed; `incomplete` says why, or `given_up` counts the queries and `not_queried` the handles after them |
 | Consumer wait at stop | 7.5 s for both consumers (`stop_bound` less the merge's 2.5 s), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
 | Reorder window | 2 s, at a start until up to 6 s after the read of the open keys; 1,048,576 records, 256 MiB of parts and joined texts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
 | Key opens and closes that leave the window before the open keys are read | 1,048,576 (16 MiB) | No open key is named |
@@ -26,7 +26,7 @@ Every limit of [`capture`](../README.md) with what happens past it, and the memo
 | Loaded modules, all processes | 262,144, 64 MiB of paths | The load is not kept, counted (`modules_refused`): its frames have no module |
 | Event store | `StoreLimits::bytes`; by default an eighth of the physical memory, at most 1 GiB; at least 8 MiB | The oldest chunk is released, its rows counted `discarded` |
 | Frames in a segment of the store | 1,048,576 | A new segment |
-| Index of a segment's stack parts | A thirty-second of the store's bytes | It takes no more parts: a new one's frames are looked up one by one, a known one's still as a whole |
+| Index of a segment's stack parts | A thirty-second of the store's bytes | It takes no more parts |
 | Frames per stored stack, and per part of one | 256 | Cut |
 | The two parts of a stack | The reorder window | The row keeps the kernel part, marked `kHalfStack` and counted (`half_stacks`); the user part is dropped, counted (`lone_stacks`) |
 | Stored string | 65,535 characters | Cut |

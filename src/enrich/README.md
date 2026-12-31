@@ -27,7 +27,7 @@ read leaves the marks of a damaged signature.
 | `kDamagedSignature` | The same code with any of the three, or a code or last error for bytes that do not decode (`CRYPT_E_BAD_MSG`, ASN.1): the file has a signature that cannot be read whole, or the catalog has |
 | `kRevoked` | A code that says so, or a chain that does under any code |
 | `kNotTrusted` | Every other code, with the code and a `TrustProblem`; also code 0 with an untrusted root, a missing issuer, a blocked certificate or any other error in a chain but the two revocation bits (`Signature::chain_errors`, set where the chain is the reason): the user's policy can make Windows accept an expired certificate |
-| `kUnreadable` | The file or the catalogs could not be read, or memory ran out: `Signature::error`. With a code of no signature, Windows' last error tells it: any but the three for no signature and those for bytes that do not decode |
+| `kUnreadable` | The file or the catalogs could not be read, or memory ran out: `Signature::error`. |
 | `kChanged` | The identity of the file differs after the check. The content can be the same: a rename, a new link or an attribute change also moves the change time. For a process, also an image path that changed during the check |
 | `kNotChecked` | A lazy request for a file on a share, or a path a process states in another form than a local drive's |
 | `kImageDiffers` | A process's image in memory differs from its file ([Image in memory](#image-in-memory)); above every other verdict. Never for a process known to be secure, whose memory is not read |
@@ -40,13 +40,9 @@ the trusted ones.
 
 ## Version facts
 
-`ReadVersionFacts` gives company, description, product and file version. It reads the first 64 KiB of
-the file, the resource directory and the version resource, never the whole file. A file that is no
-PE image or has no version resource has empty facts.
-
-The three strings come from one string table, so they never mix languages: US English, another
-English, no language, then the file's own order (`pe::LanguageRank`); the user's language plays no
-part. The file version is the fixed `a.b.c.d`; without it, the `FileVersion` string of that table.
+`ReadVersionFacts` gives company, description, product and file version, without a read of the whole
+file. A file that is no PE image or has no version resource has empty facts. The three strings come
+from one string table, so they never mix languages; the user's language plays no part.
 
 Signer names and version strings are their author's choice and stay exact here, hidden characters
 included. The code that shows one marks those (`VisibleText`, `common`).
@@ -59,28 +55,27 @@ and no proof. A file that is no PE image has none.
 
 ## Enricher
 
-One object serves the program: the entry point makes it and passes it to the services, so every
-check shares its cache and threads. `Request` takes the file (`FileTarget`), the facts wanted, a
-`RevocationMode` and a priority, and returns at once. `done` gets the facts on an I/O-pool thread,
-with the file's identity (`FileFacts::file`). A check opens the file once and reads the identity, the
-signature, the version, the headers and the identity again through that open. A request for no fact
-gives the identity alone: a list compares it with the file its facts were read from.
+One object serves the program, so every check shares its cache and threads. `Request` takes the file
+(`FileTarget`), the facts wanted, a `RevocationMode` and a priority, and returns at once. `done`
+gets the facts and the file's identity (`FileFacts::file`) on an I/O-pool thread. A check reads
+everything through one open of the file. A request for no fact gives the identity alone: a list
+compares it with the file its facts were read from.
 
 | Rule | Behavior |
 |---|---|
-| One file, one check | Requests for one `FileTarget` and mode wait for one check. A check whose file another one is reading, under any name, joins it when that one gives every fact it wants. A normal check joins no lazy one, which background mode can hold up without end |
+| One file, one check | Requests for one `FileTarget` and mode wait for one check. A normal check joins no lazy one, which background mode can hold up without end |
 | Kept answers | In memory for the life of the object, by `paths::FileIdentity`, for at most 8,192 files; the file used longest ago makes room |
 | Modes | An online verdict answers a cache-only request, never the reverse |
 | Not kept | An online verdict a server can change: revocation unknown, an issuer missing, a root not trusted (Windows downloads both issuers and roots). A `TrustProblem::kOther`, which a check that failed itself gives too. Also a file that could not be read, changed or was not checked |
 | Priority | Normal requests first. `kLazy` ones read the file in background mode, with no lock taken in it, and do not open a file on a share ([`paths::OnShare`](../paths/README.md#shares)) |
 | `Drop` | Forgets a request. Its check does not start when nobody else waits for it |
 
-No lock is held across a check, a call of `done` or its end. When no thread can start for the check
-or the answer, `done` gets that error on the thread that tried. When the `Request` itself throws,
-and for a request dropped or overtaken by the shutdown, `done` is destroyed uncalled.
+No lock is held across a check or a call of `done`. When no thread can start, `done` gets that error
+on the thread that tried. When the `Request` itself throws, and for a request dropped or overtaken
+by the shutdown, `done` is destroyed uncalled.
 
 A file patched at the same size with its last write time set back is checked again: the identity
-holds the change time. A rename, a new link or an attribute change also costs a new check.
+holds the change time.
 
 ### The file of a request
 
@@ -128,14 +123,12 @@ Not covered by the lock:
 
 For a process's main image (`FileTarget::process` without `base`, or with `main_image`: the module
 row `qi modules -s` gives it), the check that gives a signature also compares the image in memory
-with the file the lock bound (`detail::CompareImage` through `SourceFile::CompareImage`). The images
-are each `MEM_IMAGE` region of the file's name whose mapped file has the checked file's identity
-(`detail::MappingsOf`), and, when none is at it, the base `PEB.ImageBaseAddress` names
-(`FileSource::ProcessImage`, `PROCESS_VM_READ`). A region whose path `paths::OnShare` holds is never
-opened: a process can map a file from a server of its choice. At most 1 GiB of mappings is compared
-(`detail::kMostMappedBytes`), the first whatever its size; when some are left out and none compared
-differs, a verdict that trusts the file becomes `kPartlyCompared`. The check's `stop_token` ends the
-walk and the comparison. Each image is compared in this order:
+with the file the lock bound (`SourceFile::CompareImage`): every mapping of that file in the
+process, and, when there is none, the base its PEB names (`FileSource::ProcessImage`). A region
+whose path `paths::OnShare` holds is never opened: a process can map a file from a server of its
+choice. At most 1 GiB of mappings is compared (`detail::kMostMappedBytes`), the first whatever its
+size; when some are left out and none compared differs, a verdict that trusts the file becomes
+`kPartlyCompared`. Each image is compared in this order:
 
 1. The headers, but `ImageBase`, which the loader sets. They hold no relocation.
 2. A file with `IMAGE_FILE_RELOCS_STRIPPED` loaded at another base: a difference, since the loader
@@ -145,23 +138,13 @@ walk and the comparison. Each image is compared in this order:
    type other than HIGHLOW and DIR64 left out), and then without the import address table, which the
    loader writes.
 
-The base relocations are parsed once for a file (`detail::FileRelocations`, held by the open file),
-and an error of theirs is that of each mapping at another base than the file's. `CompareImages`
-frees them when it ends (`SourceFile::EndImages`): the signature check that follows can wait for a
-server.
-
-An IL-only image under `il_only_as_loaded` (below) skips steps 1 and 2, gets no relocations and
-keeps its import address table.
+`SourceFile::EndImages` frees the file's parsed relocations: call it before the signature check,
+which can wait for a server.
 
 Any difference gives `kImageDiffers` in place of the signature's verdict, with where in
-`Signature::image`. Once the process is open for `PROCESS_VM_READ`, a read of a mapping of the file
-that fails is followed by a query of the region at that address (`native::QueryRegion`):
-
-- An image region of the mapping's allocation base: a difference, with the page protection (`.text
-  at RVA 0x1000 cannot be read (protection 0x101)`), such as a guard or no-access page set in code.
-- Any other region: the mapping was unmapped after the region walk (`kErrorMappingUnmapped`). It is
-  not compared and does not count as a mapping of the file.
-- A failed query: its error, or `not read, the process has exited` when the process is ending.
+`Signature::image`. A read that fails in a mapping of the file that is still there is a difference
+too, such as a guard or no-access page set in code. A mapping unmapped before its read
+(`kErrorMappingUnmapped`) is not compared and does not count as a mapping of the file.
 
 Where no image can be compared:
 
@@ -171,12 +154,10 @@ Where no image can be compared:
 | The process is live, no region maps the file, or each was unmapped, and its PEB base cannot be compared | `kImageDiffers` with `no mapping of the file`: it runs no image of its file |
 | A read that was given up (`workers::WasGivenUp`), of the PEB or of the image at its base | The signature's verdict, with that error as the reason: such a read says nothing about the image |
 
-The comparison is made for each process and given to that check's waiters; the file's facts are still
-shared and kept except on FAT and exFAT, so two processes of one program wait for one signature
-check.
+The comparison is made for each process; the file's facts are still shared.
 
-An exiting process loses its mappings, so a failed region walk, a walk that finds no mapping and a
-failed region query each ask afterward whether the process is ending (`IsProcessDeleting`,
+An exiting process loses its mappings, so a check that finds none, or whose region walk or query
+fails, asks afterward whether the process is ending (`IsProcessDeleting`,
 `native::QueryProcessFlags`, or an exit time). An ending process reads `not read, the process has
 exited`; a live one keeps the answer. Do not use the signaled handle or the exit code: Windows sets
 them after it removes the process's memory.
@@ -222,20 +203,17 @@ it can identify this program and not act as it.
 ### Threads and shutdown
 
 Every check runs on a `qi-verify-<n>` thread (`Workers::DedicatedAbandonable`), a cache-only one
-too: a signature check cannot be interrupted. A check can take 40 s or more: online, Windows gives
-each certificate chain 20 s and a missing issuer 15 s more. That passes the shutdown's 5 s join
-bound.
+too: a signature check cannot be interrupted, and online it can take 40 s or more, past the
+shutdown's 5 s join bound.
 
-- At most 4 checks run at once.
-- An open of a file that another program holds an oplock on fails after about 250 ms with
-  `ERROR_SHARING_VIOLATION` (`native::OpenFile`).
-- At most 3 of the 4 are lazy, so a request the user makes finds a thread while servers that do not
-  answer hold the lazy ones. At most 2 of the lazy ones check a signature, so a lazy read of a version
-  or of the headers finds one too.
+- At most 4 checks run at once, at most 3 of them lazy, and at most 2 lazy ones check a signature,
+  so a request the user makes and a lazy read of a version find a thread while servers do not
+  answer.
 - Shutdown step 2 drops every waiting request. A check still running is left to end with the
   process, with the exit code unchanged ([workers
   README](../workers/README.md#abandonable-threads)).
-- A `qi-verify` thread uses only what it shares, never the `LogSink`, and `Workers` only until step 2.
+- A `qi-verify` thread uses only what it shares, never the `LogSink`, and `Workers` only until step
+  2.
 
 ## Address names
 
@@ -246,29 +224,25 @@ has an `AddressName`. No other entry point exists.
 |---|---|
 | `kNotLookedUp` | `snapshot::IsLookedUp` refuses the address: unspecified or loopback. No request |
 | `kNamed`, `kNoName` | A lookup answered, now or in an earlier call. `kNoName` also for a failed lookup, and for an answer that is no host name: an address, or other characters than letters, digits, `-`, `_` and `.`. A public address takes ASCII only (`IsHostName`; a name in another script stays `xn--`), one of the own network letters and digits of any language (`IsOwnNetworkName`) |
-| `kAbandoned` | No answer within `kNameWaitBound` (5 s) of the call; at once when an earlier call abandoned the address and its lookup still runs. Its queued lookup is dropped when no other call waits for it; a running one goes on, and its answer is kept |
+| `kAbandoned` | No answer within `kNameWaitBound` (5 s) of the call; at once when an earlier call abandoned the address and its lookup still runs. A running lookup goes on, and its answer is kept |
 
-- Answers are kept for the object's life, at most 8,192 addresses, the first kept leaving first.
-  A failed lookup is kept too, so an address is looked up once per run.
-- One lookup per address: a call joins the queued or running lookup of an address another call
-  asked for.
-- `kNameWaitBound` is set in that one place. `GetNameInfoW` takes about 4.5 s for an address with no
-  name.
-- `stop` ends the wait as the bound does: a canceled call drops the lookups queued for it alone.
+- Answers are kept for the object's life, at most 8,192 addresses. A failed lookup is kept too, so
+  an address is looked up once per run.
+- `GetNameInfoW` takes about 4.5 s for an address with no name: `kNameWaitBound` is above that.
+- `stop` ends the wait as the bound does.
 
 ### Lookup threads and shutdown
 
-Every lookup runs `NameLookup::HostName` on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`),
-at most 4, which take the queued addresses in order. `NameLookupByNetwork` chooses the lookup by
-`snapshot::IsOwnNetwork`:
+Every lookup runs on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`), at most 4.
+`NameLookupByNetwork` chooses the lookup by `snapshot::IsOwnNetwork`:
 
 | Address | Lookup | Who is asked | Ends |
 |---|---|---|---|
 | Own network | `OwnNetworkLookup`: `native::LookUpHostName` (`GetNameInfoW`), Winsock started for its life | The hosts file, DNS, then the address itself over NetBIOS (Documented by Microsoft's Windows SDK team) | Cannot be canceled; a server that does not answer can hold it past the join bound |
 | Public | `DnsLookup`: `native::QueryDnsHostName` (`DnsQueryEx`) | The hosts file and DNS; never the address | Canceled after `kDnsQueryBound` (15 s) and by the thread's stop. A canceled query is a failed lookup, kept as `kNoName` |
 
-- Shutdown step 2 drops every queued lookup and ends the idle threads. A `GetNameInfoW` still running
-  is left to end with the process: INFO, no join-expiry WARN, exit code unchanged ([workers
+- Shutdown step 2 drops every queued lookup and ends the idle threads. A `GetNameInfoW` still
+  running is left to end with the process, with the exit code unchanged ([workers
   README](../workers/README.md#abandonable-threads)).
 - A thread uses only what it shares: the queue, the cache and the waiting calls' answers, all by
   `shared_ptr`. It never uses `Workers` or the `LogSink`.
@@ -286,30 +260,25 @@ of:
 A caller uses the answer and never asks which it holds. There is no fallback to another
 `dbghelp.dll`: with a DLL missing or changed, symbols are unavailable.
 
-Each entry point calls `OpenEarlySession` before it starts a thread. With the Windows Kits feedback
-setting on, it opens the session there, hiding the setting from `dbghelp.dll`
-([native](../native/docs/symbols.md#windows-kits-feedback-setting)), and the engine logs that at
-INFO. With the setting off it returns `FeedbackOff`, and the start-up worker reads the setting again
-before it opens the session: when it has been turned on meanwhile, symbols are unavailable with that
-reason, since other threads run and it cannot be hidden. A setting turned on while the DLLs load is
-not seen.
+Each entry point must call `OpenEarlySession` before it starts a thread. With the Windows Kits
+feedback setting on, it opens the session there, hiding the setting from `dbghelp.dll`
+([native](../native/docs/symbols.md#windows-kits-feedback-setting)). With the setting off, the
+start-up worker opens the session after it has read the setting again: when it has been turned on
+meanwhile, symbols are unavailable with that reason, since other threads run and it cannot be
+hidden. A setting turned on while the DLLs load is not seen.
 
 `info()` holds the folder and the two file versions, or the reason. About,
 `qi --version` and the diagnostics bundle show it ([startup README](../startup/README.md#about-facts)).
 
-DbgHelp is single-threaded. `BundledDbgHelp` queues the requests and keeps at most one `symbol
-lookup` task on the I/O pool: it answers one request, then submits the next. No lock is held across
-a DbgHelp call, and a long queue never holds more than one pool thread. When no task can be
-submitted, the caller whose request failed gets the exception; the other waiting requests are
-submitted again or get the failure. Requests still queued at the shutdown are destroyed with the
+DbgHelp is single-threaded: `BundledDbgHelp` answers one request at a time on the I/O pool, and
+holds no lock across a DbgHelp call. Requests still queued at the shutdown are destroyed with the
 engine, uncalled. Destroy the engine after the workers' shutdown, since a task can still run after
 `done`.
 
 A lookup searches the image's folder, then the cache folder of the PDB the image names. Given a
 `SymbolDownloader` (`qinternals.exe` passes one, `qi.exe` none) whose config names a server, a
-request whose PDB is in neither leaves the queue while the downloader fetches it, once per request,
-and comes back to the queue, in its place by id, when the fetch ends; a failed fetch leaves the
-lookup to the image's exports. An image on a share is never read for its PDB name.
+missing PDB is fetched first, once per request, while other requests go on; a failed fetch leaves
+the lookup to the image's exports. An image on a share is never read for its PDB name.
 
 `FoundSymbol::source` says where a name came from. `kExports` is the nearest export, which can belong
 to another function: show it as such.
@@ -329,11 +298,11 @@ Options > Symbols' Test.
 | Request | `GET <server>/<name>/<key>/<name>`, user agent `QInternals/<version>`; no `index2.txt`, compressed `.pd_` or `file.ptr`, so a 404 is "not on the server" |
 | Transport | `HttpsGet` ([native](../native/docs/symbols.md#https-get)): the system's proxy, no credentials, `https://` redirects only, the limits there |
 | Check | The download goes to `qi-download-<pid>-<n>.partial` in the cache folder, created new, and is renamed by handle into the layout only once `pe::IsPdbFor` holds; otherwise it is deleted and the failure is `ERROR_INVALID_DATA`, logged at WARN. A PDB found in the cache is checked the same way before it is used; another PDB under its key is deleted and downloaded again |
-| One at a time | One transfer per downloader; a request for a PDB a running or queued request is fetching, with the same config, joins it |
+| One at a time | One transfer per downloader |
 | Cancel | `Cancel(id)` answers that request at once; a transfer no other request waits for stops, and its partial file is deleted |
 | Cache folder | A full drive path without `;` (`CheckCacheFolder`), opened as a `native::PrivateFolder` ([native](../native/docs/private-folders.md)): a missing one is created owner-only; an existing one keeps its security but is refused, with the reason, when another account owns it or can write in it. A chosen one (`SymbolServerConfig::chosen`) is refused too when another account can rename a folder above it, and a run as administrator creates a missing one only below a folder of the user (`native::CheckFolderOfUser`, `ERROR_CANNOT_MAKE`). In an existing chosen folder that is not the user's, a run as administrator gives what it adds that folder's security. Every folder and file below it is created and opened by handle, a junction or link refused at each level |
-| Held for the lookup | `FetchedPdb::hold` keeps the cache folder, the two folders below it and the checked PDB open, the PDB shared for read only, until the lookup that opens it by path returns: the engine holds it across its `Find`, and Test passes it into its lookup's callback, so a stopped Test still holds it until the lookup ends |
-| PDB in use | A PDB held open by a reader (DbgHelp, here or in another QInternals) is not replaced: the rename into place fails with `STATUS_ACCESS_DENIED` or `STATUS_SHARING_VIOLATION`, the downloader reads the cache again and uses the PDB there when it is the one asked for, otherwise fails with `ERROR_SHARING_VIOLATION` ("in use"). Any other rename failure is returned as it is. The partial file is deleted, the PDB in place left whole |
+| Held for the lookup | `FetchedPdb::hold` keeps the cache folder, the two folders below it and the checked PDB open, the PDB shared for read only, until the lookup that opens it by path returns |
+| PDB in use | A PDB held open by a reader (DbgHelp, here or in another QInternals) is not replaced. The downloader uses the PDB in place when it is the one asked for, otherwise fails with `ERROR_SHARING_VIOLATION` ("in use") |
 | Leftovers | `RemoveLeftovers` deletes `qi-download-<digits>-<digits>.partial` files not written for 2 minutes, since a younger one can be another program's download. Other files are never leftovers |
 | Clear | `ClearSymbolCache` deletes `<name>\<key>\<name>` files, the folders they leave empty and leftovers. It works through the handles of the cache and the folders in it. Other files stay, and so do a junction or link, which is not followed, and an empty folder another program has open |
 
@@ -342,11 +311,9 @@ the call and the status only; `SymbolService` adds the host for the dialog after
 
 ### Download thread and shutdown
 
-The transfer runs in the I/O-pool task `symbol download`. Shutdown step 2 stops its token, which
-stops the transfer: the worker wakes, closes the request handle and returns once WinHTTP reports
-the close, at most 4 s later ([native](../native/docs/symbols.md#https-get)), so step 3 joins the
-thread within its bound (`TheShutdownEndsTheWaitForASilentServer`). The request waiting
-then gets `ERROR_CANCELLED`; requests still queued are destroyed with the downloader, uncalled.
+The transfer runs in the I/O-pool task `symbol download`. Shutdown step 2 stops it, and it returns
+at most 4 s later ([native](../native/docs/symbols.md#https-get)), inside step 3's join bound. Its
+request gets `ERROR_CANCELLED`; requests still queued are destroyed with the downloader, uncalled.
 Destroy the downloader after the workers' shutdown and after the engine that uses it.
 
 ## Testing

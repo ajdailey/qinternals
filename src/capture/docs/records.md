@@ -2,14 +2,12 @@
 
 The fields of a `RawRecord` per operation, from the decoders of [`capture`](../README.md).
 
-Each decoder reads its fields by name through the event's layout (`etw::PayloadReader`, every read
-bounds-checked), built in for the kernel events ([etw](../../etw/README.md#classic-kernel-events))
-and TDH's for the others, except the FileIo map events, which have no schema and decode by
-`etw::ReadMapFile`, FileIo name events without a schema, which decode by `etw::ReadFileName`, and
-Image events, which decode by `etw::ReadImage`.
-A missing layout, a missing required field or a cut payload fails the event (decode failed); an
-event no later stage needs decodes to nothing. The record's time is the event's QPC time stamp;
-its PID and thread are the header's unless the table says otherwise.
+Each decoder reads its fields by name through the event's layout (`etw::PayloadReader`), and the
+FileIo map and name events and the Image events by the fixed layouts of `classic_events.h`
+([etw](../../etw/README.md#classic-kernel-events)). A missing layout, a missing required field or a
+cut payload fails the event (decode failed); an event no later stage needs decodes to nothing. The
+record's time is the event's QPC time stamp; its PID and thread are the header's unless the table
+says otherwise.
 
 | Operation | Fields |
 |---|---|
@@ -45,5 +43,5 @@ Two rules keep the stacks that no row uses out of the manifest channel:
 
 Windows can capture a stack in two parts, each in an event of its own ([native
 etw.md](../../native/docs/etw.md#stacks)). Both records then have `record_flag::kStackMatch` and the
-8-byte match id in front of the addresses. The user part is a `kUserStack` record, which the merge
-joins to the other ([merge.md](merge.md#stacks-in-two-parts)).
+8-byte match id in front of the addresses, and the merge joins them
+([merge.md](merge.md#stacks-in-two-parts)).

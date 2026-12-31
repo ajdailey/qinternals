@@ -18,8 +18,6 @@ The start-up work both programs share, the About facts and the usage lines. A co
    passes `kFollow`; `qi.exe` passes `kIgnore`, so a `qi` run writes a log only under `-l`.
 4. One INFO line: program, version, architecture, process id, settings folder and portable mode.
 
-`Started` carries the location, the store (for later saves), the settings and the attached file.
-
 Each program first applies the process's loader rules
 ([native](../native/docs/symbols.md#loader-rules)), parses the command line, calls
 `enrich::OpenEarlySession` (`qi.exe` for `--version` only), then starts the log writer
@@ -47,11 +45,8 @@ does not hold it (every run that is not elevated) is logged at DEBUG, another fa
   cache folder deleted, and `enrich::MakeProgramSymbolEngine` over it ([enrich
   README](../enrich/README.md));
 - `native::RunProbes`;
-- the GUI's probe and loads (`ui::ProbeUi`: the UI and window icons, the fonts and `oleacc.dll`);
-- the reads of its user and elevation;
-- `services::MakeHandleService` and `MakeModuleService` over a copy of the probe report, and
-  `MakeNetworkService` over another;
-- the construction of its `AmbientRefresh`.
+- the GUI's probe and loads (`ui::ProbeUi`);
+- the reads of its user and elevation, the services and its `AmbientRefresh`.
 
 It then opens its window on the UI thread through its `Win32Dispatcher` ([ui
 README](../ui/README.md)). A failed start-up ends the message loop: the process exits with 1 and
@@ -85,8 +80,6 @@ Settings: C:\Users\user\AppData\Local\QInternals (portable off)
 Symbols: dbghelp.dll 10.0.1.2, msdia140.dll 14.1.2.3 in C:\QInternals
 ```
 
-The Common Controls version is the GUI's own line.
-
 ## Usage lines
 
 `UsageLines` returns the refusal of a `log::UsageError`, when there is one, then the usage line. The
@@ -94,8 +87,7 @@ ids are in `usage_resource_ids.h`; `qi.rc` and `qinternals.rc` each define the s
 
 ## Testing
 
-`StartupTest` covers the start, `AboutTest` the facts, `UsageTest` the usage lines and
-`cmake/QiCheckVersion.cmake` (ctest `qi_version`) the output of `qi --version`.
+`cmake/QiCheckVersion.cmake` (ctest `qi_version`) checks the output of `qi --version`.
 
 `EntryPointTest` fails when the loader rules are not the first statement of an entry point, when an
 image does not limit its static imports to System32, and when the early symbol session opens before

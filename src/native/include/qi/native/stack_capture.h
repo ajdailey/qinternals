@@ -71,8 +71,8 @@ class StackCapture {
 // ResumeThread only, and the walk itself allocates nothing and takes no lock, since the suspended
 // thread can hold the heap or loader lock. It finds each frame's function in the ModuleMap's
 // tables itself; RtlLookupFunctionEntry is not used because it can take loader locks (assumed,
-// see the README). An exception during the walk ends it at the frames read so far; its dispatch
-// runs on the capturing thread and can take the loader's function-table lock (assumed, not
+// see src/workers/README.md). An exception during the walk ends it at the frames read so far; its
+// dispatch runs on the capturing thread and can take the loader's function-table lock (assumed, not
 // measured).
 class StackWalker final : public StackCapture {
  public:

@@ -6,10 +6,8 @@ processes.
 The first use of any undocumented interface resolves all of them from `ntdll` with `GetProcAddress`
 (`src/nt/ntdll.cpp`); an export the running build lacks stays null. The declarations in
 `src/nt/ntdll.h` are written from the System Informer NT headers (phnt, MIT, license in
-`src/nt/LICENSE-phnt.txt`), only those in use. A query whose result varies in size runs through
-`nt::QueryGrowing`, which grows a `std::vector<std::byte>` on `STATUS_INFO_LENGTH_MISMATCH`,
-`STATUS_BUFFER_OVERFLOW` or `STATUS_BUFFER_TOO_SMALL` up to 64 MiB (256 MiB for the system handle
-table). Results are copied out with
+`src/nt/LICENSE-phnt.txt`), only those in use. Run a query whose result varies in size through
+`nt::QueryGrowing` (up to 64 MiB, 256 MiB for the system handle table), and copy results out with
 `nt::ReadAt` and `nt::StringInBuffer`, which check bounds and need no alignment.
 
 ## Probes
@@ -22,14 +20,10 @@ checking its own reply.
 `RunProbes` blocks while it walks the system handle table and loads `psapi.dll`: call it from a
 worker.
 
-A probe resolves the export, calls it on this process, a probe event, `HKLM\SOFTWARE` or the Windows
-directory, and checks the decoded answer as the table says: against a documented API where one
-exists, otherwise against a known value or bounds (a counter never goes down between two reads, for
-example).
-
-A 64-bit layout probe reads this process through its row and compares every field a reader uses
-(`src/layouts/layout_check.h`). A WOW64 layout probe only finds the row; the WOW64 check runs at the
-first WOW64 read ([Layout tables](#layout-tables)).
+A probe resolves the export, calls it and checks the decoded answer as the table says: against a
+documented API where one exists, otherwise against a known value or bounds. A 64-bit layout probe
+compares every field a reader uses on this process; a WOW64 layout probe only finds the row, since
+the WOW64 check runs at the first WOW64 read ([Layout tables](#layout-tables)).
 
 | Interface | Checked against |
 |---|---|
@@ -74,24 +68,11 @@ reader takes its rows from `CheckedWow64Rows`, not `FindRow`.
 | 64-bit | `CheckPebLoaderRow`, `CheckLoadCountInThisProcess` and `CheckProcessParametersRow` on this process | Every startup, by the probe, verified build or not; a failed loader check runs once more, since the walk takes no loader lock | The probe reports the layout unavailable |
 | WOW64 | `CheckPebLoaderRow` and `CheckProcessParametersRow` on a 32-bit `SysWOW64\cmd.exe` started for it (`RunWow64LayoutCheck`) | The first `CheckedWow64Rows` call on a build missing from either row's verified list; the result is kept for the process. The call blocks for up to 15 s; its stop token ends it, and the next call checks again | `CheckedWow64Rows` fails, so every WOW64 read is unavailable; without `SysWOW64` it fails with `ERROR_NOT_SUPPORTED` |
 
-Each field a reader uses is compared with a documented value where one exists; the rest have
-bounds only:
+Each field a reader uses is compared with a documented value where one exists; the rest have bounds
+only (`src/layouts/layout_check.h`): `Flags`, `LoadReason`, `EnvironmentSize` and the WOW64
+`LDR_DDAG_NODE.LoadCount`.
 
-| Field | Compared with |
-|---|---|
-| `DllBase`, `FullDllName`, `BaseDllName`, `SizeOfImage` | `K32EnumProcessModulesEx`, `K32GetModuleFileNameExW`, `K32GetModuleInformation`; the first entry is the executable at `PEB.ImageBaseAddress` |
-| `LoadTime` | Between `GetProcessTimes` creation and now, with 1 s of slack on each side |
-| `Flags` | Bounds: `InLegacyLists`, `InIndexes` and `InExceptionTable` set, `MarkedForRemoval`, `LoadInProgress` and `ProcessAttachFailed` clear (`PlausibleLoaderFlags`) |
-| `LoadReason` | Bounds: -1 or 0 to 9 |
-| `DdagNode` | The node's `Modules` list holds the entry's `NodeModuleLink` |
-| `LDR_DDAG_NODE.LoadCount` | 64-bit: rises by one when `psapi.dll` is loaded a second time. WOW64: bounds only, nonzero |
-| `CommandLine`, `ImagePathName`, `CurrentDirectory` | `GetCommandLineW` and the other documented calls, or the values the child was started with |
-| `Environment` | Holds the `SystemRoot` value this process reports |
-| `EnvironmentSize` | Bounds: at least the block's length, at most 16 MiB, within its memory region (`VirtualQueryEx`) |
-
-`ObsoleteLoadCount` is in the loader row but read by no reader, so no check covers it. The
-`Wow64Child` owner terminates the child and closes its handles on every path; the child inherits
-only its two pipe ends.
+`ObsoleteLoadCount` is in the loader row but read by no reader, so no check covers it.
 
 ## System information decoders
 
@@ -138,10 +119,7 @@ either the list is marked `cut`. `ReadKernelDrivers` fails with `ERROR_PRIVILEGE
 every base is 0 (withheld from a token without administrator rights), and names only drivers with a
 nonzero base.
 
-`layouts::ReadFirstLoaderEntries` and `layouts::ReadProcessParameters` decode a live process
-through a row for the layout checks; the first follows at most the number of loader links it is
-given and fails on `kCycle` or `kChanged`. Until the
-target's loader normalizes the parameters block, `Flags` lacks `RTL_USER_PROC_PARAMS_NORMALIZED`
-and each string's `Buffer` is an offset from the block; `ReadProcessParametersAt` adds the
-block address in that case. Memory read from another process is untrusted: `ReadProcessBytes`
-fails unless every byte is read, and every field is bounds-checked against the bytes read.
+Until the target's loader normalizes the parameters block, each string's `Buffer` is an offset from
+the block; `ReadProcessParametersAt` adds the block address then. Memory read from another process
+is untrusted: `ReadProcessBytes` fails unless every byte is read, and every field is bounds-checked
+against the bytes read.

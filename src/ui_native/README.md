@@ -18,16 +18,13 @@ loads `uxtheme.dll` on a worker.
 | `WM_UAHDRAWMENU` (0x91), `WM_UAHDRAWMENUITEM` (0x92) and their structures | The dark menu bar (`DecodeMenuBarMessage`) | A message that never arrives leaves the native light bar |
 | Child ids 16, 32, 48 and so on for a list view's rows, in UI Automation's calls to an annotation server | Each process row's description (`RowOfAnnotatedChild`) | Another id gives no description |
 
-`ProbeDarkMode` loads `uxtheme.dll` from System32 (kept until the `App` is destroyed; a failed probe
-frees it), resolves the three ordinals, and on build 18362 or later calls `SetPreferredAppMode` with
-the default mode once and checks the previous mode it returns. It returns one `DarkMode`
+`ProbeDarkMode` loads `uxtheme.dll` from System32, resolves the three ordinals and checks
+`SetPreferredAppMode` with one call on build 18362 or later. It returns one `DarkMode`
 implementation, chosen once: `UxthemeDarkMode`, or `UnavailableDarkMode`, whose calls do nothing,
 with the reason in its `ProbeResult`. Without the ordinals the program offers Light only
-(`ShellController`), so no window is half dark. The result joins the probe report in the diagnostics
-bundle.
+(`ShellController`), so no window is half dark.
 
-`DecodeMenuBarMessage` returns documented types (the menu, the DC, the item's `DRAWITEMSTRUCT` and
-position); no undocumented structure leaves the library.
+`DecodeMenuBarMessage` returns documented types: no undocumented structure may leave the library.
 
 `CommonControlsVersion` reads comctl32's `DllGetVersion` (documented) for About's Common Controls
 line; it lives here because it resolves the export at run time.

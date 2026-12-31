@@ -20,9 +20,6 @@ coverage ---> coverage-badge      push to main
 
 The gate parts run `scripts\gate.ps1 -Ci -Part <part>`, each on its own runner from a clean
 checkout; together they run every gate step but the GUI lane ([The gate](building.md#the-gate)).
-`gate.ps1` checks that each step, or each build of a step, belongs to exactly one part. The
-`windows-2025` parts install clang-format and clang-tidy 22.1.8 from PyPI into x64 Python 3.12 and
-pass both executables' paths to the gate.
 
 | Part | Runner | Gate steps | Quick |
 |---|---|---|---|
@@ -51,10 +48,9 @@ Only `coverage-badge` has `contents: write`.
 
 ## Symbol DLL cache
 
-The gate parts, `native-access` and `coverage` cache `build\symbol-dlls` under a key made from the
-hash of `third_party/symbol_dlls/pins.txt`, so a run downloads them only after a pin changes or the
-cache expires. `fetch-symbol-dlls.ps1` checks a restored cache against the pins ([Symbol
-DLLs](building.md#symbol-dlls)).
+The gate parts, `native-access` and `coverage` cache `build\symbol-dlls` under the hash of
+`third_party/symbol_dlls/pins.txt`. `fetch-symbol-dlls.ps1` checks a restored cache against the pins
+([Symbol DLLs](building.md#symbol-dlls)).
 
 No artifact holds `dbghelp.dll` or `msdia140.dll`: anyone can download an artifact of a
 public repository, and Microsoft's terms decide how these files ship. A job that takes a build
@@ -64,10 +60,10 @@ symbols unavailable. An upload step added to a workflow must leave them out too.
 
 ## Test lists in the artifact
 
-ctest lists each test executable's tests when it runs, and again when a list is older than its
-executable. The `x64-release` part writes every list, and `native-access` sets each list's write
-time to the download time, so that ctest reads the lists without discovering. `arm64-test` discovers
-on the ARM64 runner. The artifacts hold absolute paths: every job must check out to the same path.
+ctest lists an executable's tests again when its list is older than the executable. `native-access`
+therefore sets each list's write time to the download time, so that ctest reads the lists the
+`x64-release` part wrote. The artifacts hold absolute paths: every job must check out to the same
+path.
 
 ## Coverage
 

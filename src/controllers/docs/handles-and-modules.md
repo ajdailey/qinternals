@@ -5,36 +5,22 @@ The controllers of the Handles tab, the Modules tab and the lower pane, in
 
 ## HandlesController
 
-Behind `HandlesView`, which receives the rows (`ShowRows`: the controller's vector, shared, again
-after each batch appended to it, and another vector for a new result, with its order when it has
-one), `ShowOrder` for a sort of the rows shown, and the state (`HandlesState`) whenever a field of
-it changes. A replaced result goes to `HandleService::Discard`, so its rows are freed on a worker.
-It drives the Handles tab and `qi handles` ([cli README](../../cli/README.md)).
+Behind `HandlesView`, which shares the controller's vector of rows and keeps no copy. It drives the
+Handles tab and `qi handles` ([cli README](../../cli/README.md)).
 
-- The query (pattern, regular expression, type, unnamed, process) is model state; each change to the
-  pattern or the regular-expression switch is checked through `HandleService::CheckPattern`, and a
-  refused pattern disables Search.
+- The query (pattern, regular expression, type, unnamed, process) is model state; a pattern
+  `HandleService::CheckPattern` refuses disables Search.
 - Searches run one at a time: a search started over another cancels it and drops its batches and
   result. Cancel keeps the rows found so far.
-- The first batch reserves room for every handle the search names (`HandleBatch::total`), so no
-  append moves the rows on the controller thread.
 - Search runs the query being edited, Refresh the query of the rows shown; both are busy and append
   rows as they arrive.
-- Auto-refresh (off, 5, 10, 30 or 60 s; `kAutoRefreshIntervals`) runs the rows' query through
-  `HandleService::RunEvery` while the tab is visible (`SetVisible`), and once when the tab shows
-  again. Each run is continuous, skipped while a search runs, and its rows replace the shown ones
-  when it completes, so the list does not empty between runs. Hiding the tab cancels a run in
-  flight; the rows shown stay.
-- `SortBy` sets the order (a second click on the column descends); `HandleService::Sort` orders the
-  rows on a worker: at once, unless a busy search runs, whose rows it sorts when it completes; and
-  again after an Auto-refresh or a Show NT Paths change under a Name sort. A sort is busy, but for
-  the one after an Auto-refresh. A sort result of rows a new result replaced is dropped. Under a
-  sort, an Auto-refresh's rows show only with their order, in one `ShowRows` call; an Auto-refresh
-  leaves a sort of the shown rows running.
-- The state carries the progress (`done` of `total`), the rows found, the names that hit the
-  deadline, the snapshot's time, the type names for the Type list, the interval, the order, the
-  background count (an Auto-refresh search or its sort) and the failure's text.
-- Show NT Paths is view state for the cells: each row carries both forms.
+- Auto-refresh (off, 5, 10, 30 or 60 s; `kAutoRefreshIntervals`) runs the rows' query while the tab
+  is visible (`SetVisible`), and once when the tab shows again. Each run is continuous, skipped
+  while a search runs, and its rows replace the shown ones when it completes, so the list does not
+  empty between runs. Hiding the tab cancels a run in flight; the rows shown stay.
+- `HandleService::Sort` orders the rows on a worker: at once, or when the busy search that runs
+  completes, and again after an Auto-refresh or a Show NT Paths change under a Name sort. A sort is
+  busy, but for the one after an Auto-refresh, whose rows show only with their order.
 
 | Command | Enabled when |
 |---|---|
@@ -45,7 +31,7 @@ It drives the Handles tab and `qi handles` ([cli README](../../cli/README.md)).
 
 In `qi.exe` the controller lives on the main thread, which drains the `ConsoleDispatcher`. A console
 event runs the shutdown on the system's handler thread, whose step 1 closes the dispatcher; the main
-thread then calls `Stop` itself. `qi.exe` never makes it visible, sorts or sets an interval.
+thread then calls `Stop` itself.
 
 ## SelectionQuery
 
@@ -58,22 +44,20 @@ window not minimized).
 - The same process is due again only when its mark differs from the one at the last query, and only
   after a rest: as many snapshots as arrived during that query, plus one. The rest is at least as
   long as the query took. A change during a query waits.
-- One query runs at a time. Hidden, none is due; shown again, the same rules hold. A query that ends
-  canceled runs again at once while the same process is selected and the view shows.
+- One query runs at a time. Hidden, none is due; shown again, the same rules hold.
 
 | Controller | Change mark | Cost |
 |---|---|---|
 | `ProcessHandlesController` | Handle count | Its name calls share the `qi-names` worker with a Handles tab search, one at a time, and take at most half of its time |
-| `ProcessModulesController` | Virtual size, which mapping or unmapping a module changes; without one (the Toolhelp32 list) every snapshot counts as a change | A query takes the process list, walks the process and reads each module's file headers. It repeats at most every second snapshot, and an idle process costs none |
+| `ProcessModulesController` | Virtual size, which mapping or unmapping a module changes; without one (the Toolhelp32 list) every snapshot counts as a change | A query walks the process and reads each module's file headers. It repeats at most every second snapshot, and an idle process costs none |
 
 ## ProcessHandlesController
 
-Behind `ProcessHandlesView`, which receives the rows (shared, immutable) and the state
-(`ProcessHandlesState`). It drives the lower pane's Handles view, continuous, when
-[SelectionQuery](#selectionquery) says a query is due: `HandleService::Search` for the PID, unnamed
-handles included. A process change cancels the query in flight, drops its result and clears the rows
-at once. The rows of a query replace the shown ones when it completes. A row of another process with
-the same PID (create times known and different) is left out.
+Behind `ProcessHandlesView`, for the lower pane's Handles view. It queries the PID's handles,
+unnamed ones included, continuous, when [SelectionQuery](#selectionquery) says a query is due. A
+process change cancels the query in flight, drops its result and clears the rows at once. The rows
+of a query replace the shown ones when it completes. A row of another process with the same PID
+(create times known and different) is left out.
 
 | Command | Enabled when |
 |---|---|
@@ -81,8 +65,7 @@ the same PID (create times known and different) is left out.
 
 ## ModulesController
 
-Behind `ModulesView`, which receives the rows of a completed search with their order (shared,
-immutable), `ShowOrder` for a sort of the rows shown, and the state (`ModulesState`). It drives the
+Behind `ModulesView`, which receives the rows of a completed search with their order. It drives the
 Modules tab and `qi modules`.
 
 - The query (pattern, regular expression, Mapped views, Relocated only, PID or name prefix) is model
@@ -92,18 +75,15 @@ Modules tab and `qi modules`.
   gives one result at the end, so the rows shown stay until a search completes; Refresh runs their
   query again.
 - The order goes with the search, whose rows arrive sorted on its worker. A header click also sorts
-  the rows shown (`ModuleService::Sort`, busy); one during a search, or Show NT Paths under a Path
-  sort, sorts the arriving rows again before they show, as part of the search.
-- `SearchFor` takes a pattern from the Handles tab and searches; a refused one only shows why.
+  the rows shown (`ModuleService::Sort`, busy).
 - Auto-refresh runs as `HandlesController`'s. Its searches pass the interval as
   `ModuleQuery::views_reuse`, so System's views come from a rundown at most one interval old; a
   search the user starts runs a new rundown.
-- With Verify, off at first, a search checks every file (`ModuleQuery::check`); the state carries
-  the files checked so far. Options > Verify Signatures does not set it. Not verified only, enabled
-  with it, leaves out the rows with a plain verified signature, as `qi modules -u`: an untrusted,
-  unknown or missing one stays.
-- The revocation option is that of the search's start. Turning it off during a search that asks the
-  servers starts the search again without them.
+- With Verify, off at first, a search checks every file (`ModuleQuery::check`). Options > Verify
+  Signatures does not set it. Not verified only, enabled with it, leaves out the rows with a plain
+  verified signature, as `qi modules -u`: an untrusted, unknown or missing one stays.
+- The revocation option is that of the search's start. Turning it off during such a search starts
+  the search again without the servers.
 - An Auto-refresh starts by itself, so it asks no server and opens no file on a share: a verdict the
   `Enricher` did not keep then shows as not checked online.
 - `VerifySignature` checks one row's file; the verdict stays with the row (`ModulesState::checked`,
@@ -112,11 +92,8 @@ Modules tab and `qi modules`.
   nothing. A search with a check the user asked for drops every such verdict; any other search keeps
   them and has their files' identities read again, so a file replaced at the path loses its verdict.
   A sort by Verified reads the search's verdicts alone.
-- `ModulesState::system_views` is the last search's note on System's mapped files that are missing
-  ([services](../../services/docs/module-service.md)); it is no failure.
-- Applying a result reads only the rows with such a verdict, found through the result's index by
-  process and base (`services::IndexByBase`, built on the search's worker): a whole-system result is
-  too large for a pass on the UI thread.
+- Applying a result must read only the rows with such a verdict (`services::IndexByBase`): a
+  whole-system result is too large for a pass on the UI thread.
 
 | Command | Enabled when |
 |---|---|
@@ -136,8 +113,7 @@ out. A query passes the process list's update interval (`SetRefreshInterval`) as
 Verify Signatures on, the signatures of the rows on screen are checked in the background
 ([FileFactsTracker](processes-controller.md#filefactstracker)). A query forgets the facts of a row
 with another file at its base, on screen or not, and has the rows on screen with facts read again
-(`Recheck`). Verify Signature works as on the Modules tab; with the column hidden, its notice alone
-gives the verdict.
+(`Recheck`).
 
 | Command | Enabled when |
 |---|---|

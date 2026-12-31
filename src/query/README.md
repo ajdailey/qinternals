@@ -6,13 +6,11 @@ limits, `RegexProblem` and `RegexError`, which controllers read through `service
 
 ## Regex
 
-`Regex::Compile` translates a pattern straight into a program of instructions (literal, any, class,
-split, jump, anchors, match), each construct a contiguous block whose relative targets let a
-quantifier copy or wrap it. `Search` runs the program as a Thompson NFA simulation: one list of
-states per subject position, each instruction entered at most once per position, so a search costs
-at most (subject length + 1) times the program size. Nothing recurses, in compiling or matching.
-`Search` with a `Regex::Workspace` keeps the lists in it, so a filter matching many names on one
-thread allocates them once; a `Workspace` is not shared between threads.
+`Regex::Compile` translates a pattern into a program of instructions. `Search` runs the program as a
+Thompson NFA simulation: one list of states per subject position, each instruction entered at most
+once per position, so a search costs at most (subject length + 1) times the program size. Nothing
+recurses, in compiling or matching. A filter that matches many names on one thread passes a
+`Regex::Workspace`, which keeps the lists; a `Workspace` is not shared between threads.
 
 | Supported | Not supported |
 |---|---|
@@ -33,17 +31,12 @@ A pattern past a limit is refused:
 
 A refusal carries the code unit where it was found. With a case table (65,536 entries, the folded
 form of each UTF-16 code unit), literals and classes match every code unit of the same folded form:
-`services` passes the invariant upper-case table (`native::UpperCaseTable`). `\w` then also matches
-a non-ASCII unit whose upper case is an ASCII letter, and `\W` does not. Compiling costs at most the
-pattern length plus one pass over the code space per class. `Search` reads its stop token every
-1,024 code units.
+`services` passes the invariant upper-case table (`native::UpperCaseTable`). `Search` reads its stop
+token every 1,024 code units.
 
 ## Testing
 
-| Test | Covers |
-|---|---|
-| `RegexTest` | Each construct matched and refused with its offset, the limits, and patterns exponential for a backtracking engine |
-| `RegexTest.ReplaysTheFuzzCorpus` | Each seed of the `regex` fuzz target through its harness |
+`RegexTest` covers each construct, the limits, and patterns exponential for a backtracking engine.
 
 The `regex` fuzz target (`fuzz/regex`) compiles any pattern with and without a case table and checks
 the instruction count and the per-search bound on entered instructions.

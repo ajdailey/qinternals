@@ -7,9 +7,8 @@ Win32 call is in `native` (`devices.h`, `text.h`).
 
 ## Path map
 
-`PathMap` is built from its `DeviceSource` at construction. `SystemDeviceSource` reads
-`QueryDosDeviceW` for `A:` to `Z:`, `GetWindowsDirectoryW` and the process token's user SID;
-tests pass a fixed table. Prefixes match on whole path components, ignoring case, longest first:
+`PathMap` is built from its `DeviceSource` at construction; tests pass a fixed table. Prefixes match
+on whole path components, ignoring case, longest first:
 
 | NT prefix | Display form |
 |---|---|
@@ -22,41 +21,32 @@ tests pass a fixed table. Prefixes match on whole path components, ignoring case
 | `\REGISTRY\USER` | `HKU` |
 | `\SystemRoot` | The Windows directory |
 
-Two letters on one device display as the earlier letter. `ToDisplay` returns a path no prefix
-covers unchanged, and every path unchanged under `PathStyle::kNt`.
-`Devices` returns the table in use: the drives, the Windows directory and the user SID.
+Two letters on one device display as the earlier letter. `ToDisplay` returns a path no prefix covers
+unchanged.
 
 `ToNt` takes drive, UNC, `\\?\` and `\\.\` paths and `HKLM`, `HKCU`, `HKCR`, `HKU` and their long
 names. It fails with `ERROR_PATH_NOT_FOUND` for a letter with no device and `ERROR_BAD_PATHNAME` for
-a relative path, another root, a substituted drive more than four deep, and `HKCU` or `HKCR` when
-the user SID could not be read. A substituted drive (`\??\C:\folder`, `\??\UNC\server\share`)
-resolves through its target, at most four deep. A mapped network drive translates to its
-`\Device\LanmanRedirector\;Z:...` target, not the `\Device\Mup\server\share` name its open files
-carry (assumed): a caller comparing NT paths of open files translates through UNC.
+a relative path or another root. A substituted drive resolves through its target, at most four deep.
+A mapped network drive translates to its `\Device\LanmanRedirector\;Z:...` target, not the
+`\Device\Mup\server\share` name its open files carry (assumed): a caller comparing NT paths of open
+files must translate through UNC.
 
-A miss rebuilds the table and retries: an NT path under `\Device\` that no prefix covers (a volume
-or network drive added since the last build), or a drive letter with no device. A rebuild runs at
-most once per `min_rebuild` (1 s) after the last build, on the thread that missed. It queries 26 DOS
-devices and the process token: call `PathMap` from a worker, never the UI thread.
-
-Any number of threads call one `PathMap` at once. Readers copy the table pointer under
-`table_mutex_`; the rebuild reads the source holding only `rebuild_mutex_`, then swaps the pointer.
-A miss during a rebuild waits for it and retries with the new table.
+A miss rebuilds the table, at most once per `min_rebuild` (1 s), on the thread that missed, and
+retries. Any number of threads call one `PathMap` at once; call it from a worker, never the UI
+thread.
 
 ## File identity
 
-`Identify` opens the path with `FILE_READ_ATTRIBUTES`, every share mode and
-`FILE_FLAG_BACKUP_SEMANTICS`, so another process's open does not block it and a folder opens too.
-`FileIdentity` holds the volume serial number and 128-bit file ID (`FileIdInfo`; ReFS uses all 128
-bits; on a FAT volume without `FileIdInfo`, the 64-bit file index), the last write time, the change
-time and the size. `SameFile` compares volume and file ID: two hard links to one file are the same
-file, and a file replaced by a move over its name is not. `operator==` also compares the times and
-the size, so a cache keyed by it misses after a write in place. On FAT, a write that keeps the size
-within 2 s of the last one leaves `operator==` true. The change time moves also when `SetFileTime`
-sets the last write time back, and with a rename, a new link or an attribute change, which leave the
-content as it was.
+`Identify` opens the path so that another process's open does not block it, a folder too; over a
+`native::OpenFile` it reads through that open handle. `FileIdentity` holds the volume serial number
+and 128-bit file ID (on a FAT volume without `FileIdInfo`, the 64-bit file index), the last write
+time, the change time and the size.
 
-`Identify` over a `native::OpenFile` reads the identity through that open handle.
+- `SameFile` compares volume and file ID: two hard links to one file are the same file, and a file
+  replaced by a move over its name is not.
+- `operator==` also compares the times and the size, so a cache keyed by it misses after a write in
+  place. On FAT, a write that keeps the size within 2 s of the last one leaves it true. A rename, a
+  new link or an attribute change moves the change time and leaves the content as it was.
 
 ## Shares
 

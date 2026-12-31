@@ -2,19 +2,8 @@
 
 Asynchronous adapters between the controllers and the components: each method starts a component
 call on the right `Workers` pool and delivers the result to the controller thread through the
-`Dispatcher`. A core library. Besides the pools, its work uses these threads of `Workers`; a capture
-starts its own ([capture README](../capture/README.md)):
-
-| Threads | For |
-|---|---|
-| `qi-elevate` | [Elevated restart](docs/shell-services.md#elevated-restart) |
-| `qi-launch`, `qi-open-<what>` | [Launcher calls](docs/shell-services.md#launcher-calls) |
-| `qi-names`, `qi-token-sid` | [HandleService](#handleservice) |
-| `qi-capture-names`, `qi-capture-reads` | [CaptureService](docs/capture.md) |
-| `qi-settings-exit`, `qi-capture-file` | The shutdown's [release work](../workers/README.md#release-work) |
-| `qi-verify-<n>` | A check of a file, by the program's `Enricher`, which the services are given |
-| `qi-dns-<n>` | The `AddressNames` of [NetworkService](docs/network-service.md) |
-| `qi-etw-network`, `qi-etw-disk` | The consumers of the [counters services](docs/counters.md)' sessions |
+`Dispatcher`. A core library. Its threads beside the pools are in the [workers
+README](../workers/README.md#threads).
 
 ## Dependencies
 
@@ -76,9 +65,7 @@ current one. A one-shot operation returns a `Ticket` whose `Cancel` stops the ta
 
 A busy operation takes a `BusyGuard` from the controller's `ActivityCounts`; a continuous one may
 take a continuous guard, which raises the controller's background count. The posted task releases
-the guard before it runs the completion, so the completion reads the lowered counts. When the
-Dispatcher drops the posted task, the guard is released where the task is destroyed, on a worker or
-the closing thread, so the counts are atomics.
+the guard before it runs the completion, so the completion reads the lowered counts.
 
 A continuous operation (`Watch`) calls its `Updates` with the newest value until `StopWatching`: a
 value not yet delivered is replaced by a newer one.
@@ -86,36 +73,16 @@ value not yet delivered is replaced by a newer one.
 ### Task names
 
 Every task a service posts to the Dispatcher carries a name, which `Win32Dispatcher` times it under
-([ui](../ui/docs/ui-task-limit.md)):
-
-| Name | Posted by |
-|---|---|
-| `<site> result` | A `Delivery`: the result of the submission site of that name in the [busy coverage table](#busy-coverage), such as `handle search result` |
-| `process watch` | `ProcessService::Watch` |
-| `warnings watch` | `LogService::WatchWarnings` |
-| `saves watch` | `SettingsService::WatchSaves` |
-| `handle batch` | `HandleService::Search`: a batch of rows |
-| `file facts answers` | A `FileFactsFeed`: the answers since the last delivery |
-| `module check progress` | `ModuleService::Search` with a check: the files checked so far |
-| `handle auto-refresh tick`, `module auto-refresh tick` | `HandleService::RunEvery`, `ModuleService::RunEvery` |
-| `network watch` | `NetworkService::Watch` |
-| `<session> counters network list`, `<session> counters process list` (`network` or `disk`) | `CountersService::Count`: the update of each subscriber |
-| `capture update`, `capture export progress` | `CaptureService::Start`: the state; `CaptureService::Export`: the rows written |
-| `<session> counters last stop` | `CountersService::Stop`: the last subscriber's, which stops the session when it runs |
+([ui](../ui/docs/ui-task-limit.md)). The result of a submission site is `<site> result`, with the
+site's name in the [busy coverage table](#busy-coverage), such as `handle search result`. Any other
+name is the literal its service passes; a counters session's begin with the session, `network` or
+`disk`.
 
 ## ProcessService
 
 `MakeAmbientProcessService` builds the `ProcessService` over `history::AmbientRefresh`. It installs
-the refresh's published listener, so one service serves one refresh.
-
-| Method | Pool | Busy | Delivers |
-|---|---|---|---|
-| `Watch` | Ambient run's thread | Continuous | Each published pair, coalesced: one delivery queued at a time, carrying the newest pair |
-| `SetInterval`, `SetColumns` | The caller's thread | - | Nothing: restart the ambient timer; give the next runs their columns |
-| `RefreshNow` | I/O | Busy | One `AmbientRefresh::RunNow`; its pair also reaches `Watch` |
-| `Arrange` | CPU | Busy or continuous, as the guard passed | The rows `snapshot::Arrange` makes of the request |
-| `ReadSystemHistory` | CPU | Continuous | A copy of the system counter history |
-| `ReadProcessHistory` | CPU | Continuous | A copy of one process's counter history; null without a ring |
+the refresh's published listener, so one service serves one refresh. `Watch` delivers each published
+pair, coalesced: one delivery queued at a time, carrying the newest pair.
 
 Queued tasks use the service and the refresh, so both, with the `Workers` and the `Dispatcher`,
 outlive `Workers::Shutdown`.
@@ -124,34 +91,24 @@ outlive `Workers::Shutdown`.
 
 `MakeHandleService` builds the service over this system's sources: the handle table, process list
 and name sources the probe report allows, the path map and the invariant upper-case table. Building
-the last two blocks, so a program calls it from a worker. It asks `Workers` for the terminable
-`qi-names` thread and the abandonable `qi-token-sid` thread (`TokenAccounts`), which looks up
-token users' account names with `snapshot::AccountNames`. A search waits for an account name until
-its stop token is requested, then names the token by its SID: a lookup blocked on an unreachable
-domain controller holds neither the search nor the shutdown's join, and is left to end with the
-process ([workers README](../workers/README.md#abandonable-threads)).
+the last two blocks, so a program calls it from a worker. Names are queried on the terminable
+`qi-names` thread, and token users' account names looked up on the abandonable `qi-token-sid`
+thread. A search waits for an account name until its stop token is requested, then names the token
+by its SID: a lookup blocked on an unreachable domain controller holds neither the search nor the
+shutdown's join, and is left to end with the process ([workers
+README](../workers/README.md#abandonable-threads)).
 
-| Method | Pool | Busy | Delivers |
-|---|---|---|---|
-| `CheckPattern` | The caller's thread | - | The refusal of a regular expression; compiling is bounded by the pattern length limit ([query README](../query/README.md)) |
-| `Search` | I/O, then `qi-names` for each name query | Busy or continuous, as the guard passed | Batches of matching rows with the progress, at least every 100 ms or 4,096 rows; then the result |
-| `Sort` | CPU | Busy or continuous, as the guard passed | `SortHandles` over the rows passed: their indexes in the order |
-| `Discard` | CPU | Continuous | Nothing: drops the rows passed, so a large result is not freed on the controller thread |
-| `RunEvery` | CPU (`Workers::Every`), then the Dispatcher | Continuous | A tick every period until the ticket cancels the timer |
+A caller must pass a replaced result to `Discard`, so that its rows are not freed on the controller
+thread.
 
 A search takes one handle snapshot, keeps the rows of the query's processes (PID, or a prefix of the
-image name) and type, and names each through a `names::NameResolver`, tokens last inside
-`native::BackgroundModeScope` as part of the same busy search. A row's `name` is the path map's
-display form of the NT name, which `nt_name` keeps. The pattern is a substring (`FindStringOrdinal`
-without case) or a `query::Regex` over the upper-case table, matched against both forms. A row
-without a name, with or without a reason, shows only with `HandleQuery::unnamed`, and the pattern
-does not filter it. A refused pattern fails with `ERROR_INVALID_PARAMETER`; a canceled search with
-`ERROR_CANCELLED`, after any batch already posted. One whose rows take more than 1 GiB (500,000
-handles take some 300 MiB) ends with `ERROR_NOT_ENOUGH_QUOTA` and a text that asks for a narrower
-search; the rows found until then stay.
-
-`SortHandles` compares text without case (`native::CompareIgnoringCase`), numbers by value and the
-name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows keep the order found.
+image name) and type, and names each, tokens last in background mode. A row's `name` is the path
+map's display form of the NT name, which `nt_name` keeps. The pattern is a substring without case or
+a `query::Regex`, matched against both forms. A row without a name, with or without a reason, shows
+only with `HandleQuery::unnamed`, and the pattern does not filter it. A refused pattern fails with
+`ERROR_INVALID_PARAMETER`; a canceled search with `ERROR_CANCELLED`, after any batch already posted.
+One whose rows take more than 1 GiB (500,000 handles take some 300 MiB) ends with
+`ERROR_NOT_ENOUGH_QUOTA` and a text that asks for a narrower search; the rows found until then stay.
 
 ## Verdict words
 
@@ -165,16 +122,16 @@ GUI say the same. A missing revocation status is always part of the text.
 Checks of files for the window's lists, over the program's
 [`Enricher`](../enrich/README.md#enricher).
 
-| Method | Busy | Behavior |
-|---|---|---|
-| `OpenFeed` | Continuous, with no guard | A `FileFactsFeed` per list. `Request` asks for the wanted facts of one file at lazy priority, so a file on a share is not opened, or for no fact, for its identity; `Drop` forgets it. The answers arrive together, at most every 100 ms (`kFactsInterval`), by a timer that runs only while a request is open. A request that fails at once is delivered in a task of its own |
-| `Verify` | Busy | The signature and version of one file, at normal priority, also on a share. An I/O worker waits for the answer, as a search with a check does. A cancel ends the wait, not a check that runs |
+- `OpenFeed` gives a list its `FileFactsFeed`, whose lazy requests open no file on a share. Its
+  answers arrive together, at most every 100 ms.
+- `Verify` is busy and checks one file the user chose, also on a share. A cancel ends the wait, not
+  a check that runs.
 
 Every answer has facts: a file that could not be read, or a check without a thread, gives facts that
 say so. `FileAnswer::lasting` is false for an answer another check can change: a failure, a file
 that changed meanwhile, and a verdict a server can change (`enrich::CanKeep`). On a share it is
-true. `SameFile` tells a list whether facts read from one identity hold for the identity a later
-answer gives; never for a file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`).
+true. `SameFile` tells a list whether facts still hold for the file a later answer found; never for
+a file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`).
 
 ## Counters
 
@@ -187,10 +144,7 @@ none. Destroy each after the workers' join and before the `Workers` object, as `
 ## DotNetService
 
 `Detect` runs `snapshot::DotNetDetector::Detect` for each process passed, one after the other on one
-I/O worker in background mode (`Priority::kLazy`), and delivers one result per process. It is
-continuous and takes no guard, so it raises neither count. A cancel takes effect between two
-processes, and during the WOW64 layout check. One check is an `OpenProcess`, a walk of the loader
-lists and, for a file not read before or changed since, a read of its headers and exports.
+I/O worker in background mode (`Priority::kLazy`), and delivers one result per process.
 
 ## Busy coverage
 

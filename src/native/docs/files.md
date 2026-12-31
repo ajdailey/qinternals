@@ -15,27 +15,21 @@ verified on a OneDrive folder).
 - An open does not wait for a program that holds an opportunistic lock and does not give it back: it
   is tried 10 times 25 ms apart (`FILE_COMPLETE_IF_OPLOCKED`), then fails with
   `ERROR_SHARING_VIOLATION`.
-- `ListDirectory` lists a held folder through its handle. `RemoveEmptyFolder` deletes an empty folder
-  in a held one and refuses a junction or link. It opens the folder without sharing, so a folder
-  another program has open stays, and a lock on it does not hold the call.
+- `RemoveEmptyFolder` refuses a junction or link, and a folder another program has open stays.
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
 
 ## ReplacingFile
 
-- `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target; the
-  rename is tried 10 times 25 ms apart on a sharing violation or access denied. `Commit` fails with
-  `ERROR_SHARING_VIOLATION` when another program has the target open or mapped as an image, and with
-  `ERROR_ACCESS_DENIED` when the user may not replace it. It flushes every 16 MiB, and `Commit`
-  looks at its stop token after that flush and before each try.
-- `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes
-  the temporary file through handles. A folder that this user may add files to but not list is held with
-  `FILE_ADD_FILE` instead of `FILE_LIST_DIRECTORY`. A path to a device is `ERROR_INVALID_NAME`, and so is any
-  other `\\.\` path without a drive letter: a volume is named `\\?\Volume{<GUID>}\`. The
-  file, `<name>.<8 random hexadecimal digits>.tmp`, is created
-  new and shared with nobody; a name that is taken is left alone and another is drawn. It is deleted
+- `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target.
+  `Commit` fails with `ERROR_SHARING_VIOLATION` when another program has the target open or mapped
+  as an image, and with `ERROR_ACCESS_DENIED` when the user may not replace it.
+- `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and
+  deletes the temporary file through handles. A path to a device is `ERROR_INVALID_NAME`, and so is
+  any other `\\.\` path without a drive letter: a volume is named `\\?\Volume{<GUID>}\`. The file,
+  `<name>.<8 random hexadecimal digits>.tmp`, is created new and shared with nobody. It is deleted
   when the object goes without a commit; a process ended first leaves it. A file that stays is one
-  WARN with its name in `ReplacingOptions::log`, or in the log given to `Discard`. `WriteFileReplacing` is one write of it, without a log.
+  WARN with its name in `ReplacingOptions::log`.
 - `Readers::kUserAndAdministrators` gives the file, from its creation, an access list of its own: this
   user, the Administrators group and SYSTEM. When every allow entry of the file it replaces is for one
   of these and the user's own entries allow reading, the file gets that list instead, which admits the
@@ -43,29 +37,16 @@ verified on a OneDrive folder).
   access lists takes the file without one. With a list on a server the entry `OWNER RIGHTS` is added,
   since the server can know the user under another SID (assumed, not run).
 - `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it renames the file to
-  the first free name of `<name> (2)<extension>` to `(999)`, never over an existing file, and returns
-  the path. When each name is taken, or one is refused with `ERROR_ACCESS_DENIED`, the file stays
-  under its temporary name (`PlacedFile::held`). When that move fails for another reason, such as a full
-  disk, it deletes the file and returns the replace's error.
-- After `Commit`'s tries, `CommitOrKeep` makes a move to the target's own name that replaces nothing,
-  because the replace fails alike when the temporary file is the one in use, for example by a virus
-  scanner. Each move has `Commit`'s tries, but on `ERROR_SHARING_VIOLATION` a move that replaces
-  nothing goes on, every 25 ms, until 5 s after the first move. A stop ends each wait
-  (`ERROR_CANCELLED`) and deletes the file.
-
-| That move | Then |
-|---|---|
-| Succeeds: the target is gone | The file has the target's name |
-| `ERROR_SHARING_VIOLATION` until the 5 s end: the temporary file is held | It stays, complete, under its temporary name, which is returned with `PlacedFile::held`. The same when a free name finds it held |
-| `ERROR_ALREADY_EXISTS`: the temporary file is free, the target stands | The replace again, then the free names |
-| `ERROR_ACCESS_DENIED` | The free names |
+  the first free name of `<name> (2)<extension>` to `(999)`, never over an existing file, and
+  returns the path. The file stays, complete, under its temporary name (`PlacedFile::held`) when no
+  such name can be had, or when another program, such as a virus scanner, still holds it 5 s after
+  the first move. A stop (`ERROR_CANCELLED`) and any other failure, such as a full disk, delete the
+  file.
 
 - `ReplacingFile::Space` gives the free and total bytes of the target's volume, within the user's
   quota.
-- `ReplacingFile::CheckTarget` finds a target that is read-only or that another program has open to
-  read, write or delete it, with the same tries as the rename. It opens the target without sharing,
-  since the rename also fails beside a reader that shares delete access. A program that opens the
-  target after the check still makes the replace fail.
+- `ReplacingFile::CheckTarget` finds a target that is read-only or that another program has open. A
+  program that opens the target after the check still makes the replace fail.
 
 ## HeldDirectory
 
@@ -83,12 +64,10 @@ can still make an empty held folder a mount point, so names in it are used throu
 
 ## Folders of the user
 
-`LocalAppDataFolder` reads the user's local application data folder from Windows
-(`SHGetKnownFolderPath`, loaded from System32 at the call), not from `%LOCALAPPDATA%`. The user's own
-registry can move that folder. `UserProfileFolder` (`GetUserProfileDirectoryW`, loaded alike) comes
-from the computer's list of profiles, which only an administrator can change.
-`HeldDirectory::BelongsToUser` reads the owner of a held folder through its handle; a group is never
-the user.
+`LocalAppDataFolder` reads the user's local application data folder from Windows, not from
+`%LOCALAPPDATA%`; the user's own registry can move that folder. `UserProfileFolder` comes from the
+computer's list of profiles, which only an administrator can change. `HeldDirectory::BelongsToUser`
+reads the owner of a held folder through its handle; a group is never the user.
 
 `CheckFolderOfUser(folder, user)` decides whether the run may create something in a held folder whose
 path the user's settings or registry chose. `RunUser` gives its facts, `ProcessRunUser` those of the
@@ -112,13 +91,10 @@ this program and not act as it.
 ## File identity and final paths
 
 `QueryFileIdentity` and `OpenFile::Identity` read the volume serial and file ID from `FileIdInfo`.
-FAT32 fails it with `ERROR_INVALID_PARAMETER`. On that error, and only on a volume whose file system
-`GetVolumeInformationByHandleW` names FAT, FAT32 or exFAT, they read `GetFileInformationByHandle`:
-the 32-bit serial, and the 64-bit file index in the low 8 bytes of the ID. Any other volume failing
-`FileIdInfo`, such as a share whose server lacks it, gives that error, as does a failed file system
-read: a server's file index need not be unique. Every index-form identity is on a volume
-`OpenFile::EntryPlaceIds` marks.
+FAT32 fails it. On that error, and only on a FAT, FAT32 or exFAT volume, they read the 32-bit serial
+and the 64-bit file index instead. Any other volume, such as a share whose server lacks
+`FileIdInfo`, gives the error: a server's file index need not be unique. Every index-form identity
+is on a volume `OpenFile::EntryPlaceIds` marks.
 
 `IsAtOrUnder` and `PathIsAtOrUnder` compare final paths by whole components, with no answer for a
-DOS name against a volume GUID name. Final paths compare in one form: `\\?\` dropped, `\\?\UNC\` as
-`\\`, `\\?\Volume{guid}\` kept for a volume without a drive letter.
+DOS name against a volume GUID name: a caller that guards on the answer refuses then.

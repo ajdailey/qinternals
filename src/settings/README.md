@@ -50,8 +50,7 @@ run on defaults.
 
 UTF-8 `key=value` lines, as `ParseSettings` reads them:
 
-- One leading BOM is dropped; lines end in LF or CRLF; blank lines and lines starting with `#`
-  are skipped.
+- One leading BOM is dropped; blank lines and lines starting with `#` are skipped.
 - A key is `[A-Za-z0-9._-]+`; the value is everything after the first `=`, verbatim.
 - `version=1`; a missing `version` reads as 1, so an empty portable marker is a valid file. A
   number above 1 is a later version's file (`kNewerVersion`); anything else is malformed.
@@ -66,12 +65,9 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 the file too large or give it too many keys, `SettingsStore::Save` leaves keys out until it fits
 (`detail::MakeRoom`), with one WARN for the run:
 
-1. Keys this version does not read, from the last. `LongestValueOf` names those it reads: under
-   `processes.column_sets.` only `0` to `19`, under `processes.highlight.` only the categories and
-   their colors.
+1. Keys this version does not read, from the last. `LongestValueOf` names those it reads.
 2. Keys it reads whose value is longer than any it writes: 32,767 characters for the `symbols.`
-   keys, 4,096 for the others. A column set keeps its key with an empty value, which is no set, as a
-   missing number ends the list.
+   keys, 4,096 for the others.
 
 What is left always fits, so another program cannot stop the saves or push out a choice by filling
 the file.
@@ -116,9 +112,8 @@ the file:
 | Not readable (access, a link), or still open in another program after about 250 ms | One WARN | Disabled for the run, no quarantine |
 
 `Save` writes a temporary file in the same folder and renames it to the file
-(`native::WriteFileReplacing`, tried 10 times 25 ms apart on a sharing violation or access denied).
-The store takes one call at a time. `DetachedSave` gives one save as a call that uses nothing of the
-store, for the shutdown, which can leave its thread behind.
+(`native::WriteFileReplacing`). The store takes one call at a time. `DetachedSave` gives one save as
+a call that uses nothing of the store, for the shutdown, which can leave its thread behind.
 
 A failed save disables saving for the run only when trying again would fail alike or lose data:
 
@@ -131,19 +126,14 @@ A failed save disables saving for the run only when trying again would fail alik
 | `ERROR_SHARING_VIOLATION`: another program has the file, its copy or the folder open, whatever its access; `ERROR_LOCK_VIOLATION` while the copy is made: it locked a part of the file | Enabled |
 | Any other, such as a full disk | Enabled |
 
-While saving stays enabled, the first failure is one WARN and the next ones are DEBUG until a save
-succeeds, which is one INFO line. The caller saves again
-([services](../services/docs/shell-services.md#settings-flush)). Once disabled, `Save` fails without
-logging. `Load` reads a file in use, open elsewhere or with a part locked, again every 25 ms until
-250 ms have passed, on the worker of the start-up. A file it still cannot read disables saving: its
-choices are unknown, and a save would replace them.
+While saving stays enabled, the caller saves again
+([services](../services/docs/shell-services.md#settings-flush)). A file `Load` cannot read disables
+saving, since a save would replace choices it does not know.
 
 ## Testing
 
-`SettingsFileTest` covers the format, `LocationTest` the folder and what `Hold` refuses,
-`MakeRoomTest` the keys a save leaves out, and `StoreTest` load and save. When you add a key, add it
-to `LongestValueOf`: `SettingKeysTest` in `services` fails on a key the program writes that it does
-not cover.
+When you add a key, add it to `LongestValueOf`: `SettingKeysTest` in `services` fails on a key the
+program writes that it does not cover.
 
 The `settings` fuzz target (`fuzz/settings`) checks that what parses serializes and parses back to
 the same values.

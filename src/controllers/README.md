@@ -42,42 +42,31 @@ A status-bar message is a `Notice` (`notice.h`): a kind the view words from its 
 detail, a warning flag and a serial. `ShellController` implements `Notices`; the log, About, symbols
 and processes controllers send their results and failures there. A later notice replaces the shown
 one. The view dismisses a notice after 8 s by its serial, so a dismissal never clears a later
-notice. Turning Verify Signatures on, a Verify Signature and a sort that reads every file give one
-too. An operation its controller canceled gives none. The one ERROR_CANCELLED that gives a notice is
-a declined administrator prompt (`kRestartDeclined`).
+notice. An operation its controller canceled gives none. The one ERROR_CANCELLED that gives a notice
+is a declined administrator prompt (`kRestartDeclined`).
 
 ## Running tasks
 
-`RunningTasks` (`tasks.h`) makes the status bar's task list from the controllers' states: handle and
-module searches, an Auto-refresh included, a Verify Signature, and the rows whose files are still
-read or checked, each with its figures. A search or a check carries its number
-(`RunningTask::number`), so a Stop chosen after it ended stops no later one. To add a kind, add it
-to `TaskKind`, a line here and a case to `MainWindow::StopTask`. Reads that last a moment, such as a
-lower pane query, are not listed.
+`RunningTasks` (`tasks.h`) makes the status bar's task list from the controllers' states: searches,
+a Verify Signature, and the rows whose files are still read or checked. A search or a check carries
+its number (`RunningTask::number`), so a Stop chosen after it ended stops no later one. To add a
+kind, add it to `TaskKind`, a line here and a case to `MainWindow::StopTask`.
 
 ## ShellController
 
-The main window's controller behind `ShellView`. Under the System theme it reads Windows' app mode
-(a background count) at start and on `AppModeChanged`; a newer read drops an older one, and a failed
-read keeps the last mode. Without the dark-mode interfaces (`ui_native` probe) the theme is Light,
-Dark and System are disabled, and one notice says so.
+The main window's controller behind `ShellView`. Without the dark-mode interfaces (`ui_native`
+probe) the theme is Light, Dark and System are disabled, and one notice says so.
 
 `RestartAsAdministrator` writes the settings first, since the elevated instance reads the file at
 its start, and closes the window only once the new instance's window shows. Both steps are busy, and
 `Stop` cancels either. A failed write starts nothing; while saving is disabled, the next restart
 goes on without the choice ([services](../services/docs/shell-services.md#settings-flush)). While
-another program has the settings file open, each restart is refused with the error. Every failure
-is a notice and keeps the window open; a declined prompt's is not a warning. An unelevated run's
-state shows the banner until `HideBanner`.
+another program has the settings file open, each restart is refused with the error. Every failure is
+a notice and keeps the window open.
 
 A settings save that fails gives one warning notice, `kSettingsUnsaved`, until a save succeeds,
-which clears it; `kSettingsUnsavable` says that nothing is saved for the rest of the run, and
-`kSettingsFolderUnusable` and `kSettingsFolderNotOpened` that a run as administrator has no settings
-folder, since the local application data folder is not confirmed to be the user's or could not be
-opened.
-
-`OpenFileLocation` shows a module's file in its folder through `FileService`, busy, one at a time; a
-failure is a warning notice.
+which clears it. Other notices say that nothing is saved for the rest of the run, or that a run as
+administrator has no settings folder, and why.
 
 | Command | Enabled when |
 |---|---|
@@ -91,11 +80,9 @@ failure is a warning notice.
 
 ## LogController
 
-Behind `LogView`. The new-warnings marker shows while the warning watch reports a WARN or ERROR line
-since Show Log last opened. Closing the window drops a read of its lines in flight. The check of
-Debug Log File follows the result of the switch, not the click. Save Diagnostics reports the zip's
-path. A failed switch, folder or bundle is a warning notice; a failed read for Show Log gives none
-and leaves its window without new lines.
+Behind `LogView`. The new-warnings marker shows while the log has a WARN or ERROR line since Show
+Log last opened. The check of Debug Log File follows the result of the switch, not the click. A
+failed switch, folder or bundle is a warning notice; a failed read for Show Log gives none.
 
 | Command | Enabled when |
 |---|---|
@@ -105,8 +92,8 @@ and leaves its window without new lines.
 
 ## AboutController
 
-Behind `AboutView`. The modal dialog opens at once and fills when the About lines arrive; closing it
-first drops them. A failed read or link is a warning notice.
+Behind `AboutView`. The modal dialog opens at once and fills when the About lines arrive. A failed
+read or link is a warning notice.
 
 | Command | Enabled when |
 |---|---|
@@ -116,15 +103,13 @@ first drops them. A failed read or link is a warning notice.
 
 ## SymbolsController
 
-Behind `SymbolsView`: Options > Symbols. Test, Clear Cache, Open and OK take the dialog's fields as
-typed, trim the spaces around them and read an empty cache field as the default folder. Each checks
+Behind `SymbolsView`: Options > Symbols. Each command takes the dialog's fields as typed and checks
 the choice first (`services::CheckSymbolChoice`; Clear Cache and Open the cache folder only), and a
 refused choice is an outcome the dialog shows, with nothing run. A missing cache folder that a run
-as administrator does not create has an outcome of its own (`kCacheNotCreated`). A field change
-clears the outcome shown, but for "Testing". OK applies an accepted choice and returns a refused
-one's problem, so the dialog stays open. The first server set, over none, gives a notice that symbol
-requests go to it. Test is busy and shows "Testing..." until its result; Stop cancels it, and a
-canceled Test leaves no outcome. Closing the dialog cancels a Test and drops every result in flight.
+as administrator does not create has an outcome of its own (`kCacheNotCreated`). OK applies an
+accepted choice and returns a refused one's problem, so the dialog stays open. The first server set,
+over none, gives a notice that symbol requests go to it. Closing the dialog cancels a Test and drops
+every result in flight.
 
 | Command | Enabled when |
 |---|---|
@@ -139,14 +124,12 @@ canceled Test leaves no outcome. Closing the dialog cancels a Test and drops eve
 
 Behind `SignaturesView`: the two signature options, saved as they change, and Verify Signature. The
 lists' controllers follow the options (`Start`). Nothing is checked by the options alone but the
-rows on screen of a list that shows a signature column, and only with Verify Signatures on. Turning
-it on while servers are asked gives a notice that says so and names the option that stops it.
+rows on screen of a list that shows a signature column, and only with Verify Signatures on.
 
 Verify Signature runs one check at a time, busy, under the revocation option of the moment. Turning
-Check Revocation Online off during an online check starts it again without the servers, with the
-same result callback, unless the user canceled it; the old check's answer is dropped, though a check
-already inside Windows runs to its end. Its notice names the file, the verdict and the signer, a
-warning unless the verdict trusts the signer; a failed check gives its error.
+Check Revocation Online off during an online check starts it again without the servers, though a
+check already inside Windows runs to its end. Its notice names the file, the verdict and the signer,
+a warning unless the verdict trusts the signer; a failed check gives its error.
 
 | Command | Enabled when |
 |---|---|
@@ -175,15 +158,12 @@ start, stop or load, whether a load is in flight, and the last export.
   the failure and leaves Stop enabled.
 - A running capture raises the background count; a start, the user's stop, an export
   and a load are busy.
-- An update or a result of an earlier start is dropped.
 - Clear empties a stopped capture at once. A running one drops its rows at the merge's next turn:
   the old counts show, and Export is disabled, until an update without `CaptureUpdate::clearing`.
 - An export runs beside a capture, one at a time. `ExportState::path` then has where the file is,
-  which can be a free name beside a target that could not be replaced. `CancelExport` gives
-  `kCanceled`, another error `kFailed`.
+  which can be a free name beside a target that could not be replaced.
 - `LoadCapture` shows a capture file in place of the last capture. A failed or canceled load keeps
-  the last capture; only a failed one sets `failure`, and `CaptureUpdate::file_refused` when it is
-  the output file's. `CancelLoad` ends it.
+  the last capture; only a failed one sets `failure`.
 - `Stop` cancels a start, an export and a load. The program's shutdown stops a running capture.
 
 | Command | Enabled when |
@@ -198,7 +178,5 @@ Controller tests drain a `ManualDispatcher` on the test thread, with no sleep. T
 (`test/fakes.h`) record the thread of every call; a call off the test thread fails the test in
 `TearDown`.
 
-A test class is named for the class it covers. The fakes of the network and counters
-services are in `test/network_fakes.h` and `test/counters_fakes.h`.
 `BusyCoverageTest` fails on a `Workers` submission site under `src` or `apps` that is missing from
 its table ([services README](../services/README.md#busy-coverage)).

@@ -8,9 +8,7 @@ The console presentation of `qi.exe`: each command's view over its controller. A
 `HandlesCommand` runs `qi handles` over a `controllers::HandlesController` on the dispatcher thread:
 it applies the arguments, starts one search, and prints each row as its batch arrives, as text or as
 CSV after a header line. A `-p` value of decimal digits is a PID; anything else is a prefix of the
-process name. The words come from `qi.exe`'s string table (`cli_resource_ids.h`, `LoadHandleTexts`):
-the row layout, the CSV header, the failure lines and one text per `names::NameReason` and
-`query::RegexProblem`.
+process name. The words of every command come from `qi.exe`'s string table (`cli_resource_ids.h`).
 
 | Outcome | Exit code | Output |
 |---|---|---|
@@ -24,22 +22,18 @@ the console handler's.
 
 ## qi modules
 
-`ModulesCommand` runs `qi modules` over a `controllers::ModulesController` the same way: it applies
-the arguments (`-p` as for `qi handles`), runs one search, and prints every row once the search
-completes, then each process whose regions could not be read on stderr. The exit codes are those of
-`qi handles`. The path is `FoundModule::path` ([services](../services/docs/module-service.md)), and
-a text row has no load count. Its words are in the same string table (`LoadModuleTexts`): the row
-layout, the CSV header, the kinds, architectures, relocations, loader lists, loader reasons, load
-reasons and verdicts. What the rows leave out of System's mapped files (`SystemViewsLine`) follows
-the failures on stderr and changes no exit code.
+`ModulesCommand` runs `qi modules` over a `controllers::ModulesController` the same way: it runs one
+search, and prints every row once the search completes, then each process whose regions could not be
+read on stderr. The exit codes are those of `qi handles`. The path is `FoundModule::path`
+([services](../services/docs/module-service.md)), and a text row has no load count. What the rows
+leave out of System's mapped files (`SystemViewsLine`) follows the failures on stderr and changes no
+exit code.
 
 `-s` and `-u` give the query a `services::ModuleCheck`, `-c` its cache-only mode. Each row then ends
-with the facts of its file (`WithModuleFacts`, `WithModuleFactsCsv`): verdict, signer, company,
-description and file version. A row without a file says so, and a version that could not be read
-prints as none. A `|` separates the fields in text, so one in the row or in a fact is `kHiddenMark`.
-The words of a verdict are `services::VerdictText`'s, which the GUI uses too. The problem of an
-untrusted signature shows Windows' code, or `chain` and the chain's error bits where they are the
-reason (`Signature::chain_errors`). Without `-s` or `-u` the output has no trace of the facts.
+with the facts of its file: verdict, signer, company, description and file version. A `|` separates
+the fields in text, so one in the row or in a fact is `kHiddenMark`. The words of a verdict are
+`services::VerdictText`'s, which the GUI uses too. Without `-s` or `-u` the output has no trace of
+the facts.
 
 A row whose path names another file than the mapped one has the mapped file after the path in text
 (`services::ModulePathText`), and in the last column of `-s` CSV, where the path stays alone.
@@ -59,39 +53,34 @@ read goes to stderr, once.
 | A table could not be read | 1 | The rows, then the table and its error on stderr |
 | The snapshot or its arrangement fails, a write to stdout fails, or Ctrl+C | 1 | The failure on stderr, except after Ctrl+C and a failed write; no rows after Ctrl+C |
 
-A text row (`FormatNetworkRow`) shows each end as `address:port`, an IPv6 address in brackets, the
-remote one with its host name in parentheses after it, and names the ports from the snapshot's
-`port_names` unless `-n`; a UDP row's remote end is `*:*`. The CSV row (`NetworkCsvRow`) has the
-addresses as numbers, the ports in columns of their own, in decimal, the creation time in UTC and
-the remote host name last. The endpoint, process and creation-time text is `services`
-`network_text.h`, which the Network tab shares; `network_output.h` holds only the line and CSV
-forms. Its words are in the string table (`LoadNetworkTexts`): the row layout, the CSV header, the
-failure lines, the process words, the protocols and the TCP states.
+A text row names the ports and shows the remote host name in parentheses after the address, unless
+`-n`. The CSV row has the addresses as numbers, the ports in columns of their own, in decimal, the
+creation time in UTC and the remote host name last. The endpoint, process and creation-time text is
+`services` `network_text.h`, which the Network tab shares; `network_output.h` holds only the line
+and CSV forms.
 
 ## qi capture
 
 `CaptureCommand` runs `qi capture` over a `controllers::CaptureController`: it starts the capture,
 stops it after `--seconds` of recording or at Ctrl+C, and then exports it to the `-o` file. It
 prints to stderr only: a line once recording has started, a progress line every 10 s, and at the end
-the counts, what was discarded, the events lost with each reason that lost any, and the file. Its
-words are in the string table (`LoadCaptureTexts`).
+the counts, what was discarded, the events lost with each reason that lost any, and the file.
 
-With `--load` it loads the capture file in place of recording: a line that it reads the file, then
-the same lines from the counts on and the CSV file. In an elevated process a line before them says
-that a load needs no administrator rights. `apps/qi/capture_run.cpp` then runs no probe,
-enables no privilege and leaves ETW sessions alone.
+With `--load` it loads the capture file in place of recording and prints the same lines from the
+counts on. In an elevated process a line says that a load needs no administrator rights.
+`apps/qi/capture_run.cpp` then runs no probe, enables no privilege and leaves ETW sessions alone.
 
 | Event | Effect |
 |---|---|
 | Ctrl+C or Ctrl+Break before recording has started, or during a load | The start or the load is canceled; exit code 1 |
-| The load fails | A line with the reason; exit code 1. For another format, another version, damage, size, memory, a missing or open file and denied access it says what to do (`CaptureLoadFailure`); the section and the offset are in the log. The `-o` file is checked first, and its problem is told as for a start |
+| The load fails | A line with the reason; exit code 1. The section and the offset of damage are in the log. The `-o` file is checked first |
 | The first one while recording | The recording stops and the file is written |
 | One during the write, the first | A line states that another one cancels the write |
 | A second one; the console closes | `Workers::Shutdown`: the sessions end, no file is written. Exit code 1; at a console close Windows sets 0xC000013A. |
 | Logoff, system shutdown | Windows ends `qi.exe` without an event (Documented, `HandlerRoutine`: only services receive one). The sessions outlive it until the next `etw::CleanStale` |
 | The existing `-o` file cannot be replaced | A line that names the file written beside it; exit code 0 |
 | Another program holds the finished file for 5 s, or no name beside the `-o` file can be had | A line that names it by its temporary name, `<file>.<8 digits>.tmp`, and says that it is complete; exit code 0 |
-| The start or the write fails | A line with the reason; exit code 1. For a missing folder, a file that is read-only or open, denied access, a full disk or one that allows no file this large, and a CSV file of a loaded capture that would leave too little space free (with the sizes) it says what is wrong with the `-o` file and what to do |
+| The start or the write fails | A line with the reason; exit code 1. Where the user can put the `-o` file right, it says what to do |
 | The capture ends by itself, or its stop is incomplete | A line with the reason; the file is written; exit code 0 |
 | The stop fails | A line with the error; the file is written; exit code 0 |
 
@@ -108,9 +97,7 @@ quotes it where needed.
 
 ## Testing
 
-The `*OutputTest` classes cover the text and CSV of each command, the `*CommandTest` classes its
-arguments, exit codes and Ctrl+C. `CaptureProcessTest` (`admin`) runs `qi.exe capture` as an
-elevated process.
+`CaptureProcessTest` (`admin`) runs `qi.exe capture` as an elevated process.
 
 Four ctest scripts run `qi.exe` itself:
 

@@ -25,16 +25,11 @@ image fails with an `Error` naming the structure and its offset, never a read ou
 | `ReadVersionResource` | The bytes at `FindVersionRange`, at most 64 KiB | As `FindVersionRange` |
 | `ParseVersionResource` | `VS_FIXEDFILEINFO` (nullopt when the root has none) and every `StringFileInfo` table: language, code page and strings in resource order | `kErrorInvalidData` (13): a block length outside its parent, a key with no NUL, a zero-length child, a root key other than `VS_VERSION_INFO` |
 
-An RVA is read only inside one section's file data (`PointerToRawData`, `SizeOfRawData`): bytes a
-section has only in memory are not in the file. Export names are bounded twice: the name table must
-fit in that data, and the bytes copied stop at the file's size, since every name RVA can point at
-one 4,095-byte name. The resource walk reads three levels (type, name, language) and stops, so an
-entry that points back at a directory cannot loop.
-
-A `String` value's `wValueLength` is taken in characters whatever its `wType`, cut at the block's
-end and at the first NUL: resource compilers write it in bytes or characters, with or without the
-NUL. A `StringTable` whose key is not eight hex digits is skipped, as are blocks other than
-`StringFileInfo`.
+An RVA is read only inside one section's file data: bytes a section has only in memory are not in
+the file. Export names must be bounded by the file's size too, since every name RVA can point at one
+4,095-byte name. The resource walk must stop after its three levels, so an entry that points back at
+a directory cannot loop. A `String` value's length is taken in characters whatever its `wType`,
+since resource compilers write it in bytes or characters.
 
 ### Debug information
 

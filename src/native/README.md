@@ -14,9 +14,7 @@ process or thread open, a handle copy and network code outside `src/native/src`,
 
 Headers under `include/qi/native/` use QInternals and standard C++ types only (Semgrep rule
 `public-headers-qinternals-types`). A failure the caller handles is a `qi::Result<T>` carrying the
-Win32 error or NTSTATUS and the call that returned it. Three calls report less: `WriteStandard`
-returns false, `QueryDriveDevices` leaves out a letter whose query fails, and `LocalTimeNow` returns
-zeros.
+Win32 error or NTSTATUS and the call that returned it.
 
 | Header | Purpose and caller requirement |
 |---|---|
@@ -87,22 +85,16 @@ can hang the process.
 
 ## Endpoint tables
 
-`ReadEndpointTable` reads one of four tables: `GetExtendedTcpTable` with `TCP_TABLE_OWNER_MODULE_ALL`
-or `GetExtendedUdpTable` with `UDP_TABLE_OWNER_MODULE`, for IPv4 or IPv6. These calls, the owner
-lookups, `GetNameInfoW` and `DnsQueryEx` are documented: static imports, no probe.
+`ReadEndpointTable` reads one of the four owner-module tables, TCP or UDP, IPv4 or IPv6. These
+calls, the owner lookups, `GetNameInfoW` and `DnsQueryEx` are documented: static imports, no probe.
+A reply shorter than its header, or whose row count passes its end, fails with `ERROR_INVALID_DATA`.
 
-- The buffer is a `std::vector<std::byte>`, whose allocation meets the rows' alignment
-  (`static_assert`). On `ERROR_INSUFFICIENT_BUFFER` it grows, up to 64 MiB.
-- The decoders (`src/endpoint_decoders.h`) copy each row out of the reply; a reply shorter than its
-  header, or whose row count passes its end, fails with `ERROR_INVALID_DATA`.
-- `ReadOwnerModule` rebuilds the row with its `OwningModuleInfo` and calls
-  `GetOwnerModuleFrom*Entry` (`TCPIP_OWNER_MODULE_INFO_BASIC`).
-- `LookUpHostName` (`NI_NAMEREQD`) cannot be canceled and can send a NetBIOS request to the address
-  itself, so callers use it for own-network addresses only. `PortServiceName` passes no host buffer,
-  so it reads the local services database only (assumed). Both need a started `Winsock`.
-- `QueryDnsHostName` sends one PTR query through `DnsQueryEx` and waits for its callback, a bound or a
-  stop token. After `DnsCancelQuery` it still waits for the callback, since the query writes to the
-  caller's frame until then. Its options:
+- `LookUpHostName` cannot be canceled and can send a NetBIOS request to the address itself: use it
+  for own-network addresses only. `PortServiceName` reads the local services database only
+  (assumed). Both need a started `Winsock`.
+- `QueryDnsHostName` sends one PTR query, with options against asking the address itself. After
+  `DnsCancelQuery` it must still wait for the callback, since the query writes to the caller's frame
+  until then. Its options:
 
 | Option | Effect |
 |---|---|
@@ -115,21 +107,13 @@ lookups, `GetNameInfoW` and `DnsQueryEx` are documented: static imports, no prob
 ## System totals
 
 `system_totals.h` reads the inputs of the Processes tab's Disk and Network totals through documented
-calls, with no elevation and no probe (`cfgmgr32` and `iphlpapi` imports).
+calls, with no elevation and no probe. Call it on a worker.
 
-- `DiskCounters` keeps the list of present `GUID_DEVINTERFACE_DISK` interfaces, not handles, so a
-  removable disk can be ejected between reads. It lists them on the first `Read` and once
-  `kDiskRelist` (10 s) has passed, so an added or removed disk shows. Each `Read` opens each listed
-  disk with access 0 and `FILE_SHARE_READ | FILE_SHARE_WRITE`, sends `IOCTL_DISK_PERFORMANCE` and
-  closes it, returning `IdleTime` and `QueryTime` with the interface path as the disk's identity.
-  A disk that fails to open or read is left out of that read and does not start a listing; only a
-  failed listing is an error.
-- `WindowsDiskDevices` is the listing and per-disk read behind the `DiskDevices` seam
-  (`CM_Get_Device_Interface_ListW`).
-- `ReadAdapters` copies each `GetIfTable2` row (`wil::unique_mib_iftable` releases the table): LUID,
-  octets each way, type, up, connected, and the hardware and filter flags. The table has one row per
-  filter layer as well as per adapter; the snapshot's delta selects the rows. A call takes
-  milliseconds: make it on a worker.
+- `DiskCounters` keeps the list of present disks (listed again every `kDiskRelist`, 10 s), not
+  handles, so a removable disk can be ejected between reads. A disk that fails to open or read is
+  left out of that read; only a failed listing is an error.
+- `ReadAdapters` gives one row per filter layer as well as per adapter; the snapshot's delta selects
+  the rows.
 
 ## Standard streams
 
@@ -182,16 +166,13 @@ value its API returns.
 A class in a public header cannot hold a WIL type: `ProcessHandle`, `KernelEvent`, `RestartEvent`
 and `OwnedThreadHandle` keep the handle and close it in their destructors.
 
-`wil::unique_handle` and `wil::unique_hfile` both treat null and `INVALID_HANDLE_VALUE` as empty, so
-neither releases a failed call's result; a `ptr == nullptr` check on a `CreateFileW` result still
-misses the failure. Only this library and its tests create ETW handles: `src/etw_owner_access.h`
-wraps one in its owner.
+`wil::unique_handle` and `wil::unique_hfile` both treat null and `INVALID_HANDLE_VALUE` as empty; a
+`ptr == nullptr` check on a `CreateFileW` result still misses the failure. Only this library and its
+tests create ETW handles.
 
-Core targets compile with `NOUSER`, under which WIL's `wil/resource.h` does not compile as shipped.
-`qi_apply_core_definitions` (`cmake/QiFlags.cmake`) defines `__WIL__WINUSER_` and
-`RESOURCE_SUPPRESS_STL` so that its window owners are skipped. Core targets therefore have no
-`wil::shared_*` or `wil::weak_*` owner, and no `wil::com_ptr` or COM initialization owner, since COM
-headers do not compile under `NOUSER` either.
+Core targets compile with `NOUSER`, under which `qi_apply_core_definitions` (`cmake/QiFlags.cmake`)
+makes WIL skip its window owners. Core targets therefore have no `wil::shared_*`, `wil::weak_*` or
+`wil::com_ptr` owner and no COM initialization owner.
 
 ## Scoped token state
 
@@ -199,21 +180,16 @@ headers do not compile under `NOUSER` either.
 otherwise the process token. The destructor restores the privilege's earlier state in that token, so
 it can run on any thread. A token without the privilege fails with `ERROR_NOT_ALL_ASSIGNED`.
 
-Scopes in one token must end in reverse order: each restores the state it found, so an outer scope
-that ends first disables the privilege under an inner one. The process token has one scope per
-privilege, held by the program's entry point for the process life (`SeDebugPrivilege`).
-`qinternals.exe` enables `SeDebugPrivilege` in its start-up task, and `qi.exe` in the start-up of
-`qi handles`, `qi modules` and `qi network` (not `--version`), so an elevated run opens processes
-whose security descriptor does not admit Administrators and reads the kernel drivers' bases. An
-unelevated token does not hold it: `qi modules` then lists what `PROCESS_QUERY_LIMITED_INFORMATION`
-and `PROCESS_VM_READ` reach. A narrower
-scope runs inside a `ScopedImpersonation` on its own thread.
+Scopes in one token must end in reverse order: an outer scope that ends first disables the privilege
+under an inner one. The process token has one scope per privilege, held by the program's entry point
+for the process life: `SeDebugPrivilege`, which `qinternals.exe` enables in its start-up task and
+`qi.exe` in the start-up of `qi handles`, `qi modules` and `qi network`. An unelevated token does
+not hold it. A narrower scope runs inside a `ScopedImpersonation` on its own thread.
 
-`ScopedImpersonation::Self` gives the calling thread a copy of the process token
-(`ImpersonateSelf`), so a `ScopedPrivilege` inside it changes that thread only.
-`RevertToSelf` acts on the calling thread, so the object must be destroyed on the thread that
-created it; destruction on another thread terminates the process. Nesting is not supported:
-the inner revert ends the outer impersonation.
+`ScopedImpersonation::Self` gives the calling thread a copy of the process token, so a
+`ScopedPrivilege` inside it changes that thread only. Destroy it on the thread that created it:
+destruction on another thread terminates the process. Do not nest: the inner revert ends the outer
+impersonation.
 
 ## Tests
 

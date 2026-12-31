@@ -25,8 +25,7 @@ U+FFFD (`MarkHidden`, `common` `visible_text.h`), so a message cannot forge a se
 escape sequence to a console.
 
 `WarningCount` counts the WARN and ERROR lines an output takes, since `ResetWarnings` (Show Log),
-for the status-bar marker. The one listener runs on the thread that logged, after each such line,
-outside the lock, and must not log at WARN or ERROR.
+for the status-bar marker.
 
 ## Writer thread
 
@@ -39,16 +38,14 @@ a writer stuck in `WriteFile` blocks no other thread. A crash loses the lines st
 | Event | Writer behavior |
 |---|---|
 | File reaches 10 MiB | Close, rename to `<name>.1` replacing it, reopen |
-| Move fails (another program holds the file without delete sharing) | Reopen and keep appending; one WARN until a move succeeds; the next try is 10 MiB later or at the next attach |
-| Reopen refused for sharing (another process took the name) | Reopen as `<program>-<pid>.log`, one WARN |
+| Move fails (another program holds the file) | Keep appending; the next try is 10 MiB later or at the next attach |
+| Another process took the name | Reopen as `<program>-<pid>.log` |
 | Write or reopen fails | File detached, ERROR logged; the ring and stderr go on |
-| The writer throws | File detached, queue dropped, ERROR logged |
 
 Each program must register `Close` as its first `Phase::kRelease` step, so that it runs last. The
 writer then writes what is queued and closes the file; one still running after 500 ms ends the
 process with exit code 70 ([workers README](../workers/README.md#after-step-5)). Lines logged after
-`Close` reach the ring and stderr only. The survivor stacks of a join expiry can therefore be
-missing from the file.
+`Close` reach the ring and stderr only.
 
 Call `WaitWritten`, which waits with a bound until the queue is written, before `WriteDiagnostics`
 reads the file. Never call it on the UI thread.
@@ -86,19 +83,10 @@ arguments after the command are its options (`HandlesArguments`, `ModulesArgumen
 `NetworkArguments`, `CaptureArguments`), with `-d` and `-l` still taken, and for `handles` and
 `modules` one pattern ([Command line](../../docs/command-line.md#usage)). `qinternals.exe` takes
 `--restart-event <name>`, which an [elevated
-restart](../services/docs/shell-services.md#elevated-restart) passes to the new instance and the
-usage line leaves out. A repeated option takes its last value. Anything else, or an option without
-its value, is refused: the program prints the refusal and its usage line to stderr and exits 2.
-These refusals have a problem of their own:
-
-| `UsageProblem` | Command line |
-|---|---|
-| `kMissingValue` | A command's option without its value |
-| `kBadSeconds` | `capture --seconds` without a whole number from 1 to 4,294,967,295 |
-| `kNotOutput` | `capture -o` with a name that ends in neither `.csv` nor `.qic`, in any case |
-| `kNotQic` | `capture --load` with a name that does not end in `.qic` |
-| `kNotCsv` | `capture --load` with an `-o` name that does not end in `.csv` |
-| `kNotWithLoad` | `capture --load` with `--seconds`, `--costly` or `--no-stacks`, in any order |
+restart](../services/docs/shell-services.md#elevated-restart) passes to the new instance. A repeated
+option takes its last value. Anything else, or an option without its value, is refused: the program
+prints the refusal and its usage line to stderr and exits 2. `UsageProblem` lists the refusals.
+`capture --seconds` takes a whole number from 1 to 4,294,967,295.
 
 ## Diagnostics bundle
 
@@ -121,7 +109,7 @@ entries only, stored without compression:
 | `qinternals.conf` | The settings file; left out when missing. A line that has one of `DiagnosticsInput::withheld_keys` (`symbols.server`, from `settings::kWithheldFromDiagnostics`) anywhere, in any letter case, reads `<key>=<set>`, or is left out without a value. Any other line with `://`, and a file with a NUL, reads `<withheld>` |
 | `windows.txt` | The [About facts](../startup/README.md#about-facts) |
 | `probes.txt` | `native::FormatProbeReport` |
-| `capture-statistics.txt` | `CaptureStatistics::Text`: counts, never captured event data; `no capture` in this version |
+| `capture-statistics.txt` | Counts, never captured event data; `no capture` in this version |
 
 A part that cannot be read becomes an entry holding the error.
 
@@ -129,9 +117,6 @@ A part that cannot be read becomes an entry holding the error.
 
 `test/written_log.h` runs the writer on `Workers` as the programs do (`WrittenLog`) and holds
 `FakeLogFiles`, the seam that fails, stalls or parks a write.
-
-`LogTest`, `LogFileTest`, `WriterTest`, `LineFormatTest`, `CommandLineTest` and `DiagnosticsTest`
-cover the sections above; `WriterTest` ends child processes with a stuck writer.
 
 The `cmdline` fuzz target (`fuzz/cmdline`) feeds NUL-separated UTF-16 arguments to the parser for
 both programs.

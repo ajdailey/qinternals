@@ -40,16 +40,16 @@ Below a private folder nothing is resolved by path:
 | `NewFile` | A new file (`FILE_CREATE`) with the security above: a name taken fails, never appends |
 | `ExistingFile` | A file for reading, shared for read only, so nobody writes, renames, replaces or deletes it while it is open; a link, a second hard link or a file another account can write is refused |
 | `RemoveFile` | Deletes by handle (`FileDispositionInfo`); a link goes itself |
-| `PrivateFile::MoveInto` | Renames by handle into another `PrivateFolder`: `NtSetInformationFile` with `FileRenameInformation` and the folder as its root directory. `SetFileInformationByHandle` cannot do it: it makes a relative name a full path first, and a full path beside a root directory is `ERROR_INVALID_PARAMETER`. A target held open fails the rename and stays as it was |
+| `PrivateFile::MoveInto` | Renames by handle into another `PrivateFolder`, with the folder as root directory, which `SetFileInformationByHandle` cannot do. A target held open fails the rename and stays as it was |
 
 The symbol cache uses it: an elevated QInternals must not create, replace or read a file in a folder
 another account controls, as a cache folder such as `C:\Symbols` inherits Authenticated Users Modify
 from the root of the drive. A cache chosen in Options > Symbols is opened with
 `Ancestors::kChecked`. Two caches are not checked above: the default one, under the user's profile,
 and the portable one beside the executable, whose folder an account must not control anyway, since
-it could replace `dbghelp.dll`. A swap of a folder above while a lookup reads the PDB is then left
-to the held handles. That the parent of a held folder cannot be renamed is tested (`FoldersTest`);
-for the folders above it, it is not.
+it could replace `dbghelp.dll`. For these two a swap of a folder above while a lookup reads the PDB
+is left to the held handles: that the parent of a held folder cannot be renamed is tested
+(`FoldersTest`), for the folders above it, it is not.
 
 In a shared cache whose read entry for users covers that folder alone, a file that an elevated run
 adds cannot be read by the same user's later unelevated run: access denied.

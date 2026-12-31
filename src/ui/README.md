@@ -55,18 +55,13 @@ domain state, and the controllers decide every enabled state, a context menu ite
 ## Threading
 
 `Win32Dispatcher` is the `Dispatcher` of `qinternals.exe`: a message-only window on the UI thread.
-`Post`, from any thread, queues a task and posts `WM_APP + 1` unless a wake is pending; a wake runs
-queued tasks for at most 30 ms (`kDrainBudget`) and posts another wake for the rest. After `Close`
-(shutdown step 1), or once the window is gone, every queued and later task is dropped.
+After `Close` (shutdown step 1), or once the window is gone, every queued and later task is dropped.
 
 | Path | Use |
 |---|---|
 | `Post` | A worker's result (services deliveries, the warning watch) |
-| `Defer` (`WM_APP + 4`) | UI work a controller call starts, such as opening Show Log or About: it runs from its own message, never inside the controller call, and opens nothing once the window is ending |
+| `Defer` | UI work a controller call starts, such as opening Show Log or About: it runs from its own message, never inside the controller call |
 | `After` | UI timers: the 1 s launch hold, the 8 s notice, `ModalShells` rechecks |
-
-A `Post` whose wake cannot be posted (the 10,000-message quota) closes the dispatcher with one ERROR
-line.
 
 An exception out of a task, a window message or a `chrome_paint` subclass procedure is logged at
 ERROR and the message gets `DefWindowProcW` (`DefSubclassProc`): a throw must not cross user32's
@@ -79,12 +74,8 @@ logged under that name ([UI task limit](docs/ui-task-limit.md)).
 
 A name, path or description can hold characters that do not show or that turn the text around them.
 The views mark those (U+FFFD, `common` `visible_text.h`) where they give the text to Windows:
-
-| Text | Marked by |
-|---|---|
-| A cell of a list | `SetItemText`, in the list's own buffer, so a row that is painted costs no copy |
-| A string with fields: notices, tooltips, captions, questions | `Format`, for its text arguments |
-| Row descriptions, filter choices, menu items, About | `VisibleText` at the call |
+`SetItemText` for a list's cell, `Format` for its text arguments, `VisibleText` at the call for
+anything else (row descriptions, filter choices, menu items, About).
 
 Copy commands put the exact text on the clipboard.
 
@@ -100,11 +91,8 @@ Copy commands put the exact text on the clipboard.
 The program that opens a folder or a URL is the user's choice in the registry, which any program of
 the user can change. Never start it from an elevated run: it would be elevated too.
 `ExplorerLauncher` reaches the running Explorer through `IShellWindows` and fails, with the notice
-of the command, when none is there. One that does not answer holds the calling thread
-([services](../services/docs/shell-services.md#launcher-calls)). It does not fall back to a start of
-its own.
+of the command, when none is there. It does not fall back to a start of its own.
 
-- Explorer reports no failure to open, so a missing program shows Explorer's own message.
 - A path that holds a quotation mark is refused; in quotation marks a comma stays part of the path.
 - With User Account Control off, Explorer is elevated itself, and so is what it opens.
 - Restart as Administrator starts QInternals' own program and uses `ShellExecuteExW` in both.
@@ -125,33 +113,24 @@ and one about the result of a user action in `WhenReachable`; no window opens ei
 
 ### Keyboard focus
 
-The message loop runs `IsDialogMessageW` for the main window and its dialogs, so Tab moves between
-controls, Enter is `IDOK` and Escape `IDCANCEL`; in the name box of Organize Column Sets, Enter is
-Rename. `Window::OnActivate` gives the focus back to the control that had it, unless it is hidden or
-disabled, itself or through a parent; `DefWindowProcW` would give it to the window, where no control
-gets the keys. The process list has the focus from the
-first activation. A tab change moves the focus off a page it hides and returns it when that tab is
-selected again, except by a click on the tab strip, which keeps the focus.
+The message loop runs `IsDialogMessageW` for the main window and its dialogs. `Window::OnActivate`
+gives the focus back to the control that had it, unless it is hidden or disabled, itself or through
+a parent; `DefWindowProcW` would give it to the window, where no control gets the keys.
 
 ## Options > Symbols
 
-`SymbolsDialog`, modal, holds the server's URL with Microsoft's Server, which fills in
-`https://msdl.microsoft.com/download/symbols`, and the cache folder with Browse (the shell's folder
-chooser, owned by the dialog, opened at the cache field's folder) and Open; then Test, Stop, Clear
-Cache, OK and Cancel. A refused choice, and each result, shows in the line under the note, a live
-region a screen reader reads when it changes; a field change clears it, and OK with a refused
-choice keeps the dialog open. The fields and the result line have accessible names. Test, Clear
-Cache and Open run on workers; the dialog stays usable, and the busy cursor shows while they run.
-Browse runs the shell's chooser on the UI thread, from a message of its own outside the timed
-`WM_COMMAND` task, as a context menu runs: its message loop is the user's time. Closing the dialog
-cancels a Test. The window's end stops the controller and destroys the dialog.
+`SymbolsDialog`, modal, holds the server's URL, the cache folder and the commands on them. A refused
+choice, and each result, shows in one line, a live region a screen reader reads when it changes; OK
+with a refused choice keeps the dialog open. Test, Clear Cache and Open run on workers; the dialog
+stays usable, and the busy cursor shows while they run. Browse runs the shell's chooser on the UI
+thread, from a message of its own outside the timed `WM_COMMAND` task, since its message loop is the
+user's time.
 
 ## Busy cursor
 
 `BusyCursor` shows `IDC_APPSTARTING` over the main window and every dialog while the controllers'
-summed busy count is above zero or the 1 s launch hold runs, and over a window a modal disabled
-while the pointer moves (a click keeps the beep). Background work (the app-mode read) shows in the
-status row's count instead.
+summed busy count is above zero or the 1 s launch hold runs. Background work shows in the status
+row's count instead.
 
 ## Ordered shutdown
 

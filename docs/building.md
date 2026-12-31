@@ -184,10 +184,8 @@ runs, or the shell is not elevated), the lane runs untraced: a stall fails its t
 `gui-stalls` tests its scripts, then runs `scripts\gui_stalls.py` on the trace:
 
 - A stall passes when at most 100 ms remain after its first-show time and the UI thread's GPU waits
-  are subtracted ([Stall check](../src/ui/docs/testing.md#stall-check)). Each stall is printed with
-  its remainder and its GPU wait time; a failing one also with the stack of its longest other wait.
+  are subtracted ([Stall check](../src/ui/docs/testing.md#stall-check)).
 - For each GDI count that moved, it lists the objects whose ownership by the process changed.
-- With events dropped from the trace, fewer waits can be subtracted, and the summary says so.
 
 The dump takes about 0.3 GB for each second of the trace it covers; `--max-seconds S` bounds it, and
 a stall it leaves out fails. A pass with no GDI drift deletes the trace, unless a stall passed only

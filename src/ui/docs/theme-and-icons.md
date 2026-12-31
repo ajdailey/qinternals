@@ -13,8 +13,8 @@ closes an open pop-up menu (`EndMenu`), whose separators would keep the old side
 |---|---|---|
 | Title bar | `DWMWA_USE_IMMERSIVE_DARK_MODE` set, then a `SWP_FRAMECHANGED` redraw | Cleared, same redraw |
 | Buttons, list boxes, multi-line edits, tooltips | `DarkMode_Explorer`, after `AllowDarkModeForWindow` | `SetWindowTheme` with no name |
-| Disabled push buttons' text | Repainted `#808080` after the theme draws it `#cccccc` (`SetDisabledButtonText`, a custom-draw subclass on the button's parent: the top-level window, a page or the banner; for the buttons `MarkPushButton` marked when the theme was applied) | The theme's |
-| `WS_EX_CLIENTEDGE` edits (the facts box, Show Log, the process filter) | Outer ring `#555555`, inner the field color, over the theme's near-white border after `WM_NCPAINT` and `WM_PRINT` (`SetEditBorder`) | The theme's client edge (2 px) |
+| Disabled push buttons' text | Repainted `#808080` after the theme draws it `#cccccc` (`SetDisabledButtonText`, on the button's parent, for the buttons `MarkPushButton` marked) | The theme's |
+| `WS_EX_CLIENTEDGE` edits (the facts box, Show Log, the process filter) | Painted over the theme's near-white border (`SetEditBorder`) | The theme's |
 | Single-line edits, combo boxes | `DarkMode_CFD` | `SetWindowTheme` with no name |
 | List views | `DarkMode_Explorer` | `SetWindowTheme` with no name |
 | List headers | `DarkMode_ItemsView`, the text set in custom draw | `SetWindowTheme` with no name |
@@ -50,13 +50,8 @@ their own image list (`HandleImages`) for the lower pane.
 Once prepared it creates nothing on use, so the UI thread only swaps handles:
 
 - the start-up worker prepares the cache and the window's own icons at the system DPI;
-- for another size (a scale changed since sign-in, or `WM_DPICHANGED`), a CPU worker prepares one
-  (`MainWindow::RequestIcons`). The window keeps the old cache until the new one arrives and its
-  handles are applied; the fonts and layout change at once.
-
-A result older than the latest request, or arriving after the window ended, is destroyed unused. The
-window's end cancels every build not finished, and a build that sees the stop destroys its cache on
-the worker.
+- for another size, a CPU worker prepares one (`MainWindow::RequestIcons`). The window must keep the
+  old cache until the new one's handles are applied.
 
 Icons and bitmaps are bound to no thread (Microsoft Learn "User Objects" and "GDI Objects").
 Microsoft documents no thread rule for image lists; creating and destroying one on another thread

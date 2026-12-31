@@ -38,10 +38,7 @@ reports a dispatcher thread that stalls. Semgrep rule `threads-through-workers` 
 | `qi-timer` | The first `Every` | Shutdown step 1 |
 | `qi-watchdog` | `DispatchWatchdog`, in `qinternals.exe` under `-d debug` or finer | Shutdown step 2 |
 
-A pool starts a thread when its queued tasks outnumber its idle and starting threads, up to its
-size. A thread whose task returned is joined only once its handle is signaled: a join that waits on
-`DLL_THREAD_DETACH` can wait on the loader lock, and `Submit` can run on the UI thread. Each thread
-names itself with `SetThreadDescription`; threads that libraries start (COM, Winsock,
+Each thread names itself with `SetThreadDescription`; threads that libraries start (COM, Winsock,
 `WinVerifyTrust`, the console control handler) carry no `qi-` name.
 
 ## Tasks
@@ -60,10 +57,9 @@ task wrapper sets the `OperationStatus`:
 | `kRefused` | Submitted after the shutdown began |
 
 `Priority::kLazy` runs an I/O-pool task in `THREAD_MODE_BACKGROUND_BEGIN`, ended by the wrapper.
-Such a thread has priority 4 and gets little processor time while other processes use every
-processor, so the shutdown's joins raise the threads they wait for to normal priority
-(`native::RaiseToNormalPriority`). `Every` skips a period while the previous run is queued or
-running.
+Such a thread gets little processor time while other processes use every processor, so the
+shutdown's joins raise the threads they wait for to normal priority. `Every` skips a period while
+the previous run is queued or running.
 
 The pool queues and the `ConsoleDispatcher` queue have no bound: `Config` limits threads only, so a
 caller that submits without end must limit itself.
@@ -73,10 +69,9 @@ caller that submits without end must limit itself.
 task under it, and `ConsoleDispatcher` ignores it. A controller takes a `Generation` value when it
 starts an operation and applies a dispatched result only while that value is current.
 
-`DispatchWatchdog` posts a probe (`watchdog probe`) through a `Dispatcher` every 250 ms from
-`qi-watchdog`, one at a time. A probe still queued after 100 ms is a stall: the watchdog captures
-the stack of the thread that drains the dispatcher while it is stalled ([Survivor
-stacks](#survivor-stacks)) and logs it at WARN, then logs the delay when the probe runs.
+`DispatchWatchdog` reports a stall, a task that waits over 100 ms in its dispatcher's queue: it logs
+the stack of the thread that drains the dispatcher ([Survivor stacks](#survivor-stacks)) and then
+the delay, both at WARN.
 
 ## Terminable worker
 
@@ -87,22 +82,17 @@ call, since the deadline is armed once: a second `Run` does not run and fails th
 
 The deadline (default 250 ms; a call can shorten its own) starts when the call enters `InCall::Run`.
 Past it the thread is ended with `TerminateThread`, a replacement thread starts, INFO is logged and
-the call returns `kAbandoned`. The wait for the thread's end is 250 ms: a thread inside a kernel
-call that does not return runs on until it does, outside the join, and the worker keeps what the
-call writes to (`written`) until then. At 256 such threads no replacement starts, and each later
-call is `kRefused` until one has ended. A worker destroyed before such a thread ends does not free
-what it writes to. A call that has not entered is never ended, however long it runs: a thread in
-start-up can hold the loader lock, and ending it hangs every later thread start.
-
-`Run` enters and leaves with a compare-and-swap on the call state, and the caller ends the thread
-only after winning that swap. A thread that leaves after the caller won parks in `Leave` until it is
-ended, so it is never ended holding a lock.
+the call returns `kAbandoned`. A thread inside a kernel call that does not return runs on until it
+does, outside the join, and the worker keeps what the call writes to (`written`) until then. At 256
+such threads no replacement starts, and each later call is `kRefused` until one has ended. A call
+that has not entered is never ended, however long it runs: a thread in start-up can hold the loader
+lock, and ending it hangs every later thread start.
 
 `CallSteps` runs a function that makes many system calls and allocates between them, such as a walk
 of another process's memory. Each call goes through `Steps::Run`, which has the deadline for itself;
 the thread is ended only inside one. What `Steps::Run` wraps has the same rules as above. A thread
-ended there leaks what the function holds. After a stop, or 5 s of calls in all, `Steps::Run` makes
-no more of them and fails, and the function returns. Calls run one at a time.
+ended there leaks what the function holds, so it must hold little. After a stop, or 5 s of calls in
+all, `Steps::Run` fails without a call. Calls run one at a time.
 
 ### Reads of other processes
 
@@ -110,10 +100,10 @@ A read of another process's memory waits for a page as long as the page's provid
 a file on a server, or a page another program supplies. `ReadProcessMemory` and the command line
 query of another process therefore run through a `ProcessReads`. `BoundedProcessReads` runs them on
 a terminable thread with 1 s a system call (250 ms for the capture's command lines). A process whose
-read was given up is not read again for 60 s, at most 1,024 processes at a time. Each read given up
-is one INFO line. `DirectProcessReads` runs them on the calling thread, for this process and its own
-children. A failure for which `WasGivenUp` holds says nothing about the memory: do not report it as
-a difference or an unreadable page.
+read was given up is not read again for 60 s, at most 1,024 processes at a time.
+`DirectProcessReads` runs them on the calling thread, for this process and its own children. A
+failure for which `WasGivenUp` holds says nothing about the memory: do not report it as a difference
+or an unreadable page.
 
 ## Shutdown
 
@@ -128,11 +118,10 @@ the trigger at INFO and runs:
 | 4 Stop sessions | - | `Phase::kStopSessions` |
 | 5 Release | Run the [release work](#release-work) | `Phase::kRelease`; the log, registered first, runs last |
 
-Each step is logged at DEBUG. Registered steps of a phase run in reverse order of registration;
-a step that throws is logged at ERROR and the shutdown continues. `phase_began` lets the steps of a
-phase share one bound, as the session locks of step 4 do. A terminable call blocked at
-shutdown is ended at its own deadline by the task waiting on it, and no replacement starts. The join
-bound includes that deadline, so it must be shorter.
+Registered steps of a phase run in reverse order of registration; a step that throws is logged at
+ERROR and the shutdown continues. A terminable call blocked at shutdown is ended at its own deadline
+by the task waiting on it, and no replacement starts. The join bound includes that deadline, so it
+must be shorter.
 
 A later `Shutdown` call on the thread running the shutdown (from a registered step) returns at
 once. A later call on another thread waits until the first has finished: a console handler and
@@ -173,14 +162,12 @@ A `DedicatedAbandonable` thread left running is blocked in a call that cannot be
 terminated, such as `LookupAccountSidW` waiting on a domain controller. `main` returns and the
 process exit ends the thread.
 
-The task must hold what it uses by `shared_ptr`. The thread holds the thread registry and a
-forwarding log sink the same way, so the call returning during static destruction touches no freed
-object. Its lines after the shutdown has left it are dropped.
+The task must hold what it uses by `shared_ptr`. Its lines after the shutdown has left it are
+dropped.
 
 ### Join expiry
 
-The join waits on each thread's handle, not on its task returning. When a `qi-` thread has not
-exited at the bound, the shutdown:
+When a `qi-` thread has not exited at the bound, the shutdown:
 
 1. logs WARN for each survivor with its name, its task and its stack;
 2. runs steps 4 and 5;
@@ -197,33 +184,27 @@ not the total.
 
 At a console close (`CTRL_CLOSE_EVENT`) and at `WM_ENDSESSION`, Windows can end the process after
 about 5 s (Documented), so `Config::system_end_join_bound` (3 s) leaves 2 s for the stack captures
-and step 4. `CTRL_LOGOFF_EVENT` and `CTRL_SHUTDOWN_EVENT` reach services only (Documented,
-`HandlerRoutine`): Windows ends an interactive `qi.exe` at logoff without an event.
+and step 4.
 
 ### Survivor stacks
 
 `native::StackWalker` reads the stack with the survivor suspended. Between `SuspendThread` and
 `ResumeThread` it calls only `GetThreadContext` and `RtlVirtualUnwind`, into buffers allocated
 beforehand, and the walk takes no lock: a suspended thread can hold the heap lock, and an allocation
-would then deadlock. An exception during the walk ends it, and the WARN says so.
+would then deadlock.
 
 Each frame's function table entry comes from the module list (`native::ModuleMap`) read before the
 suspend. Do not use `RtlLookupFunctionEntry`: it can take the loader's function-table lock (assumed,
-not measured). Frames are logged as `module+0xoffset`, or `0x<address>` outside the module list.
+not measured).
 
 The survivor WARN, the `DispatchWatchdog` stall and the test hang watchdog take their capture from
-`native::MakeStackCapture`. In an x64 build on an ARM64 host it is `UnavailableStackCapture`, and
-each prints its error in place of the frames: "stack capture unavailable under emulation; use the
-ARM64 build" ([native README](../native/README.md#stack-capture)).
+`native::MakeStackCapture`. In an x64 build on an ARM64 host each prints in place of the frames that
+none is available ([native README](../native/README.md#stack-capture)).
 
 ## Testing
 
-`WorkersTest`, `ThreadRegistryTest`, `ShutdownPriorityTest`, `TaskWrapperTest` and `PoolTest` cover
-the pools and tasks; `TerminableTest`, `ProcessReadsTest` and `AbandonableTest` the calls that can
-block; `ShutdownTest`, `ReleaseWorkTest` and `LifecycleTest` the shutdown; `StackCaptureLockTest`,
-`DispatchWatchdogTest` and `HangWatchdogTest` the stack captures. Under ASan, a genuine error in a
-reused stack range of a terminated thread can end as "CHECK failed: asan_thread.cpp:404" instead of
-a normal report.
+Under ASan, a genuine error in a reused stack range of a terminated thread can end as "CHECK failed:
+asan_thread.cpp:404" instead of a normal report.
 
 Under emulation (`test_support::RunsEmulated`), `ShutdownTest`, `DispatchWatchdogTest`,
 `HangWatchdogTest` and `StackCaptureLockTest` assert the unavailable result and no frames.
