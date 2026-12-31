@@ -1,9 +1,19 @@
 # Network tab
 
-`NetworkPage` renders `NetworkController` ([controllers
-README](../../controllers/README.md#networkcontroller)): the rows (`services::NetworkRows`), the
-names looked up so far, the counts of the counters session and the state. The session is shared with
-the Processes tab's Network column ([Counters](../../services/docs/counters.md)):
+The Network tab of [`ui`](../README.md): its page, columns, marks and commands.
+
+`NetworkPage` is the fifth tab's page, made when its tab is first selected, over
+`NetworkController`: the filter row (the edit, Clear, the TCP, UDP and Listening boxes, the row
+count) over an `LVS_OWNERDATA` list. It shows while the tab is selected and the window is not
+minimized (`ShowBoundViews`); hidden, nothing reads the tables and the list does not count. The
+network counters session runs while it or the Processes tab's Network column counts.
+Pause Updates and Update Interval are the Processes tab's, forwarded to the network list, so one
+"Paused" holds both.
+
+`NetworkPage` renders `NetworkController`
+([controllers](../../controllers/docs/network-controller.md)): the rows (`services::NetworkRows`),
+the names looked up so far, the counts of the counters session and the state. The session is shared
+with the Processes tab's Network column ([Counters](../../services/docs/counters.md)):
 switching between the two tabs keeps it and its counts, and "Counters since" names its start. Every
 cell is a lookup in those while the list paints (`network_cells.h`); nothing loads then.
 
@@ -40,7 +50,8 @@ white where that lacks contrast on the fill (`ColorsOver`). `added` and `closed`
 Highlight Colors defaults for a new and an exiting process; Highlight Colors does not change them.
 Under Light a marked row is filled across its whole width before the list draws it, as the
 Processes tab does. A row's UI Automation description names its mark ("new", "changed",
-"closed") and, unelevated or with the session unavailable, the counters' reason.
+"closed"), so color is never the only sign, and, unelevated or with the session unavailable, the
+counters' reason.
 
 ## Status part and notices
 

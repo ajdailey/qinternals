@@ -183,9 +183,9 @@ prefix, or all), its image and mapped-view allocations:
    process list fails the open as an exited process. Without `PROCESS_VM_READ` the walk also reads
    protected processes other than System (Observed on 26300, elevated, 17 of 18). A process whose
    open or walk fails has no rows and its `ModuleProcess::failure`. A walk cut at its
-   [limits](../native/README.md#reading-another-process) keeps its rows, with a failure that says so.
-   Past 1 GiB of rows in all, a process has none, with that failure (1,000 processes with 300 modules
-   each take some 400 MiB).
+   [limits](../native/docs/undocumented-interfaces.md#reading-another-process) keeps its rows, with
+   a failure that says so. Past 1 GiB of rows in all, a process has none, with that failure (1,000
+   processes with 300 modules each take some 400 MiB).
 2. The loader lists (`LoaderWalk`), joined by base: an image in both lists of a WOW64 process is one
    `LoaderMembership::kBoth` row with the native entry's fields. An image whose NT path is the one
    the kernel created the process from (`native::QueryNtImagePath`) is the main image
@@ -241,12 +241,11 @@ elevated, leaves the drivers and sets `ModuleProcess::views` to `kFailed`, with 
 `views_failure`; an incomplete one keeps its rows and sets `kIncomplete`. A complete one that names
 none of System's views, or has none, sets `kNoneNamed`, and the first one in a program run logs a
 WARN with its counts. `ModuleProcess::unnamed_views` counts the views left out for want of a name.
-The Modules tab's status and `qi modules` show both ([services
-README](../services/README.md#moduleservice)). Under a token without administrator
-rights every base is 0 (242 of 242 under a UAC limited token, measured on 26300):
-`native::ReadKernelDrivers` fails with `ERROR_PRIVILEGE_NOT_HELD`, and System has no rows, its
-failure and `drivers_withheld`. A single base of 0 among others gives a row without a path or a
-relocation.
+The Modules tab's status and `qi modules` show both
+([services](../services/docs/module-service.md)). Under a token without administrator rights every
+base is 0 (242 of 242 under a UAC limited token, measured on 26300): `native::ReadKernelDrivers`
+fails with `ERROR_PRIVILEGE_NOT_HELD`, and System has no rows, its failure and `drivers_withheld`. A
+single base of 0 among others gives a row without a path or a relocation.
 
 ## Endpoint snapshot
 
@@ -318,7 +317,7 @@ closed rows.
 How often this marks a process wrongly or misses one is not measured over a broad set of programs.
 Not detected: .NET Framework 2.0 to 3.5 (`mscorwks.dll`), a Native AOT runtime in a module other than
 the main image, and a runtime loaded after the last check
-([controllers README](../controllers/README.md#dotnettracker)).
+([controllers](../controllers/docs/processes-controller.md#dotnettracker)).
 
 The result is true, false, or an error when no evidence was found and a read failed, so a process
 that refuses `PROCESS_VM_READ` is unknown, not "not .NET". The check holds a handle whose create

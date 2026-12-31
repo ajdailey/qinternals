@@ -63,8 +63,8 @@ A `Stop` that fails (out of memory) and leaves the capture running ends no updat
 
 `Export` writes the store view taken when it is called, as a [capture
 file](../../capture/docs/qic-format.md) when the name ends in `.qic`, in any case, and as
-[CSV](../../capture/README.md#csv-export) otherwise. So a running capture, a clear and a stop leave
-its rows as they were. When the target cannot be replaced, the file is kept beside it as
+[CSV](../../capture/docs/saved-files.md#csv-export) otherwise. So a running capture, a clear and a
+stop leave its rows as they were. When the target cannot be replaced, the file is kept beside it as
 `<name> (2).csv` or the next free name, and `ExportedFile::path` has that name. When another program holds
 the finished file for 5 s, or no name up to `<name> (999).csv` can be had, it stays under its temporary
 name, `<file>.<8 digits>.tmp`, with `ExportedFile::held` set.
@@ -83,7 +83,7 @@ disk or a used-up quota, which is then the error. An error of the rows is not tr
 
 A canceled or failed export leaves the target as it was and deletes the temporary file. A process
 that Windows ends first leaves that file; so does another program that keeps it open, which is logged
-([native](../../native/README.md#files-and-folders)).
+([native](../../native/docs/files.md)).
 
 A capture file also gets the program's version, the Windows version, the architecture, the zone
 offset of the capture's start and, of the path map's names, those its paths use.

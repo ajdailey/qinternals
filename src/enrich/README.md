@@ -5,8 +5,9 @@ sign of a file, `SymbolEngine` names addresses through the `dbghelp.dll` and `ms
 beside the programs, `SymbolDownloader` fetches PDBs from a symbol server into a cache, and
 `AddressNames` looks up the host names of IP addresses. A core library over `native`, `workers`,
 `paths`, `pe` and the `snapshot_model` values. The trust, catalog, DbgHelp and WinHTTP calls are in
-`native` ([Signatures](../native/README.md#signatures), [Symbol
-session](../native/README.md#symbol-session), [HTTPS GET](../native/README.md#https-get)).
+`native` ([Signatures](../native/docs/signatures.md), [Symbol
+session](../native/docs/symbols.md#symbol-session), [HTTPS
+GET](../native/docs/symbols.md#https-get)).
 
 `file_facts.h` and `address_name.h`, the values a controller may use (`FileFacts`, `Signature`,
 `Verdict`, `VersionFacts`, `PackedSign`, `AddressName`), are the model library `enrich_model`.
@@ -311,12 +312,12 @@ A caller uses the answer and never asks which it holds. There is no fallback to 
 `dbghelp.dll`: with a DLL missing or changed, symbols are unavailable.
 
 Each entry point calls `OpenEarlySession` before it starts a thread. With the Windows Kits feedback
-setting on, it opens the session there, hiding the setting from `dbghelp.dll` ([native
-README](../native/README.md#windows-kits-feedback-setting)), and the engine logs that at INFO. With
-the setting off it returns `FeedbackOff`, and the start-up worker reads the setting again before it
-opens the session: when it has been turned on meanwhile, symbols are unavailable with that reason,
-since other threads run and it cannot be hidden. A setting turned on while the DLLs load is not
-seen.
+setting on, it opens the session there, hiding the setting from `dbghelp.dll`
+([native](../native/docs/symbols.md#windows-kits-feedback-setting)), and the engine logs that at
+INFO. With the setting off it returns `FeedbackOff`, and the start-up worker reads the setting again
+before it opens the session: when it has been turned on meanwhile, symbols are unavailable with that
+reason, since other threads run and it cannot be hidden. A setting turned on while the DLLs load is
+not seen.
 
 `info()` holds the folder and the two file versions, or the reason. About,
 `qi --version` and the diagnostics bundle show it ([startup README](../startup/README.md#about-facts)).
@@ -352,11 +353,11 @@ Options > Symbols' Test.
 |---|---|
 | Server | `https://` only, without user information, query or fragment (`CheckServerUrl`) |
 | Request | `GET <server>/<name>/<key>/<name>`, user agent `QInternals/<version>`; no `index2.txt`, compressed `.pd_` or `file.ptr`, so a 404 is "not on the server" |
-| Transport | `HttpsGet` ([native](../native/README.md#https-get)): the system's proxy, no credentials, `https://` redirects only, the limits there |
+| Transport | `HttpsGet` ([native](../native/docs/symbols.md#https-get)): the system's proxy, no credentials, `https://` redirects only, the limits there |
 | Check | The download goes to `qi-download-<pid>-<n>.partial` in the cache folder, created new, and is renamed by handle into the layout only once `pe::IsPdbFor` holds; otherwise it is deleted and the failure is `ERROR_INVALID_DATA`, logged at WARN. A PDB found in the cache is checked the same way before it is used; another PDB under its key is deleted and downloaded again |
 | One at a time | One transfer per downloader; a request for a PDB a running or queued request is fetching, with the same config, joins it |
 | Cancel | `Cancel(id)` answers that request at once; a transfer no other request waits for stops, and its partial file is deleted |
-| Cache folder | A full drive path without `;` (`CheckCacheFolder`), opened as a `native::PrivateFolder` ([native](../native/README.md#private-folders)): a missing one is created owner-only; an existing one keeps its security but is refused, with the reason, when another account owns it or can write in it. A chosen one (`SymbolServerConfig::chosen`) is refused too when another account can rename a folder above it, and a run as administrator creates a missing one only below a folder of the user (`native::CheckFolderOfUser`, `ERROR_CANNOT_MAKE`). In an existing chosen folder that is not the user's, a run as administrator gives what it adds that folder's security. Every folder and file below it is created and opened by handle, a junction or link refused at each level |
+| Cache folder | A full drive path without `;` (`CheckCacheFolder`), opened as a `native::PrivateFolder` ([native](../native/docs/private-folders.md)): a missing one is created owner-only; an existing one keeps its security but is refused, with the reason, when another account owns it or can write in it. A chosen one (`SymbolServerConfig::chosen`) is refused too when another account can rename a folder above it, and a run as administrator creates a missing one only below a folder of the user (`native::CheckFolderOfUser`, `ERROR_CANNOT_MAKE`). In an existing chosen folder that is not the user's, a run as administrator gives what it adds that folder's security. Every folder and file below it is created and opened by handle, a junction or link refused at each level |
 | Held for the lookup | `FetchedPdb::hold` keeps the cache folder, the two folders below it and the checked PDB open, the PDB shared for read only, until the lookup that opens it by path returns: the engine holds it across its `Find`, and Test passes it into its lookup's callback, so a stopped Test still holds it until the lookup ends |
 | PDB in use | A PDB held open by a reader (DbgHelp, here or in another QInternals) is not replaced: the rename into place fails with `STATUS_ACCESS_DENIED` or `STATUS_SHARING_VIOLATION`, the downloader reads the cache again and uses the PDB there when it is the one asked for, otherwise fails with `ERROR_SHARING_VIOLATION` ("in use"). Any other rename failure is returned as it is. The partial file is deleted, the PDB in place left whole |
 | Leftovers | `RemoveLeftovers` deletes `qi-download-<digits>-<digits>.partial` files not written for 2 minutes: a transfer writes at least once per receive limit, so a younger one can be another program's download. Other files are never leftovers |
@@ -369,8 +370,8 @@ the call and the status only; `SymbolService` adds the host for the dialog after
 
 The transfer runs in the I/O-pool task `symbol download`. Shutdown step 2 stops its token, which
 stops the transfer: the worker wakes, closes the request handle and returns once WinHTTP reports
-the close, at most 4 s later ([native](../native/README.md#https-get)), so step 3 joins the thread
-within its bound (`TheShutdownEndsTheWaitForASilentServer`). The request waiting
+the close, at most 4 s later ([native](../native/docs/symbols.md#https-get)), so step 3 joins the
+thread within its bound (`TheShutdownEndsTheWaitForASilentServer`). The request waiting
 then gets `ERROR_CANCELLED`; requests still queued are destroyed with the downloader, uncalled.
 Destroy the downloader after the workers' shutdown and after the engine that uses it.
 
@@ -380,7 +381,7 @@ Destroy the downloader after the workers' shutdown and after the engine that use
 beside the test executable. No test here uses the network: the downloads go through a fake
 transport, or to a loopback listener that never answers, and the address names through a fake
 lookup. The online checks are
-[`SignaturesOnlineTest`](../native/README.md#tests) and `SymbolServerOnlineTest`.
+[`SignaturesOnlineTest`](../native/docs/testing.md) and `SymbolServerOnlineTest`.
 
 | Test | Guards |
 |---|---|

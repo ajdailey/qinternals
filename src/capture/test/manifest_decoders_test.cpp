@@ -1,6 +1,6 @@
 // The manifest session's decoders over synthetic events: each operation's fields land where the
-// README's table puts them; a cut payload, a missing field and an event version with no schema are
-// decode failures; events no later stage needs decode to nothing.
+// table of docs/records.md puts them; a cut payload, a missing field and an event version with no
+// schema are decode failures; events no later stage needs decode to nothing.
 
 #include <gtest/gtest.h>
 

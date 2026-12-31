@@ -4,7 +4,7 @@ Real-time and system-logger ETW sessions this process starts, one consumer threa
 the event schema cache, the built-in layouts of the classic kernel events, the event payload reader,
 the `Microsoft-Windows-Kernel-Network` and `Microsoft-Windows-Kernel-Disk` decoders, the map-file
 rundown, and the cleanup of sessions an ended instance left running. A core library over
-[`native`](../native/README.md#etw-calls), which makes every ETW call, and
+[`native`](../native/docs/etw.md#etw-calls), which makes every ETW call, and
 [`workers`](../workers/README.md), which owns the consumer threads. The counters sessions of the
 Network tab and the Processes tab's Network and Disk columns
 ([services](../services/docs/counters.md)), the capture sessions ([capture](../capture/README.md))
@@ -347,4 +347,4 @@ not verified on other builds or on ARM64.
 | `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a stop after a stop by name reads as not running; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; a close after the session's stop drops what is queued; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (`System32\ntdll.dll` on every build; on 26300 also `vertdll.dll` under `System32` and `ntdll.dll` under `SysWOW64`), leaves no session, and prints the Windows build, every count, the keys with two names and System's views with their file keys, without user names (`test_support::RundownReport`); two callers share one rundown |
 
 The `etw_payload` fuzz target, which runs `PayloadReader`, the classic readers and the capture
-decoders, is described in [capture](../capture/README.md#fuzz-targets).
+decoders, is described in [capture](../capture/docs/testing.md#fuzz-targets).

@@ -15,7 +15,7 @@
 
 The folder holds `qinternals.conf`, the `logs` folder and the diagnostics zip. Every read and write
 in it must run under a `Hold` and name a file in the held folder
-([native](../native/README.md#files-and-folders)): it then works in that folder also when a path to it
+([native](../native/docs/files.md)): it then works in that folder also when a path to it
 leads elsewhere by then. Only a writer passes `Create::kIfMissing`, so a run
 that writes nothing (`qi --version` without `-l`) creates nothing.
 
@@ -34,7 +34,7 @@ writes nothing outside the executable's folder.
   different forms (a DOS name and a volume GUID name) count as inside;
 - in a run as administrator, a local application data folder that is neither in the user's profile
   folder nor owned by the user (`native::CheckFolderOfUser`,
-  [native](../native/README.md#files-and-folders)), since the user's registry chooses that folder.
+  [native](../native/docs/files.md)), since the user's registry chooses that folder.
   `Hold` checks this each time, before it creates anything.
 
 `ChooseLocation` runs the last check too, also when the folder cannot be opened, so such a run gets no
@@ -132,7 +132,7 @@ A failed save disables saving for the run only when trying again would fail alik
 
 While saving stays enabled, the first failure is one WARN and the next ones are DEBUG until a save
 succeeds, which is one INFO line. The caller saves again
-([services README](../services/README.md#settings-flush)). Once disabled, `Save` fails without
+([services](../services/docs/shell-services.md#settings-flush)). Once disabled, `Save` fails without
 logging. `Load` reads a file in use, open elsewhere or with a part locked, again every 25 ms until 250 ms have passed, on the worker
 of the start-up. A file it still cannot read disables saving: its choices are unknown, and a save
 would replace them.

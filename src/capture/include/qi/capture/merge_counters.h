@@ -25,7 +25,7 @@ struct MergeCounters {
 };
 
 // The capture's memory outside its store, each part with a bound ("Bounds" in
-// src/capture/README.md).
+// src/capture/docs/bounds.md).
 struct MergeBytes {
   std::size_t window = 0;     // The records held, with their parts.
   std::size_t names = 0;      // Files and registry keys, and the renames.

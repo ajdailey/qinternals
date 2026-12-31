@@ -21,7 +21,7 @@ enum class Source : std::uint8_t {
   kKernelImage,     // Image (system logger).
 };
 
-// What a record reports. The fields each one fills are in src/capture/README.md.
+// What a record reports. The fields each one fills are in src/capture/docs/records.md.
 enum class Operation : std::uint8_t {
   kNone,
   // Kernel-File.
@@ -144,7 +144,7 @@ inline constexpr std::uint8_t kStackMatch = 0x08;
 }  // namespace record_flag
 
 // One decoded event: fixed size and trivially copyable, so a bounded queue holds it without
-// allocation. Field meanings per operation are in src/capture/README.md.
+// allocation. Field meanings per operation are in src/capture/docs/records.md.
 struct RawRecord {
   std::int64_t time = 0;  // Query performance counter units.
   std::uint64_t irp = 0;

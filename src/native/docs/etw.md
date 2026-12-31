@@ -1,5 +1,31 @@
 # ETW calls: sessions, stacks and state requests
 
+The calls of `etw_calls.h` and `etw_filter_events.h`. Part of [`native`](../README.md).
+
+## ETW calls
+
+`etw_calls.h` wraps the documented controller, consumer and TDH calls that
+[`etw`](../../etw/README.md) builds on: static imports (`advapi32`, `tdh`), no probe.
+
+- `StartSession` starts a real-time session, in system-logger mode when asked, with query
+  performance counter time stamps; `StartRealTimeSession` is the same with the system's buffer
+  settings. Without administrator rights or Performance Log Users membership it fails with
+  `ERROR_ACCESS_DENIED`.
+- `EtwSession::Stop` stops the session by its handle and returns the losses the stop call reports,
+  the session's final counts. It releases the handle on success and when the session is not running
+  (`ERROR_WMI_INSTANCE_NOT_FOUND`), and keeps it on any other failure. `StopByName` makes the same
+  call by the session's name and releases the handle alike. The destructor stops a session still
+  held, by its name when the handle fails.
+- `OpenRealTimeTrace` hands each event to an `EtwEventSink` as an `EtwEvent`. Its time stays a query
+  performance counter value (`PROCESS_TRACE_MODE_RAW_TIMESTAMP`; without it `ProcessTrace` converts
+  each time to system time). Its stack can be one part of two ([Stacks](#stacks)).
+  Its payload, its stack and its system record are valid during the callback only, and
+  `QueryEventLayout` (`TdhGetEventInformation`) reads the record, so call it there.
+- `ProcessRealTimeTrace` blocks until its `EtwTrace` closes or the session stops.
+- `ListSessionNames` doubles its `QueryAllTracesW` array on `ERROR_MORE_DATA`, up to 1,024 sessions.
+
+## Session settings
+
 `StartSession` (`etw_calls.h`) fills `EVENT_TRACE_PROPERTIES` from `EtwSessionSettings`:
 
 | Setting | Property | 0 means |

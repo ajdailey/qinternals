@@ -70,7 +70,7 @@ same portable copy cannot write a debug log file or open the folder (not verifie
   Administrators group (`ERROR_INVALID_OWNER`, or `ERROR_ACCESS_DENIED` when this user cannot read
   the owner). The owner of a log file already in the folder is not checked.
 - `logs` stays held until the file detaches. The deletes, the open and the roll take the held folder
-  and a name ([native](../native/README.md#files-and-folders)), so they work in it also when a path
+  and a name ([native](../native/docs/files.md)), so they work in it also when a path
   to it leads elsewhere by then.
 - Setting the DACL changes the folder alone. A file already in it keeps its own list.
 - A log file that is a symbolic link or has a second hard link is refused.
@@ -86,11 +86,12 @@ same portable copy cannot write a debug log file or open the folder (not verifie
 `-l`. `qi.exe` also takes `--version`, the `handles`, `modules`, `network` or `capture` command; the
 arguments after the command are its options (`HandlesArguments`, `ModulesArguments`,
 `NetworkArguments`, `CaptureArguments`), with `-d` and `-l` still taken, and for `handles` and
-`modules` one pattern ([root README](../../README.md#command-line)). `qinternals.exe` takes
-`--restart-event <name>`, which an [elevated restart](../services/README.md#elevated-restart) passes
-to the new instance and the usage line leaves out. A repeated option takes its last value. Anything
-else, or an option without its value, is refused: the program prints the refusal and its usage line
-to stderr and exits 2. These refusals have a problem of their own:
+`modules` one pattern ([Command line](../../docs/command-line.md#usage)). `qinternals.exe` takes
+`--restart-event <name>`, which an [elevated
+restart](../services/docs/shell-services.md#elevated-restart) passes to the new instance and the
+usage line leaves out. A repeated option takes its last value. Anything else, or an option without
+its value, is refused: the program prints the refusal and its usage line to stderr and exits 2.
+These refusals have a problem of their own:
 
 | `UsageProblem` | Command line |
 |---|---|

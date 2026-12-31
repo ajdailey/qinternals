@@ -27,11 +27,11 @@ the console handler's.
 `ModulesCommand` runs `qi modules` over a `controllers::ModulesController` the same way: it applies
 the arguments (`-p` as for `qi handles`), runs one search, and prints every row once the search
 completes, then each process whose regions could not be read on stderr. The exit codes are those of
-`qi handles`. The path is `FoundModule::path` ([services
-README](../services/README.md#moduleservice)), and a text row has no load count. Its words are in
-the same string table (`LoadModuleTexts`): the row layout, the CSV header, the kinds, architectures,
-relocations, loader lists, loader reasons, load reasons and verdicts. What the rows leave out of
-System's mapped files (`SystemViewsLine`) follows the failures on stderr and changes no exit code.
+`qi handles`. The path is `FoundModule::path` ([services](../services/docs/module-service.md)), and
+a text row has no load count. Its words are in the same string table (`LoadModuleTexts`): the row
+layout, the CSV header, the kinds, architectures, relocations, loader lists, loader reasons, load
+reasons and verdicts. What the rows leave out of System's mapped files (`SystemViewsLine`) follows
+the failures on stderr and changes no exit code.
 
 `-s` and `-u` give the query a `services::ModuleCheck`, `-c` its cache-only mode. Each row then ends
 with the facts of its file (`WithModuleFacts`, `WithModuleFactsCsv`): verdict, signer, company,

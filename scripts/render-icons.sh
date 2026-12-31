@@ -5,8 +5,8 @@
 # #303030, dark #e6e6e6), and assets/icons/handle/rendered/<type>-<theme>.ico for each handle type
 # in its hue per theme (the table below), all at 16 to 48 px (100% to 300% of 16 px). Fails when a
 # handle hue has under 3:1 contrast against its theme's list background (light #ffffff, dark
-# #2b2b2b). Needs ImageMagick 6 (convert); the build reads the committed .ico files and needs
-# neither.
+# #2b2b2b). Needs ImageMagick 6 (convert) and rsvg-convert (librsvg2-bin); the build reads the
+# committed .ico files and needs neither.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -20,6 +20,18 @@ pngs() {
         # -strip and the excluded chunks keep dates and tool names out of the PNG.
         convert -background none -density 384 "$svg" -resize "${size}x${size}" \
             -strip -define png:exclude-chunks=date,time,tEXt,zTXt,iTXt "PNG32:$work/$size.png"
+    done
+}
+
+# app_pngs <svg> <size>...: as pngs, drawn by librsvg. ImageMagick's own SVG renderer drops the app
+# icon's ring without an error.
+app_pngs() {
+    local svg=$1
+    shift
+    for size in "$@"; do
+        rsvg-convert -w "$size" -h "$size" "$svg" |
+            convert - -strip -define png:exclude-chunks=date,time,tEXt,zTXt,iTXt \
+                "PNG32:$work/$size.png"
     done
 }
 
@@ -40,11 +52,11 @@ PY
 }
 
 app=(16 20 24 32 40 48 64 96 128 256)
-pngs assets/icons/app/qinternals.svg "${app[@]}"
+app_pngs assets/icons/app/qinternals.svg "${app[@]}"
 (cd "$work" && convert "${app[@]/%/.png}" ICO:-) > assets/icons/app/qinternals.ico
 # About's light-theme variant, 48 logical px at 100% to 300%.
 about=(48 60 72 96 120 144)
-pngs assets/icons/app/qinternals-light.svg "${about[@]}"
+app_pngs assets/icons/app/qinternals-light.svg "${about[@]}"
 pack assets/icons/app/qinternals-light.ico "${about[@]}"
 
 ui=assets/icons/ui

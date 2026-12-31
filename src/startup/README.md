@@ -19,8 +19,8 @@ The start-up work both programs share, the About facts and the usage lines. A co
 
 `Started` carries the location, the store (for later saves), the settings and the attached file.
 
-Each program first applies the process's loader rules ([native
-README](../native/README.md#loader-rules)), parses the command line, calls
+Each program first applies the process's loader rules
+([native](../native/docs/symbols.md#loader-rules)), parses the command line, calls
 `enrich::OpenEarlySession` (`qi.exe` for `--version` only), then starts the log writer
 (`Workers::DedicatedUntilRelease`, `qi-log`) and registers `Log::Close` first, so it runs last in
 step 5.
