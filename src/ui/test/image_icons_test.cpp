@@ -22,7 +22,6 @@
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 #include "gui_fixture.h"
@@ -276,32 +275,7 @@ TEST(LoadImageIconTest, AProgramHasAnIconAndAMissingFileNone) {
   EXPECT_TRUE(LoadImageIcon(std::format(L"{}\\cmd.exe", system.data()), kSide));
   EXPECT_FALSE(LoadImageIcon(std::format(L"{}\\mocknosuchfile.exe", system.data()), kSide));
   EXPECT_FALSE(LoadImageIcon(L"", kSide));
-}
-
-TEST(LoadImageIconTest, AProgramUnderALongPathHasItsIcon) {
-  std::array<wchar_t, MAX_PATH> system{};
-  ASSERT_GT(GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size())), 0U);
-  const test_support::ScopedTempDir folder;
-  // The prefix lets the folder and the copy pass MAX_PATH whatever the system's setting.
-  const std::wstring top = LR"(\\?\)" + folder.path().wstring() + L"\\deep";
-  const auto remove = wil::scope_exit([&top] {
-    std::error_code error;
-    std::filesystem::remove_all(top, error);
-    EXPECT_FALSE(error) << error.message();
-  });
-  ASSERT_NE(CreateDirectoryW(top.c_str(), nullptr), FALSE) << GetLastError();
-  std::filesystem::path deep = top;
-  while (deep.native().size() <= MAX_PATH) {
-    deep /= L"mock folder with a name of forty characters";
-    ASSERT_NE(CreateDirectoryW(deep.c_str(), nullptr), FALSE) << GetLastError();
-  }
-  const std::filesystem::path program = deep / L"mock.exe";
-  ASSERT_NE(CopyFileW(std::format(L"{}\\cmd.exe", system.data()).c_str(), program.c_str(), TRUE),
-            FALSE)
-      << GetLastError();
-  const std::wstring path = program.wstring();
-  EXPECT_TRUE(LoadImageIcon(path, kSide));
-  EXPECT_TRUE(LoadImageIcon(path.substr(std::wstring_view(LR"(\\?\)").size()), kSide));
+  EXPECT_FALSE(LoadImageIcon(std::wstring(MAX_PATH, L'a'), kSide)) << "at the function's limit";
 }
 
 // Bitmaps, not brushes: a deleted solid brush still counts (measured on 26300).

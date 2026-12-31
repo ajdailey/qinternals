@@ -3,8 +3,9 @@
 `MakeCaptureService` builds the one `CaptureService` of a program over
 [`capture::Capture`](../../capture/README.md#capture): this system's sessions, a store of
 `capture::DefaultStoreLimits` and the path map. It reads the drive letters, which blocks, so a
-program calls it from a worker. It asks `Workers` for the terminable `qi-capture-names` thread,
-which the start names the open files on; each start adds the capture's own threads
+program calls it from a worker. It asks `Workers` for two terminable threads:
+`qi-capture-names`, which the start names the open files on, and `qi-capture-reads`, which reads the
+command lines of processes. Each start adds the capture's own threads
 ([capture README](../../capture/README.md)).
 
 | Method | Pool | Busy | Delivers |

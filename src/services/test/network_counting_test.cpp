@@ -120,12 +120,15 @@ TEST_F(NetworkCountingTest, EventsReachTheTable) {
   EXPECT_NE(updates_.back().since, std::chrono::system_clock::time_point{});
   record_->sink(UdpReceive(), kClockStart);
   record_->sink(UdpReceive(), kClockStart);
-  ASSERT_TRUE(DrainUntil([this] {
-    return LastIs(CounterStatus::kCounting) && updates_.back().table &&
-           updates_.back().table->Find(UdpRow()).has_value();
-  }));
-  EXPECT_EQ(updates_.back().table->Find(UdpRow()).value_or(EndpointCounts{}).bytes_received,
-            2 * kSize);
+  constexpr std::uint64_t kBoth = 2 * std::uint64_t{kSize};
+  // An update between the two events has the first alone.
+  const auto received = [this] {
+    const auto& table = updates_.back().table;
+    return table ? table->Find(UdpRow()).value_or(EndpointCounts{}).bytes_received : 0;
+  };
+  ASSERT_TRUE(DrainUntil(
+      [this, received] { return LastIs(CounterStatus::kCounting) && received() >= kBoth; }));
+  EXPECT_EQ(received(), kBoth);
   EXPECT_EQ(updates_.back().events_lost, kLost);
 }
 

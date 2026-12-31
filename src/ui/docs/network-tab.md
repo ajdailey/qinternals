@@ -22,7 +22,7 @@ second click on the same column reverses it.
 | Process | The name; "(no process)" for PID 0, "(exited)" for a socket whose process has ended |
 | Service | The owner module Windows names for the socket: the service name for a service in a shared `svchost.exe`, the program's file name for another process (`curl.exe`, Observed); blank where the lookup fails |
 | Local | `address:port`, the address as numbers, IPv6 in brackets |
-| Remote | `address:port`, the address as its name where Resolve Addresses found one; `*:*` for UDP |
+| Remote | `address:port`, then in parentheses the name Resolve Addresses found; `*:*` for UDP |
 | Ports | The service name from the local services file under Resolve Addresses, else decimal |
 | Sent, Received, rates | Whole K rounded up below 1 M, then M and G; a rate per second, 2.5 s old ([Rates by event time](../../services/docs/counters.md#rates-by-event-time)), blank until the first one is known |
 | Packets | Send or receive events with a nonzero size, in decimal |

@@ -320,7 +320,8 @@ id (14, a flush, moves no bytes). The process is the event header's PID: the pay
 TDH names neither the events nor their task on 26300, so the decoder goes by event id and reads
 version 0 at fixed offsets: `DiskNumber` (4 bytes), `IrpFlags` (4), `TransferSize` (4, at offset 8).
 The version and the payload's length are checked before the read. A transfer event of another
-version, or too short, is an error, which ends the counters session. Microsoft documents the
+version, or too short, is an error, never a guess; the counters service counts it as lost
+([Counters](../services/docs/counters.md)). Microsoft documents the
 fields for the classic `DiskIo_TypeGroup1` event only; the three offsets are observed on 26300 and
 not verified on other builds or on ARM64.
 

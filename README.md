@@ -184,9 +184,9 @@ these cases:
 - Your user account owns the local application data folder. Ownership by the Administrators group does
   not count.
 
-In other cases, and when the folder cannot be opened, the run uses the default settings and saves no settings and no log file. `qi` prints the
-reason to stderr, and QInternals shows a message in the status bar. To keep settings, do one of the
-following:
+In other cases, and when the folder cannot be opened, the run uses the default settings and saves no
+settings and no log file. `qi` prints the reason to stderr, and QInternals shows a message in the
+status bar. To keep settings, do one of the following:
 
 - Move your local application data folder back into your user profile folder.
 - Use a portable copy: create an empty file named `portable.txt` beside `qinternals.exe`.
