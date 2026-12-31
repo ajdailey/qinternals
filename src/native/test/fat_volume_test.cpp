@@ -16,6 +16,7 @@
 #include <iostream>
 #include <span>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "qi/common/error.h"
@@ -33,6 +34,8 @@ namespace {
 using test_support::ScopedTempDir;
 
 constexpr std::chrono::milliseconds kDiskpartBound{120'000};
+constexpr std::chrono::seconds kDetachBound{30};
+constexpr DWORD kDetachPollMilliseconds = 20;
 
 // Runs diskpart over `lines`, written to the script `script`. Fails on a path that is not ASCII,
 // which a diskpart script cannot carry, and on a nonzero exit code, with diskpart's output.
@@ -69,22 +72,40 @@ constexpr std::chrono::milliseconds kDiskpartBound{120'000};
   return {};
 }
 
+// Whether `disk` is deleted within kDetachBound. An attached disk's file is in use.
+[[nodiscard]] bool DeletedOnceDetached(const std::filesystem::path& disk) {
+  const auto end = std::chrono::steady_clock::now() + kDetachBound;
+  std::error_code error;
+  while (!std::filesystem::remove(disk, error)) {
+    if (!error) {
+      return true;  // Not there.
+    }
+    if (std::chrono::steady_clock::now() >= end) {
+      return false;
+    }
+    Sleep(kDetachPollMilliseconds);
+  }
+  return true;
+}
+
 // A FAT32 VHD at `folder`\fat.vhdx mounted at `folder`\fat. The destructor removes the mount point
-// and detaches the disk, also after a creation that failed part way.
+// and detaches the disk, also after a creation that failed part way. The detach is judged by the
+// disk's file: diskpart can detach the disk and then crash at its exit (0xC0000374, build 20348).
 class FatVolume {
  public:
   explicit FatVolume(const std::filesystem::path& folder)
       : folder_(folder),
         root_(folder / L"fat"),
+        disk_(folder / L"fat.vhdx"),
         mount_point_(root_.wstring() + L'\\'),
-        select_(std::format(LR"(select vdisk file="{}")", (folder / L"fat.vhdx").wstring())) {
+        select_(std::format(LR"(select vdisk file="{}")", disk_.wstring())) {
     std::filesystem::create_directory(root_);
-    made_ = Diskpart(folder_ / L"create.txt",
-                     {std::format(LR"(create vdisk file="{}" maximum=256 type=expandable)",
-                                  (folder / L"fat.vhdx").wstring()),
-                      select_, L"attach vdisk", L"convert mbr", L"create partition primary",
-                      L"format fs=fat32 quick label=QIMOCK",
-                      std::format(LR"(assign mount="{}")", root_.wstring())});
+    made_ = Diskpart(
+        folder_ / L"create.txt",
+        {std::format(LR"(create vdisk file="{}" maximum=256 type=expandable)", disk_.wstring()),
+         select_, L"attach vdisk", L"convert mbr", L"create partition primary",
+         L"format fs=fat32 quick label=QIMOCK",
+         std::format(LR"(assign mount="{}")", root_.wstring())});
   }
   FatVolume(const FatVolume&) = delete;
   FatVolume& operator=(const FatVolume&) = delete;
@@ -93,10 +114,11 @@ class FatVolume {
   ~FatVolume() {
     static_cast<void>(DeleteVolumeMountPointW(mount_point_.c_str()));
     try {
-      if (const Result<void> detached =
-              Diskpart(folder_ / L"detach.txt", {select_, L"detach vdisk"});
-          !detached && made_) {
-        ADD_FAILURE() << "detach: " << detached.error().ToString();
+      const Result<void> detached = Diskpart(folder_ / L"detach.txt", {select_, L"detach vdisk"});
+      if (!DeletedOnceDetached(disk_) && made_) {
+        ADD_FAILURE() << "still attached: "
+                      << (detached ? std::wstring(L"diskpart exit code 0")
+                                   : detached.error().ToString());
       }
     } catch (const std::exception& e) {
       static_cast<void>(std::fputs(e.what(), stderr));
@@ -109,6 +131,7 @@ class FatVolume {
  private:
   std::filesystem::path folder_;
   std::filesystem::path root_;
+  std::filesystem::path disk_;
   std::wstring mount_point_;
   std::wstring select_;
   Result<void> made_;
