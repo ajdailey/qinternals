@@ -249,31 +249,23 @@ Every lookup runs on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`), at
 
 ## Symbol engine
 
-`MakeProgramSymbolEngine(early, workers, log)` runs once per process, on a worker, and returns one
+`MakeProgramSymbolEngine(program, workers, log)` runs once per process, on a worker, and returns one
 of:
 
 | Implementation | Chosen when | `Find` |
 |---|---|---|
-| `BundledDbgHelp` | The two pinned DLLs loaded from the program's folder and a session opened | The symbol or the failure, on an I/O-pool thread |
+| `BundledDbgHelp` | The two DLLs in the program's folder are the pinned ones | The symbol or the failure, on an I/O-pool thread |
 | `UnavailableSymbolEngine` | Anything else; logged at WARN | The reason, before `Find` returns |
 
 A caller uses the answer and never asks which it holds. There is no fallback to another
 `dbghelp.dll`: with a DLL missing or changed, symbols are unavailable.
 
-Each entry point must call `OpenEarlySession` before it starts a thread. With the Windows Kits
-feedback setting on, it opens the session there, hiding the setting from `dbghelp.dll`
-([native](../native/docs/symbols.md#windows-kits-feedback-setting)). With the setting off, the
-start-up worker opens the session after it has read the setting again: when it has been turned on
-meanwhile, symbols are unavailable with that reason, since other threads run and it cannot be
-hidden. A setting turned on while the DLLs load is not seen.
-
 `info()` holds the folder and the two file versions, or the reason. About,
 `qi --version` and the diagnostics bundle show it ([startup README](../startup/README.md#about-facts)).
 
-DbgHelp is single-threaded: `BundledDbgHelp` answers one request at a time on the I/O pool, and
-holds no lock across a DbgHelp call. Requests still queued at the shutdown are destroyed with the
-engine, uncalled. Destroy the engine after the workers' shutdown, since a task can still run after
-`done`.
+`BundledDbgHelp` answers one request at a time on the I/O pool, and holds no lock across a lookup.
+Requests still queued at the shutdown are destroyed with the engine, uncalled. Destroy the engine
+after the workers' shutdown, since a task can still run after `done`.
 
 A lookup searches the image's folder, then the cache folder of the PDB the image names. Given a
 `SymbolDownloader` (`qinternals.exe` passes one, `qi.exe` none) whose config names a server, a
@@ -282,6 +274,34 @@ the lookup to the image's exports. An image on a share is never read for its PDB
 
 `FoundSymbol::source` says where a name came from. `kExports` is the nearest export, which can belong
 to another function: show it as such.
+
+### Symbol helper
+
+`HelperLookups` runs the lookups in two `native::SymbolHelper`
+([native](../native/docs/symbol-helper.md)), the processes that load the DLLs: one for the images of
+Windows and Program Files (`native::ImageOrigin::kSystem`), one for all others. An image of the second
+group that takes its helper over, or the PDB beside it, cannot choose the names shown for the first.
+The first group includes installed programs of other vendors, and a PDB from the symbol cache goes to
+the helper of its image: a program that can write to the cache can reach the first helper.
+
+- The first lookup that needs a helper starts it. It ends 60 s after its last one, seen by the timer
+  task `symbol helper idle`.
+- A lookup has 60 s, the helper's start and a second try included and the computer's sleep not.
+- A crash, a timeout, a broken reply or the memory limit ends the helper. When it had served no other
+  file, the file, known by its identity, is refused for the rest of the run; after a timeout only
+  when the helper had nearly the whole 60 s for it.
+- When it had served another file or never got the request, the lookup is made once more in a new
+  helper, with the time that is left. A timeout is not tried again: the lookup fails, and the file's
+  next one gets a new helper to itself.
+- A failed lookup is one WARN, which names no file.
+- After 16 unexpected ends of both helpers together, failed starts included and whether a file is
+  refused or not, no lookup is made again in the run. Not counted are the planned ends (idle,
+  shutdown, a helper that makes way for a file's own).
+- An image that cannot be opened or assigned to a helper fails its lookup only: no helper is asked, no
+  file refused, nothing counted.
+- Shutdown step 2 ends the processes, so a lookup under way returns `ERROR_CANCELLED`.
+
+The caller gets an error in each case and shows the module and offset.
 
 ## Symbol server
 
@@ -318,12 +338,11 @@ Destroy the downloader after the workers' shutdown and after the engine that use
 
 ## Testing
 
-`SymbolEngineTest`, `SymbolFeedbackTest` and `SymbolDownloaderTest` run on the shipped DLLs, copied
-beside the test executable. No test here uses the network but the `online` ones,
-`SymbolServerOnlineTest` and [`SignaturesOnlineTest`](../native/docs/testing.md): downloads go
-through a fake transport or to a loopback listener that never answers, address names through a fake
-lookup. `PlantedDllsAreNotLoaded` runs a copy of the test in a child process and has a control that
-loads the planted DLLs before the loader rules apply.
+`SymbolEngineTest` and `SymbolDownloaderTest` run on the shipped DLLs, copied beside the test
+executable. No test here uses the network but the `online` ones, `SymbolServerOnlineTest` and
+[`SignaturesOnlineTest`](../native/docs/testing.md): downloads go through a fake transport or to a
+loopback listener that never answers, address names through a fake lookup. The symbol helper of
+these tests is the test executable itself.
 
 | Tests | Guard |
 |---|---|
@@ -331,6 +350,7 @@ loads the planted DLLs before the loader rules apply.
 | `FactsCacheTest`, `CheckQueueTest`, `EnricherTest`, `EnricherThreadTest`, `EnricherShutdownTest` | The cache, the check order and limits, the rules of each `FileTarget`, over fake files, and a check held at the shutdown |
 | `ProcessFileCheckTest`, `MappingsOfTest`, `CompareImageTest` | The lock, the mappings compared and the image comparison, over fake files, regions and images |
 | `SystemFilesTest` | Cache only, on this system: signed, damaged and unsigned files; a program that swaps its file with a signed copy in a loop never gets the copy's verdict; a byte written into a suspended process is found |
-| `SymbolEngineTest`, `SymbolFeedbackTest` | Only the pinned DLLs load, and without `symsrv.dll`; lookups in the test's own PDB; the feedback setting hidden from the DLL and from nothing else; handles and modules back at their start |
+| `SymbolEngineTest` | A missing or changed DLL; lookups in the test's own PDB; no symbol DLL in the test's process; handles back at their start |
+| `HelperLookupsTest` | Over fake helpers: when each starts and ends, which file is blamed for a failure, the second try and its time, the bound on failures and the shutdown |
 | `SymbolServerTest`, `SymbolDownloaderTest` | URL, folder and name checks; what a download leaves in the cache; Cancel and the shutdown during a transfer; the held PDB refusing a rename and a delete; Clear Cache |
 | `AddressNamesTest`, `HostNameTest`, `NameLookupByNetworkTest` | The wait bound, kept answers and shutdown; the characters of a name; which lookup an address goes to |

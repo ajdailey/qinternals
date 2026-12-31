@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,9 +39,13 @@ constexpr std::wstring_view kTrustedInstaller =
   return ConvertSidToStringSidW(sid, text.put()) != 0 && text && text.get() == kTrustedInstaller;
 }
 
-[[nodiscard]] bool IsTrusted(PSID sid, PSID user) {
-  return EqualSid(sid, user) != 0 || IsWellKnownSid(sid, WinLocalSystemSid) != 0 ||
+[[nodiscard]] bool IsSystemAccount(PSID sid) {
+  return IsWellKnownSid(sid, WinLocalSystemSid) != 0 ||
          IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0 || IsTrustedInstaller(sid);
+}
+
+[[nodiscard]] bool IsTrusted(PSID sid, PSID user) {
+  return EqualSid(sid, user) != 0 || IsSystemAccount(sid);
 }
 
 [[nodiscard]] std::wstring SidText(PSID sid) {
@@ -133,6 +138,12 @@ Result<bool> OwnedBy(HANDLE object, const std::wstring& name, PSID user) {
   });
 }
 
+Result<bool> OwnedBySystem(HANDLE object, const std::wstring& name) {
+  return OwnerOf(object, name).transform([](const Owner& owner) {
+    return IsSystemAccount(owner.sid);
+  });
+}
+
 Result<void> CheckOwner(HANDLE folder, const std::wstring& name, PSID user) {
   const Result<Owner> owner = OwnerOf(folder, name);
   if (!owner) {
@@ -157,11 +168,22 @@ enum class Entries : std::uint8_t { kOwn, kInherited };
                                   : (ace_flags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) != 0;
 }
 
-// Fails with ERROR_ACCESS_DENIED, naming the account and `verb`, when an allow entry in `entries`
-// of `object`'s DACL gives an untrusted account any right of `rights`.
-[[nodiscard]] Result<void> CheckNoOther(HANDLE object, const std::wstring& name, PSID user,
-                                        Entries entries, ACCESS_MASK rights,
-                                        std::wstring_view verb) {
+// Whether `type` is of an allow entry; its condition counts as true. ACCESS_ALLOWED_CALLBACK_ACE
+// has its mask and SID where ACCESS_ALLOWED_ACE has them.
+[[nodiscard]] bool IsAllowed(BYTE type) noexcept {
+  return type == ACCESS_ALLOWED_ACE_TYPE || type == ACCESS_ALLOWED_CALLBACK_ACE_TYPE;
+}
+[[nodiscard]] bool IsDenied(BYTE type) noexcept {
+  return type == ACCESS_DENIED_ACE_TYPE || type == ACCESS_DENIED_CALLBACK_ACE_TYPE;
+}
+
+// Names an untrusted account, and `verb`, to which an allow entry in `entries` of `object`'s DACL
+// gives any right of `rights`, or why that is not known from the DACL; nullopt when none has one.
+// An error when the DACL cannot be read.
+[[nodiscard]] Result<std::optional<std::wstring>> FindOther(HANDLE object, const std::wstring& name,
+                                                            PSID user, Entries entries,
+                                                            ACCESS_MASK rights,
+                                                            std::wstring_view verb) {
   PACL dacl = nullptr;
   wil::unique_hlocal descriptor;
   const DWORD status = GetSecurityInfo(object, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr,
@@ -171,8 +193,7 @@ enum class Entries : std::uint8_t { kOwn, kInherited };
   }
   // A null DACL grants everyone full access.
   if (dacl == nullptr) {
-    return std::unexpected(Error::Win32(ERROR_ACCESS_DENIED,
-                                        std::format(L"{}: no DACL, so anyone can {}", name, verb)));
+    return std::format(L"{}: no DACL, so anyone can {}", name, verb);
   }
   for (DWORD i = 0; i < dacl->AceCount; ++i) {
     void* entry = nullptr;
@@ -180,30 +201,54 @@ enum class Entries : std::uint8_t { kOwn, kInherited };
       return std::unexpected(SecurityError(L"GetAce"));
     }
     const auto* header = static_cast<const ACE_HEADER*>(entry);
-    if (!IsIn(entries, header->AceFlags) || header->AceType == ACCESS_DENIED_ACE_TYPE) {
+    if (!IsIn(entries, header->AceFlags) || IsDenied(header->AceType)) {
       continue;
     }
-    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) {
-      return std::unexpected(Error::Win32(
-          ERROR_ACCESS_DENIED,
-          std::format(L"{}: an access entry of type {} is not read", name, header->AceType)));
+    if (!IsAllowed(header->AceType)) {
+      return std::format(L"{}: an access entry of type {} is not read", name, header->AceType);
     }
     auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(entry);
     const bool owner =
         entries == Entries::kInherited && IsWellKnownSid(&ace->SidStart, WinCreatorOwnerSid) != 0;
     if ((ace->Mask & rights) != 0 && !owner && !IsTrusted(&ace->SidStart, user)) {
-      return std::unexpected(Error::Win32(
-          ERROR_ACCESS_DENIED,
-          std::format(L"{}: another account ({}) can {}", name, SidText(&ace->SidStart), verb)));
+      return std::format(L"{}: another account ({}) can {}", name, SidText(&ace->SidStart), verb);
     }
   }
-  return {};
+  return std::nullopt;
 }
+
+// Fails with ERROR_ACCESS_DENIED for what FindOther finds.
+[[nodiscard]] Result<void> CheckNoOther(HANDLE object, const std::wstring& name, PSID user,
+                                        Entries entries, ACCESS_MASK rights,
+                                        std::wstring_view verb) {
+  return FindOther(object, name, user, entries, rights, verb)
+      .and_then([](const std::optional<std::wstring>& other) -> Result<void> {
+        if (other) {
+          return std::unexpected(Error::Win32(ERROR_ACCESS_DENIED, *other));
+        }
+        return {};
+      });
+}
+
+constexpr std::wstring_view kWriteInIt = L"write in it";
 
 }  // namespace
 
 Result<void> CheckNoOtherWriter(HANDLE object, const std::wstring& name, PSID user) {
-  return CheckNoOther(object, name, user, Entries::kOwn, kWriteAccess, L"write in it");
+  return CheckNoOther(object, name, user, Entries::kOwn, kWriteAccess, kWriteInIt);
+}
+
+Result<bool> IsSystemFolder(HANDLE folder, const std::wstring& name) {
+  const Result<Owner> owner = OwnerOf(folder, name);
+  if (!owner) {
+    return std::unexpected(owner.error());
+  }
+  if (!IsSystemAccount(owner->sid)) {
+    return false;
+  }
+  // A system account as the trusted user trusts no one more.
+  return FindOther(folder, name, owner->sid, Entries::kOwn, kWriteAccess, kWriteInIt)
+      .transform([](const std::optional<std::wstring>& other) { return !other; });
 }
 
 Result<void> CheckNoOtherHeir(HANDLE folder, const std::wstring& name, PSID user) {

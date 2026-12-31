@@ -4,12 +4,11 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include <variant>
 
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
 #include "qi/enrich/symbol_downloader.h"
-#include "qi/native/kits_feedback.h"
+#include "qi/native/symbol_helper.h"
 #include "qi/native/symbols.h"
 #include "qi/workers/workers.h"
 
@@ -47,38 +46,26 @@ class SymbolEngine {
   // The PDB is searched for in the image's folder, then in the symbol cache. With a downloader
   // whose config names a server, a PDB in neither is fetched first, once per request; a failed
   // fetch leaves the lookup to the image's exports.
+  //
+  // The files are read in a helper process. A file that ends it fails, as does every later request
+  // for that file in this run.
   virtual void Find(SymbolQuery query, SymbolDone done) = 0;
 };
 
-// The engine over `session`: BundledDbgHelp, or UnavailableSymbolEngine with the reason when it did
-// not open. Logs which at INFO or WARN. One engine at a time per process. After a Find, destroy it
-// only once `workers` has shut down: its task can still run after `done`. `downloader`, when given,
-// outlives the engine; without one only the image's folder is searched.
+// Starts a helper process for lookups (native::SymbolHelper::Start, or a test's).
+using StartSymbolHelper = std::function<Result<std::unique_ptr<native::SymbolHelper>>()>;
+
+// The engine whose lookups run in helpers from `start`, `dlls` naming what they load; or
+// UnavailableSymbolEngine with the reason when there are no DLLs. Logs which at INFO or WARN. After
+// a Find, destroy it only once `workers` has shut down: its task can still run after `done`.
+// `downloader`, when given, outlives the engine; without one only the image's folder is searched.
 [[nodiscard]] std::unique_ptr<SymbolEngine> MakeSymbolEngine(
-    Result<native::SymbolSession> session, workers::Workers& workers, LogSink& log,
-    SymbolDownloader* downloader = nullptr);
+    const Result<native::SymbolDlls>& dlls, StartSymbolHelper start, workers::Workers& workers,
+    LogSink& log, SymbolDownloader* downloader = nullptr);
 
-// The feedback setting was read as off before the program started a thread, and nothing was opened.
-struct FeedbackOff {};
-
-// What OpenEarlySession did: the session, or the reason it did not open, or FeedbackOff. It has no
-// default value, so a session that was dropped does not compile as "off".
-using EarlySession = std::variant<Result<native::SymbolSession>, FeedbackOff>;
-
-// Each entry point that will make an engine calls this before it starts a thread. With the Windows
-// Kits feedback setting on (native::QueryKitsFeedback), opens the session over the program's folder
-// here, since hiding the setting from dbghelp.dll needs the process without other threads; blocks
-// on file reads then.
-[[nodiscard]] EarlySession OpenEarlySession();
-
-// A session over the program's folder once threads run, `now` being the setting read again: with
-// kOn it fails with ERROR_INVALID_STATE, since the setting cannot be hidden any more.
-[[nodiscard]] Result<native::SymbolSession> OpenLateSession(native::KitsFeedback now);
-
-// The program's engine, from `early` or, for FeedbackOff, from OpenLateSession: call it from a
-// worker.
+// The program's engine, over the DLLs in its folder. Blocks on file reads: call it from a worker.
 [[nodiscard]] std::unique_ptr<SymbolEngine> MakeProgramSymbolEngine(
-    EarlySession early, workers::Workers& workers, LogSink& log,
+    native::HelperProgram program, workers::Workers& workers, LogSink& log,
     SymbolDownloader* downloader = nullptr);
 
 }  // namespace qi::enrich

@@ -44,9 +44,10 @@ struct FileOpening {
                                                      const std::wstring& path,
                                                      const FileOpening& opening);
 
-// Opens the folder behind the handle `folder` once more, for access that handle does not have.
-// Names no path, so it is the same folder. `path` is for the error.
-[[nodiscard]] Result<wil::unique_hfile> OpenAgain(HANDLE folder, const std::wstring& path,
+// Opens the file or folder behind the handle `opened` once more, for access that handle does not
+// have or for a file object of its own. Names no path, so it is the same one. `path` is for the
+// error.
+[[nodiscard]] Result<wil::unique_hfile> OpenAgain(HANDLE opened, const std::wstring& path,
                                                   const FileOpening& opening);
 
 // OpenRelative for a whole path, as CreateFileW reads it; follows links unless `opening.options`

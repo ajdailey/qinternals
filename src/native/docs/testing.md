@@ -11,6 +11,12 @@ The executable is `qi_native_test` where the row names no other.
 |---|---|
 | Owners, token state, threads, text, console, stack capture | Each helper's contract; a scope restores the state it found |
 | `KitsFeedbackTest`, `LocalMachineRedirectTest`, `CallHidingFeedbackTest` | The feedback setting in a private hive, and the redirect on during the DbgHelp call alone |
+| `SymbolMessagesTest` | Each length and enumeration out of range, and both fuzz corpora |
+| `SymbolHelperTest`; `ShieldAdminTest` (`qi_native_admin_test`) | The helper's token, environment and command line; lookups; a crash and a request out of range; the rights it has over the process that started it, one by one |
+| `SymbolHelperStartTest`; `SymbolHelperAdminTest` (`qi_native_admin_test`) | Each limit of a running helper, read back from Windows: policies, job, token, handles, and who may open an elevated run's helper |
+| `SymbolHelperReplyTest` | A child that answers wrong, late, partly or not at all, and the one end each gives |
+| `ImageOriginTest` | Which images count as the system's: path, owner, links, and no word of the environment. `ImageOriginAdminTest`: the folder's owner and access list |
+| `SymbolSessionTest` | Only the pinned DLLs load, with others planted beside the program and on `PATH`; the feedback setting hidden from the DLL and from nothing else |
 | `PinnedFileTest`, `OpenFileTest`, `HeldNamesTest`, `FoldersTest`, `ListDirectoryTest`, `EmptyFolderTest`, Files | What an open, a held file or a held folder refuses: links, second hard links, a rename, a delete, a pipe server that would act as this program; each end of a replace |
 | `PrivateFolderTest`, `InheritedSecurityTest` | Who may write in a private folder, and what an elevated run creates in one of another account |
 | `FileIdentityTest`, `DevicesTest` | A file's identity, on a FAT32 volume too |

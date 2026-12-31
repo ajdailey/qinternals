@@ -275,7 +275,10 @@ TEST(LoadImageIconTest, AProgramHasAnIconAndAMissingFileNone) {
   EXPECT_TRUE(LoadImageIcon(std::format(L"{}\\cmd.exe", system.data()), kSide));
   EXPECT_FALSE(LoadImageIcon(std::format(L"{}\\mocknosuchfile.exe", system.data()), kSide));
   EXPECT_FALSE(LoadImageIcon(L"", kSide));
-  EXPECT_FALSE(LoadImageIcon(std::wstring(MAX_PATH, L'a'), kSide)) << "at the function's limit";
+  // On a local drive, so that the length is what refuses it.
+  std::wstring longest = L"C:\\";
+  longest.resize(MAX_PATH, L'a');
+  EXPECT_FALSE(LoadImageIcon(longest, kSide)) << "at the function's limit";
 }
 
 // Bitmaps, not brushes: a deleted solid brush still counts (measured on 26300).

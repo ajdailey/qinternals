@@ -13,6 +13,8 @@ rules:
         - "src/ui/src/explorer_launcher.cpp"
         # Starts the 32-bit cmd.exe once, to check a layout.
         - "src/native/src/layouts/wow64_check.cpp"
+        # Starts this program as its own helper, with almost no rights.
+        - "src/native/src/helper_process.cpp"
         # Tests start fixtures, and mklink through the shell.
         - "src/*/test/**"
         - "test/**"

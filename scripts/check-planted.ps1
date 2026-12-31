@@ -6,7 +6,7 @@ fails unless the check that case targets reports it.
 Each CMake case configures test\planted with -DQI_PLANTED=<case> into its own empty directory
 under BuildRoot and must fail at the stage named in $cases with output matching the case's
 pattern; every earlier stage must succeed. Stages: configure (qi_check_mvc, its ui
-native-access link check, source extensions), build (NOUSER, qi/ui_thread_bans.h,
+native-access and native_shell link checks, source extensions), build (NOUSER, qi/ui_thread_bans.h,
 /we4062), imports (check-mvc.ps1 on each core executable).
 Case none must pass every stage. BinSkim must fail case none's Debug test executable on a
 warning. check-tool-config.ps1 must fail a tree with nested .clang-tidy and .clang-format files,
@@ -68,6 +68,7 @@ $cases = @(
     @{ Name = 'controller-component-include'; Stage = 'build'
         Pattern = "C1083: Cannot open include file: 'qi/planted/component\.h'" },
     @{ Name = 'ui-native-link'; Stage = 'configure'; Pattern = 'qi_planted_view -> qi_planted_native' },
+    @{ Name = 'native-shell-link'; Stage = 'configure'; Pattern = 'qi_planted_model -> qi_planted_shell' },
     @{ Name = 'switch'; Stage = 'build'; Pattern = 'C4062' }
 )
 
@@ -118,6 +119,10 @@ $semgrepCases = @(
         Expect = 'silent'; Lines = 11 },
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'nt-headers-in-native'; Expect = 'silent'
         Lines = 5 },
+    @{ Path = 'src/native_shell/src/planted_folder.cpp'; Rule = 'dynamic-loading-in-native'
+        Expect = 'silent'; Lines = 6, 7 },
+    @{ Path = 'src/native_shell/src/planted_folder.cpp'; Rule = 'reinterpret-cast-in-native'
+        Expect = 'silent'; Lines = 7 },
     @{ Path = 'src/ui_native/src/planted_dark.cpp'; Rule = 'dynamic-loading-in-native'
         Expect = 'silent'; Lines = 6, 7 },
     @{ Path = 'src/ui_native/src/planted_dark.cpp'; Rule = 'reinterpret-cast-in-native'

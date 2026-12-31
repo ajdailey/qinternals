@@ -1,14 +1,18 @@
 # Symbol session and downloads
 
-The DbgHelp session, the rules for loading DLLs and the download request, in `symbols.h`,
-`kits_feedback.h`, `loader_rules.h` and `https_get.h` of [`native`](../README.md).
+The DbgHelp session, the rules for loading DLLs and the download request, in `src/symbol_session.h`,
+`symbols.h`, `kits_feedback.h`, `loader_rules.h` and `https_get.h` of [`native`](../README.md).
 
 ## Symbol session
 
-`SymbolSession::Open(folder)` loads `msdia140.dll` and `dbghelp.dll` from `folder`, the program's
-own, and opens a DbgHelp session. `msdia140.dll` reads the PDBs: without it `dbghelp.dll` names
-nothing from a PDB. Nothing links `dbghelp.lib`: the functions are resolved from the loaded module.
-[`enrich`](../../enrich/README.md) owns the one session and runs its calls one at a time.
+Only the [symbol helper](symbol-helper.md) opens a `SymbolSession`. `Open(folder, feedback)` loads
+`msdia140.dll` and `dbghelp.dll` from `folder`, the program's own, and opens a DbgHelp session.
+`msdia140.dll` reads the PDBs: without it `dbghelp.dll` names nothing from a PDB. Nothing links
+`dbghelp.lib`: the functions are resolved from the loaded module. DbgHelp is single-threaded: one
+call at a time.
+
+`ReadSymbolDlls(folder)` checks the same two files and reads their versions without loading them, for
+the program itself.
 
 `symsrv.dll` is neither shipped nor loaded: no search path names a symbol server.
 
@@ -23,11 +27,8 @@ can write to, whose programs could otherwise plant a DLL for the next elevated s
 `Find` searches the image's folder for the PDB, then the PDB folder it is given: the symbol cache's
 folder of that PDB ([enrich](../../enrich/README.md#symbol-server)). It ignores the PDB path the
 image records (`SYMOPT_IGNORE_CVREC`), which can name a share, `_NT_SYMBOL_PATH`, and symbol stores
-found by folder layout, and shows no dialog. It refuses an image on a network drive or share, and an
-image folder or PDB folder whose name holds `;`, which separates search paths. Only the drive is
-checked: a folder link on a local drive that leads to a share passes. A lookup cannot be
-interrupted. After the first one `msdia140.dll` stays loaded until the process ends, also when the
-session is closed.
+found by folder layout, and shows no dialog. The image is read through the handle it is given. Only
+its drive has been checked: a folder link on a local drive that leads to a share passes.
 
 ### Windows Kits feedback setting
 
@@ -43,16 +44,15 @@ telemetry, so it keeps the setting from the DLL. It changes no registry value.
 `LocalMachineRedirect` makes `HKEY_LOCAL_MACHINE` name `HKLM\HARDWARE`, which has no `SOFTWARE` key,
 and restores it when it is destroyed. A failed restore ends the process with exit code 72.
 
-The redirect is process-wide: meanwhile an `HKLM` open on any thread fails. So with the setting on,
-the caller must open the session before it starts a thread
-([enrich](../../enrich/README.md#symbol-engine)). Only the `SymInitializeW` call is covered: with
+The redirect is process-wide: meanwhile an `HKLM` open on any thread fails. The helper opens the
+session on its only thread. Only the `SymInitializeW` call is covered: with
 the pinned DLLs on 26300 it alone reads the setting. Not measured: the programs themselves, and a
 machine where the setting is 1.
 
 ### Loader rules
 
-`ApplyLoaderRules` is the first call of both programs, before any thread starts. It changes the
-whole process for good, shell extensions included:
+`ApplyLoaderRules` is the first call of both programs and of the helper, before any thread starts.
+It changes the whole process for good, shell extensions included:
 
 | Rule | Effect |
 |---|---|
@@ -60,9 +60,9 @@ whole process for good, shell extensions included:
 | Every `DBGHELP_*` variable removed | An elevated process starts with variables the user's programs can set, and `dbghelp.dll` takes paths and behavior from them |
 
 The variables are removed by their prefix, so a name a later version of the DLLs adds goes too. The
-DLLs also hold names of `SYMSRV_*` and `_NT_*` variables, which stay set, in an elevated run too.
-They concern symbol search paths and the symbol server: `Find` sets its own search path, no
-`symsrv.dll` is loaded, and the downloader reads none of them.
+DLLs also hold names of `SYMSRV_*` and `_NT_*` variables, which concern symbol search paths and the
+symbol server. The helper starts with none of them; in the programs they stay set and nothing reads
+them.
 
 `EntryPointTest` ([startup](../../startup/README.md#testing)) fails when a program's entry point
 does not start with the call, or its image lacks the link flag below.

@@ -15,12 +15,12 @@
 #include <stop_token>
 #include <string_view>
 #include <utility>
-#include <variant>
 
+#include "helper_lookups.h"
 #include "qi/enrich/symbol_downloader.h"
 #include "qi/enrich/version_facts.h"
 #include "qi/native/files.h"
-#include "qi/native/kits_feedback.h"
+#include "qi/native/symbol_helper.h"
 #include "qi/native/system_info.h"
 #include "qi/pe/pe_image.h"
 
@@ -35,20 +35,20 @@ constexpr std::wstring_view kComponent = L"symbols";
   return version && version->fixed ? FileVersionText(*version->fixed) : std::wstring();
 }
 
-// The session, with its requests run one at a time: one I/O-pool task at most is queued or running,
-// takes one request and submits the next. No lock is held across a DbgHelp call. With a
+// HelperLookups with its requests run one at a time: one I/O-pool task at most is queued or
+// running, takes one request and submits the next. No lock is held across a lookup. With a
 // downloader, a request whose PDB is not in the cache waits outside the queue while the PDB is
 // fetched, then comes back to it.
 class BundledDbgHelp final : public SymbolEngine {
  public:
-  BundledDbgHelp(native::SymbolSession session, workers::Workers& workers,
-                 SymbolDownloader* downloader)
-      : session_(std::move(session)),
+  BundledDbgHelp(const native::SymbolDlls& dlls, std::shared_ptr<HelperLookups> lookups,
+                 workers::Workers& workers, SymbolDownloader* downloader)
+      : lookups_(std::move(lookups)),
         workers_(&workers),
         downloader_(downloader),
-        info_{.folder = session_.folder(),
-              .dbghelp_version = FileVersion(session_.versions().dbghelp),
-              .msdia_version = FileVersion(session_.versions().msdia)} {}
+        info_{.folder = dlls.folder,
+              .dbghelp_version = FileVersion(dlls.dbghelp_version),
+              .msdia_version = FileVersion(dlls.msdia_version)} {}
 
   [[nodiscard]] const native::SymbolEngineInfo& info() const noexcept override { return info_; }
 
@@ -227,17 +227,17 @@ class BundledDbgHelp final : public SymbolEngine {
     return Step::kFetching;
   }
 
-  // The session's answer; a throw (out of memory) is an answer too, so `done` always gets one.
+  // The helper's answer; a throw (out of memory) is an answer too, so `done` always gets one.
   [[nodiscard]] Result<native::FoundSymbol> Look(const SymbolQuery& query,
                                                  std::wstring_view pdb_folder) {
     try {
-      return session_.Find(query.image, query.rva, pdb_folder);
+      return lookups_->Find(query, pdb_folder);
     } catch (...) {
       return std::unexpected(Error::Win32(ERROR_NOT_ENOUGH_MEMORY, L"lookup"));
     }
   }
 
-  native::SymbolSession session_;  // Used by the one running task only.
+  std::shared_ptr<HelperLookups> lookups_;  // Used by the one running task only.
   workers::Workers* workers_;
   SymbolDownloader* downloader_;  // Null: the image's folder alone is searched.
   native::SymbolEngineInfo info_;
@@ -265,27 +265,16 @@ class UnavailableSymbolEngine final : public SymbolEngine {
   return std::make_unique<UnavailableSymbolEngine>(std::move(reason));
 }
 
-[[nodiscard]] Result<native::SymbolSession> OpenProgramSession(native::KitsFeedback feedback) {
-  const Result<std::wstring> folder = native::ExecutableFolder();
-  if (!folder) {
-    return std::unexpected(folder.error());
-  }
-  return native::SymbolSession::Open(*folder, feedback);
-}
-
 }  // namespace
 
-std::unique_ptr<SymbolEngine> MakeSymbolEngine(Result<native::SymbolSession> session,
-                                               workers::Workers& workers, LogSink& log,
-                                               SymbolDownloader* downloader) {
-  if (!session) {
-    return Unavailable(std::move(session.error()), log);
+std::unique_ptr<SymbolEngine> MakeSymbolEngine(const Result<native::SymbolDlls>& dlls,
+                                               StartSymbolHelper start, workers::Workers& workers,
+                                               LogSink& log, SymbolDownloader* downloader) {
+  if (!dlls) {
+    return Unavailable(dlls.error(), log);
   }
-  if (session->feedback_hidden()) {
-    log.Write(LogLevel::kInfo, kComponent,
-              L"the Windows Kits feedback setting is on: hidden from dbghelp.dll");
-  }
-  auto engine = std::make_unique<BundledDbgHelp>(*std::move(session), workers, downloader);
+  auto engine = std::make_unique<BundledDbgHelp>(
+      *dlls, HelperLookups::Make(std::move(start), workers, log), workers, downloader);
   const native::SymbolEngineInfo& info = engine->info();
   log.Write(LogLevel::kInfo, kComponent,
             std::format(L"dbghelp.dll {}, msdia140.dll {} in {}", info.dbghelp_version,
@@ -293,27 +282,13 @@ std::unique_ptr<SymbolEngine> MakeSymbolEngine(Result<native::SymbolSession> ses
   return engine;
 }
 
-EarlySession OpenEarlySession() {
-  if (native::QueryKitsFeedback() == native::KitsFeedback::kOff) {
-    return FeedbackOff{};
-  }
-  return OpenProgramSession(native::KitsFeedback::kOn);
-}
-
-Result<native::SymbolSession> OpenLateSession(native::KitsFeedback now) {
-  if (now == native::KitsFeedback::kOn) {
-    return std::unexpected(Error::Win32(
-        ERROR_INVALID_STATE, L"the Windows Kits feedback setting was turned on during the start"));
-  }
-  return OpenProgramSession(native::KitsFeedback::kOff);
-}
-
-std::unique_ptr<SymbolEngine> MakeProgramSymbolEngine(EarlySession early, workers::Workers& workers,
-                                                      LogSink& log, SymbolDownloader* downloader) {
-  if (auto* session = std::get_if<Result<native::SymbolSession>>(&early)) {
-    return MakeSymbolEngine(std::move(*session), workers, log, downloader);
-  }
-  return MakeSymbolEngine(OpenLateSession(native::QueryKitsFeedback()), workers, log, downloader);
+std::unique_ptr<SymbolEngine> MakeProgramSymbolEngine(native::HelperProgram program,
+                                                      workers::Workers& workers, LogSink& log,
+                                                      SymbolDownloader* downloader) {
+  const Result<native::SymbolDlls> dlls = native::ExecutableFolder().and_then(
+      [](const std::wstring& folder) { return native::ReadSymbolDlls(folder); });
+  return MakeSymbolEngine(
+      dlls, [program] { return native::SymbolHelper::Start(program); }, workers, log, downloader);
 }
 
 }  // namespace qi::enrich

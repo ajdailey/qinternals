@@ -43,6 +43,7 @@ Configure fails when:
 - clang-format is missing or another version;
 - the compiler is not MSVC `cl` (clang-cl ignores the UI-thread bans);
 - a core target links a UI library, or a target other than `ui` links `ui_native`;
+- a target that `qi_allow_native_shell` does not name links `native_shell`;
 - a symbol DLL is missing from `build\symbol-dlls` or is not the pinned one, except in the `fuzz`
   presets ([Symbol DLLs](#symbol-dlls));
 - a target helper is given a source extension outside `cmake/cpp_extensions.txt` (exact case).

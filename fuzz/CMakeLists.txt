@@ -56,3 +56,9 @@ target_link_libraries(qi_fuzz_qic_load PRIVATE qi::capture qi::paths)
 qi_add_fuzz_target(view_settings view_settings/view_settings_fuzz.cpp)
 target_include_directories(qi_fuzz_view_settings PRIVATE "${PROJECT_SOURCE_DIR}/src/services/src")
 target_link_libraries(qi_fuzz_view_settings PRIVATE qi::services qi::settings qi::snapshot)
+
+# The two messages between a program and its symbol helper (SymbolMessagesTest replays both corpora).
+qi_add_fuzz_target(symbol_request symbol_request/symbol_request_fuzz.cpp)
+target_link_libraries(qi_fuzz_symbol_request PRIVATE qi::native)
+qi_add_fuzz_target(symbol_reply symbol_reply/symbol_reply_fuzz.cpp)
+target_link_libraries(qi_fuzz_symbol_reply PRIVATE qi::native)

@@ -12,6 +12,12 @@ std::int64_t PerformanceCounterNow() noexcept {
   return counter.QuadPart;
 }
 
+AwakeTime AwakeNow() noexcept {
+  ULONGLONG time = 0;
+  static_cast<void>(QueryUnbiasedInterruptTime(&time));  // Fails only without a place for it.
+  return AwakeTime(static_cast<std::int64_t>(time));
+}
+
 PerformanceClock QueryPerformanceClock() noexcept {
   constexpr unsigned kHighShift = 32;
   LARGE_INTEGER frequency{};

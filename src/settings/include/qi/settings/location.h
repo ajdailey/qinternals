@@ -46,8 +46,8 @@ class SettingsLocation {
   SettingsLocation() = default;
 };
 
-// QInternals in the user's local application data folder (native::LocalAppDataFolder, normally
-// %LOCALAPPDATA%): created, with the security its parent gives it, at the first write.
+// QInternals in the user's local application data folder (native_shell::LocalAppDataFolder,
+// normally %LOCALAPPDATA%): created, with the security its parent gives it, at the first write.
 // Hold refuses a junction or symbolic link at it or on the way to it
 // (ERROR_REPARSE_POINT_ENCOUNTERED): the handle's final path must name the folder. It refuses
 // (ERROR_BAD_PATHNAME) a settings folder that is the executable's folder or inside it, comparing
@@ -115,7 +115,7 @@ using LocationChoice = std::expected<std::unique_ptr<SettingsLocation>, NoLocati
                                             const Result<std::wstring>& local_app_data,
                                             std::shared_ptr<const native::RunUser> user);
 
-// ChooseLocation for this process: its executable's folder, native::LocalAppDataFolder and
+// ChooseLocation for this process: its executable's folder, native_shell::LocalAppDataFolder and
 // native::ProcessRunUser.
 [[nodiscard]] LocationChoice SelectLocation();
 

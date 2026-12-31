@@ -3,11 +3,12 @@
 The native-access library: owner types for Windows resources, scoped token state, elevation,
 the Windows build, the string table reader, thread and console control calls, stack capture,
 and the probes and layout tables for the undocumented Windows interfaces QInternals uses. It is
-the only library that includes NT headers, resolves exports at run time or uses
+the library that includes NT headers, resolves exports at run time and uses
 `reinterpret_cast`; Semgrep rules `nt-headers-in-native`,
 `nt-calls-in-native`, `dynamic-loading-in-native` and `reinterpret-cast-in-native` fail those
 anywhere else, except that the last two also allow the undocumented UI interfaces in
-[`src/ui_native`](../ui_native/README.md). `process-opens-in-native` and `network-in-native` fail a
+[`src/ui_native`](../ui_native/README.md) and the shell calls in
+[`src/native_shell`](../native_shell/README.md). `process-opens-in-native` and `network-in-native` fail a
 process or thread open, a handle copy and network code outside `src/native/src`, tests exempt.
 
 ## Public interface
@@ -23,7 +24,7 @@ Win32 error or NTSTATUS and the call that returned it.
 | `etw_owners.h` | ETW session and trace owners ([below](#owner-types)) |
 | `etw_calls.h` | ETW controller and consumer calls, and an event's TDH schema ([docs/etw.md](docs/etw.md#etw-calls)) |
 | `etw_filter_events.h` | The minifilter callback events of a system-logger session ([docs/etw.md](docs/etw.md)) |
-| `performance_clock.h` | The performance counter, its frequency and the system time at one moment |
+| `performance_clock.h` | The performance counter, its frequency and the system time at one moment; the time the computer has been awake |
 | `probes.h` | The probe report ([docs/undocumented-interfaces.md](docs/undocumented-interfaces.md#probes)); run it on a worker |
 | `string_table.h` | Resource strings without `LoadStringW`: `qi.exe` cannot import user32 |
 | `threads.h` | Thread names, listing, start modules, priority, waits and termination, kernel events. Only `src/workers` starts threads |
@@ -36,7 +37,9 @@ Win32 error or NTSTATUS and the call that returned it.
 | `process_command_line.h` | A running process's command line, through a `ProcessHandle` |
 | `modules.h` | A process's loader lists, image and mapped-view regions and image flags, and the kernel drivers ([docs/undocumented-interfaces.md](docs/undocumented-interfaces.md#reading-another-process)). Each blocks: call it from a worker. A load reason is a `LoadReason` (`values.h`), mapped from the system's value; a value outside 0 to 9 is `kUnknown` |
 | `handles.h` | The system handle table, the object types, `DuplicatedHandle` (another process's handle, opened with `ProcessAccess::kDuplicateHandles`), `ObjectNameQuery` and `DeviceNameQuery` (no allocation or lock in `Run`, for the terminable worker; block on pending synchronous I/O), key names, and the targets of process, thread and token handles |
-| `symbols.h` | The symbol DLLs of a folder, the name of an address, and the address of an export of this process ([docs/symbols.md](docs/symbols.md#symbol-session)) |
+| `symbols.h` | The symbol DLLs of a folder with their versions, and the address of an export of this process ([docs/symbols.md](docs/symbols.md#symbol-session)) |
+| `symbol_helper.h`, `found_symbol.h` | The name of an address, looked up in a child process with few rights ([docs/symbol-helper.md](docs/symbol-helper.md)); `RunSymbolHelperWhenAsked`, called second in each entry point |
+| `symbol_messages.h` | The helper's messages and their parsers |
 | `https_get.h` | `HttpsGet`, the symbol downloads' GET ([docs/symbols.md](docs/symbols.md#https-get)) |
 | `private_folder.h` | `PrivateFolder` and `PrivateFile`, the symbol cache's folder and files ([docs/private-folders.md](docs/private-folders.md)) |
 | `kits_feedback.h` | The Windows Kits feedback setting ([docs/symbols.md](docs/symbols.md#windows-kits-feedback-setting)) |
@@ -50,7 +53,7 @@ Win32 error or NTSTATUS and the call that returned it.
 | `signatures.h` | What Windows reports of a file's signature ([docs/signatures.md](docs/signatures.md)) |
 | `compression.h` | `Compressor` and `Decompressor`: XPRESS with Huffman coding through the Compression API's buffer mode (a load-time `cabinet` import, documented since Windows 8, no probe). `Decompress` writes into a buffer of the size the caller expects and refuses any other. Damaged input can give other bytes without an error: compare a hash first |
 | `sha256.h` | `DigestOf`: the SHA-256 of bytes in memory |
-| `known_folder.h` | The user's local application data folder and profile folder ([docs/files.md](docs/files.md)) |
+| `known_folder.h` | The user's profile folder ([docs/files.md](docs/files.md)) |
 | `run_user.h` | `RunUser`, `ProcessRunUser`, `CheckFolderOfUser`: where a run as administrator may create a folder ([docs/files.md](docs/files.md)) |
 | `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([docs/files.md](docs/files.md)) |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
@@ -60,6 +63,7 @@ Win32 error or NTSTATUS and the call that returned it.
 
 | Document | Contents |
 |---|---|
+| [Symbol helper](docs/symbol-helper.md) | `SymbolHelper`: the child process that reads symbols, its rights, messages and exit codes |
 | [Symbol session and downloads](docs/symbols.md) | `SymbolSession`, the Windows Kits feedback setting, the loader rules both programs apply first, `HttpsGet` |
 | [Files and folders](docs/files.md) | The links an open refuses, access through a held folder, `ReplacingFile`, `HeldDirectory`, the user's folders, file identity |
 | [Private folders](docs/private-folders.md) | `PrivateFolder`: who may write in the symbol cache, and what an elevated run creates |

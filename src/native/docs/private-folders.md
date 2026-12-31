@@ -5,8 +5,8 @@ symbol cache.
 
 `PrivateFolder` (`private_folder.h`) holds a folder whose owner is a trusted account (this process's
 user, SYSTEM, the Administrators group, TrustedInstaller) and whose DACL lets no other account
-write, create, delete or change its security (`CheckNoOtherWriter`: allow entries only, entries for
-children only passed over). A missing folder is created owner-only. With `Ancestors::kChecked`, each
+write, create, delete or change its security (`CheckNoOtherWriter`: allow entries only, a conditional
+one as if its condition were true, entries for children only passed over). A missing folder is created owner-only. With `Ancestors::kChecked`, each
 folder above it up to the drive root must have a trusted owner and let no other account delete it,
 delete what it holds or change its security (`CheckNoOtherRenamer`), since such an account could
 rename the folder away and put another in its place; `DELETE` on the drive root itself is not

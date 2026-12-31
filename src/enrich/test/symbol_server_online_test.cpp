@@ -16,7 +16,6 @@
 #include "qi/enrich/symbol_downloader.h"
 #include "qi/enrich/symbol_engine.h"
 #include "qi/enrich/symbol_server.h"
-#include "qi/native/kits_feedback.h"
 #include "qi/native/symbols.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
@@ -38,9 +37,9 @@ TEST(SymbolServerOnlineTest, DownloadsNtdllPdbAndNamesNtClose) {
   const SymbolServerConfig config{.server = std::wstring(kMicrosoftSymbolServer),
                                   .cache = (cache.path() / L"Symbols").wstring()};
   SymbolDownloader downloader(workers, log, MakeHttpsTransport(), config);
-  const std::unique_ptr<SymbolEngine> engine = MakeSymbolEngine(
-      native::SymbolSession::Open(ProgramFolder().wstring(), native::QueryKitsFeedback()), workers,
-      log, &downloader);
+  const std::unique_ptr<SymbolEngine> engine =
+      MakeSymbolEngine(native::ReadSymbolDlls(ProgramFolder().wstring()), StartRealHelper, workers,
+                       log, &downloader);
   const auto shutdown =
       wil::scope_exit([&workers] { workers.Shutdown(workers::Trigger::kRunEnd); });
 

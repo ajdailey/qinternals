@@ -9,9 +9,9 @@
 
 #include "qi/native/files.h"
 #include "qi/native/folders.h"
-#include "qi/native/known_folder.h"
 #include "qi/native/run_user.h"
 #include "qi/native/system_info.h"
+#include "qi/native_shell/known_folder.h"
 
 namespace qi::settings {
 namespace {
@@ -151,7 +151,7 @@ LocationChoice SelectLocation() {
   if (!executable_folder) {
     return std::unexpected(NoLocation{.error = executable_folder.error()});
   }
-  return ChooseLocation(*executable_folder, native::LocalAppDataFolder(),
+  return ChooseLocation(*executable_folder, native_shell::LocalAppDataFolder(),
                         std::make_shared<const native::ProcessRunUser>());
 }
 

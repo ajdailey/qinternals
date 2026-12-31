@@ -64,8 +64,9 @@ can still make an empty held folder a mount point, so names in it are used throu
 
 ## Folders of the user
 
-`LocalAppDataFolder` reads the user's local application data folder from Windows, not from
-`%LOCALAPPDATA%`; the user's own registry can move that folder. `UserProfileFolder` comes from the
+`native_shell::LocalAppDataFolder` ([native_shell](../../native_shell/README.md)) reads the user's
+local application data folder from Windows, not from `%LOCALAPPDATA%`; the user's own registry can
+move that folder. `UserProfileFolder` comes from the
 computer's list of profiles, which only an administrator can change. `HeldDirectory::BelongsToUser`
 reads the owner of a held folder through its handle; a group is never the user.
 

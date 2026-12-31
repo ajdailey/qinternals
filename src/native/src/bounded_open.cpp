@@ -108,11 +108,11 @@ Result<wil::unique_hfile> OpenRelative(HANDLE folder, std::wstring_view name,
   return opened;
 }
 
-Result<wil::unique_hfile> OpenAgain(HANDLE folder, const std::wstring& path,
+Result<wil::unique_hfile> OpenAgain(HANDLE opened, const std::wstring& path,
                                     const FileOpening& opening) {
-  UNICODE_STRING none{};  // No name below `folder`: the folder itself.
+  UNICODE_STRING none{};  // No name below `opened`: itself.
   OBJECT_ATTRIBUTES attributes{};
-  InitializeObjectAttributes(&attributes, &none, nt::kObjDontReparse, folder, nullptr);
+  InitializeObjectAttributes(&attributes, &none, nt::kObjDontReparse, opened, nullptr);
   return OpenName(attributes, path, opening);
 }
 

@@ -21,7 +21,9 @@ qi_add_core_library(
   src/folder_security.cpp
   src/folders.cpp
   src/handles.cpp
+  src/helper_process.cpp
   src/https_get.cpp
+  src/image_origin.cpp
   src/kits_feedback.cpp
   src/known_folder.cpp
   src/layouts/layout_check.cpp
@@ -31,6 +33,7 @@ qi_add_core_library(
   src/layouts/system_information.cpp
   src/layouts/wow64_check.cpp
   src/loader_rules.cpp
+  src/low_token.cpp
   src/modules.cpp
   src/network_names.cpp
   src/nt/ntdll.cpp
@@ -46,6 +49,7 @@ qi_add_core_library(
   src/process_command_line.cpp
   src/process_info.cpp
   src/process_memory.cpp
+  src/process_shield.cpp
   src/process_image.cpp
   src/processes.cpp
   src/remote_memory.cpp
@@ -63,6 +67,11 @@ qi_add_core_library(
   src/signatures.cpp
   src/stack_capture.cpp
   src/string_table.cpp
+  src/symbol_helper.cpp
+  src/symbol_helper_mode.cpp
+  src/symbol_image.cpp
+  src/symbol_messages.cpp
+  src/symbol_session.cpp
   src/symbols.cpp
   src/system_info.cpp
   src/system_queries.cpp
@@ -113,6 +122,7 @@ qi_add_test(
   test/fuzz_corpus_test.cpp
   test/handles_test.cpp
   test/held_names_test.cpp
+  test/image_origin_test.cpp
   test/inherited_security_test.cpp
   test/kits_feedback_test.cpp
   test/layout_check_test.cpp
@@ -134,19 +144,28 @@ qi_add_test(
   test/signatures_test.cpp
   test/string_table_test.cpp
   test/string_table_test.rc
+  test/symbol_helper_reply_test.cpp
+  test/symbol_helper_start_test.cpp
+  test/symbol_helper_test.cpp
+  test/symbol_messages_test.cpp
+  test/symbol_session_test.cpp
   test/system_info_test.cpp
   test/system_information_test.cpp
   test/text_test.cpp
   test/threads_test.cpp
   ../../fuzz/loader_walk/loader_walk_fuzz.cpp
-  ../../fuzz/process_params/process_params_fuzz.cpp)
-# Both native harnesses are compiled in, with QI_FUZZ_REPLAY so neither defines
-# LLVMFuzzerTestOneInput; FuzzCorpusTest replays each seed corpus through them.
+  ../../fuzz/process_params/process_params_fuzz.cpp
+  ../../fuzz/symbol_reply/symbol_reply_fuzz.cpp
+  ../../fuzz/symbol_request/symbol_request_fuzz.cpp)
+# The native harnesses are compiled in, with QI_FUZZ_REPLAY so none defines LLVMFuzzerTestOneInput;
+# FuzzCorpusTest and SymbolMessagesTest replay each seed corpus through them.
 target_compile_definitions(
   qi_native_test
   PRIVATE QI_FUZZ_REPLAY
           "QI_LOADER_WALK_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/loader_walk/corpus\""
-          "QI_PROCESS_PARAMS_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/process_params/corpus\"")
+          "QI_PROCESS_PARAMS_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/process_params/corpus\""
+          "QI_SYMBOL_REPLY_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/symbol_reply/corpus\""
+          "QI_SYMBOL_REQUEST_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/symbol_request/corpus\"")
 # Each layout row and probe against this build; the module sources against this process and its
 # children.
 qi_add_test(
@@ -160,10 +179,12 @@ qi_add_test(
   test/wow64_check_test.cpp)
 # Elevated: SeDebugPrivilege, ETW sessions, a FAT32 VHD, a folder of the Administrators group.
 qi_add_test(native LANE admin test/admin_test.cpp test/fat_volume_test.cpp
-            test/inherited_security_admin_test.cpp)
+            test/inherited_security_admin_test.cpp test/shield_admin_test.cpp
+            test/symbol_helper_admin_test.cpp test/image_origin_admin_test.cpp)
 # The Internet: revocation data from the certificates' servers, and DNS.
 qi_add_test(native LANE online test/dns_names_online_test.cpp test/signatures_online_test.cpp)
-# The signature tests read the signed dbghelp.dll beside the executable and build unsigned images.
+# The signature tests read the signed dbghelp.dll beside the executable and build unsigned images; the
+# symbol session and helper tests load both DLLs and read the executable's own PDB.
 qi_use_symbol_dlls(qi_native_test qi_native_online_test)
 target_include_directories(qi_native_test PRIVATE "${PROJECT_SOURCE_DIR}/src/pe/test")
 foreach(test qi_native_test qi_native_online_test)

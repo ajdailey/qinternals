@@ -37,7 +37,6 @@
 #include "qi/enrich/symbol_engine.h"
 #include "qi/native/folders.h"
 #include "qi/native/https_get.h"
-#include "qi/native/kits_feedback.h"
 #include "qi/native/run_user.h"
 #include "qi/native/symbols.h"
 #include "qi/test_support/fake_run_user.h"
@@ -234,9 +233,9 @@ void FetchThenReadTheCache(const fs::path& cache, bool chosen,
       workers, log, std::make_unique<FakeTransport>(server),
       {.server = std::wstring(kServer), .cache = cache.wstring(), .chosen = chosen},
       std::move(user));
-  const std::unique_ptr<SymbolEngine> engine = MakeSymbolEngine(
-      native::SymbolSession::Open(ProgramFolder().wstring(), native::QueryKitsFeedback()), workers,
-      log, &downloader);
+  const std::unique_ptr<SymbolEngine> engine =
+      MakeSymbolEngine(native::ReadSymbolDlls(ProgramFolder().wstring()), StartRealHelper, workers,
+                       log, &downloader);
   // Before the engine and the downloader go, on every path.
   const auto shutdown =
       wil::scope_exit([&workers] { workers.Shutdown(workers::Trigger::kRunEnd); });

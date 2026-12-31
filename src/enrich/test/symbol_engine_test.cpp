@@ -1,6 +1,6 @@
-// The symbol engine over the DLLs beside this test: which copies load, what is planted in the
-// program's and the current folder and on PATH, a missing and a changed DLL, a symbol of this
-// test's own PDB, the images it refuses, and what is left after the engine is destroyed.
+// The symbol engine over the DLLs beside this test, its lookups in a helper that is this program
+// again: no symbol DLL in this process, a missing and a changed DLL, a symbol of this test's own
+// PDB, the images it refuses, and what is left after the engine is destroyed.
 
 #include "qi/enrich/symbol_engine.h"
 
@@ -28,12 +28,9 @@
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
-#include "qi/native/loader_rules.h"
 #include "qi/native/symbols.h"
 #include "qi/native/system_info.h"
-#include "qi/native/testing/module_fixtures.h"
 #include "qi/native/text.h"
-#include "qi/test_support/child_process.h"
 #include "qi/test_support/handle_count_guard.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/result_value.h"
@@ -44,16 +41,12 @@
 namespace qi::enrich {
 namespace {
 
-using native::testing::LoadAs;
-using native::testing::LoadedModule;
-
-// The names LoadedSymbolDlls looks for: a session's DLLs and symsrv.dll, which none may load.
+// The names LoadedSymbolDlls looks for.
 constexpr std::array<std::wstring_view, 3> kWatchedDlls{native::kDbgHelpFile, native::kMsDiaFile,
                                                         L"symsrv.dll"};
 
 // The paths of the modules loaded in this process under a symbol DLL's name, sorted. A test
-// compares with the list at its start: the AddressSanitizer runtime loads dbghelp.dll, and
-// msdia140.dll stays loaded after an earlier test's lookup.
+// compares with the list at its start: the AddressSanitizer runtime loads dbghelp.dll.
 [[nodiscard]] std::vector<std::wstring> LoadedSymbolDlls() {
   constexpr std::size_t kMaxModules = 1024;
   std::vector<HMODULE> modules(kMaxModules);
@@ -77,18 +70,8 @@ constexpr std::array<std::wstring_view, 3> kWatchedDlls{native::kDbgHelpFile, na
   return paths;
 }
 
-// Those three paths in the program's folder, sorted.
-[[nodiscard]] std::vector<std::wstring> ShippedSymbolDlls() {
-  std::vector<std::wstring> paths;
-  paths.reserve(kSymbolDlls.size());
-  for (const std::wstring_view name : kSymbolDlls) {
-    paths.push_back((ProgramFolder() / name).wstring());
-  }
-  std::ranges::sort(paths);
-  return paths;
-}
-
-TEST(SymbolEngineTest, TheDllsLoadFromTheProgramFolder) {
+TEST(SymbolEngineTest, TheDllsAreTheProgramFoldersAndDoNotLoadHere) {
+  const std::vector<std::wstring> at_start = LoadedSymbolDlls();
   Harness harness(ProgramFolder().wstring());
   const native::SymbolEngineInfo& info = harness.engine().info();
   ASSERT_FALSE(info.unavailable) << ReasonOf(info).ToString();
@@ -97,23 +80,7 @@ TEST(SymbolEngineTest, TheDllsLoadFromTheProgramFolder) {
   EXPECT_TRUE(info.msdia_version.starts_with(L"14.")) << info.msdia_version;
   EXPECT_EQ(harness.log().Count(L"INFO dbghelp.dll " + info.dbghelp_version), 1U);
   EXPECT_TRUE(ValueOf(harness.Find(TargetQuery())));
-  EXPECT_EQ(LoadedSymbolDlls(), ShippedSymbolDlls()) << "one copy of each after a lookup";
-}
-
-// The program's folder holds no symsrv.dll: the session opens, the lookup reads the PDB, and
-// symsrv.dll is not loaded from anywhere.
-TEST(SymbolEngineTest, ASessionAndALookupNeedNoSymSrv) {
-  ASSERT_FALSE(fs::exists(ProgramFolder() / L"symsrv.dll"))
-      << "left by an earlier build: delete it";
-  Harness harness(ProgramFolder().wstring());
-  ASSERT_FALSE(harness.engine().info().unavailable) << ReasonOf(harness.engine().info()).ToString();
-  const auto found = harness.Find(TargetQuery());
-  ASSERT_TRUE(found) << found.error().ToString();
-  EXPECT_EQ(found->source, native::SymbolSource::kPdb);
-  EXPECT_EQ(found->name, kTargetName);
-  EXPECT_FALSE(std::ranges::any_of(LoadedSymbolDlls(), [](const std::wstring& path) {
-    return native::EqualsIgnoringCase(fs::path(path).filename().wstring(), L"symsrv.dll");
-  }));
+  EXPECT_EQ(LoadedSymbolDlls(), at_start) << "loaded outside the helper";
 }
 
 // Each DLL in turn is the one missing: the folder holds the other.
@@ -161,79 +128,6 @@ TEST(SymbolEngineTest, AChangedDllMakesItUnavailable) {
   }
 }
 
-// The folders of the planted-DLL child, inside its program's folder.
-constexpr std::wstring_view kCurrentFolder = L"current";
-constexpr std::wstring_view kPathFolder = L"on_path";
-
-// In a child whose program's folder PlantedDllsAreNotLoaded made: the loader rules hold for the
-// process for good.
-TEST(SymbolEngineTest, DISABLED_PlantedDllsChild) {
-  const fs::path current = ProgramFolder() / kCurrentFolder;
-  const std::array<std::wstring, 4> planted{L"srcsrv.dll", L"symaudit.dll",
-                                            L"qi_planted_current.dll", L"qi_planted_path.dll"};
-  ASSERT_NE(SetEnvironmentVariableW(L"PATH", (ProgramFolder() / kPathFolder).c_str()), 0);
-  ASSERT_NE(SetEnvironmentVariableW(L"DBGHELP_DIA_PATH", current.c_str()), 0);
-  ASSERT_NE(SetEnvironmentVariableW(L"dbghelp_mock", L"1"), 0);
-  ASSERT_NE(SetEnvironmentVariableW(L"QI_DBGHELP_KEPT", L"1"), 0);
-  fs::current_path(current);
-  // The control: every place is searched until the rules apply.
-  for (const std::wstring& name : planted) {
-    EXPECT_TRUE(LoadedModule::Load(name, LoadAs::kModule)) << name;
-  }
-  const Result<void> applied = native::ApplyLoaderRules();
-  ASSERT_TRUE(applied) << applied.error().ToString();
-  EXPECT_FALSE(native::EnvironmentVariable(L"DBGHELP_DIA_PATH"));
-  EXPECT_FALSE(native::EnvironmentVariable(L"dbghelp_mock"));
-  EXPECT_TRUE(native::EnvironmentVariable(L"QI_DBGHELP_KEPT"));
-
-  Harness harness(ProgramFolder().wstring());
-  ASSERT_FALSE(harness.engine().info().unavailable) << ReasonOf(harness.engine().info()).ToString();
-  const auto found = harness.Find(TargetQuery());
-  ASSERT_TRUE(found) << found.error().ToString();
-  EXPECT_EQ(found->source, native::SymbolSource::kPdb);
-  for (const std::wstring& name : planted) {
-    const auto refused = LoadedModule::Load(name, LoadAs::kModule);
-    ASSERT_FALSE(refused) << name;
-    EXPECT_EQ(refused.error().code(), static_cast<std::uint32_t>(ERROR_MOD_NOT_FOUND)) << name;
-  }
-  // As dbghelp.dll loads them: by name.
-  for (const std::wstring_view name : kSymbolDlls) {
-    EXPECT_TRUE(LoadedModule::Load(std::wstring(name), LoadAs::kModule));
-  }
-  EXPECT_EQ(LoadedSymbolDlls(), ShippedSymbolDlls());
-}
-
-// The child is a copy of this program in a temporary folder with the plants in it, so a child ended
-// at the bound leaves nothing in the build's folder.
-TEST(SymbolEngineTest, PlantedDllsAreNotLoaded) {
-  const test_support::ScopedTempDir folder;
-  const fs::path program = ValueOf(native::ExecutablePath()).value_or(std::wstring());
-  const fs::path copy = folder.path() / program.filename();
-  fs::copy_file(program, copy);
-  fs::copy_file(fs::path(program).replace_extension(L".pdb"),
-                fs::path(copy).replace_extension(L".pdb"));
-  for (const std::wstring_view name : kSymbolDlls) {
-    fs::copy_file(ProgramFolder() / name, folder.path() / name);
-  }
-  const fs::path current = folder.path() / kCurrentFolder;
-  const fs::path on_path = folder.path() / kPathFolder;
-  fs::create_directory(current);
-  fs::create_directory(on_path);
-  const std::array<fs::path, 7> plants{
-      folder.path() / L"srcsrv.dll",       folder.path() / L"symaudit.dll",
-      current / L"qi_planted_current.dll", on_path / L"qi_planted_path.dll",
-      current / native::kDbgHelpFile,      current / L"symsrv.dll",
-      current / native::kMsDiaFile};
-  for (const fs::path& plant : plants) {
-    fs::copy_file(ProgramFolder() / L"qi_fixture_plain.dll", plant);
-  }
-  const Result<test_support::ChildOutcome> child = test_support::RunExecutable(
-      copy.wstring(), test_support::DisabledTestArguments(L"SymbolEngineTest", L"PlantedDllsChild"),
-      kBound);
-  ASSERT_TRUE(child) << child.error().ToString();
-  EXPECT_EQ(child->exit_code, 0U) << child->output;
-}
-
 TEST(SymbolEngineTest, NamesAnAddressFromThisProgramsPdb) {
   Harness harness(ProgramFolder().wstring());
   EXPECT_NE(symbol_target::NamedFunction(1), 0);
@@ -249,13 +143,17 @@ TEST(SymbolEngineTest, NamesAnAddressFromThisProgramsPdb) {
       << found.pdb;
 }
 
-// Refused before DbgHelp opens anything.
+// Refused before a helper gets the image.
 TEST(SymbolEngineTest, RefusesAnImageOnAShareOrInAFolderWithASemicolon) {
   Harness harness(ProgramFolder().wstring());
   const auto shared = harness.Find({.image = L"\\\\qi-mock-host\\share\\mock.exe"});
   ASSERT_FALSE(shared);
   EXPECT_EQ(shared.error().code(), static_cast<std::uint32_t>(ERROR_NOT_SUPPORTED));
-  const auto split = harness.Find({.image = L"C:\\mock;folder\\mock.exe"});
+  const test_support::ScopedTempDir dir;
+  const fs::path folder = dir.path() / L"mock;folder";
+  fs::create_directory(folder);
+  fs::copy_file(ProgramFolder() / L"qi_fixture_plain.dll", folder / L"mock.dll");
+  const auto split = harness.Find({.image = (folder / L"mock.dll").wstring()});
   ASSERT_FALSE(split);
   EXPECT_EQ(split.error().code(), static_cast<std::uint32_t>(ERROR_BAD_PATHNAME));
 }
@@ -344,48 +242,19 @@ TEST(SymbolEngineTest, WithNoThreadEveryWaitingRequestGetsTheFailure) {
   EXPECT_EQ(failures_b.load(), 1);
 }
 
-[[nodiscard]] std::size_t ModuleCount() {
-  DWORD bytes = 0;
-  HMODULE first = nullptr;
-  EXPECT_NE(K32EnumProcessModules(GetCurrentProcess(), &first, sizeof(HMODULE), &bytes), 0);
-  return bytes / sizeof(HMODULE);
-}
-
-// dbghelp.dll takes a reference on msdia140.dll at its first lookup and never releases it, so that
-// one DLL stays loaded; a second engine adds nothing.
-TEST(SymbolEngineTest, HandlesAndModulesReturnToTheirStart) {
-  const std::vector<std::wstring> at_start = LoadedSymbolDlls();
-  {
-    Harness harness(ProgramFolder().wstring());
-    EXPECT_EQ(LoadedSymbolDlls(), ShippedSymbolDlls());
-  }
-  EXPECT_EQ(LoadedSymbolDlls(), at_start) << "an engine without a lookup";
+// The helper goes with the engine's Workers.
+TEST(SymbolEngineTest, HandlesReturnToTheirStart) {
   const auto use = [] {
     Harness harness(ProgramFolder().wstring());
     EXPECT_TRUE(ValueOf(harness.Find(TargetQuery())));
   };
-  // The first use leaves handles that system DLLs keep. With the Windows Kits feedback setting on,
-  // the second can end with one fewer: a cached handle of HKEY_LOCAL_MACHINE, the key each Open
-  // redirects and restores.
-  constexpr int kWarmUps = 2;
-  for (int i = 0; i < kWarmUps; ++i) {
-    use();
-  }
-  const std::size_t modules = ModuleCount();
+  use();  // The first leaves handles that system DLLs keep.
   const test_support::HandleCountGuard handles;
   constexpr int kUses = 4;
   for (int i = 0; i < kUses; ++i) {
     use();
     EXPECT_EQ(handles.Delta(), std::optional<std::int64_t>(0)) << "after counted use " << i + 1;
   }
-  EXPECT_EQ(ModuleCount(), modules);
-  std::vector<std::wstring> expected = at_start;
-  const std::wstring msdia = (ProgramFolder() / native::kMsDiaFile).wstring();
-  if (!std::ranges::contains(expected, msdia)) {
-    expected.push_back(msdia);
-    std::ranges::sort(expected);
-  }
-  EXPECT_EQ(LoadedSymbolDlls(), expected);
 }
 
 }  // namespace

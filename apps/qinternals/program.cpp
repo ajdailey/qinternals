@@ -30,6 +30,7 @@
 #include "qi/native/processes.h"
 #include "qi/native/restart_event.h"
 #include "qi/native/scoped_privilege.h"
+#include "qi/native/symbol_helper.h"
 #include "qi/native/threads.h"
 #include "qi/services/disk_counters_service.h"
 #include "qi/services/dotnet_service.h"
@@ -49,6 +50,7 @@
 #include "qi/startup/usage.h"
 #include "qi/ui/app.h"
 #include "qi/ui/color_chooser.h"
+#include "qi/ui/com_security.h"
 #include "qi/ui/explorer_launcher.h"
 #include "qi/ui/win32_dispatcher.h"
 #include "qi/ui/win32_gui_resources.h"
@@ -148,20 +150,20 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     return qi::log::kUsageExitCode;
   }
 
-  // Before any thread starts.
-  qi::enrich::EarlySession session = qi::enrich::OpenEarlySession();
-
   qi::log::Log log({.debug_level = command_line->debug_level});
   qi::workers::Workers workers({}, log);
   static_cast<void>(workers.DedicatedUntilRelease(
       L"log", [&log](const std::stop_token& stop) { log.RunWriter(stop); }));
   // Registered first, so it runs last in step 5.
   workers.AddShutdownStep(qi::workers::Phase::kRelease, L"log", [&log] { log.Close(); });
+  const qi::Result<bool> elevated = qi::native::QueryElevation().transform(
+      [](const qi::native::Elevation& elevation) { return elevation.elevated; });
+  // Before anything here uses COM; until the threads below have ended.
+  const wil::unique_mta_usage_cookie com = qi::ui::RestrictCom(elevated, log);
   qi::ui::Win32Dispatcher dispatcher(log);
   workers.AddShutdownStep(qi::workers::Phase::kStopNew, L"dispatcher",
                           [&dispatcher] { dispatcher.Close(); });
-  const auto launcher = qi::ui::MakeLauncher(qi::native::QueryElevation().transform(
-      [](const qi::native::Elevation& elevation) { return elevation.elevated; }));
+  const auto launcher = qi::ui::MakeLauncher(elevated);
   qi::ui::Win32ColorChooser colors;
   std::shared_ptr<StartedGui> gui;
   std::unique_ptr<qi::ui::App> app;
@@ -264,8 +266,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     started->downloader = std::make_unique<qi::enrich::SymbolDownloader>(
         workers, log, qi::enrich::MakeHttpsTransport(), symbol_config);
     started->downloader->RemoveLeftovers(symbol_config);
-    started->symbols = qi::enrich::MakeProgramSymbolEngine(std::move(session), workers, log,
-                                                           started->downloader.get());
+    started->symbols = qi::enrich::MakeProgramSymbolEngine(qi::native::HelperProgram::kWindows,
+                                                           workers, log, started->downloader.get());
     qi::native::ProbeReport report = qi::native::RunProbes();
     started->ui = qi::ui::ProbeUi(report.build);
     report.results.push_back(started->ui.result);

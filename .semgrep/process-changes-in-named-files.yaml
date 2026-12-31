@@ -12,6 +12,8 @@ rules:
         - "src/native/src/threads.cpp"
         # Ends the child it started.
         - "src/native/src/layouts/wow64_check.cpp"
+        # Ends the job of the helper it started.
+        - "src/native/src/helper_process.cpp"
         # Writes this process's own loader list for a test.
         - "src/native/src/testing/unlinked_module.cpp"
         - "src/*/test/**"

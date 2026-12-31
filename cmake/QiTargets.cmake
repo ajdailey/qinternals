@@ -99,6 +99,21 @@ function(qi_allow_ui_native target)
   set_target_properties(${target} PROPERTIES QI_UI_NATIVE_ALLOWED TRUE)
 endfunction()
 
+# qi_add_native_shell_library(<name> <sources>...)
+# The core library of the COM and shell calls: core for every check, but compiled without NOUSER,
+# NOGDI and NOMENUS, which their headers do not allow. qi_check_mvc fails a link to it from any
+# target qi_allow_native_shell has not named, its own tests excepted.
+function(qi_add_native_shell_library name)
+  _qi_add_library(${name} ${ARGN})
+  set_target_properties(qi_${name} PROPERTIES QI_CORE TRUE QI_NATIVE_SHELL TRUE)
+endfunction()
+
+# qi_allow_native_shell(<target>)
+# Lets <target>, a core target that uses COM or the shell, link that library.
+function(qi_allow_native_shell target)
+  set_target_properties(${target} PROPERTIES QI_NATIVE_SHELL_ALLOWED TRUE)
+endfunction()
+
 # qi_add_executable(<name> [WIN32] [CORE] <sources>...)
 # WIN32 builds a GUI-subsystem program. CORE compiles it with NOUSER, NOGDI and NOMENUS. The
 # manifest is embedded by the program's .rc, so the linker writes none. The fuzz build leaves
@@ -172,6 +187,10 @@ function(qi_add_test component)
   get_target_property(ui_native qi_${component} QI_UI_NATIVE)
   if(ui_native)
     qi_allow_ui_native(${target})
+  endif()
+  get_target_property(native_shell qi_${component} QI_NATIVE_SHELL)
+  if(native_shell)
+    qi_allow_native_shell(${target})
   endif()
   if(QI_SANITIZE STREQUAL "fuzzer")
     set_target_properties(${target} PROPERTIES EXCLUDE_FROM_ALL TRUE)
@@ -307,11 +326,11 @@ function(_qi_mvc_violations root out)
   set(${out} ${lines} PARENT_SCOPE)
 endfunction()
 
-# Appends to <out> one "<target> -> <library>" line for each ui native-access library (QI_UI_NATIVE)
-# <target> links directly without QI_UI_NATIVE_ALLOWED.
-function(_qi_ui_native_violations target out)
+# Appends to <out> one "<target> -> <library>" line for each library with property <kind>
+# (QI_UI_NATIVE or QI_NATIVE_SHELL) that <target> links directly without <kind>_ALLOWED.
+function(_qi_named_link_violations target kind out)
   set(lines "")
-  get_target_property(allowed "${target}" QI_UI_NATIVE_ALLOWED)
+  get_target_property(allowed "${target}" ${kind}_ALLOWED)
   get_target_property(type "${target}" TYPE)
   if(NOT allowed AND NOT type STREQUAL "UTILITY")
     foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
@@ -327,7 +346,7 @@ function(_qi_ui_native_violations target out)
         foreach(token IN LISTS tokens)
           _qi_resolve_target("${token}" dependency)
           if(dependency)
-            get_target_property(native "${dependency}" QI_UI_NATIVE)
+            get_target_property(native "${dependency}" ${kind})
             if(native)
               list(APPEND lines "${target} -> ${dependency}")
             endif()
@@ -342,8 +361,8 @@ endfunction()
 
 # qi_check_mvc()
 # Called once after every target is defined. Configure fails when a core target (QI_CORE)
-# reaches a UI library (QI_UI) or one of QI_MVC_BANNED_LIBRARIES, and when a target other than the
-# ui library and a ui native-access library's tests links that library. Writes
+# reaches a UI library (QI_UI) or one of QI_MVC_BANNED_LIBRARIES, and when a target links a ui
+# native-access library or the native_shell library without being named for it. Writes
 # qi_core_executables.txt in the build directory: the path of every core executable, one per
 # line, which scripts/check-mvc.ps1 checks for banned imports.
 function(qi_check_mvc)
@@ -351,9 +370,12 @@ function(qi_check_mvc)
   set(violations "")
   set(executables "")
   set(native_links "")
+  set(shell_links "")
   foreach(target IN LISTS targets)
-    _qi_ui_native_violations("${target}" lines)
+    _qi_named_link_violations("${target}" QI_UI_NATIVE lines)
     list(APPEND native_links ${lines})
+    _qi_named_link_violations("${target}" QI_NATIVE_SHELL lines)
+    list(APPEND shell_links ${lines})
     get_target_property(core "${target}" QI_CORE)
     if(NOT core)
       continue()
@@ -374,6 +396,11 @@ function(qi_check_mvc)
     list(JOIN native_links "\n  " text)
     message(FATAL_ERROR "qi_check_mvc: only the ui library links a ui native-access library "
                         "(qi_allow_ui_native):\n  ${text}")
+  endif()
+  if(shell_links)
+    list(JOIN shell_links "\n  " text)
+    message(FATAL_ERROR "qi_check_mvc: only a named core target links native_shell "
+                        "(qi_allow_native_shell):\n  ${text}")
   endif()
   file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/qi_core_executables.txt" CONTENT "${executables}")
 endfunction()

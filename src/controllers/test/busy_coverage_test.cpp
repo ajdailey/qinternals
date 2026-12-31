@@ -58,6 +58,7 @@ const Table& CoverageTable() {
       {"ambient refresh", Busy::kContinuous},           // AmbientRefresh's Every: the ambient tick.
       {"sid", Busy::kContinuous},                       // AmbientRefresh's qi-sid account lookups.
       {"symbol lookup", Busy::kContinuous},             // SymbolEngine::Find: one request.
+      {"symbol helper idle", Busy::kContinuous},        // HelperLookups: ends an idle helper.
       {"symbol download", Busy::kContinuous},           // SymbolDownloader::Fetch: one transfer.
       {"symbol test", Busy::kBusy},                     // SymbolService::Test, Options > Symbols.
       {"clear symbol cache", Busy::kBusy},              // SymbolService::ClearCache.

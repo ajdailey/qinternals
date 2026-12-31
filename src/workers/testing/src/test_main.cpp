@@ -6,9 +6,11 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 
+#include "qi/native/symbol_helper.h"
 #include "qi/test_main/hang_watchdog.h"
 
 namespace {
@@ -58,6 +60,10 @@ class WatchdogListener final : public ::testing::EmptyTestEventListener {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // As the programs do: a test's symbol engine starts this executable as its helper.
+  if (const std::optional<int> helper = qi::native::RunSymbolHelperWhenAsked()) {
+    return *helper;
+  }
   ::testing::InitGoogleTest(&argc, argv);
   qi::test_main::HangWatchdog watchdog(HangLimit(std::span(argv, static_cast<std::size_t>(argc))));
   // GoogleTest owns and deletes the listener.

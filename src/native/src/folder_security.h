@@ -69,6 +69,12 @@ class ProcessUser {
 // Whether the owner of `object`, open with READ_CONTROL, is `user` itself: no group, no other
 // trusted account.
 [[nodiscard]] Result<bool> OwnedBy(HANDLE object, const std::wstring& name, PSID user);
+// Whether it is TrustedInstaller, SYSTEM or the Administrators group.
+[[nodiscard]] Result<bool> OwnedBySystem(HANDLE object, const std::wstring& name);
+
+// Whether `folder`, open with READ_CONTROL, is owned by one of those three and CheckNoOtherWriter
+// finds no writer but them; an error when its security cannot be read.
+[[nodiscard]] Result<bool> IsSystemFolder(HANDLE folder, const std::wstring& name);
 
 // Fails with ERROR_INVALID_OWNER when `object` belongs to an account the checks do not trust: an
 // owner can open the object again whatever its DACL says.
@@ -76,8 +82,8 @@ class ProcessUser {
 
 // Fails with ERROR_ACCESS_DENIED, naming the account, when the DACL of `object` lets an account the
 // checks do not trust write, create or delete in it, or change its security; also for a null DACL
-// and for an allow entry of a type this check does not read. Entries that apply to children only
-// are passed over.
+// and for an entry of a type this check does not read. Entries that apply to children only are
+// passed over. This and the two checks below take the condition of a conditional entry as true.
 [[nodiscard]] Result<void> CheckNoOtherWriter(HANDLE object, const std::wstring& name, PSID user);
 
 // CheckNoOtherWriter for what will be made in `folder` with the security it inherits: the entries

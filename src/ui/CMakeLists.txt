@@ -15,6 +15,7 @@ qi_add_ui_library(
   src/chrome_paint.cpp
   src/color_chooser.cpp
   src/column_dialogs.cpp
+  src/com_security.cpp
   src/dialog.cpp
   src/elevation_banner.cpp
   src/explorer_launcher.cpp
@@ -71,11 +72,14 @@ target_include_directories(qi_ui PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/rc")
 target_link_libraries(
   qi_ui
   PUBLIC qi::common qi::controllers qi::services qi::workers qi::wil
-  PRIVATE qi::ui_native qi::native comctl32 comdlg32 dwmapi gdi32 ole32 oleaut32 shell32 user32
+  PRIVATE qi::ui_native qi::native advapi32 comctl32 comdlg32 dwmapi gdi32 ole32 oleaut32 shell32 user32
           uxtheme)
 
-# Default lane: the header totals' text and a list cell's, without a window.
-qi_add_test(ui test/header_text_test.cpp test/item_text_test.cpp)
+# Default lane, without a window: the header totals' text, a list cell's and the COM security.
+qi_add_test(ui test/com_security_test.cpp test/header_text_test.cpp test/item_text_test.cpp)
+# The private descriptor of the COM callers.
+target_include_directories(qi_ui_test PRIVATE src)
+target_link_libraries(qi_ui_test PRIVATE qi::native qi::test_support qi::wil advapi32 ole32)
 
 # ui_test.rc gives the executable the GUI's strings, icons, the About strings and the program's
 # manifest (Common Controls 6, per-monitor DPI), so the linker writes none.

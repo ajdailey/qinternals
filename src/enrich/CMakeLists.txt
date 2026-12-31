@@ -9,6 +9,7 @@ qi_add_core_library(
   src/check_queue.cpp
   src/enricher.cpp
   src/facts_cache.cpp
+  src/helper_lookups.cpp
   src/image_compare.cpp
   src/image_regions.cpp
   src/image_relocations.cpp
@@ -26,9 +27,8 @@ target_link_libraries(qi_enrich PUBLIC qi::enrich_model qi::common qi::native qi
 # AddressNames takes the endpoint snapshot's addresses.
 target_link_libraries(qi_enrich PUBLIC qi::snapshot_model)
 
-# The tests load the symbol DLLs from their own folder, and read their own PDB. qi_fixture_plain.dll
-# is the DLL they plant under another name. A loopback listener stands for a symbol server that
-# never answers (ws2_32).
+# The tests' symbol helper loads the symbol DLLs from their own folder, and reads their own PDB. A
+# loopback listener stands for a symbol server that never answers (ws2_32).
 qi_add_test(
   enrich
   test/address_names_test.cpp
@@ -37,13 +37,13 @@ qi_add_test(
   test/enricher_test.cpp
   test/enricher_shutdown_test.cpp
   test/facts_cache_test.cpp
+  test/helper_lookups_test.cpp
   test/image_compare_test.cpp
   test/image_regions_test.cpp
   test/process_file_check_test.cpp
   test/symbol_download_engine_test.cpp
   test/symbol_downloader_test.cpp
   test/symbol_engine_test.cpp
-  test/symbol_feedback_test.cpp
   test/symbol_server_test.cpp
   test/system_files_test.cpp
   test/verdict_test.cpp

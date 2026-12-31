@@ -32,7 +32,6 @@
 #include "qi/enrich/symbol_engine.h"
 #include "qi/native/folders.h"
 #include "qi/native/https_get.h"
-#include "qi/native/kits_feedback.h"
 #include "qi/native/symbols.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"

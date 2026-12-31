@@ -52,12 +52,12 @@ README](../../enrich/README.md#symbol-server)); `SymbolChoiceOf` reads `symbols.
 no server, and `Symbols` in the settings folder.
 
 `Test` looks up `NtClose` in the PDB of this system's `ntdll.dll`, with the dialog's choice, not the
-one in force. A cancel or the shutdown ends the wait at once, while a lookup already in DbgHelp runs
-to its end. A failure is logged at WARN without the server; the dialog names the server's host. A
-cache folder another account owns or can write fails Test, Clear Cache and Open with the reason
-([native](../../native/docs/private-folders.md)); a missing one that a run as administrator does not
-create fails Test and Open with `kErrorCacheNotCreated`. A cache other than the default one fails
-also when another account can rename a folder above it.
+one in force. A cancel or the shutdown ends the wait at once; after a cancel a lookup under way runs
+on, for 60 s at most. A failure is logged at WARN without the server; the dialog names the server's
+host. A cache folder another account owns or can write fails Test, Clear Cache and Open with the
+reason ([native](../../native/docs/private-folders.md)); a missing one that a run as administrator
+does not create fails Test and Open with `kErrorCacheNotCreated`. A cache other than the default one
+fails also when another account can rename a folder above it.
 
 Save Diagnostics adds `Symbol server: set` or `none` and the cache folder to `windows.txt`, and its
 copy of `qinternals.conf` reads `symbols.server=<set>` ([log README](../../log/README.md)): the

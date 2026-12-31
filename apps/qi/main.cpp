@@ -80,13 +80,12 @@ using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
 
 // Runs qi --version: the start-up and the About facts on a worker, printed here.
 [[nodiscard]] int Version(const qi::log::CommandLine& command_line, qi::log::Log& log,
-                          qi::workers::Workers& workers, qi::workers::ConsoleDispatcher& dispatcher,
-                          qi::enrich::EarlySession& session) {
+                          qi::workers::Workers& workers,
+                          qi::workers::ConsoleDispatcher& dispatcher) {
   std::optional<AboutText> about;
   static_cast<void>(workers.Submit(
       qi::workers::Pool::kIo, L"startup",
-      [&command_line, &log, &workers, &dispatcher, &session,
-       &about](const std::stop_token& /*stop*/) {
+      [&command_line, &log, &workers, &dispatcher, &about](const std::stop_token& /*stop*/) {
         // Posted last, also when the task throws: Run returns once the result is applied.
         const auto close = wil::scope_exit([&dispatcher]() noexcept {
           try {
@@ -99,7 +98,8 @@ using AboutText = std::expected<std::vector<std::wstring>, std::wstring>;
             qi::startup::Start(command_line, log, L"qi", qi::startup::LogFileSetting::kIgnore);
         qi::etw::CleanStale(log);
         const std::unique_ptr<qi::enrich::SymbolEngine> symbols =
-            qi::enrich::MakeProgramSymbolEngine(std::move(session), workers, log);
+            qi::enrich::MakeProgramSymbolEngine(qi::native::HelperProgram::kNoWindows, workers,
+                                                log);
         dispatcher.Post(L"about", [&about, text = ReadAbout(started, symbols->info())]() mutable {
           about = std::move(text);
         });
@@ -311,6 +311,10 @@ int wmain(int argc, wchar_t** argv) {
     static_cast<void>(WriteLine(StandardStream::kError, L"qi: " + rules.error().ToString()));
     return kExitFailure;
   }
+  // Before anything else runs in the process: a helper has no log, thread or settings.
+  if (const std::optional<int> helper = qi::native::RunSymbolHelperWhenAsked()) {
+    return *helper;
+  }
   const std::span<wchar_t*> all(argv, static_cast<std::size_t>(argc));
   std::vector<std::wstring_view> arguments;
   for (const wchar_t* argument : all.subspan(all.empty() ? 0 : 1)) {
@@ -324,10 +328,6 @@ int wmain(int argc, wchar_t** argv) {
       !command_line->network && !command_line->capture) {
     return Usage(std::nullopt);
   }
-  // Before any thread starts, for the one command that makes a symbol engine. The others never use
-  // `session`.
-  qi::enrich::EarlySession session =
-      command_line->version ? qi::enrich::OpenEarlySession() : qi::enrich::FeedbackOff{};
 
   qi::log::Log log({.debug_level = command_line->debug_level, .to_stderr = true});
   qi::workers::Workers workers({}, log);
@@ -367,7 +367,7 @@ int wmain(int argc, wchar_t** argv) {
   } else if (console && command_line->capture) {
     exit_code = qi::app::Capture(*command_line, log, workers, dispatcher, capture);
   } else if (console) {
-    exit_code = Version(*command_line, log, workers, dispatcher, session);
+    exit_code = Version(*command_line, log, workers, dispatcher);
   } else {
     log.Write(qi::LogLevel::kError, kComponent, console.error().ToString());
   }

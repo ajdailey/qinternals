@@ -37,6 +37,7 @@ domain state, and the controllers decide every enabled state, a context menu ite
 | `modal_shells.h`, `busy_cursor.h` | `ModalShells`, `BusyCursor` |
 | `win32_launcher.h` | `Win32Launcher`, the services' `Launcher` through `ShellExecuteExW` and `SHOpenFolderAndSelectItems` |
 | `explorer_launcher.h` | `ExplorerLauncher`, the same for an elevated run; `MakeLauncher`, the choice ([Launchers](#launchers)) |
+| `com_security.h` | `RestrictCom`: who may call into an elevated run through COM. Called before anything else uses COM; an unelevated run keeps COM's defaults, and one whose rights are unknown counts as elevated |
 | `win32_gui_resources.h` | `Win32GuiResources`, `snapshot`'s `GuiResources`, called on the ambient worker |
 | `strings.h`, `ui_resource_ids.h` | `Text` and `Format` over the string table; the resource ids |
 

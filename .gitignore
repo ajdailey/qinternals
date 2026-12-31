@@ -72,9 +72,11 @@ desktop.ini
 !/src/native/docs/files.md
 !/src/native/docs/private-folders.md
 !/src/native/docs/signatures.md
+!/src/native/docs/symbol-helper.md
 !/src/native/docs/symbols.md
 !/src/native/docs/testing.md
 !/src/native/docs/undocumented-interfaces.md
+!/src/native_shell/README.md
 !/src/paths/README.md
 !/src/pe/README.md
 !/src/query/README.md

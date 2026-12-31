@@ -1,5 +1,6 @@
 // Both programs limit where DLLs load from before anything else: the entry point's first statement
-// is ApplyLoaderRules, and the linked image limits its static imports to System32.
+// is ApplyLoaderRules, the second runs the symbol helper when asked, and the linked image limits
+// its static imports to System32.
 
 #include <gtest/gtest.h>
 #include <windows.h>
@@ -32,15 +33,14 @@ namespace fs = std::filesystem;
   return std::regex_search(source, kFirst);
 }
 
-// Whether the source opens the early symbol session once, after the command line is parsed and
-// before Workers, which starts every thread.
-[[nodiscard]] bool OpensSessionBeforeThreads(const std::string& source) {
-  constexpr std::string_view kOpen = "qi::enrich::OpenEarlySession()";
-  const std::size_t parse = source.find("qi::log::ParseCommandLine(");
-  const std::size_t open = source.find(kOpen);
-  const std::size_t threads = source.find("qi::workers::Workers workers(");
-  return parse != std::string::npos && open != std::string::npos && threads != std::string::npos &&
-         parse < open && open < threads && source.find(kOpen, open + 1) == std::string::npos;
+// Whether the statement after those rules runs the symbol helper and ends the program with its exit
+// code.
+[[nodiscard]] bool RunsTheHelperNext(const std::string& source) {
+  static const std::regex kNext(
+      R"(qi::native::ApplyLoaderRules\(\);\s*!\w+\) \{[^{}]*\}\s*(//[^\n]*\n\s*)*)"
+      R"(if \(const std::optional<int> (\w+) = qi::native::RunSymbolHelperWhenAsked\(\)\) \{\s*)"
+      R"(return \*\2;\s*\})");
+  return std::regex_search(source, kNext);
 }
 
 [[nodiscard]] std::string ReadText(const fs::path& path) {
@@ -90,18 +90,21 @@ TEST(EntryPointTest, TheLoaderRulesAreTheFirstStatement) {
   }
 }
 
-TEST(EntryPointTest, TheEarlySymbolSessionOpensBeforeAnyThread) {
-  const fs::path apps = fs::path(QI_SOURCE_DIR) / L"apps";
-  EXPECT_TRUE(OpensSessionBeforeThreads(ReadText(apps / L"qi" / L"main.cpp")));
-  EXPECT_TRUE(OpensSessionBeforeThreads(ReadText(apps / L"qinternals" / L"program.cpp")));
-  // Planted sources: no call, a call after the threads and one before the command line.
-  const std::string parse = "qi::log::ParseCommandLine(arguments);\n";
-  const std::string open = "qi::enrich::OpenEarlySession();\n";
-  const std::string threads = "qi::workers::Workers workers({}, log);\n";
-  EXPECT_TRUE(OpensSessionBeforeThreads(parse + open + threads));
-  EXPECT_FALSE(OpensSessionBeforeThreads(parse + threads));
-  EXPECT_FALSE(OpensSessionBeforeThreads(parse + threads + open));
-  EXPECT_FALSE(OpensSessionBeforeThreads(open + parse + threads));
+TEST(EntryPointTest, TheSymbolHelperIsTheSecondStatement) {
+  for (const std::wstring_view program : {L"qi", L"qinternals"}) {
+    const fs::path source = fs::path(QI_SOURCE_DIR) / L"apps" / program / L"main.cpp";
+    EXPECT_TRUE(RunsTheHelperNext(ReadText(source))) << source;
+  }
+  // Planted sources: no call, and one after another statement.
+  const std::string rules =
+      "if (const qi::Result<void> rules = qi::native::ApplyLoaderRules(); !rules) {\n return "
+      "1;\n}\n";
+  const std::string helper =
+      "if (const std::optional<int> code = qi::native::RunSymbolHelperWhenAsked()) {\n"
+      "return *code;\n}\n";
+  EXPECT_TRUE(RunsTheHelperNext(rules + "// A comment.\n" + helper));
+  EXPECT_FALSE(RunsTheHelperNext(rules + "return 0;\n"));
+  EXPECT_FALSE(RunsTheHelperNext(rules + "qi::log::Log log({});\n" + helper));
 }
 
 // Planted sources: no call, and a call after another statement.

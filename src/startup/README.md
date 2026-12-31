@@ -19,8 +19,9 @@ The start-up work both programs share, the About facts and the usage lines. A co
 4. One INFO line: program, version, architecture, process id, settings folder and portable mode.
 
 Each program first applies the process's loader rules
-([native](../native/docs/symbols.md#loader-rules)), parses the command line, calls
-`enrich::OpenEarlySession` (`qi.exe` for `--version` only), then starts the log writer
+([native](../native/docs/symbols.md#loader-rules)), then runs the symbol helper and ends when its
+command line asks for it ([native](../native/docs/symbol-helper.md#helper-mode)). Otherwise it
+parses the command line and starts the log writer
 (`Workers::DedicatedUntilRelease`, `qi-log`) and registers `Log::Close` first, so it runs last in
 step 5.
 
@@ -90,5 +91,5 @@ ids are in `usage_resource_ids.h`; `qi.rc` and `qinternals.rc` each define the s
 `cmake/QiCheckVersion.cmake` (ctest `qi_version`) checks the output of `qi --version`.
 
 `EntryPointTest` fails when the loader rules are not the first statement of an entry point, when an
-image does not limit its static imports to System32, and when the early symbol session opens before
-the command line is parsed or after a thread starts.
+image does not limit its static imports to System32, and when the symbol helper is not the second
+statement.

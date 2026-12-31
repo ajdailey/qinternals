@@ -20,7 +20,7 @@
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/enrich/symbol_engine.h"
-#include "qi/native/kits_feedback.h"
+#include "qi/native/symbol_helper.h"
 #include "qi/native/symbols.h"
 #include "qi/native/system_info.h"
 #include "qi/test_support/recording_log_sink.h"
@@ -49,7 +49,6 @@ using test_support::ValueOf;
 inline constexpr std::chrono::milliseconds kBound{60000};
 inline constexpr std::uint32_t kIntoFunction = 2;
 inline constexpr std::wstring_view kTargetName = L"qi::enrich::symbol_target::NamedFunction";
-// The DLLs a session loads. symsrv.dll is never one, wherever it lies.
 inline constexpr std::array<std::wstring_view, 2> kSymbolDlls{native::kDbgHelpFile,
                                                               native::kMsDiaFile};
 
@@ -73,13 +72,18 @@ inline constexpr std::array<std::wstring_view, 2> kSymbolDlls{native::kDbgHelpFi
                  kIntoFunction};
 }
 
+// This program again, as `qi.exe` starts itself.
+[[nodiscard]] inline Result<std::unique_ptr<native::SymbolHelper>> StartRealHelper() {
+  return native::SymbolHelper::Start(native::HelperProgram::kNoWindows);
+}
+
 // Workers and an engine made on this thread; the shutdown comes before the engine's destruction.
 class Harness {
  public:
   explicit Harness(const std::wstring& folder, const workers::Config& config = {})
-      : Harness(native::SymbolSession::Open(folder, native::QueryKitsFeedback()), config) {}
-  explicit Harness(Result<native::SymbolSession> session, const workers::Config& config = {})
-      : workers_(config, log_), engine_(MakeSymbolEngine(std::move(session), workers_, log_)) {}
+      : workers_(config, log_),
+        engine_(MakeSymbolEngine(native::ReadSymbolDlls(folder), StartRealHelper, workers_, log_)) {
+  }
   Harness(const Harness&) = delete;
   Harness& operator=(const Harness&) = delete;
   Harness(Harness&&) = delete;

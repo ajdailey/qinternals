@@ -232,6 +232,22 @@ When QInternals runs as administrator:
   never names it.
 - QInternals does not read `_NT_SYMBOL_PATH`, `_NT_SYMBOL_PROXY` or the `SYMSRV_*` variables.
 
+### Files without symbol names
+
+QInternals reads PDB files in a separate process of its own that has restricted rights, so that a
+damaged or malicious file cannot act with the rights of QInternals. Files of Windows and installed
+programs have a process of their own, so up to two more `qinternals.exe` processes appear. Each ends
+60 seconds after its last lookup.
+
+QInternals shows no symbol names in these cases:
+
+- A file makes that process fail: none from this file until you restart QInternals.
+- These processes fail 16 times in total: none from any file until you restart QInternals.
+- QInternals runs from a network share. To see symbol names, copy QInternals to a local drive and
+  start it there.
+
+**Help > Show Log** states the reason for a failure, without the name of the file.
+
 ## Settings folder
 
 `qinternals.exe` and `qi.exe` keep their settings, the debug log file (in the `logs` folder) and the

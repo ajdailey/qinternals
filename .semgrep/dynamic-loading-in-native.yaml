@@ -4,12 +4,13 @@ rules:
     severity: ERROR
     message: >-
       Run-time resolution (LoadLibrary, GetProcAddress, the ntdll Ldr functions) is confined to
-      the native-access libraries (src/native/src, and src/ui_native/src for the undocumented UI
+      the native-access libraries (src/native/src, src/native_shell/src for COM and the shell, and src/ui_native/src for the undocumented UI
       interfaces), which probe each interface once at startup. Elsewhere it bypasses the import
       checks and the NT-call rule: call the native-access function instead.
     paths:
       exclude:
         - "src/native/src/**"
+        - "src/native_shell/src/**"
         - "src/ui_native/src/**"
     patterns:
       # The names with or without a call: &LoadLibraryW passes the function on.

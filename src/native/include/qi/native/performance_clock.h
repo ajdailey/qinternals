@@ -1,6 +1,8 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <ratio>
 
 namespace qi::native {
 
@@ -13,6 +15,13 @@ struct PerformanceClock {
 };
 
 [[nodiscard]] PerformanceClock QueryPerformanceClock() noexcept;
+
+inline constexpr std::int64_t kAwakeTicksPerSecond = 10'000'000;
+using AwakeTime = std::chrono::duration<std::int64_t, std::ratio<1, kAwakeTicksPerSecond>>;
+
+// How long the computer has run since its start, without its sleep: the clock of a bound on what
+// another process does.
+[[nodiscard]] AwakeTime AwakeNow() noexcept;
 
 // QueryPerformanceCounter.
 [[nodiscard]] std::int64_t PerformanceCounterNow() noexcept;

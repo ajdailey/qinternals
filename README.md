@@ -75,8 +75,8 @@ ARM64.
 - On ARM64, use the ARM64 build: the x64 build run there logs no call stacks.
 - Each program is one executable with the C++ runtime linked statically.
 - Beside them ship Microsoft's `dbghelp.dll` and `msdia140.dll`, which read symbols. QInternals loads
-  these two from its own folder only, and only the files it was built with; without them it runs with
-  symbols unavailable.
+  these two from its own folder only, and only the files it was built with, in a separate process of
+  its own with restricted rights; without them it runs with symbols unavailable.
 
 The first release is planned as a portable archive and an installer for each architecture:
 
@@ -92,6 +92,7 @@ The first release is planned as a portable archive and an installer for each arc
 | `apps/` | Entry points, manifests and resources of `qinternals.exe` and `qi.exe` |
 | `src/common/` | Error codes, result type, the `LogSink` interface, process identity, CSV fields, text without hidden characters and version |
 | [`src/native/`](src/native/README.md) | Native-access library: owner types, scoped token state, undocumented-interface probes and layout tables |
+| [`src/native_shell/`](src/native_shell/README.md) | The COM and shell calls of core code |
 | [`src/workers/`](src/workers/README.md) | Thread pools, dedicated and terminable threads, the task wrapper, dispatchers and the ordered shutdown |
 | [`src/log/`](src/log/README.md) | App log and debug log file |
 | [`src/settings/`](src/settings/README.md) | Settings file and its location |

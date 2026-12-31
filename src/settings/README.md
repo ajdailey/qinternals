@@ -42,7 +42,7 @@ no location (`NoLocation::unusable_folder`, with `not_of_user` for the reason): 
 `logs` folder and no default symbol cache. A run without administrator rights and portable mode skip
 it.
 
-The folder comes from Windows (`native::LocalAppDataFolder`), not from the environment, which the
+The folder comes from Windows (`native_shell::LocalAppDataFolder`), not from the environment, which the
 program that starts QInternals sets. When Windows names none, installed mode fails and both programs
 run on defaults.
 

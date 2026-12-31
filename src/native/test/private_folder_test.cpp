@@ -6,8 +6,9 @@
 
 #include <gtest/gtest.h>
 #include <windows.h>
-// aclapi.h needs windows.h first.
+// aclapi.h and sddl.h need windows.h first.
 #include <aclapi.h>
+#include <sddl.h>
 #include <wil/resource.h>
 
 #include <array>
@@ -23,6 +24,7 @@
 #include "folder_security.h"
 #include "qi/common/expected.h"
 #include "qi/native/folders.h"
+#include "qi/native/processes.h"
 #include "qi/test_support/fake_run_user.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
@@ -263,6 +265,64 @@ TEST(PrivateFolderTest, DeleteCountsAboveAFolderButNotOnARoot) {
   ASSERT_TRUE(handle) << handle.error().ToString();
   EXPECT_FALSE(detail::CheckNoOtherRenamer(handle->get(), folder.wstring(), token.User.Sid, false));
   EXPECT_TRUE(detail::CheckNoOtherRenamer(handle->get(), folder.wstring(), token.User.Sid, true));
+}
+
+// The condition of an entry counts as true: one that grants no write is no reason to refuse.
+TEST(PrivateFolderTest, AConditionalEntryCountsByItsRights) {
+  struct Case {
+    const wchar_t* entry;
+    bool writer;
+    bool heir;
+    bool renamer;
+  };
+  constexpr std::array kCases{
+      Case{.entry = L"(XA;OICI;0x1200A9;;;WD;(Member_of {SID(BU)}))",
+           .writer = true,
+           .heir = true,
+           .renamer = true},
+      Case{.entry = L"(XD;OICI;FA;;;WD;(Member_of {SID(BG)}))",
+           .writer = true,
+           .heir = true,
+           .renamer = true},
+      Case{.entry = L"(XA;;0x2;;;WD;(Member_of {SID(BU)}))",
+           .writer = false,
+           .heir = true,
+           .renamer = true},
+      Case{.entry = L"(XA;OICIIO;0x2;;;WD;(Member_of {SID(BU)}))",
+           .writer = true,
+           .heir = false,
+           .renamer = true},
+      Case{.entry = L"(XA;;SD;;;WD;(Member_of {SID(BU)}))",
+           .writer = false,
+           .heir = true,
+           .renamer = false},
+  };
+  const auto user = detail::ProcessUser::Query();
+  ASSERT_TRUE(user) << user.error().ToString();
+  const auto account = ProcessHandle::Current().User();
+  ASSERT_TRUE(account) << account.error().ToString();
+  for (const Case& entry : kCases) {
+    const test_support::ScopedTempDir dir;
+    const std::wstring sddl = std::format(L"D:P(A;OICI;FA;;;{}){}", account->text, entry.entry);
+    wil::unique_hlocal_security_descriptor security;
+    ASSERT_NE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+                                                                   security.put(), nullptr),
+              FALSE)
+        << sddl;
+    const std::wstring path = dir.path().wstring();
+    ASSERT_NE(SetFileSecurityW(path.c_str(), DACL_SECURITY_INFORMATION, security.get()), FALSE);
+    std::wstring final_path;
+    const Result<wil::unique_hfile> folder = detail::OpenHeldFolder(path, READ_CONTROL, final_path);
+    ASSERT_TRUE(folder) << folder.error().ToString();
+    EXPECT_EQ(detail::CheckNoOtherWriter(folder->get(), path, user->sid()).has_value(),
+              entry.writer)
+        << entry.entry;
+    EXPECT_EQ(detail::CheckNoOtherHeir(folder->get(), path, user->sid()).has_value(), entry.heir)
+        << entry.entry;
+    EXPECT_EQ(detail::CheckNoOtherRenamer(folder->get(), path, user->sid(), false).has_value(),
+              entry.renamer)
+        << entry.entry;
+  }
 }
 
 // A PDB held for a lookup is not replaced: the rename fails, and the held file stays as it was.
