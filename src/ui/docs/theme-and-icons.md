@@ -29,12 +29,9 @@ The ordinals and the menu bar's messages come from `ui_native`; without them the
 Light only. The palette's two brushes are replaced at each switch and the icon cache keeps both
 inks, so a switch leaves the GDI object count unchanged.
 
-A `WS_BORDER` edit's border is not repainted: it reads `COLOR_WINDOWFRAME` (`#646464`) under Dark.
-
-`DarkMode_Explorer` draws a line 2 px wide at the right edge of each list column, and a list that
-was dark leaves those 2 px unfilled under Light too, where no line is drawn (measured on build
-26300). `ProcessesPage::FillColumns` therefore fills a highlighted row's columns under Light before
-the list draws the cells.
+A list that was dark leaves the last 2 px of each column unfilled under Light.
+`ProcessesPage::FillColumns` therefore fills a highlighted row's columns under Light before the list
+draws the cells.
 
 ## Icons
 
@@ -61,7 +58,6 @@ A result older than the latest request, or arriving after the window ended, is d
 window's end cancels every build not finished, and a build that sees the stop destroys its cache on
 the worker.
 
-Building on a worker relies on this: icons are USER objects public to every process and bitmaps GDI
-objects private to the process, neither bound to a thread (Microsoft Learn "User Objects" and "GDI
-Objects"). Microsoft documents no thread rule for image lists; creating and destroying one on
-another thread than the one using it is assumed safe.
+Icons and bitmaps are bound to no thread (Microsoft Learn "User Objects" and "GDI Objects").
+Microsoft documents no thread rule for image lists; creating and destroying one on another thread
+than the one using it is assumed safe.

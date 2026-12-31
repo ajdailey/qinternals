@@ -1,11 +1,13 @@
 # Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `main`, every pull request, every pushed `v*` tag
-and on manual dispatch. A dispatch with `quick` set skips the `asan`, `fuzz`, `arm64-release` and
-`arm64-test` gate parts (`gh workflow run ci.yml --ref <branch> -f quick=true`), and its summary
-job is named `Gate (quick)`. Every job is skipped while the repository is private. A newer run of
-the same event on the same ref cancels the running one. Actions are pinned by commit SHA, and every
-checkout sets `persist-credentials: false`.
+and on manual dispatch.
+
+- A dispatch with `quick` set (`gh workflow run ci.yml --ref <branch> -f quick=true`) skips the gate
+  parts marked Skipped in the table below, and its summary job is named `Gate (quick)`.
+- Every job is skipped while the repository is private.
+- A newer run of the same event on the same ref cancels the running one.
+- Actions are pinned by commit SHA, and every checkout sets `persist-credentials: false`.
 
 ```text
 part x5 (static, x64-debug, semgrep, asan, fuzz) ---------> gate
@@ -39,10 +41,10 @@ The build artifacts leave out object files, libraries and the symbol DLLs and ar
 | Job | Runners | Does |
 |---|---|---|
 | `gate` | `ubuntu-24.04` | Passes only when every part passed, or was skipped by a quick dispatch; runs when a part fails or is canceled, so it reports the failure |
-| `native-access` | `windows-2022`, `windows-2025` | Runs the `native-access` and `admin` lanes (hosted runners are elevated) and, from the `x64-release` artifact, `SymbolEngineTest` and `SymbolFeedbackTest`, which load the shipped symbol DLLs, `SymbolDownloaderTest` and `SymbolServiceTest`, which include what the symbol cache's hold refuses, and `SignaturesTest`, `OpenFileTest` and `SystemFilesTest`, the cache-only signature checks and the file identity, with their full output; uploads the ctest logs as `native-access-<runner>`, with the output of every admin test in `admin-full.log`. Nothing builds on `windows-2022`: its MSVC 19.44 ignores `/std:c++23` |
-| `emulated-stacks` | `windows-11-arm` | Runs the `x64-release` artifact's `qi.exe --version`, failing unless it prints `Process: x64 on ARM64`, then the stack-capture tests of `qi_native_test` and `qi_workers_test` (`StackCaptureTest`, `StackCaptureLockTest`, `HangWatchdogTest`, `DispatchWatchdogTest`, `ShutdownTest.JoinExpiry*`) emulated, which assert the unavailable text in place of frames ([Stack capture](../src/native/README.md#stack-capture)). Emulated tests run several times slower than native ones |
+| `native-access` | `windows-2022`, `windows-2025` | Runs the `native-access` and `admin` lanes (hosted runners are elevated) and, from the `x64-release` artifact, the symbol, signature and file identity tests; uploads the ctest logs as `native-access-<runner>`. Nothing builds on `windows-2022`: its MSVC 19.44 ignores `/std:c++23` |
+| `emulated-stacks` | `windows-11-arm` | Runs the `x64-release` artifact's `qi.exe --version` and its stack-capture tests emulated, which assert the unavailable text in place of frames ([Stack capture](../src/native/README.md#stack-capture)) |
 | `coverage` | `windows-2025` | Builds x64 Debug with `ci-build.ps1`, installs OpenCppCoverage 0.9.9.0 from its GitHub release after checking a pinned SHA-256, runs `scripts\coverage.ps1` ([Coverage](#coverage)) and uploads the Cobertura report as `coverage` |
-| `coverage-badge` | `ubuntu-24.04` | Pushes to `main` only, after `coverage` passes: `.github/scripts/publish-badge.sh` runs `scripts/coverage-badge.py` on the report and commits `coverage.svg` as the only file on the `badges` branch, creating it as an orphan when missing. It skips a commit older than the one the branch measured unless that commit is the `main` head |
+| `coverage-badge` | `ubuntu-24.04` | Pushes to `main` only, after `coverage` passes: `.github/scripts/publish-badge.sh` runs `scripts/coverage-badge.py` on the report and commits `coverage.svg` to the `badges` branch, unless the branch measured a later commit |
 | `analyze` (`codeql.yml`) | `windows-2025`, `ubuntu-24.04` | CodeQL code scanning of `c-cpp` (no build) and `actions`, on pushes and pull requests to `main`, weekly and on dispatch |
 
 Only `coverage-badge` has `contents: write`.
@@ -62,23 +64,18 @@ symbols unavailable. An upload step added to a workflow must leave them out too.
 
 ## Test lists in the artifact
 
-ctest lists each test executable's tests when it runs (GoogleTest discovery mode `PRE_TEST`), and
-discovers again when a list is older than its executable, loading CMake's GoogleTest module from
-the build runner's CMake path. The `x64-release` part's `test` step writes every list;
-`native-access` sets each list's write time to the download time, so ctest reads the lists without
-discovering. The `arm64-release` artifact holds no lists, as an x64 host cannot run the ARM64
-executables: `arm64-test` discovers on the ARM64 runner, whose image has the same Visual Studio
-CMake path. The absolute paths in the artifacts hold because hosted Windows runners check out to
-the same path.
+ctest lists each test executable's tests when it runs, and again when a list is older than its
+executable. The `x64-release` part writes every list, and `native-access` sets each list's write
+time to the download time, so that ctest reads the lists without discovering. `arm64-test` discovers
+on the ARM64 runner. The artifacts hold absolute paths: every job must check out to the same path.
 
 ## Coverage
 
-`scripts\coverage.ps1` runs `ctest --preset x64-debug` without the `admin`, `gui`,
-`native-access` and `online` lanes under OpenCppCoverage, which covers the test executables ctest starts. Lines
-count from sources under `src` and `apps`, except paths containing `\test\` or `\testing\` (the
-test sources and `src\workers\testing`); `third_party`, `test` and `fuzz` are outside the scope.
-The badge shows covered over instrumented lines, rounded down to one decimal. The script sets
-`QI_UNDER_COVERAGE` for `qi_modules`, so `qi.exe`'s own row may read `image in memory differs`.
+`scripts\coverage.ps1` runs `ctest --preset x64-debug` without the `admin`, `gui`, `native-access`
+and `online` lanes under OpenCppCoverage, which covers the test executables ctest starts. Lines
+count from sources under `src` and `apps`, except paths containing `\test\` or `\testing\` (the test
+sources and `src\workers\testing`); `third_party`, `test` and `fuzz` are outside the scope. The
+badge shows covered over instrumented lines, rounded down to one decimal.
 
 ## Rerunning
 

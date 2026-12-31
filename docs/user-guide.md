@@ -73,7 +73,8 @@ The window has no activity capture yet. To record file, registry, process and ne
 
 ## Signature checks
 
-QInternals checks a file's signature only when you request it:
+QInternals checks a file's signature only when you request it. By default, a check contacts
+certificate servers. To prevent this, first set up [offline checks](#check-signatures-offline).
 
 | To check | Do this |
 |---|---|
@@ -106,8 +107,7 @@ Only these read a file on a network share:
 - `qi modules`
 
 An Auto-refresh of a search with **Verify** reads no file on a share. Such a row shows
-`(not checked: on a share)`, unless **Verify Signature** gave it a verdict, which stays while the same
-file is mapped there.
+`(not checked: on a share)`, unless **Verify Signature** gave it a verdict.
 
 ### Signature verdicts
 
@@ -118,20 +118,17 @@ file is mapped there.
 | `verified, revocation unknown: ...` | As `verified`, checked online, with no answer from the servers |
 | `unsigned` | No signature in the file or in a catalog |
 | `damaged signature` | The file, or a catalog that lists it, has a signature that cannot be read in full |
-| `not trusted: ...` | The reason, such as a file changed after it was signed or a root certificate that this computer does not trust, with the Windows error code. Where the certificate chain is the reason, `chain` and its error bits replace the code |
+| `not trusted: ...` | The reason, such as a file changed after it was signed or a root certificate that this computer does not trust, with the Windows error code, or `chain` and its error bits |
 | `revoked` | A certificate of the signature was revoked |
 | `(could not be read: ...)` | The error |
 | `(changed during the check)` | The file's content, name, links or attributes changed during the check |
-| `image in memory differs from its file (...)` | A process's main image runs code its file does not contain |
+| `image in memory differs from its file (...)` | A process's main image, the program it was started from, runs code its file does not contain |
 | `image in memory not fully compared` | The file has a trusted signature, but the process maps it too many times to compare each mapping. No difference was found in the compared ones |
 | `(not checked: on a share)` | An automatic check (Auto-refresh, or **Options > Verify Signatures**) skipped a file on a network share, or the process reports a path that is not on a local drive |
 | `(no file)` | The row has no path |
 
-`image in memory not fully compared` can have an addition:
-
-- `, revocation unknown`: the revocation status is unknown too.
-- An error in parentheses: the reason one of the compared mappings could not be read or compared in
-  full.
+`image in memory not fully compared` can be followed by `, revocation unknown`, or by an error in
+parentheses: the reason a part could not be read or compared.
 
 The signer name proves nothing unless the verdict starts with `verified` or is `image in memory not
 fully compared`.
@@ -146,35 +143,25 @@ count.
 A verdict is for the file on disk when the check runs. A process can have loaded a different file
 from that path, or changed its file after it started.
 
-| Case | The verdict is for |
-|---|---|
-| The path a process reports names a different file from the one mapped at the module's address. The file was renamed after it was loaded, or the process changed its own module list | The mapped file. The row shows `(mapped file: ...)` |
-| Windows does not name the mapped file | The path the process reports, and only on a local drive: a process can report a path that leads to a server or a pipe |
-
-QInternals opens the file at the path Windows gives for the process or module and locks that path
-against rename for a moment. A program that renames or replaces its file during the check gets its
-own file's verdict or `(changed during the check)`. Files on a network share and mapped data files
-are not locked; for them, QInternals compares only the name.
+- Where a row shows `(mapped file: ...)`, the path the process reports names another file. The
+  verdict is for the mapped file.
+- Where Windows does not name the mapped file, the verdict is for the path the process reports, and
+  only on a local drive.
+- A program that renames or replaces its file during the check gets its own file's verdict or
+  `(changed during the check)`. For files on a network share and files mapped as data, QInternals
+  compares only the name.
 
 ### Comparison with the image in memory
 
-The window, and `qi modules -s` for a process's main image, also compare the image in memory with
-its file: the headers and the read-only code, in each mapping of the file. This detects a process
-whose file was changed after it started, as Process Herpaderping and Process Doppelganging do.
+The window, and `qi modules -s` for a process's main image, also compare the headers and the
+read-only code of the image in memory with its file. This detects a process whose file was changed
+after it started, as Process Herpaderping and Process Doppelganging do.
 
-| Verdict | Cause |
+| Verdict | What it tells you |
 |---|---|
-| `image in memory differs from its file (...)` | A difference, or part of a mapping that cannot be read once the process is open |
-| `image in memory differs from its file (no mapping of the file)` | A running process maps no image of its file |
-| `image in memory not fully compared` | The process maps its file many times. QInternals compares up to 1 GB of these mappings; more are left, and it found no difference |
-
-A verdict followed by `(image not compared: ...)` gives the reason the comparison was not made:
-
-- QInternals cannot open the process for reading.
-- The process is a secure (IUM) process, whose memory no other process can read.
-- The process exited during the check.
-- In `qi modules -s`, the process renamed its file, or its file name could not be read before or
-  after the listing. The row reads `(image not compared: main image not identified)`.
+| `image in memory differs from its file (...)` | The image in memory is not that of the file, or QInternals could not read or find a part of it. The signature of the file and the signer name prove nothing about the process |
+| `image in memory not fully compared` | QInternals found no difference, but did not compare every part. The rest can differ |
+| A verdict followed by `(image not compared: ...)` | The verdict is for the file only. The text gives the reason, for example that QInternals cannot open the process |
 
 These programs can read `image in memory differs from its file (...)` without a changed file:
 
@@ -184,7 +171,7 @@ These programs can read `image in memory differs from its file (...)` without a 
 QInternals does not compare:
 
 - read-only data and writable code
-- the `fothk` section that Windows writes as it loads a program
+- a section that Windows writes as it loads a program
 - code outside the file's mappings
 - loaded modules
 - changes made after the check
@@ -197,6 +184,9 @@ Symbols dialog sends a request.
 
 ### Set a symbol server
 
+The dialog accepts only a URL and a folder that meet the
+[requirements](#server-url-and-cache-folder-requirements).
+
 1. Select **Options > Symbols...**.
 2. In **Server URL**, enter the server's `https://` address, or select **Microsoft's Server** to
    enter `https://msdl.microsoft.com/download/symbols`.
@@ -204,8 +194,8 @@ Symbols dialog sends a request.
    is the `Symbols` folder in the [settings folder](#settings-folder). If QInternals cannot use the
    settings folder, there is no default, and you must enter a folder.
 4. Select **Test**. QInternals downloads the PDB file of this computer's `ntdll.dll` and resolves
-   one address in it. The result line names the address, the PDB file and its size, and states
-   `downloaded` or `found in the cache`. **Stop** or **Cancel** ends the download at once.
+   one address in it. The result line states `downloaded` or `found in the cache`. **Stop** or
+   **Cancel** ends the download at once.
 5. Select **OK**.
 
 **Clear Cache** deletes the PDB files in the cache folder; a file in use is kept.
@@ -225,8 +215,7 @@ When QInternals runs as administrator:
 
 - It creates a missing folder that you choose only inside your user profile folder or in a folder
   that your user account owns. For another place, select **Open** once when QInternals runs without
-  administrator rights, or choose a folder in your user profile. The dialog tells you when this is
-  necessary.
+  administrator rights, or choose a folder in your user profile.
 - When you choose an existing folder that is not yours, such as a shared cache, the PDB files and
   folders that it adds get the access rights of that folder. If those rights let another account
   change them, QInternals adds nothing and states the reason.
@@ -237,7 +226,7 @@ When QInternals runs as administrator:
   `QInternals/<version>`. Nothing in it identifies the user or the computer.
 - QInternals sends no credentials, so a request to a server that requires them fails.
 - Requests go through the proxy Windows is set to use.
-- A redirect is followed only to an `https://` address, at most 5 times.
+- A redirect is followed only to an `https://` address.
 - A download is kept only when it is the PDB file requested.
 - **Help > Save Diagnostics...** records whether a server is set, never its address, and the log
   never names it.
@@ -265,8 +254,7 @@ when one of these is true:
   not count.
 
 In other cases, and when the folder cannot be opened, the run uses the default settings and saves no
-settings and no log file. `qi` prints the reason to stderr, and QInternals shows a message in the
-status bar. To keep settings, do one of the following:
+settings and no log file. Both programs show the reason. To keep settings, do one of the following:
 
 - Move your local application data folder back into your user profile folder.
 - Use a portable copy: create an empty file named `portable.txt` beside `qinternals.exe`.

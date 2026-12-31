@@ -28,9 +28,8 @@ image fails with an `Error` naming the structure and its offset, never a read ou
 An RVA is read only inside one section's file data (`PointerToRawData`, `SizeOfRawData`): bytes a
 section has only in memory are not in the file. Export names are bounded twice: the name table must
 fit in that data, and the bytes copied stop at the file's size, since every name RVA can point at
-one 4,095-byte name (a 1 MiB file with the 65,536 names allowed would otherwise copy 268 MB). The
-resource walk reads three levels (type, name, language) and stops, so an entry that points back at a
-directory cannot loop.
+one 4,095-byte name. The resource walk reads three levels (type, name, language) and stops, so an
+entry that points back at a directory cannot loop.
 
 A `String` value's `wValueLength` is taken in characters whatever its `wType`, cut at the block's
 end and at the first NUL: resource compilers write it in bytes or characters, with or without the
@@ -47,9 +46,6 @@ Both read through a `ReadRange`, never the whole file, and ask only for ranges i
 | `ReadPdbReference` | The first RSDS CodeView record of the debug directory: GUID, age and the file name of the recorded path. Reads the directory (at most 64 entries) and the record (at most 64 KiB) | `kErrorNotFound` (1168): no debug directory or no RSDS record; `kErrorBadExeFormat`: the directory outside a section's file data, the record outside the file or too large, no NUL, an empty file name |
 | `ReadPdbIdentity` | An MSF 7.00 file's info stream GUID and age, and the DBI stream's age when it has one. Reads the superblock, the block map, the start of the stream directory and the first bytes of streams 1 and 3 | `kErrorInvalidData`: another signature, a block size outside the powers of two from 512 to 65536, a block past the block count or the file, a directory over 64 MiB, more than one block map or over 2^20 streams, an info stream shorter than its header |
 | `IsPdbFor` | Whether a PDB is the one a reference names: the same GUID, and the info or the DBI age equal to the reference's | - |
-
-`IsPdbFor` accepts either age: an image records one, and a PDB holds an age in each of the two
-streams. Which of them the PDBs on Microsoft's server carry is not verified.
 
 ### Packed images
 
@@ -73,25 +69,21 @@ A rule passes over such a section only; another section of the image can still m
 
 ## Fuzz targets
 
-| Target | Input | Fails the run when |
-|---|---|---|
-| `pe_headers` | A whole file: headers, exports, the export block alone, the base relocations, the function overrides, the version resource found in it, the packed signs | `ParseHeaders` accepts more than 96 sections, `ExportNames`, `ExportNamesInBlock`, `ParseRelocations`, `FunctionOverrideRelocations`, `FindVersionResource` or `ParseVersionResource` fails with a code other than its documented one, the version resource lies outside the input, or a packed sign names no section |
-| `pe_version` | A version resource | `ParseVersionResource` fails with a code other than `kErrorInvalidData` |
-| `pdb_info` | A PDB file | `ReadPdbIdentity` fails with a code other than `kErrorInvalidData`, or asks for a range outside the input |
+| Target | Input |
+|---|---|
+| `pe_headers` | A whole file, through every parser of `pe_image.h`, `ReadPdbReference` and the packed signs |
+| `pe_version` | A version resource |
+| `pdb_info` | A PDB file |
 
-`pe_headers` also runs `ReadPdbReference` on each image and fails the run on a range outside the
-input or a code other than its two. The seeds in `fuzz/pe_headers/corpus`, `fuzz/pe_version/corpus`
-and `fuzz/pdb_info/corpus` are images, resources and PDBs, valid and malformed, that
-`test/pe_builder.h` and `test/debug_builder.h` build; one image has a CodeView record and one a
-function override table. No system binary is committed.
+A target fails the run on a code other than the parser's documented ones and on a range outside the
+input. The seeds under `fuzz/<target>/corpus` are images, resources and PDBs, valid and malformed,
+that `test/pe_builder.h` and `test/debug_builder.h` build. No system binary is committed.
 
 ## Testing
 
 | Test | Covers |
 |---|---|
-| `PackedImageTest` | Each rule, their order, ordinary images, the discardable and `.textbss` sections passed over, a section without a virtual size, and the fields read from both image formats |
-| `PeImageTest` | Both image formats, export names (also from their block alone, cut at every byte) and version tables; truncations, huge counts, overlapping or outside tables and malformed version blocks; a version resource read without the whole file and at most 64 KiB of it; the language chosen among several; the certificate table |
-| `BaseRelocationsTest` | Base relocations of two blocks, a block past the directory, another type |
-| `DynamicRelocationsTest` | The places an override names in PE32 and PE32+ tables, another symbol skipped, each size past its container and version 2 refused, the table found by section in both load configuration layouts |
-| `DebugInfoTest`, `PdbInfoTest` | The CodeView record among other entries and formats, each malformed directory and record; PDBs of every block size, read in under 256 bytes, every truncation and each malformation; the GUID and either age |
-| `PeCorpusTest` | Each seed equals the builder's bytes, replays through its harness (the three compiled in with `QI_FUZZ_REPLAY`) and parses to its expected outcome |
+| `PeImageTest`, `BaseRelocationsTest`, `DynamicRelocationsTest` | Both image formats; truncations, huge counts, and tables that overlap or lie outside the file |
+| `PackedImageTest` | Each rule, their order and the sections passed over |
+| `DebugInfoTest`, `PdbInfoTest` | The CodeView record and PDBs of every block size, each cut and malformed; the GUID and either age |
+| `PeCorpusTest` | Each seed equals the builder's bytes, replays through its harness (compiled in with `QI_FUZZ_REPLAY`) and parses to its expected outcome |

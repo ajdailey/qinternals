@@ -6,9 +6,9 @@
 shows the arranged rows `ProcessesController` sends. `LVN_GETDISPINFOW` looks a row up by index and
 formats one cell (`CellText`), the icon index and the indent (the row's depth, at most 32 icon
 widths). Rows of another filter show from the top, or at the selected row when it still shows.
-`ShowRows` sends `LVM_SETITEMCOUNT` only for a new row count: the message waited up to 478 ms for
-the GPU (measured on build 26300). An unchanged count repaints through `InvalidateRect`.
-Typing in the list selects the next row whose name starts with the text (`LVN_ODFINDITEMW`).
+`ShowRows` sends `LVM_SETITEMCOUNT` only for a new row count: the message can wait hundreds of
+milliseconds for the GPU. An unchanged count repaints through `InvalidateRect`. Typing in the list
+selects the next row whose name starts with the text (`LVN_ODFINDITEMW`).
 
 | Cell | Text |
 |---|---|
@@ -56,11 +56,11 @@ shown before. Open File Location runs on a thread of its own
 
 ## Columns
 
-`ListColumns` (`ListColumnsOf` over `ColumnLayout`; the Network tab's is `NetworkListColumns`) applies the state's layout, changing only the columns that differ, under a
-`RedrawPause`: a shown list scrolls and lays out its header after each step. A DPI change pauses the
-page the same way, and the search tabs' drop-down lists pause while they are filled. The Process
-column is always subitem 0, the only one that draws an indent and icons; the header's display order
-follows the layout.
+`ListColumns` (`ListColumnsOf` over `ColumnLayout`; the Network tab's is `NetworkListColumns`)
+applies the state's layout, changing only the columns that differ, under a `RedrawPause`: a shown
+list scrolls and lays out its header after each step. A DPI change pauses the page the same way, and
+the search tabs' drop-down lists pause while they are filled. The Process column is always subitem
+0, the only one that draws an indent and icons; the header's display order follows the layout.
 
 The CPU, Memory %, Disk and Network headers carry the totals of the pair the list shows
 (`HeaderTotalText`, `ShowHeaderTotals`), so they freeze while paused: "CPU 12%", "Memory 41%"
@@ -69,7 +69,7 @@ hardware adapters, 10^6 bit/s). A total that is unknown or failed shows the titl
 hidden column none. An item is set only when its text differs, so an unchanged header does not
 repaint. The Columns dialog and the settings keep the plain titles. The default widths
 (`column_layout.cpp`, in 96-DPI units) are constants with margin for the widest totals at 100% to
-200% scale, since `snapshot` builds the default layout without a font to measure.
+200% scale.
 
 A header drag, a width change or a double click on a divider sends the list's columns to the
 controller from a deferred task, since the header reports each before it is done. Widths are saved
@@ -81,9 +81,9 @@ name leave the dialog open with the reason under the name.
 
 ## File columns
 
-The cells look up what `ProcessesState::files` holds while the list paints; an answer repaints the list
-and moves no row. The page names the rows on screen with the icons it asks for, and the controller reads
-only their files
+The cells look up what `ProcessesState::files` holds while the list paints; an answer repaints the
+list and moves no row. The page names the rows on screen with the icons it asks for, and the
+controller reads only their files
 ([FileFactsTracker](../../controllers/docs/processes-controller.md#filefactstracker)); the lower
 pane reports its rows on screen the same way (`LowerPane::ReportOnScreen`). Turning Verify
 Signatures on shows Verified Signer. Verify Signature gives its result as a status-bar notice with
@@ -99,11 +99,10 @@ that contrast needs (`snapshot::DimmedText`).
 
 The .NET category comes from a background check of the rows on screen
 ([controllers](../../controllers/docs/processes-controller.md#dotnettracker)), which the page names
-with the icons it asks for: a row takes its color once its check is done. The check's accuracy is
-not measured ([snapshot README](../../snapshot/README.md#net-check)).
+with the icons it asks for: a row takes its color once its check is done.
 
-The packed category comes from the headers of the file, read as the file columns are. Its word is "may be
-packed", and the row's description names the rule and the section: the signs prove nothing
+The packed category comes from the headers of the file, read as the file columns are. Its word is
+"may be packed", and the row's description names the rule and the section: the signs prove nothing
 ([pe README](../../pe/README.md#packed-images)).
 
 View > Highlight Colors edits the colors of the theme the window draws, not of both. Its Change
@@ -116,29 +115,28 @@ loop, which must not count as one UI task.
 executable's own icon by image path. Only the paths on screen load, on I/O workers in background
 mode (`Priority::kLazy`), at most two at a time, so a path that does not answer leaves the other
 workers free. The cache holds 512 paths; past that, the one longest off screen gives up its slot. A
-DPI change starts an empty list, and a result for the old size is destroyed unused. A program whose
-path has `MAX_PATH` characters or more keeps the generic icon: `PrivateExtractIconsW` finds none
-there, with the `\\?\` prefix or without (measured on 26300, the system's long paths off).
+DPI change starts an empty list, and a result for the old size is destroyed unused.
 
 The loader is `PrivateExtractIconsW`: it takes the exact size, needs no COM and loads no shell
 extension. These keep the generic icon:
 
-- an image without a readable icon, which is not read again;
-- a program run from a share (a UNC path or a `DRIVE_REMOTE` root). `native::OnLocalDrive` refuses it
-  before any file access: the call does not read the stop token, and a server that does not answer would
-  hold the shutdown join past its 5 s bound.
+- an image without a readable icon, which is not read again, or with a path of `MAX_PATH` characters
+  or more;
+- a program run from a share (a UNC path or a `DRIVE_REMOTE` root). `native::OnLocalDrive` refuses
+  it before any file access: the call does not read the stop token, and a server that does not
+  answer would hold the shutdown join past its 5 s bound.
 
-The call cannot be ended. A local path that blocks (a filter driver, a failing disk) or an image that
-takes Windows long still holds its load slot, and the join with it.
+The call cannot be ended. A local path that blocks (a filter driver, a failing disk) or an image
+that takes Windows long still holds its load slot, and the join with it.
 
 ## Accessibility
 
 The list view and the edit keep their own providers. `AccessibleNames` adds, through dynamic
 annotation (`IAccPropServices`), their names and each row's UI Automation `FullDescription`, such as
 "Tree level 3, service": the level (not in a flat list), the category, and why a value the
-highlights read was not, the .NET check included. The description is computed when a client reads it;
-`ui_native::RowOfAnnotatedChild` decodes the row. MSAA's description is the list's own, the text of
-the row's other columns.
+highlights read was not, the .NET check included. The description is computed when a client reads
+it; `ui_native::RowOfAnnotatedChild` decodes the row. MSAA's description is the list's own, the text
+of the row's other columns.
 
 The start-up worker loads `oleacc.dll`, which serves the annotations, and a cookie of the
 multithreaded apartment keeps COM from freeing it. The page sets the annotations in a task of its

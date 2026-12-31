@@ -22,7 +22,6 @@ The calls of `etw_calls.h` and `etw_filter_events.h`. Part of [`native`](../READ
   Its payload, its stack and its system record are valid during the callback only, and
   `QueryEventLayout` (`TdhGetEventInformation`) reads the record, so call it there.
 - `ProcessRealTimeTrace` blocks until its `EtwTrace` closes or the session stops.
-- `ListSessionNames` doubles its `QueryAllTracesW` array on `ERROR_MORE_DATA`, up to 1,024 sessions.
 
 ## Session settings
 
@@ -39,9 +38,8 @@ A system-logger session receives the SystemTraceProvider's classic kernel events
 its eight slots (Windows 8 and later). The capture's kernel session and the map-file rundown each
 take one; `NT Kernel Logger` is never started or stopped.
 
-The flush timer has no documented unit below one second: a millisecond timer needs a logging-mode
-flag the SDK headers do not define, so `StartSession` does not offer one. `FlushSession` flushes the
-buffers on demand (`EVENT_TRACE_CONTROL_FLUSH`).
+The flush timer has no documented unit below one second. `FlushSession` flushes the buffers on
+demand (`EVENT_TRACE_CONTROL_FLUSH`).
 
 `EnableFilterEvents` (`etw_filter_events.h`) adds the minifilter callback events to a running
 system-logger session. `EnableFlags` has no flag for them; the group masks of
@@ -63,15 +61,12 @@ first. `EtwEvent::stack` views them as 64-bit values, copied to a buffer of the 
 allocation and cut at `kMaxEtwStackFrames` (256). `EtwEvent::stack_match` is the match id.
 
 The match id is 0 when the item has the whole stack. Where Windows cannot capture the user part with
-the event, the item has the kernel part and an id that is not 0. The user part then follows as the
-stack of an event of its own, with the same id: `Microsoft-Windows-Kernel-EventTracing`
-`{B675EC37-BDB6-4648-BC92-F3FDC74D3CA2}`, event 18, without a payload, from the same process and
-thread. The session gets it without enabling that provider. The match id is documented; the event is
-as measured on 26300, where:
-
-- only Kernel-File events came in two parts, most of them completions;
-- the user part was usually the next event and at most 2.37 s later;
-- no id had more than one kernel and one user part, so an id was unique in its session.
+the event, the item has the kernel part and an id that is not 0. The user part then follows, usually
+as the next event and seconds later at most, as the stack of an event of its own with the same id:
+`Microsoft-Windows-Kernel-EventTracing` `{B675EC37-BDB6-4648-BC92-F3FDC74D3CA2}`, event 18, without
+a payload, from the same process and thread. The session gets it without enabling that provider. The
+match id is documented; the event and the uniqueness of an id in its session are as measured on
+26300.
 
 A provider with `stack_events` gets an `EVENT_FILTER_TYPE_STACKWALK` filter
 (`EVENT_FILTER_EVENT_ID`, `FilterIn`, at most 64 ids), so Windows captures the stacks of those

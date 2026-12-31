@@ -19,9 +19,8 @@ change is saved before it is taken; the filter is not saved.
   (`src/system_figures.h`).
 - The snapshots read what the shown columns and the switched-on highlights need, and always the
   user and the image path, which the filter matches and the icons load from.
-- Refresh Now is busy: its pair is shown even while paused, and a failure other than
-  ERROR_CANCELLED is a warning notice. After Cancel, a result that finished first is dropped, and
-  the busy count falls when the canceled operation delivers.
+- Refresh Now is busy: its pair is shown even while paused, and a failure other than ERROR_CANCELLED
+  is a warning notice.
 - Each new pair and each change of the order, filter, pseudo rows, highlights or heatmap requests
   one arrangement (`ProcessService::Arrange`) of the pair shown: continuous for a pair, busy for a
   user change. One runs at a time; a later request waits for it and starts with the newest choices
@@ -45,8 +44,9 @@ change is saved before it is taken; the filter is not saved.
   Signatures is on. Hidden or minimized (`SetMinimized`), none is read. A packer sign found arranges
   the rows again, continuous; every other answer only fills its cells.
 - A sort by a column of the files asks for every process's, says how many are left in a notice, and
-  places the rows twice: by the answers there when the user sorts, and by all of them once the last is
-  in. A row without one is last meanwhile, and an answer or a new pair in between moves no row by it.
+  places the rows twice: by the answers there when the user sorts, and by all of them once the last
+  is in. A row without one is last meanwhile, and an answer or a new pair in between moves no row by
+  it.
 - `VerifySignature` checks one process's file through the
   [SignaturesController](../README.md#signaturescontroller), also for an exiting row, whose check
   then says the process is gone; its verdict shows in Verified Signer also with Verify Signatures
@@ -70,24 +70,19 @@ change is saved before it is taken; the filter is not saved.
   the rows shown carry rates of the session the tracker shows (`CounterTracker::session`): the page
   leaves a column's cells blank and unshaded otherwise, so no earlier session's counts show under a
   new one.
-- The trackers' pause follows Pause Updates. One that finds rates shown keeps that table, over a
-  minimize, a tab switch and a new session too, until the resume; one that finds none takes the
-  first table with rates and keeps it. A resume arranges once for both trackers. An unavailable
-  session sends its own notice, one per show (`kCountersUnavailable`, `kDiskCountersUnavailable`).
-  No command's enablement reads the trackers.
+- The trackers' pause follows Pause Updates. The table with rates shown at the pause stays until the
+  resume, over a minimize, a tab switch and a new session too; without one, the first table with
+  rates does. A resume arranges once for both trackers. An unavailable session sends its own notice,
+  one per show (`kCountersUnavailable`, `kDiskCountersUnavailable`). No command's enablement reads
+  the trackers.
 
-`Stop` (shutdown step 1) disables every command and makes later results and input no-ops. It
-publishes last: the view and `state()` keep the busy count it published while a canceled operation's
-guard lowers `busy_count()`.
+`Stop` (shutdown step 1) disables every command and makes later results and input no-ops.
 
 | Command | Enabled when |
 |---|---|
 | Refresh Now | Not stopped, no Refresh Now in flight |
 | Cancel | Not stopped, a Refresh Now in flight |
 | Every other command | Not stopped |
-
-A rule (`kRules` in `processes_controller.cpp`) reads the live counts, so a guard released between
-two publications takes effect on the next command.
 
 ## DotNetTracker
 
@@ -97,9 +92,9 @@ row scrolled away before its batch starts is not checked; a process that leaves 
 forgotten.
 
 - A process is checked when first on screen. With evidence of .NET it is not checked again.
-- Without evidence, or when it could not be read, it is checked again 5, 30 and 120 s after the check
-  before (`kDotNetRechecks`, on the snapshots' clock) if it is on screen, since a process can load a
-  runtime after it started; then its result stays. So a process costs at most four checks.
+- Without evidence, or when it could not be read, it is checked again 5, 30 and 120 s after the
+  check before (`kDotNetRechecks`, on the snapshots' clock) if it is on screen, since a process can
+  load a runtime after it started; then its result stays. So a process costs at most four checks.
 - No check starts while the .NET highlight is off or the tab is hidden (`SetActive`); on again, the
   rows last shown are checked.
 - A read that failed is kept as the error: the row is in no .NET category, and its description gives
@@ -112,27 +107,26 @@ README](../../services/README.md#filefactsservice)). The Processes tab and the l
 view have one each.
 
 - It asks for the rows needed, in their order, and drops the requests of a row no longer needed
-  (scrolled away, or a hidden or minimized list). Each request has an id, so a late answer to a dropped
-  one changes nothing.
+  (scrolled away, or a hidden or minimized list). Each request has an id, so a late answer to a
+  dropped one changes nothing.
 - The version and the headers of every row come before the signatures, in requests of their own: a
   certificate server that does not answer holds up the signature alone.
-- Answers are held by row, a process or a module's base, until the row is forgotten. A new snapshot asks
-  nothing again, also not for an online verdict the `Enricher` does not keep. Another file under the
-  same key starts again, and so does a used PID, which is another process. `Forget` gets each row
-  with its file, so a list forgets a row whose file changed, on screen or not.
+- Answers are held by row, a process or a module's base, until the row is forgotten. A new snapshot
+  asks nothing again, also not for an online verdict the `Enricher` does not keep. Another file
+  under the same key starts again, and so does a used PID, which is another process. `Forget` gets
+  each row with its file, so a list forgets a row whose file changed, on screen or not.
 - After `Recheck`, each needed row with facts has its file opened for its identity alone (a request
-  for no fact, which no task counts). Another file at the same path, a DLL replaced between two loads
-  at one base, is asked for again while the old facts show; facts the list does not want now, a verdict
-  by hand among them, are dropped. A file on a share, which a lazy request does not open, keeps its
-  facts. A file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`), whose identity another file
-  can take, is asked for again at each recheck; a check still open then stands, so one slower
-  than the rechecks answers.
+  for no fact, which no task counts). Another file at the same path, a DLL replaced between two
+  loads at one base, is asked for again while the old facts show; facts the list does not want now,
+  a verdict by hand among them, are dropped. A file on a share, which a lazy request does not open,
+  keeps its facts. A file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`), whose identity
+  another file can take, is asked for again at each recheck.
 - An answer that does not last (`FileAnswer::lasting`) is asked for again 1 and 10 minutes after it
-  (`kFileRechecks`), at the next `Show` while the row is needed; then it stays. A recheck dropped
-  before its answer is not counted. Verify Signature asks at any time.
-- Turning Check Revocation Online on asks again for the signatures checked without the servers. Turning
-  it off drops what waits for the servers and asks without them; a verdict they gave stands.
+  (`kFileRechecks`), at the next `Show` while the row is needed; then it stays. Verify Signature
+  asks at any time.
+- Turning Check Revocation Online on asks again for the signatures checked without the servers.
+  Turning it off drops what waits for the servers and asks without them; a verdict they gave stands.
 - A check the user asks for drops the lazy requests for its file once it has started (`Hold`), and
-  none follows until it ends. A refused one drops none.
-- `StopAsking`, the task list's Stop, leaves the rows asked for without an answer until the columns, the
-  options or the sort change. `stopped()` lists them, for the rows' descriptions.
+  none follows until it ends.
+- `StopAsking`, the task list's Stop, leaves the rows asked for without an answer until the columns,
+  the options or the sort change. `stopped()` lists them, for the rows' descriptions.

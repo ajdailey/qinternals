@@ -25,8 +25,7 @@ U+FFFD (`MarkHidden`, `common` `visible_text.h`), so a message cannot forge a se
 escape sequence to a console.
 
 `WarningCount` counts the WARN and ERROR lines an output takes, since `ResetWarnings` (Show Log),
-for the status-bar marker. Under `-d error` with no debug log file attached, no output takes WARN
-and only ERROR lines count. The one listener runs on the thread that logged, after each such line,
+for the status-bar marker. The one listener runs on the thread that logged, after each such line,
 outside the lock, and must not log at WARN or ERROR.
 
 ## Writer thread
@@ -48,9 +47,8 @@ a writer stuck in `WriteFile` blocks no other thread. A crash loses the lines st
 Each program must register `Close` as its first `Phase::kRelease` step, so that it runs last. The
 writer then writes what is queued and closes the file; one still running after 500 ms ends the
 process with exit code 70 ([workers README](../workers/README.md#after-step-5)). Lines logged after
-`Close` reach the ring and stderr only. The WARN that names a writer still running, and the survivor
-stacks of a join expiry whose writer is stuck, are therefore not in the file: `qinternals.exe`,
-whose log does not write to stderr, loses them with the process.
+`Close` reach the ring and stderr only. The survivor stacks of a join expiry can therefore be
+missing from the file.
 
 Call `WaitWritten`, which waits with a bound until the queue is written, before `WriteDiagnostics`
 reads the file. Never call it on the UI thread.
@@ -113,8 +111,7 @@ every account that can read the executable's folder can read the copy of the log
 never deletes a bundle, and sends it nowhere: delete it after use.
 
 `WriteDiagnostics` writes `qinternals-diagnostics-<yyyyMMdd-HHmmss>-<pid>.zip` to the settings
-folder, which the caller holds. With the process ID, two programs that save in the same second write two
-files. It holds `logs` itself while it reads the log file, since the writer
+folder, which the caller holds. It holds `logs` itself while it reads the log file, since the writer
 releases its hold when the file detaches. A file that is a link is refused. The zip holds these
 entries only, stored without compression:
 
@@ -133,13 +130,8 @@ A part that cannot be read becomes an entry holding the error.
 `test/written_log.h` runs the writer on `Workers` as the programs do (`WrittenLog`) and holds
 `FakeLogFiles`, the seam that fails, stalls or parks a write.
 
-| Test | Guards |
-|---|---|
-| `LogTest` | Ring, levels, hidden characters and the WARN count; stderr in a child process |
-| `LogFileTest` | Attach, roll, detach and pruning, with no handle leaked; the folder's hold is tested with fake files, so that no open file refuses the rename instead |
-| `WriterTest` | A stuck writer blocks no logging thread, and ends the shutdown with exit code 70 within 6 s, also after a join expiry; in child processes |
-| `LineFormatTest`, `CommandLineTest` | Line layout, level names and every refusal; replays the `cmdline` fuzz seeds |
-| `DiagnosticsTest` | The zip and its entries, read back by the test's own reader; a link is not read |
+`LogTest`, `LogFileTest`, `WriterTest`, `LineFormatTest`, `CommandLineTest` and `DiagnosticsTest`
+cover the sections above; `WriterTest` ends child processes with a stuck writer.
 
 The `cmdline` fuzz target (`fuzz/cmdline`) feeds NUL-separated UTF-16 arguments to the parser for
 both programs.

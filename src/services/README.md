@@ -2,16 +2,19 @@
 
 Asynchronous adapters between the controllers and the components: each method starts a component
 call on the right `Workers` pool and delivers the result to the controller thread through the
-`Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
-restart](docs/shell-services.md#elevated-restart)), `qi-launch` and `qi-open-<what>` ([Launcher
-calls](docs/shell-services.md#launcher-calls)), `qi-names` and `qi-token-sid`
-([HandleService](#handleservice)), `qi-capture-names` and `qi-capture-reads`
-([CaptureService](docs/capture.md)), and, for the shutdown's [release
-work](../workers/README.md#release-work), `qi-settings-exit` and `qi-capture-file`. The program's
-`Enricher`, which the services are given, starts `qi-verify-<n>` for a check of a file,
-[NetworkService](docs/network-service.md) starts `qi-dns-<n>` (its `AddressNames`) and
-the [counters services](docs/counters.md) start `qi-etw-network` and `qi-etw-disk` (their sessions'
-consumers). A capture starts its own threads ([capture README](../capture/README.md)).
+`Dispatcher`. A core library. Besides the pools, its work uses these threads of `Workers`; a capture
+starts its own ([capture README](../capture/README.md)):
+
+| Threads | For |
+|---|---|
+| `qi-elevate` | [Elevated restart](docs/shell-services.md#elevated-restart) |
+| `qi-launch`, `qi-open-<what>` | [Launcher calls](docs/shell-services.md#launcher-calls) |
+| `qi-names`, `qi-token-sid` | [HandleService](#handleservice) |
+| `qi-capture-names`, `qi-capture-reads` | [CaptureService](docs/capture.md) |
+| `qi-settings-exit`, `qi-capture-file` | The shutdown's [release work](../workers/README.md#release-work) |
+| `qi-verify-<n>` | A check of a file, by the program's `Enricher`, which the services are given |
+| `qi-dns-<n>` | The `AddressNames` of [NetworkService](docs/network-service.md) |
+| `qi-etw-network`, `qi-etw-disk` | The consumers of the [counters services](docs/counters.md)' sessions |
 
 ## Dependencies
 
@@ -32,10 +35,8 @@ name a component call: a component header does not compile in `controllers` (pla
 | [Counters](docs/counters.md) | The network and disk counter sessions, their statuses and rates |
 | [CaptureService](docs/capture.md) | A capture's start, state, export and load |
 | [Shell services](docs/shell-services.md) | Log, About, settings, launcher calls, Options > Symbols and Restart as Administrator |
-| [Busy coverage](docs/busy-coverage.md) | The table of every `Workers` submission site, busy or continuous, which `BusyCoverageTest` checks |
-| [Testing](docs/testing.md) | What each test covers, and the `view_settings` fuzz target |
 
-## Operations
+## Public interface
 
 | Header | Contents |
 |---|---|
@@ -59,6 +60,8 @@ name a component call: a component header does not compile in `controllers` (pla
 | `shell_services.h` | `ShellContext`, `ShellServices`, `MakeShellServices`; component types are only forward-declared |
 | `launcher.h` | `Launcher`: opens a folder or URL in the shell, shows a file in its folder, or starts a program elevated; implemented by the ui library, so no core library imports `shell32` |
 
+## Operations
+
 Every method that delivers a result takes the generation the controller started the operation with
 and passes it back with the result; the controller must drop a result whose generation is not its
 current one. A one-shot operation returns a `Ticket` whose `Cancel` stops the task's
@@ -72,12 +75,10 @@ current one. A one-shot operation returns a `Ticket` whose `Cancel` stops the ta
 | Dispatcher closed (shutdown step 1) | Never runs |
 
 A busy operation takes a `BusyGuard` from the controller's `ActivityCounts`; a continuous one may
-take a continuous guard, which raises the controller's background count. The posted task
-releases the guard before it runs the completion, so the completion reads the lowered counts. When
-the Dispatcher drops the posted task, the guard is released where the task is destroyed, on a worker
-or the closing thread, so the counts are atomics. When the post itself fails (out of memory), the
-guard is released on the worker and the controller does not publish: its view keeps the busy state
-until its next publication.
+take a continuous guard, which raises the controller's background count. The posted task releases
+the guard before it runs the completion, so the completion reads the lowered counts. When the
+Dispatcher drops the posted task, the guard is released where the task is destroyed, on a worker or
+the closing thread, so the counts are atomics.
 
 A continuous operation (`Watch`) calls its `Updates` with the newest value until `StopWatching`: a
 value not yet delivered is replaced by a newer one.
@@ -89,7 +90,7 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 
 | Name | Posted by |
 |---|---|
-| `<site> result` | A `Delivery`: the result of the submission site of that name in the [busy coverage table](docs/busy-coverage.md), such as `handle search result` |
+| `<site> result` | A `Delivery`: the result of the submission site of that name in the [busy coverage table](#busy-coverage), such as `handle search result` |
 | `process watch` | `ProcessService::Watch` |
 | `warnings watch` | `LogService::WatchWarnings` |
 | `saves watch` | `SettingsService::WatchSaves` |
@@ -149,33 +150,31 @@ does not filter it. A refused pattern fails with `ERROR_INVALID_PARAMETER`; a ca
 handles take some 300 MiB) ends with `ERROR_NOT_ENOUGH_QUOTA` and a text that asks for a narrower
 search; the rows found until then stay.
 
-The pattern compiles once per search, and one `query::Regex::Workspace` serves every name the search
-matches.
-
 `SortHandles` compares text without case (`native::CompareIgnoringCase`), numbers by value and the
 name in the form `HandleOrder::nt_paths` picks, in a stable sort: equal rows keep the order found.
 
 ## Verdict words
 
 `VerdictText` gives a verdict's words and `SignerText` puts the signer's name after them where the
-verdict trusts it ("verified: Mock Signer"), so a cut cell keeps the verdict; `LoadVerdictWords` reads them from `apps/verdict_strings.rc`, which both programs
-include, so `qi modules -s` and the GUI say the same. A missing revocation status is always part of the
-text.
+verdict trusts it ("verified: Mock Signer"), so a cut cell keeps the verdict; `LoadVerdictWords`
+reads them from `apps/verdict_strings.rc`, which both programs include, so `qi modules -s` and the
+GUI say the same. A missing revocation status is always part of the text.
 
 ## FileFactsService
 
-Checks of files for the window's lists, over the program's [`Enricher`](../enrich/README.md#enricher).
+Checks of files for the window's lists, over the program's
+[`Enricher`](../enrich/README.md#enricher).
 
 | Method | Busy | Behavior |
 |---|---|---|
 | `OpenFeed` | Continuous, with no guard | A `FileFactsFeed` per list. `Request` asks for the wanted facts of one file at lazy priority, so a file on a share is not opened, or for no fact, for its identity; `Drop` forgets it. The answers arrive together, at most every 100 ms (`kFactsInterval`), by a timer that runs only while a request is open. A request that fails at once is delivered in a task of its own |
 | `Verify` | Busy | The signature and version of one file, at normal priority, also on a share. An I/O worker waits for the answer, as a search with a check does. A cancel ends the wait, not a check that runs |
 
-Every answer has facts: a file that could not be read, or a check without a thread, gives facts that say
-so. `FileAnswer::lasting` is false for an answer another check can change: a failure, a file that changed
-meanwhile, and a verdict a server can change (`enrich::CanKeep`). On a share it is true. `SameFile`
-tells a list whether facts read from one identity hold for the identity a later answer gives; never
-for a file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`).
+Every answer has facts: a file that could not be read, or a check without a thread, gives facts that
+say so. `FileAnswer::lasting` is false for an answer another check can change: a failure, a file
+that changed meanwhile, and a verdict a server can change (`enrich::CanKeep`). On a share it is
+true. `SameFile` tells a list whether facts read from one identity hold for the identity a later
+answer gives; never for a file on FAT or exFAT (`enrich::FileFacts::entry_place_ids`).
 
 ## Counters
 
@@ -191,5 +190,29 @@ none. Destroy each after the workers' join and before the `Workers` object, as `
 I/O worker in background mode (`Priority::kLazy`), and delivers one result per process. It is
 continuous and takes no guard, so it raises neither count. A cancel takes effect between two
 processes, and during the WOW64 layout check. One check is an `OpenProcess`, a walk of the loader
-lists and a read of the image's size and write time, and for a file not read before or changed since,
-a read of its headers and exports. Its time is not measured.
+lists and, for a file not read before or changed since, a read of its headers and exports.
+
+## Busy coverage
+
+Every `Workers` submission site in `src` and `apps`, outside the test directories and the `Workers`
+implementation (`src/workers`, but for its client `DispatchWatchdog`), must be in the table of
+`BusyCoverageTest` (`src/controllers/test/busy_coverage_test.cpp`), marked busy (an operation the
+user starts) or continuous. When you add a site:
+
+- Give the call (`Submit`, `Every`, `Dedicated*` or `Terminable`) its task name as the first wide
+  string literal in its arguments. The test scans the sources for it and prefixes it with the
+  program under `apps/<program>`.
+- State the kind in the `Delivery` a services site builds (`Busy::kBusy` or `Busy::kContinuous`).
+  `Delivery` throws `std::logic_error` when the controller's guard differs from it. A site that
+  delivers no result states none.
+- Add the row. A component's own timer or thread holds no busy guard, so its row is continuous.
+
+## Testing
+
+Most tests run the services on `Workers` with a `ManualDispatcher`, over this system's sources or
+fakes, and open no window. `NetworkCountersAdminTest` and `DiskCountersAdminTest` (`admin`,
+`qi_services_admin_test`) start this system's ETW sessions, and a session left running fails them.
+
+The `view_settings` fuzz target (`fuzz/view_settings`) reads the Processes and Network tabs' choices
+from any settings file that parses. It checks the limits on columns, widths and column sets, and
+that the choices written to a file and read back are the same.

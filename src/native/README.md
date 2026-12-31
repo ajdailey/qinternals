@@ -80,12 +80,10 @@ gets, frames or error, and never checks which implementation it holds.
 | `StackWalker` | An ARM64 build; an x64 build on an x64 host or after a failed probe | The frames, read with no allocation or lock while the thread is suspended ([workers README](../workers/README.md#survivor-stacks)) |
 | `UnavailableStackCapture` | An x64 build on an ARM64 host | `ERROR_NOT_SUPPORTED` with the operation "stack capture unavailable under emulation; use the ARM64 build". Suspends nothing; the error allocates |
 
-The probe reads the host machine once per process with `IsWow64Process2` (`QueryOsMachine`): x64
-emulation is not WOW64, so the native machine is the only part that differs (Documented, "How
-emulation works on Arm"). `Workers` runs the probe at construction and logs a failure at WARN.
-Under x64 emulation the walk stops after two ntdll frames, and capturing a thread that held the
-heap lock hung the test process (both Observed on the hosted `windows-11-arm` runner; cause of
-the short walk assumed: the x64 unwind cannot walk the ARM64X ntdll; the hang not analyzed).
+The probe reads the host machine once per process with `IsWow64Process2` (`QueryOsMachine`).
+`Workers` runs it at construction and logs a failure at WARN. Do not walk stacks under x64
+emulation: the walk stops after two ntdll frames, and capturing a thread that holds the heap lock
+can hang the process.
 
 ## Endpoint tables
 
@@ -94,17 +92,14 @@ or `GetExtendedUdpTable` with `UDP_TABLE_OWNER_MODULE`, for IPv4 or IPv6. These 
 lookups, `GetNameInfoW` and `DnsQueryEx` are documented: static imports, no probe.
 
 - The buffer is a `std::vector<std::byte>`, whose allocation meets the rows' alignment
-  (`static_assert`). On `ERROR_INSUFFICIENT_BUFFER` it grows to the size the call reports plus an
-  eighth, since the table can grow before the next call, up to 64 MiB. `EndpointTable::calls`
-  counts the calls.
+  (`static_assert`). On `ERROR_INSUFFICIENT_BUFFER` it grows, up to 64 MiB.
 - The decoders (`src/endpoint_decoders.h`) copy each row out of the reply; a reply shorter than its
   header, or whose row count passes its end, fails with `ERROR_INVALID_DATA`.
-- `ReadOwnerModule` rebuilds the row with its `OwningModuleInfo` and calls `GetOwnerModuleFrom*Entry`
-  (`TCPIP_OWNER_MODULE_INFO_BASIC`). The two names must end inside the buffer.
+- `ReadOwnerModule` rebuilds the row with its `OwningModuleInfo` and calls
+  `GetOwnerModuleFrom*Entry` (`TCPIP_OWNER_MODULE_INFO_BASIC`).
 - `LookUpHostName` (`NI_NAMEREQD`) cannot be canceled and can send a NetBIOS request to the address
   itself, so callers use it for own-network addresses only. `PortServiceName` passes no host buffer,
-  so it reads the local services database only (assumed: not measured). Both need a started
-  `Winsock`.
+  so it reads the local services database only (assumed). Both need a started `Winsock`.
 - `QueryDnsHostName` sends one PTR query through `DnsQueryEx` and waits for its callback, a bound or a
   stop token. After `DnsCancelQuery` it still waits for the callback, since the query writes to the
   caller's frame until then. Its options:
@@ -130,13 +125,11 @@ calls, with no elevation and no probe (`cfgmgr32` and `iphlpapi` imports).
   A disk that fails to open or read is left out of that read and does not start a listing; only a
   failed listing is an error.
 - `WindowsDiskDevices` is the listing and per-disk read behind the `DiskDevices` seam
-  (`CM_Get_Device_Interface_ListW`, its buffer grown on `CR_BUFFER_SMALL`, a failure reported as the
-  Win32 code `CM_MapCrToWin32Err` gives with the `CONFIGRET` in the text). `DiskCountersTest` runs
-  `DiskCounters` over a scripted one.
+  (`CM_Get_Device_Interface_ListW`).
 - `ReadAdapters` copies each `GetIfTable2` row (`wil::unique_mib_iftable` releases the table): LUID,
   octets each way, type, up, connected, and the hardware and filter flags. The table has one row per
-  filter layer as well as per adapter; the snapshot's delta selects the rows. A call takes about
-  4 ms (measured on a test host with 138 rows), so it runs on the ambient worker.
+  filter layer as well as per adapter; the snapshot's delta selects the rows. A call takes
+  milliseconds: make it on a worker.
 
 ## Standard streams
 
@@ -194,27 +187,17 @@ neither releases a failed call's result; a `ptr == nullptr` check on a `CreateFi
 misses the failure. Only this library and its tests create ETW handles: `src/etw_owner_access.h`
 wraps one in its owner.
 
-`OwnersTest` checks a failed call of `OpenProcess`, `CreateFileW`, `RegOpenKeyExW`,
-`GetModuleHandleExW`, `MapViewOfFile` and `OpenServiceW`; for `CreateToolhelp32Snapshot` and the ETW
-owners it checks the failure value without a failed call, and for `OpenThread`, `OpenProcessToken`,
-`CreateEventW` and `FindFirstFileExW` nothing. It cannot tell the two HANDLE owners apart. The
-`HMODULE`, `HLOCAL` and service owners have no handle count to check after release.
-
-Core targets compile with `NOUSER`, under which WIL's `wil/resource.h` does not compile as
-shipped: it declares its window owners whenever `winuser.h` defined `_WINUSER_`, which
-`winuser.h` does under `NOUSER` too. `qi_apply_core_definitions` (`cmake/QiFlags.cmake`) defines
-`__WIL__WINUSER_` and `RESOURCE_SUPPRESS_STL` so the block is skipped. `RESOURCE_SUPPRESS_STL`
-also removes every `wil::shared_*` and `wil::weak_*` owner from core targets. COM headers
-(`combaseapi.h`) do not compile under `NOUSER`, so `wil::com_ptr` and the COM initialization
-owner are not available in a core target.
+Core targets compile with `NOUSER`, under which WIL's `wil/resource.h` does not compile as shipped.
+`qi_apply_core_definitions` (`cmake/QiFlags.cmake`) defines `__WIL__WINUSER_` and
+`RESOURCE_SUPPRESS_STL` so that its window owners are skipped. Core targets therefore have no
+`wil::shared_*` or `wil::weak_*` owner, and no `wil::com_ptr` or COM initialization owner, since COM
+headers do not compile under `NOUSER` either.
 
 ## Scoped token state
 
-`ScopedPrivilege::Enable` adjusts the calling thread's impersonation token when the thread has
-one, otherwise the process token. The destructor restores the privilege's earlier state in that
-token, so it can run on any thread. A token without the privilege fails with
-`ERROR_NOT_ALL_ASSIGNED`: `AdjustTokenPrivileges` reports that through `GetLastError` while
-returning success.
+`ScopedPrivilege::Enable` adjusts the calling thread's impersonation token when the thread has one,
+otherwise the process token. The destructor restores the privilege's earlier state in that token, so
+it can run on any thread. A token without the privilege fails with `ERROR_NOT_ALL_ASSIGNED`.
 
 Scopes in one token must end in reverse order: each restores the state it found, so an outer scope
 that ends first disables the privilege under an inner one. The process token has one scope per
@@ -231,9 +214,6 @@ scope runs inside a `ScopedImpersonation` on its own thread.
 `RevertToSelf` acts on the calling thread, so the object must be destroyed on the thread that
 created it; destruction on another thread terminates the process. Nesting is not supported:
 the inner revert ends the outer impersonation.
-
-There is no WOW64 redirection scope: file system redirection applies to 32-bit processes, and
-QInternals ships x64 and ARM64 builds only.
 
 ## Tests
 

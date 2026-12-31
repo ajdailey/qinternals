@@ -56,18 +56,19 @@ Configure fails when:
 | `dbghelp.dll` | NuGet `Microsoft.Debugging.Platform.DbgEng` |
 | `msdia140.dll` | The DIA SDK package of Visual Studio 2026, from Visual Studio's download host; not the copy in the DbgEng package |
 
-`third_party/symbol_dlls/pins.txt` pins the packages and the DLLs by SHA-256, and each DLL must carry a
-valid signature of Microsoft Corporation. With every pinned file in the cache the script downloads
-nothing. The gate and `ci-build.ps1` run it themselves.
+`third_party/symbol_dlls/pins.txt` pins the packages and the DLLs by SHA-256, and each DLL must
+carry a valid signature of Microsoft Corporation. With every pinned file in the cache the script
+downloads nothing. The gate and `ci-build.ps1` run it themselves.
 
 Every preset but `fuzz` copies the architecture's DLLs and `symbol-dlls-license.rtf`, the terms the
-NuGet package links, beside the executables in `build\<preset>\bin`. The hashes are compiled into the
-programs, which load no other file. `symsrv.dll` is not shipped: the programs download PDBs
+NuGet package links, beside the executables in `build\<preset>\bin`. The hashes are compiled into
+the programs, which load no other file. `symsrv.dll` is not shipped: the programs download PDBs
 themselves ([enrich README](../src/enrich/README.md#symbol-server)).
 
 To move to another version, change the package and file lines in `pins.txt` together and compare the
-packages' license terms with the file. The DIA SDK's line comes from the `Microsoft.VisualCpp.DIA.SDK`
-entry of the `VisualStudio.vsman` that `https://aka.ms/vs/18/stable/channel` names.
+packages' license terms with the file. The DIA SDK's line comes from the
+`Microsoft.VisualCpp.DIA.SDK` entry of the `VisualStudio.vsman` that
+`https://aka.ms/vs/18/stable/channel` names.
 
 ### SourceLink
 
@@ -78,7 +79,8 @@ carry no SourceLink, and the gate's `binskim` step fails.
 
 ## Tests
 
-The test presets named like a build preset leave out three lanes, which have x64 presets of their own:
+The test presets named like a build preset leave out three lanes, which have x64 presets of their
+own:
 
 | Lane | Presets | Needs |
 |---|---|---|
@@ -117,9 +119,7 @@ failure. Every preset builds from an empty directory.
 | `binskim` | No BinSkim error or warning in `qi.exe` and `qinternals.exe`, x64 and ARM64 Release |
 
 On an ARM64 host, `clang-tidy`, `admin`, `gui`, `gui-stalls`, `asan` and `fuzz` print `x64 host
-only` and do not run: they run x64 test executables, which an ARM64 host runs emulated, and
-clang-tidy gives the same result on an x64 host. The gate there tests the ARM64 build natively. CI
-runs the x64 stack-capture tests emulated on an ARM64 runner ([Continuous integration](ci.md)).
+only` and do not run. The gate there tests the ARM64 build natively.
 
 The first run downloads Semgrep from PyPI and BinSkim from NuGet into `build\tools` and the symbol
 DLLs into `build\symbol-dlls`, each checked against a pinned hash.
@@ -132,14 +132,11 @@ DLLs into `build\symbol-dlls`, each checked against a pinned hash.
 | `-Ci` | Every step but the GUI lane. Refuses `-Skip` |
 | `-Ci -Part <part>` | One CI part: the steps, and the builds within each step, that the part lists in `gate.ps1` (`$parts`), for a CI job of its own ([Continuous integration](ci.md)). Fails when one of them did not run on this host |
 
-Every run first checks the part table: each step, or each build of a step, belongs to exactly one
-part, except `symbol-dlls`, which every part runs, and the GUI lane's two steps, which no part
-runs. A step missing from the table fails the gate. Without `-Part` the gate runs every step in one
-process.
+Every run first checks the part table (`$parts`). Add a new step to it: each step, or each build of
+a step, must belong to exactly one part, except `symbol-dlls`, which every part runs, and the GUI
+lane's two steps, which no part runs.
 
-When every step but `gui` is skipped and `build\x64-debug` and `build\x64-release` both hold
-`qi_ui_gui_test.exe`, `build` brings those two builds up to date without configuring them and prints
-each test executable's write time and SHA-256.
+When every step but `gui` is skipped, `build` only brings existing x64 builds up to date.
 
 ### Semgrep rules
 
@@ -150,19 +147,18 @@ instead. To add a rule:
   enough. Exclude tests only where a test needs the call.
 - Match a call with a regex, its arguments in a lookahead: the filters for comments and strings drop
   a match that overlaps one. A call pattern misses a call in parentheses after a declared name, such
-  as `unique_hfile file(CreateFileW(...))`, in a lambda's capture and in a macro's body. Semgrep parses
-  each file in which the rule's words occur, and one it cannot parse in full fails the scan.
+  as `unique_hfile file(CreateFileW(...))`, in a lambda's capture and in a macro's body. Semgrep
+  parses each file in which the rule's words occur, and one it cannot parse in full fails the scan.
 - Add a planted violation under `test/planted/semgrep/` and its case to `scripts\check-planted.ps1`:
   a line that fires and, for each excluded path, a file the rule skips.
 
 ### Fuzz seeds
 
-Each target starts from the committed seeds in `fuzz\<target>\corpus` and the seeds unit tests
-write to `build\<preset>\fuzz-seeds\<target>` (`etw_payload` and `qic_load`), taken from every
-build directory. The step prints the number of seed files per target and fails when a generated seed
-is not in the target's corpus. The `fuzz` CI part, which has no test build, first builds
-`qi_capture_test` for x64 Debug and runs the tests that write the seeds. After `-Skip test` on a clean
-tree there are no generated seeds, and the committed ones are used alone.
+Each target starts from the committed seeds in `fuzz\<target>\corpus` and the seeds unit tests write
+to `build\<preset>\fuzz-seeds\<target>` (`etw_payload` and `qic_load`), taken from every build
+directory. The step prints the number of seed files per target and fails when a generated seed is
+not in the target's corpus. The `fuzz` CI part, which has no test build, first builds
+`qi_capture_test` for x64 Debug and runs the tests that write the seeds.
 
 ### GUI lane
 
@@ -171,12 +167,11 @@ USER counts and UI Automation names. No UI task may run over 100 ms outside a wi
 QInternals' own handlers inside the first show do count.
 
 The gate turns the display on and holds it on through the lane, without changing a power setting
-(`scripts\display-common.ps1`). With the display off, the GPU powers down between paints, and a
-paint that wakes it holds the UI thread for about half a second. A lane run by `ctest` has no such
-hold.
+(`scripts\display-common.ps1`). A lane run by `ctest` has no such hold: keep the display on, since a
+paint that wakes the GPU can take longer than the limit.
 
-The gate first waits, up to 5 minutes, until Defender (`MsMpEng`) uses under 1.5 s of CPU in each of
-two consecutive 5 s samples. On timeout it runs anyway.
+The gate first waits up to 5 minutes for Defender (`MsMpEng`) to go idle, then runs the lane in any
+case.
 
 ### Traced GUI lane
 
@@ -186,27 +181,14 @@ gate only after both presets and `gui-stalls` have run. When WPR does not start 
 runs, or the shell is not elevated), the lane runs untraced: a stall fails its test, and
 `gui-stalls` checks nothing.
 
-`gui-stalls` runs `scripts\gui_stalls_test.py` and `scripts\gui_stalls_chain_test.py`, then
-`scripts\gui_stalls.py` on the trace:
+`gui-stalls` tests its scripts, then runs `scripts\gui_stalls.py` on the trace:
 
 - A stall passes when at most 100 ms remain after its first-show time and the UI thread's GPU waits
-  are subtracted. A GPU wait is a GPU form on the UI thread's blocking stack, or part of a lock or
-  surface wait up to its release: the overlap with a GPU wait of the releasing thread (chained), or the
-  wait released from another process's graphics work (system graphics) or from a DPC in the
-  graphics kernel (GPU completion); detail in [Stall check](../src/ui/docs/stall-check.md).
-- Each stall is printed with its remainder and its GPU wait time by form, and each part counted by
-  its releasing thread with its wait's length, the releasing threads and their releasing frames.
-  A failing stall also prints the stack and releasing thread of its longest other wait.
-- For each GDI count that moved, it lists the objects whose ownership by the process changed since
-  the guard, with the net change.
-- The summary counts the stalls that pass only through chained waits and gives the trace's
-  dropped-event count. With events dropped, or no count given, no part of a wait counts by its
-  releasing thread, and the summary says so.
+  are subtracted ([Stall check](../src/ui/docs/testing.md#stall-check)). Each stall is printed with
+  its remainder and its GPU wait time; a failing one also with the stack of its longest other wait.
+- For each GDI count that moved, it lists the objects whose ownership by the process changed.
+- With events dropped from the trace, fewer waits can be subtracted, and the summary says so.
 
-`gui_stalls.py` dumps each process's first seconds (where it places the steady clock), then each
-stall and each drift with 1 s on either side, so disk use grows with the stall count, not the run's
-length. `--max-seconds S` bounds the dumped trace time (about 0.3 GB a second); a stall it leaves
-out fails as `not placed: outside the dumped windows`.
-
-A pass with no GDI drift and no stall passing only through chained waits deletes the trace;
-otherwise it is kept.
+The dump takes about 0.3 GB for each second of the trace it covers; `--max-seconds S` bounds it, and
+a stall it leaves out fails. A pass with no GDI drift deletes the trace, unless a stall passed only
+through waits counted by their releasing thread.

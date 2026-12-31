@@ -14,8 +14,7 @@ verified on a OneDrive folder).
   log folders; a held folder does not make a path below it safe.
 - An open does not wait for a program that holds an opportunistic lock and does not give it back: it
   is tried 10 times 25 ms apart (`FILE_COMPLETE_IF_OPLOCKED`), then fails with
-  `ERROR_SHARING_VIOLATION`. A lock taken between the look at a rename's target and the rename can
-  still hold the rename.
+  `ERROR_SHARING_VIOLATION`.
 - `ListDirectory` lists a held folder through its handle. `RemoveEmptyFolder` deletes an empty folder
   in a held one and refuses a junction or link. It opens the folder without sharing, so a folder
   another program has open stays, and a lock on it does not hold the call.
@@ -27,12 +26,8 @@ verified on a OneDrive folder).
 - `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target; the
   rename is tried 10 times 25 ms apart on a sharing violation or access denied. `Commit` fails with
   `ERROR_SHARING_VIOLATION` when another program has the target open or mapped as an image, and with
-  `ERROR_ACCESS_DENIED` when the user may not replace it. A handle for the attributes alone and a
-  mapped image take no part in the share check, so only the rename finds them: when it is denied
-  although the target, a writable file, opened with `DELETE` access, the target is in use. Whether a
-  mapped data view denies the rename is not tested; a denial has the same error. It flushes every
-  16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
-  before each try.
+  `ERROR_ACCESS_DENIED` when the user may not replace it. It flushes every 16 MiB, and `Commit`
+  looks at its stop token after that flush and before each try.
 - `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes
   the temporary file through handles. A folder that this user may add files to but not list is held with
   `FILE_ADD_FILE` instead of `FILE_LIST_DIRECTORY`. A path to a device is `ERROR_INVALID_NAME`, and so is any
@@ -68,18 +63,20 @@ verified on a OneDrive folder).
 - `ReplacingFile::Space` gives the free and total bytes of the target's volume, within the user's
   quota.
 - `ReplacingFile::CheckTarget` finds a target that is read-only or that another program has open to
-  read, write or delete it, with the same tries as the rename. It opens the target without sharing: `MoveFileExW` fails with
-  `ERROR_ACCESS_DENIED` beside a reader that shares delete access too (measured on 26300, NTFS). A
-  program that opens the target after the check still makes the replace fail.
+  read, write or delete it, with the same tries as the rename. It opens the target without sharing,
+  since the rename also fails beside a reader that shares delete access. A program that opens the
+  target after the check still makes the replace fail.
 
 ## HeldDirectory
 
-- `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point
-  and checks the final path; `FinalPath::kFollow` follows a junction, for the executable's own
-  folder. `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL
-  set on the held handle. The set changes the folder alone, never what it holds or a link in it
-  names. `OpenIn` opens a folder in a held one, creating it if asked. `CreateOwnerOnly` refuses an existing folder of another owner than that user, SYSTEM or
-  the Administrators group.
+`HeldDirectory` holds a folder open without delete sharing.
+
+- `Open` does not follow a reparse point and checks the final path; `FinalPath::kFollow` follows a
+  junction, for the executable's own folder.
+- `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL set on
+  the held handle. The set changes the folder alone, never what it holds or a link in it names. It
+  refuses an existing folder of another owner than that user, SYSTEM or the Administrators group.
+- `OpenIn` opens a folder in a held one, creating it if asked.
 
 While held, the folder and the folders above it refuse rename and delete. A process of the same user
 can still make an empty held folder a mount point, so names in it are used through its handle only.
@@ -115,12 +112,12 @@ this program and not act as it.
 ## File identity and final paths
 
 `QueryFileIdentity` and `OpenFile::Identity` read the volume serial and file ID from `FileIdInfo`.
-FAT32 fails it with `ERROR_INVALID_PARAMETER` (Observed on 26100). On that error, and only on a
-volume whose file system `GetVolumeInformationByHandleW` names FAT, FAT32 or exFAT, they read
-`GetFileInformationByHandle`: the 32-bit serial, and the 64-bit file index in the low 8 bytes of the
-ID. Any other volume failing `FileIdInfo`, such as a share whose server lacks it, gives that error,
-as does a failed file system read: a server's file index need not be unique. Every index-form
-identity is on a volume `OpenFile::EntryPlaceIds` marks.
+FAT32 fails it with `ERROR_INVALID_PARAMETER`. On that error, and only on a volume whose file system
+`GetVolumeInformationByHandleW` names FAT, FAT32 or exFAT, they read `GetFileInformationByHandle`:
+the 32-bit serial, and the 64-bit file index in the low 8 bytes of the ID. Any other volume failing
+`FileIdInfo`, such as a share whose server lacks it, gives that error, as does a failed file system
+read: a server's file index need not be unique. Every index-form identity is on a volume
+`OpenFile::EntryPlaceIds` marks.
 
 `IsAtOrUnder` and `PathIsAtOrUnder` compare final paths by whole components, with no answer for a
 DOS name against a volume GUID name. Final paths compare in one form: `\\?\` dropped, `\\?\UNC\` as

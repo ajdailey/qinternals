@@ -33,18 +33,17 @@ A pattern past a limit is refused:
 
 A refusal carries the code unit where it was found. With a case table (65,536 entries, the folded
 form of each UTF-16 code unit), literals and classes match every code unit of the same folded form:
-`services` passes the invariant upper-case table (`native::UpperCaseTable`). A class is a 65,536-bit
-set: its ranges are set a word at a time, then folded in one pass over the code space, so compiling
-costs at most the pattern length in word operations plus one pass per class. Under a case table a
-class tests the folded subject unit, so `\w` also matches a non-ASCII unit whose upper case is an
-ASCII letter, and `\W` does not. `Search` reads its stop token every 1,024 code units.
+`services` passes the invariant upper-case table (`native::UpperCaseTable`). `\w` then also matches
+a non-ASCII unit whose upper case is an ASCII letter, and `\W` does not. Compiling costs at most the
+pattern length plus one pass over the code space per class. `Search` reads its stop token every
+1,024 code units.
 
 ## Testing
 
 | Test | Covers |
 |---|---|
-| `RegexTest` | Each construct matching and refused with its offset, the case table, nesting at the limit, the length limit and a pattern of the widest class items compiled in under 1 s, a stop request, one workspace across searches and patterns, and patterns exponential for a backtracking engine (`(a\|aa)*b` over 100,000 code units) |
+| `RegexTest` | Each construct matched and refused with its offset, the limits, and patterns exponential for a backtracking engine |
 | `RegexTest.ReplaysTheFuzzCorpus` | Each seed of the `regex` fuzz target through its harness |
 
-The `regex` fuzz target (`fuzz/regex`) compiles any pattern with and without a case table and
-checks the instruction count and the per-search bound on entered instructions.
+The `regex` fuzz target (`fuzz/regex`) compiles any pattern with and without a case table and checks
+the instruction count and the per-search bound on entered instructions.

@@ -28,9 +28,9 @@ No release exists yet. The current build provides:
 
 The window has no activity capture yet, and file unlocking is not available yet.
 
-Some features need administrator rights: recording with `qi capture`, reading other users' processes,
-and the network and disk activity of each process. Address names, signature checks and the
-[symbol server](docs/user-guide.md#symbol-server) use the network, and each can be turned off
+Some features need administrator rights: recording with `qi capture`, reading other users'
+processes, and the network and disk activity of each process. Address names, signature checks and
+the [symbol server](docs/user-guide.md#symbol-server) use the network, and each can be turned off
 ([Network use](docs/user-guide.md#network-use)).
 
 The [user guide](docs/user-guide.md) describes the window.
@@ -69,13 +69,16 @@ gate steps; [Continuous integration](docs/ci.md) covers what runs on hosted runn
 ## Targets
 
 QInternals targets Windows 10 22H2 and LTSC 2021, Windows 11 and Windows Server 2022, on x64 and
-ARM64. CI runs the ARM64 tests on an ARM64 runner; the GUI and administrator lanes run on x64 only.
-The x64 build run emulated on ARM64 reports stack capture unavailable in its log; use the ARM64
-build there. Each program is one executable with the C++ runtime linked statically. Beside them ship
-Microsoft's `dbghelp.dll` and `msdia140.dll`, which read symbols. QInternals loads
-these two from its own folder only, and only the files it was built with; without them it runs
-with symbols unavailable. The first release is planned as a portable archive and an installer for
-each architecture:
+ARM64.
+
+- CI runs the ARM64 tests on an ARM64 runner; the GUI and administrator lanes run on x64 only.
+- On ARM64, use the ARM64 build: the x64 build run there logs no call stacks.
+- Each program is one executable with the C++ runtime linked statically.
+- Beside them ship Microsoft's `dbghelp.dll` and `msdia140.dll`, which read symbols. QInternals loads
+  these two from its own folder only, and only the files it was built with; without them it runs with
+  symbols unavailable.
+
+The first release is planned as a portable archive and an installer for each architecture:
 
 | Target | Portable archive | Installer |
 |---|---|---|

@@ -20,8 +20,8 @@ list had no private bytes or working set (the Toolhelp32 list on a process it ca
 | Evicted | A new process would pass `max_processes` (1,024): the ring absent longest goes first |
 | Never made | Every tracked process is present at the cap: the new process gets no ring, and each append that refuses it adds one to `untracked` |
 
-A ring's storage starts at 16 samples and doubles up to `capacity`, so a short-lived process
-costs 320 bytes; 1,024 full rings of 3,600 20-byte samples take 74 MB (computed, not measured).
+A ring's storage starts at 16 samples and doubles up to `capacity`, so a short-lived process costs
+320 bytes; 1,024 full rings take 74 MB (computed).
 
 `System` and `Process` return immutable copies, oldest first, with `last_tick`, the number of the
 `Append` that wrote the last sample; earlier samples are the ticks before it. A reader holds
@@ -36,10 +36,9 @@ storage and write one sample per ring.
 `AmbientRefresh` is the ambient tier: `Start(interval)` runs `Workers::Every` on the I/O pool
 (`qi-timer` submits, a `qi-io` thread runs), and each run takes the process and system snapshots,
 appends them to the history and publishes them (`latest`). Runs do not overlap: a timer run that
-finds another in progress (the old and new timer entries of a `Start` that restarts) skips.
-`SetColumns` changes the per-process columns from the next run; they start as the user, the image
-path and the GDI and USER counts. A failed process snapshot is logged at WARN when its error differs
-from the last failure's since a run succeeded.
+finds another in progress skips. `SetColumns` changes the per-process columns from the next run;
+they start as the user, the image path and the GDI and USER counts. A failed process snapshot is
+logged at WARN when its error differs from the last failure's since a run succeeded.
 
 The constructor starts the `qi-sid` thread (`Workers::DedicatedAbandonable`), which looks up the
 account names the process snapshot queues, so a slow lookup delays no run; one blocked at shutdown
@@ -63,7 +62,5 @@ allow, and starts the timer once the window is open.
 
 ## Testing
 
-| Test | Guards |
-|---|---|
-| `CounterHistoryTest` | Sample order through growth and wrap, when a ring is freed, evicted or refused, and which samples are marked unknown |
-| `AmbientRefreshTest` | On `Workers` with this system's sources: two runs never overlap, across a restart and `RunNow`; the shutdown empties the handle cache and leaves no `qi-` thread, except `qi-sid` while a lookup is blocked; the object can be destroyed before the shutdown |
+`CounterHistoryTest` covers the rings; `AmbientRefreshTest` runs on `Workers` with this system's
+sources.

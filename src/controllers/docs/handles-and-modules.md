@@ -17,8 +17,7 @@ It drives the Handles tab and `qi handles` ([cli README](../../cli/README.md)).
 - Searches run one at a time: a search started over another cancels it and drops its batches and
   result. Cancel keeps the rows found so far.
 - The first batch reserves room for every handle the search names (`HandleBatch::total`), so no
-  append moves the rows on the controller thread. A completed result of at most 8192 rows gives the
-  room back.
+  append moves the rows on the controller thread.
 - Search runs the query being edited, Refresh the query of the rows shown; both are busy and append
   rows as they arrive.
 - Auto-refresh (off, 5, 10, 30 or 60 s; `kAutoRefreshIntervals`) runs the rows' query through
@@ -65,10 +64,7 @@ window not minimized).
 | Controller | Change mark | Cost |
 |---|---|---|
 | `ProcessHandlesController` | Handle count | Its name calls share the `qi-names` worker with a Handles tab search, one at a time, and take at most half of its time |
-| `ProcessModulesController` | Virtual size, which mapping or unmapping a module changes; without one (the Toolhelp32 list) every snapshot counts as a change | A query takes the process list, walks the process and reads each module's file headers. A whole `qi modules -p` run on a process of 523 modules, process start included, takes 124 to 155 ms (six elevated runs on 26300). It repeats at most every second snapshot, and an idle process costs none |
-
-A module unmapped and another of the same size mapped between two snapshots leave the size as it
-was: the pane shows it at the next change.
+| `ProcessModulesController` | Virtual size, which mapping or unmapping a module changes; without one (the Toolhelp32 list) every snapshot counts as a change | A query takes the process list, walks the process and reads each module's file headers. It repeats at most every second snapshot, and an idle process costs none |
 
 ## ProcessHandlesController
 
@@ -102,16 +98,16 @@ Modules tab and `qi modules`.
 - Auto-refresh runs as `HandlesController`'s. Its searches pass the interval as
   `ModuleQuery::views_reuse`, so System's views come from a rundown at most one interval old; a
   search the user starts runs a new rundown.
-- With Verify, off at first, a search checks every file (`ModuleQuery::check`); the state carries the
-  files checked so far. Options > Verify Signatures does not set it. Not verified only, enabled with it,
-  leaves out the rows with a plain verified signature, as `qi modules -u`: an untrusted, unknown or
-  missing one stays.
+- With Verify, off at first, a search checks every file (`ModuleQuery::check`); the state carries
+  the files checked so far. Options > Verify Signatures does not set it. Not verified only, enabled
+  with it, leaves out the rows with a plain verified signature, as `qi modules -u`: an untrusted,
+  unknown or missing one stays.
 - The revocation option is that of the search's start. Turning it off during a search that asks the
   servers starts the search again without them.
 - An Auto-refresh starts by itself, so it asks no server and opens no file on a share: a verdict the
   `Enricher` did not keep then shows as not checked online.
-- `VerifySignature` checks one row's file; the verdict stays with the row (`ModulesState::checked`, a
-  [FileFactsTracker](processes-controller.md#filefactstracker) of its own) while the same file is
+- `VerifySignature` checks one row's file; the verdict stays with the row (`ModulesState::checked`,
+  a [FileFactsTracker](processes-controller.md#filefactstracker) of its own) while the same file is
   mapped there: a check that ends after a search put another file at the base gives that row
   nothing. A search with a check the user asked for drops every such verdict; any other search keeps
   them and has their files' identities read again, so a file replaced at the path loses its verdict.
@@ -119,8 +115,8 @@ Modules tab and `qi modules`.
 - `ModulesState::system_views` is the last search's note on System's mapped files that are missing
   ([services](../../services/docs/module-service.md)); it is no failure.
 - Applying a result reads only the rows with such a verdict, found through the result's index by
-  process and base (`services::IndexByBase`, built on the search's worker): a whole-system result has
-  about 19,000 rows on the test system, too many for a pass on the UI thread.
+  process and base (`services::IndexByBase`, built on the search's worker): a whole-system result is
+  too large for a pass on the UI thread.
 
 | Command | Enabled when |
 |---|---|
@@ -136,7 +132,8 @@ Behind `ProcessModulesView`. It drives the lower pane's Modules view as `Process
 does the Handles view, through `ModuleService::Search` for the PID, mapped views and the reason of a
 failed process included. One PID is one process in a module snapshot, so a reuse leaves every row
 out. A query passes the process list's update interval (`SetRefreshInterval`) as
-`ModuleQuery::views_reuse`, so System's views come from a rundown at most one interval old. With Verify Signatures on, the signatures of the rows on screen are checked in the background
+`ModuleQuery::views_reuse`, so System's views come from a rundown at most one interval old. With
+Verify Signatures on, the signatures of the rows on screen are checked in the background
 ([FileFactsTracker](processes-controller.md#filefactstracker)). A query forgets the facts of a row
 with another file at its base, on screen or not, and has the rows on screen with facts read again
 (`Recheck`). Verify Signature works as on the Modules tab; with the column hidden, its notice alone

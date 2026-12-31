@@ -24,14 +24,11 @@ rows under the elevation banner. `WindowMoves` places the controls in one step (
   found until an order, a sort made on a worker, gives each display row its row: with the rows, in
   one step, or alone (`ShowOrder`) for a header click. Handle rows
   appended after a sort follow it in the order found.
-- Selection and scroll: `ListAnchor` keeps the selected and the top row by identity (`ListRowKey`: the
-  process, then the handle value and object, or the module's base and size) across a sort, an
-  Auto-refresh, a Search or Refresh and the lower pane's requery. A new result sets its count
-  and order at once, with one `ListAnchor`: a pass through no rows, or through the result's own
-  order, would lose the top row. A handle search starts empty: the identities it lacks are
-  restored as its rows arrive, until it ends or the user selects a row. Without an object address
-  (the system withholds it from an unelevated run), a handle value reused by another object keeps the
-  selection.
+- Selection and scroll: `ListAnchor` keeps the selected and the top row by identity (`ListRowKey`:
+  the process, then the handle value and object, or the module's base and size) across a sort, an
+  Auto-refresh, a Search or Refresh and the lower pane's requery. A new result must set its count
+  and order at once, with one `ListAnchor`, or the top row is lost. A handle search starts empty:
+  the identities it lacks are restored as its rows arrive, until it ends or the user selects a row.
 - A header click sorts (`SortBy`); a sort in flight shows the busy cursor.
 - Process icons: the page looks a row's process up in the snapshot the Processes tab last arranged
   for its image path, and `ImageIconCache` loads the icons on screen. A process missing from that
@@ -41,8 +38,8 @@ rows under the elevation banner. `WindowMoves` places the controls in one step (
   place.
 - Names and paths: the drive form, or the NT form under Show NT Paths. A 32-bit image of a 32-bit
   process shows the file that is mapped, not the loader's `System32` form.
-- A module whose path names another file than the mapped one has the mapped file after it in the Path
-  cell ([services](../../services/docs/module-service.md#mapped-file)), and in the row's
+- A module whose path names another file than the mapped one has the mapped file after it in the
+  Path cell ([services](../../services/docs/module-service.md#mapped-file)), and in the row's
   description, since the cell can be cut.
 - Verified is blank for a file that was not checked, with the reason in the row's description, and
   "(no file)" for a row without one. Not verified only is named for what it leaves in: unsigned,
@@ -54,8 +51,8 @@ rows under the elevation banner. `WindowMoves` places the controls in one step (
   in a run without administrator rights is that the driver list needs them.
 - System's mapped files: after a search that lists mapped views, the progress row also states why
   some are missing, or how many have no name (`ModulesState::system_views`).
-- Modules, on the Handles tab's Find bar, takes Find's pattern and the `.*` toggle to the Modules tab
-  and searches there, so Find Handle or DLL reaches both.
+- Modules, on the Handles tab's Find bar, takes Find's pattern and the `.*` toggle to the Modules
+  tab and searches there, so Find Handle or DLL reaches both.
 - Accessible names: Find, the `.*` toggle, Type, the Modules button, Auto-refresh, the progress bar
   and the list; a check box is named by its text. A row's reason is its UI Automation description.
   The pattern's refusal is a polite live region (`AccessibleNames::Live`), announced as it changes.

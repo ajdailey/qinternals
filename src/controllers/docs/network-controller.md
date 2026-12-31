@@ -18,8 +18,7 @@ It drives `qi network`, whose list never shows. The list starts hidden.
   `ProcessesController`'s: the view forwards its `UpdateMode` (`SetUpdates`) and its interval
   (`SetInterval`), so Pause Updates holds both lists. Shown again after hidden, nothing is marked
   against the rows shown before the hide: the first snapshot shown marks nothing, and a filter
-  change while paused arranges the newest snapshot unmarked. Before any snapshot arrives, a filter
-  change arranges nothing.
+  change while paused arranges the newest snapshot unmarked.
 - Refresh Now: one snapshot, busy, shown whatever the visibility and the pause. A hide or a show
   cancels one in flight and drops its result, which the next snapshot would be marked against. A
   failed Refresh Now or arrangement sets `NetworkState::failure` until the next Refresh Now.
@@ -39,14 +38,12 @@ It drives `qi network`, whose list never shows. The list starts hidden.
 - The counts come from `NetworkCounterTracker` over `NetworkCountersService`, as
   `CounterSubscriber::kNetworkList`, continuous. The list counts only while visible: a hide stops
   its counting and drops an update of that show. The session it shares with the Processes tab runs
-  on while that tab counts, and a start after both stopped counts from zero
-  (`CounterState::since`). Paused, the session runs on and the table shown stays, with its `since`
-  and `events_lost`, also over a hide and a new session: until the resume or until the session is
-  unavailable, which shows no table. A table whose rates are not known yet does not stay: the
-  session's updates replace it up to the first with rates. A show that kept a table is `kCounting`
-  from its start, so the cells keep their counts. An unavailable session sends one
-  `kCountersUnavailable` notice per show, its error in the state; the next start tries again.
-  Unelevated the state is `kAdministrator` and no session is attempted (the service decides).
+  on while that tab counts, and a start after both stopped counts from zero (`CounterState::since`).
+  Paused, the session runs on and the table shown stays, with its `since` and `events_lost`, also
+  over a hide and a new session: until the resume or until the session is unavailable, which shows
+  no table. A table without rates yet is replaced up to the first with rates. An unavailable session
+  sends one `kCountersUnavailable` notice per show, its error in the state; the next start tries
+  again. Unelevated the state is `kAdministrator` and no session is attempted (the service decides).
   `SetInterval` keeps a running session.
 
 | Command | Enabled when |

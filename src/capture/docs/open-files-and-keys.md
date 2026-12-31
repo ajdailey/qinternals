@@ -29,8 +29,7 @@ closed during the read. Their control blocks can name them
 ([merge.md](merge.md#names-from-control-blocks)). While the duplicates are open, a registry hive
 with one of those keys cannot be unloaded.
 
-The read's own registry operations have no row. A process that closes its last handle to a key
-during the read has no row for that close.
+The read's own registry operations have no row.
 
 ## Key rundown
 
@@ -38,13 +37,12 @@ during the read has no row for that close.
 names. Windows lists them when a session with the `REGISTRY` flag stops, and the capture's own
 kernel session stops at its end. `Start` runs it before `ReadKeys`:
 
-1. `etw::RundownSession` ([etw](../../etw/README.md#rundown-session)) starts the session, with 32 to
-   128 buffers of 256 KiB, waits up to 1 s for its consumer's thread to call `ProcessTrace`, then up
-   to 20 ms for an event, and stops it.
+1. `etw::RundownSession` ([etw](../../etw/README.md#rundown-session)) starts the session, waits up
+   to 1 s for its consumer's thread to call `ProcessTrace`, then up to 20 ms for an event, and stops
+   it.
 2. The events with opcodes 24 and 25 give block, time and name, on the consumer's thread.
 3. A failed run, a loss (events, buffers, an `RT_LostEvent` event or one that does not decode) or a
    stop without its losses gives no name and one WARN. The capture goes on.
 
-Measured on 26300: 4,747 to 5,219 names in five runs, and a start about 0.35 s longer at a light
-load. The waits add at most 3.02 s, without names then: 1 s for the thread, 20 ms, and 2 s for the
-consumer to drain.
+The waits add at most 3.02 s to a start: 1 s for the thread, 20 ms, and 2 s for the consumer to
+drain.

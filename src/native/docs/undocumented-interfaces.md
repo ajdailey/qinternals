@@ -25,13 +25,7 @@ worker.
 A probe resolves the export, calls it on this process, a probe event, `HKLM\SOFTWARE` or the Windows
 directory, and checks the decoded answer as the table says: against a documented API where one
 exists, otherwise against a known value or bounds (a counter never goes down between two reads, for
-example). The process entry and `CommitLimit` comparisons are retried once, since their values can
-change between the reads.
-
-The probe of the `SystemProcessInformation` layout compares this process's entry with documented
-calls made before and after the query. Its upper bound on `WorkingSetPrivateSize` needs
-`PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize`: 19045 accepts the structure and leaves the
-field 0, and a 0 read skips the bound, which only weakens the check.
+example).
 
 A 64-bit layout probe reads this process through its row and compares every field a reader uses
 (`src/layouts/layout_check.h`). A WOW64 layout probe only finds the row; the WOW64 check runs at the
@@ -96,9 +90,8 @@ bounds only:
 | `EnvironmentSize` | Bounds: at least the block's length, at most 16 MiB, within its memory region (`VirtualQueryEx`) |
 
 `ObsoleteLoadCount` is in the loader row but read by no reader, so no check covers it. The
-child prints one line before the check reads it, so its static imports are loaded; it inherits
-only its two pipe ends (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`). The `Wow64Child` owner terminates
-the child and closes its handles on every path.
+`Wow64Child` owner terminates the child and closes its handles on every path; the child inherits
+only its two pipe ends.
 
 ## System information decoders
 
@@ -114,12 +107,11 @@ bounds-check every entry, and a reply that breaks one of these rules fails the q
 - The two processor replies must hold the same number of whole entries, so a grown entry is refused.
 
 The thread records after a process entry refuse nothing: records that do not fit the entry, or whose
-process ID is not the entry's, leave that process's `suspended` unknown. `winternl.h` declares the
-record (`SYSTEM_THREAD_INFORMATION`) but not the meaning of its state and wait reason.
+process ID is not the entry's, leave that process's `suspended` unknown.
 
 `SystemProcessorPerformanceInformation` returns the calling thread's processor group only: on a
 system with more than 64 logical processors the per-processor counters cover one group (assumed for
-`SystemInterruptInformation` too; not measured, since no test host has more than one group).
+`SystemInterruptInformation` too; not measured).
 
 ## Reading another process
 
@@ -133,20 +125,18 @@ buffer to the tests and the `loader_walk` fuzz target. `layouts::ReadLoaderList`
 | End | When |
 |---|---|
 | `kComplete` | Back at the head, whose Blink names the last entry |
-| `kTooLong` | The link cap reached (`kMaxLoaderEntries`, 16,384, for `ReadLoaderLists`), or 8 MiB of names: 500 modules with paths of 200 characters have 0.2 MiB |
+| `kTooLong` | The link cap reached (`kMaxLoaderEntries`, 16,384, for `ReadLoaderLists`), or 8 MiB of names |
 | `kCycle` | A link to an entry already decoded |
 | `kChanged` | A link of 0, an entry or name that cannot be read, or a Blink that does not name the entry before it: the walk takes no loader lock |
 
 `ReadLoaderLists` reads the native list and, for a WOW64 process, the PEB32 list
 (`CheckedWow64Rows`), each once more when it ended `kChanged`, and `PEB.ImageBaseAddress`
-(`LoaderLists::image_base`). `ReadMappedRegions` walks
-`VirtualQueryEx` on a `PROCESS_QUERY_LIMITED_INFORMATION` handle, one entry per image or mapped
-allocation, named by `GetMappedFileNameW`, up to 262,144 allocations and 64 MiB of names a process
-(`RegionLimits`; a browser has some 5,000 with 1 MiB); past either the list is marked `cut`.
-`ReadKernelDrivers` fails with
-`ERROR_PRIVILEGE_NOT_HELD` when every base is 0 (withheld from a token without administrator
-rights; measured on 26300), and names only drivers with a nonzero base: the lookup by base would
-give a 0 base whichever driver it meets first.
+(`LoaderLists::image_base`). `ReadMappedRegions` walks `VirtualQueryEx` on a
+`PROCESS_QUERY_LIMITED_INFORMATION` handle, one entry per image or mapped allocation, named by
+`GetMappedFileNameW`, up to 262,144 allocations and 64 MiB of names a process (`RegionLimits`); past
+either the list is marked `cut`. `ReadKernelDrivers` fails with `ERROR_PRIVILEGE_NOT_HELD` when
+every base is 0 (withheld from a token without administrator rights), and names only drivers with a
+nonzero base.
 
 `layouts::ReadFirstLoaderEntries` and `layouts::ReadProcessParameters` decode a live process
 through a row for the layout checks; the first follows at most the number of loader links it is

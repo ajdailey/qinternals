@@ -4,14 +4,14 @@ The log, About, settings, file, restart and symbol services of [`services`](../R
 
 `MakeShellServices` builds the six shell services over a `ShellContext` (Workers, Dispatcher, Log,
 `Launcher` ([ui](../../ui/README.md#launchers)), the settings location and store, the symbol
-downloader and engine, the program name, the probe report, the run's arguments).
-They share one settings value: each change saves on the I/O pool, one save at a time, also when the
-program closes before the save ran, and a change during a save is saved by the running task. Without
-a settings folder, saving is skipped, and attaching the debug log file, Open Log Folder and Save
-Diagnostics fail with ERROR_PATH_NOT_FOUND. `WatchSaves` then delivers `ShellContext::unusable_folder`
-once, when a run as administrator may not use that folder. A failure is logged at WARN, with three exceptions: a
-failed read of the About strings (not logged), a failed attach (logged at ERROR by the log,
-`ERROR_BUSY` not at all) and a failed app-mode read (logged at DEBUG). The services, like
+downloader and engine, the program name, the probe report, the run's arguments). They share one
+settings value: each change saves on the I/O pool, one save at a time, also when the program closes
+before the save ran, and a change during a save is saved by the running task. Without a settings
+folder, saving is skipped, and attaching the debug log file, Open Log Folder and Save Diagnostics
+fail with ERROR_PATH_NOT_FOUND. `WatchSaves` then delivers `ShellContext::unusable_folder` once,
+when a run as administrator may not use that folder. A failure is logged at WARN, with three
+exceptions: a failed read of the About strings (not logged), a failed attach (logged at ERROR by the
+log, `ERROR_BUSY` not at all) and a failed app-mode read (logged at DEBUG). The services, like
 `ProcessService`, must outlive the join of `Workers::Shutdown`.
 
 | Method | Pool | Busy | Delivers |
@@ -61,29 +61,29 @@ which cannot be canceled. A `Dedicated` thread, `qi-open-<what>`, prepares the
 folder, keeps the `Delivery` and waits for the answer as in [Elevated restart](#elevated-restart),
 so an Explorer that does not answer takes no thread of the I/O pool.
 
-`LogService`, `AboutService`, `FileService` and `SymbolService` share one `LaunchCalls`, with at most
-one `qi-launch` alive: a call while one is, also after its operation was canceled, fails with
-`ERROR_BUSY`. Each command stays disabled until its own answer, so there are at most four waiting
-threads. A failure is logged at WARN, unless the operation was canceled.
+`LogService`, `AboutService`, `FileService` and `SymbolService` share one `LaunchCalls`, with at
+most one `qi-launch` alive: a call while one is, also after its operation was canceled, fails with
+`ERROR_BUSY`. A failure is logged at WARN, unless the operation was canceled.
 
 ## Symbols
 
-`SymbolService` holds Options > Symbols' choice: the server and the cache folder. `CheckSymbolChoice`
-refuses what the dialog refuses ([enrich README](../../enrich/README.md#symbol-server));
-`SymbolChoiceOf` reads `symbols.server` and `symbols.cache`, and a value edited into the file that
-the dialog would refuse reads as its default: no server, and `Symbols` in the settings folder.
-`Apply` configures the downloader the engine uses and saves the keys; a default cache is saved as no
-key.
+`SymbolService` holds Options > Symbols' choice: the server and the cache folder.
+`CheckSymbolChoice` refuses what the dialog refuses ([enrich
+README](../../enrich/README.md#symbol-server)); `SymbolChoiceOf` reads `symbols.server` and
+`symbols.cache`, and a value edited into the file that the dialog would refuse reads as its default:
+no server, and `Symbols` in the settings folder. `Apply` configures the downloader the engine uses
+and saves the keys; a default cache is saved as no key.
 
 `Test` reads the PDB key of `ntdll.dll` as this process loaded it, asks the downloader with the
 dialog's choice, not the one in force, and looks up `NtClose` in the PDB folder it returns. Its
-worker waits for each answer; a cancel or the shutdown cancels the download and ends the wait at once,
-while a lookup already in DbgHelp runs to its end. A failure is logged at WARN without the server,
-then given the server's host for the dialog. Without a downloader and engine (the GUI tests' App)
-it fails with `ERROR_NOT_SUPPORTED`. A cache folder another account owns or can write fails Test,
-Clear Cache and Open with the reason ([native](../../native/docs/private-folders.md)); a missing one
-that a run as administrator does not create fails Test and Open with `kErrorCacheNotCreated`. A cache
-other than the default one fails also when another account can rename a folder above it.
+worker waits for each answer; a cancel or the shutdown cancels the download and ends the wait at
+once, while a lookup already in DbgHelp runs to its end. A failure is logged at WARN without the
+server, then given the server's host for the dialog. Without a downloader and engine (the GUI tests'
+App) it fails with `ERROR_NOT_SUPPORTED`. A cache folder another account owns or can write fails
+Test, Clear Cache and Open with the reason ([native](../../native/docs/private-folders.md)); a
+missing one that a run as administrator does not create fails Test and Open with
+`kErrorCacheNotCreated`. A cache other than the default one fails also when another account can
+rename a folder above it.
 
 Save Diagnostics adds `Symbol server: set` or `none` and the cache folder to `windows.txt`, and its
 copy of `qinternals.conf` reads `symbols.server=<set>` ([log README](../../log/README.md)): the
@@ -99,14 +99,12 @@ logged at WARN, unless the operation was canceled or the program is shutting dow
 The administrator prompt holds `RunElevated` until it is answered and cannot be canceled, so the
 call runs on a thread of its own, `qi-elevate` (`Workers::DedicatedAbandonable`). The worker keeps
 the `Delivery` and waits for the answer in an `AbandonableCall`, which both threads hold by
-`shared_ptr` and which holds the `Launcher` the same way. Both of the worker's waits, for the answer
-and for the new window, read the stop token every 50 ms.
+`shared_ptr` and which holds the `Launcher` the same way.
 
 When the window closes while the prompt is open, the worker ends within the join bound, the shutdown
 leaves `qi-elevate` behind after 500 ms ([workers
-README](../../workers/README.md#abandonable-threads)), and the exit code is 0. The handle of a
-process started after that closes with the `AbandonableCall`. A stop requested before the thread
-makes the call opens no prompt.
+README](../../workers/README.md#abandonable-threads)), and the exit code is 0. A stop requested
+before the thread makes the call opens no prompt.
 
 | Error | Meaning |
 |---|---|

@@ -42,15 +42,14 @@ Below a private folder nothing is resolved by path:
 | `RemoveFile` | Deletes by handle (`FileDispositionInfo`); a link goes itself |
 | `PrivateFile::MoveInto` | Renames by handle into another `PrivateFolder`: `NtSetInformationFile` with `FileRenameInformation` and the folder as its root directory. `SetFileInformationByHandle` cannot do it: it makes a relative name a full path first, and a full path beside a root directory is `ERROR_INVALID_PARAMETER`. A target held open fails the rename and stays as it was |
 
-The symbol cache uses it: an elevated QInternals must not create, replace or read a file in a
-folder another account controls, as a cache folder such as `C:\Symbols` inherits Authenticated Users
-Modify from the root of the drive. A cache chosen in Options > Symbols is opened with
+The symbol cache uses it: an elevated QInternals must not create, replace or read a file in a folder
+another account controls, as a cache folder such as `C:\Symbols` inherits Authenticated Users Modify
+from the root of the drive. A cache chosen in Options > Symbols is opened with
 `Ancestors::kChecked`. Two caches are not checked above: the default one, under the user's profile,
 and the portable one beside the executable, whose folder an account must not control anyway, since
 it could replace `dbghelp.dll`. A swap of a folder above while a lookup reads the PDB is then left
-to the held handles. One level of that is measured: `FoldersTest.AHeldFolderAndItsParentCannotBeRenamed`
-asserts that the parent of a held folder cannot be renamed; the grandparent and above are not
-measured.
+to the held handles. That the parent of a held folder cannot be renamed is tested (`FoldersTest`);
+for the folders above it, it is not.
 
 In a shared cache whose read entry for users covers that folder alone, a file that an elevated run
 adds cannot be read by the same user's later unelevated run: access denied.

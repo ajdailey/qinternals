@@ -55,28 +55,24 @@ token is requested ([services README](../services/README.md#handleservice)).
 
 `NtQueryObject(ObjectNameInformation)` on a file object with pending synchronous I/O (a synchronous
 pipe read, a synchronous directory change wait) blocks until the I/O completes. Every
-`ObjectNameInformation` call therefore runs on `qi-names`, a `workers::TerminableWorker`: the call
-enters `InCall::Run` around the name query and its device-name fallback, into buffers
-`native::ObjectNameQuery` and `native::DeviceNameQuery` allocated for the longest name, so the
-region allocates nothing and takes no lock. 250 ms (or the shorter deadline given
-to `ChooseNameSources`: 50 ms for the open files of a capture's start) after the worker
-signals that it is inside the call, the caller ends the thread with `TerminateThread`, a replacement
-starts, and the handle's reason is `kPendingIo`. The resolver remembers the object: its other handles
-get that reason without a query. A thread still in the kernel can write to the buffers: the worker
-keeps them until it has ended, and the next query gets new ones. A worker that has not signaled is
-never ended ([workers README](../workers/README.md#terminable-worker)). Key names do not block and
-are read on the calling thread.
+`ObjectNameInformation` call therefore runs on `qi-names`, a `workers::TerminableWorker`, inside
+`InCall::Run`, into buffers allocated before it, so the region allocates nothing and takes no lock.
+250 ms (or the shorter deadline given to `ChooseNameSources`: 50 ms for the open files of a
+capture's start) after the worker signals that it is inside the call, the caller ends the thread
+with `TerminateThread`, a replacement starts, and the handle's reason is `kPendingIo`; so is that of
+the object's other handles, without a query. A thread still in the kernel can write to the buffers:
+the worker keeps them until it has ended. A worker that has not signaled is never ended ([workers
+README](../workers/README.md#terminable-worker)). Key names do not block and are read on the calling
+thread.
 
 ### Device names
 
-A driver can refuse `NtQueryObject(ObjectNameInformation)` on a file object: on 26300 a handle on
-the named-pipe device failed with `STATUS_OBJECT_PATH_INVALID` and one on `\Device\SstpDrv` with
-`STATUS_NOT_SUPPORTED` (Observed). On those statuses and on `STATUS_OBJECT_NAME_INVALID` and
-`STATUS_INVALID_DEVICE_REQUEST` (assumed refusals, not observed), the same region calls
-`NtQueryInformationFile(FileVolumeNameInformation)`, and the device name it returns
-(`\Device\NamedPipe`) is the handle's name. When that call fails, or its probe did, the name
-query's `kFailed` stands. A handle opened as `\\.\pipe\` is named `\Device\NamedPipe\` by the name
-query itself (26100, hosted runner); how the refused 26300 handles were opened is not yet checked.
+A driver can refuse `NtQueryObject(ObjectNameInformation)` on a file object, as those of the
+named-pipe device and `\Device\SstpDrv` do on some handles. On `STATUS_OBJECT_PATH_INVALID`,
+`STATUS_NOT_SUPPORTED`, `STATUS_OBJECT_NAME_INVALID` and `STATUS_INVALID_DEVICE_REQUEST` the same
+region calls `NtQueryInformationFile(FileVolumeNameInformation)`, and the device name it returns
+(`\Device\NamedPipe`) is the handle's name. When that call fails, or its probe did, the name query's
+`kFailed` stands.
 
 ### Reasons
 
@@ -98,10 +94,9 @@ duplicate refused after the exit reads as `kProcessExited` from the exit time on
 
 | Test | Covers |
 |---|---|
-| `TypeTableTest` | Names by index, unknown indexes, the sorted list |
-| `NameResolverTest` | This process's own File, Key, Process, Thread, Token and named Section handles by their exact names; the pipe root (`\\.\pipe\`) by its object name; an unnamed event; the exited (create time differs, PID missing from the list, holder gone), a Toolhelp32 row without a create time still named, closed (no handle at the value, another type at it), protected (`csrss.exe`), canceled and unavailable reasons |
-| `NameSourcesTest` | With a refusal injected through `ObjectNameCall`: the pipe root and `NUL` named by their devices, exact; the name query's error kept for a non-file handle and without the device-name source; no device query after a failure that is not a refusal |
-| `BlockingTest` (`admin`) | A pending synchronous pipe read and directory change wait give `kPendingIo`; 300 terminations leave the thread and handle counts flat; a shutdown started once the call is inside the query (`TerminableWorker::in_call`) ends within the join bound plus the deadline, logs the abandoned call and starts no replacement; another handle to a pending object is not queried |
+| `TypeTableTest`, `NameResolverTest` | This process's own handles by their exact names, and each reason |
+| `NameSourcesTest` | The device-name fallback, with a refusal injected through `ObjectNameCall` |
+| `BlockingTest` (`admin`) | Pending synchronous I/O gives `kPendingIo`; 300 terminations leave the thread and handle counts flat; a shutdown during a query ends within its bound |
 
-`BlockingTest` holds the blocking I/O on a fixture thread of the test's own `Workers`; the shutdown
-case makes it `DedicatedAbandonable`, so the join does not wait on its read.
+`BlockingTest` holds the blocking I/O on a `DedicatedAbandonable` thread in the shutdown case, so
+the join does not wait on its read.

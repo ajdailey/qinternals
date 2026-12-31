@@ -32,12 +32,11 @@ its PID and thread are the header's unless the table says otherwise.
 | `kKernelFileCreate` | `irp`, `object`, `tid`, `info`, `info2`, `value2`; name: the open path |
 | `kKernelFileOperation` | `irp`, `object`, `key`, `tid`, `info` (opcode) |
 | `kFilterOperation` | `irp`, `object`, `key`, `tid`, `info` (IRP major function), `value` (the callback's address); the volume and device control functions only |
-| `kKernelProcessStart`, `kKernelProcessRundown`, `kKernelProcessEnd` | `pid`, `info2` (parent PID), `key` (process key), `value` (exit status); name: the ANSI image name (`kAnsiName`); detail: the command line, cut by the kernel at 512 characters (measured on 20348) or 1024 (26100 and 26300; 19045 not measured) |
+| `kKernelProcessStart`, `kKernelProcessRundown`, `kKernelProcessEnd` | `pid`, `info2` (parent PID), `key` (process key), `value` (exit status); name: the ANSI image name (`kAnsiName`); detail: the command line, cut by the kernel at 512 or 1,024 characters by build |
 | `kKernelImageRundown`, `kKernelImageLoad`, `kKernelImageUnload` | An image loaded when the session started, a later load, an unload: `pid`, `key` (image base), `value` (size); name: the NT path. Other Image events decode to nothing |
 
 A record's stack is the event's (`Part::kStack`), return addresses of 8 bytes each, innermost first.
-Two rules keep the stacks that no row uses out of the manifest channel, where they would cut the
-time its parts hold by a third:
+Two rules keep the stacks that no row uses out of the manifest channel:
 
 - The session asks for the stacks of the events that make a row only (`MakesRow`, `FileStackEvents`,
   `RegistryStackEvents`). When Windows refuses that filter, the capture runs without it, with one

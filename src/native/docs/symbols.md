@@ -7,9 +7,8 @@ The DbgHelp session, the rules for loading DLLs and the download request, in `sy
 
 `SymbolSession::Open(folder)` loads `msdia140.dll` and `dbghelp.dll` from `folder`, the program's
 own, and opens a DbgHelp session. `msdia140.dll` reads the PDBs: without it `dbghelp.dll` names
-nothing from a PDB (measured on 26300). Nothing links `dbghelp.lib`: the functions are resolved from
-the loaded module. [`enrich`](../../enrich/README.md) owns the one session and runs its calls one at
-a time.
+nothing from a PDB. Nothing links `dbghelp.lib`: the functions are resolved from the loaded module.
+[`enrich`](../../enrich/README.md) owns the one session and runs its calls one at a time.
 
 `symsrv.dll` is neither shipped nor loaded: no search path names a symbol server, and
 `SYMOPT_DISABLE_SYMSRV_AUTODETECT` keeps a folder in store layout a plain folder. A session and a
@@ -30,7 +29,7 @@ found by folder layout, and shows no dialog. It refuses an image on a network dr
 image folder or PDB folder whose name holds `;`, which separates search paths. Only the drive is
 checked: a folder link on a local drive that leads to a share passes. A lookup cannot be
 interrupted. After the first one `msdia140.dll` stays loaded until the process ends, also when the
-session is closed: `dbghelp.dll` keeps a reference to it (measured).
+session is closed.
 
 ### Windows Kits feedback setting
 
@@ -52,11 +51,9 @@ The redirect is process-wide: meanwhile an `HKLM` open on any thread fails. So w
 the caller opens the session before it starts a thread
 ([enrich](../../enrich/README.md#symbol-engine)). The DLL loads are left out.
 
-Measured on 26300 with these DLL versions: the setting is read in the first `SymInitializeW` after
-`dbghelp.dll` is loaded and at no other step tried, that call opens no other `HKLM` key, and with
-`HKLM` redirected to an empty private key, for 0.9 to 2.7 ms, no read reached the real keys. Not
-measured: the programs themselves, whose redirect goes to `HKLM\HARDWARE`, and a machine where the
-setting is 1.
+Measured on 26300 with the pinned DLL versions: the setting is read in the first `SymInitializeW`
+after `dbghelp.dll` is loaded and at no other step tried. Not measured: the programs themselves,
+whose redirect goes to `HKLM\HARDWARE`, and a machine where the setting is 1.
 
 ### Loader rules
 
@@ -68,13 +65,10 @@ whole process for good, shell extensions included:
 | `SetDefaultDllDirectories` | A DLL loaded by name comes from System32 or an `AddDllDirectory` folder, not the program's folder, the current folder or `PATH`. `dbghelp.dll` loads `srcsrv.dll` and `symaudit.dll` by name; neither ships |
 | Every `DBGHELP_*` variable removed | An elevated process starts with variables the user's programs can set, and `dbghelp.dll` takes paths and behavior from them |
 
-The pinned DLLs hold the names `DBGHELP_ASSERT_BREAK`, `DBGHELP_DBGOUT`, `DBGHELP_DIA_ISTREAM`,
-`DBGHELP_DIA_PATH`, `DBGHELP_DISABLEACCESSTIMEUPDATE`, `DBGHELP_HOMEDIR`, `DBGHELP_LOG`,
-`DBGHELP_SERVICE`, `DBGHELP_TOKEN`, `DBGHELP_WINHTTP` and `DBGHELP_WININET`. The rule removes by
-prefix, so a name a later version adds goes too. The DLLs also hold names of `SYMSRV_*` and `_NT_*`
-variables, which stay set, in an elevated run too. They concern symbol search paths and the symbol
-server. `Find` sets its own search path, no `symsrv.dll` is loaded, and the downloader reads none of
-them.
+The variables are removed by their prefix, so a name a later version of the DLLs adds goes too. The
+DLLs also hold names of `SYMSRV_*` and `_NT_*` variables, which stay set, in an elevated run too.
+They concern symbol search paths and the symbol server: `Find` sets its own search path, no
+`symsrv.dll` is loaded, and the downloader reads none of them.
 
 `EntryPointTest` ([startup](../../startup/README.md#testing)) fails when a program's entry point
 does not start with the call, or its image lacks the link flag below.

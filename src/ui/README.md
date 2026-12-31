@@ -1,14 +1,15 @@
 # ui
 
 The Win32 views of `qinternals.exe` (layer 9): the main window, the Processes tab with its lower
-pane, the Handles, Modules and Network tabs, the dialogs, the theme, the UI icons, the Win32 dispatcher,
-`ModalShells` and the busy cursor. The views render controller state and forward input to the
-controllers (`ShellController`, `ProcessesController`, `HandlesController`,
+pane, the Handles, Modules and Network tabs, the dialogs, the theme, the UI icons, the Win32
+dispatcher, `ModalShells` and the busy cursor. The views render controller state and forward input
+to the controllers (`ShellController`, `ProcessesController`, `HandlesController`,
 `ProcessHandlesController`, `ModulesController`, `ProcessModulesController`, `NetworkController`,
-`SignaturesController`, `LogController`, `AboutController`, `SymbolsController`); they hold no domain state, and the controllers decide every enabled state, a
-context menu item's per row included (`controllers::CommandsOf`). A ui
-library: the UI-thread bans (`qi/ui_thread_bans.h`) and Semgrep `ui-thread-no-blocking` apply to
-every source. It is the one target allowed to link [`ui_native`](../ui_native/README.md).
+`SignaturesController`, `LogController`, `AboutController`, `SymbolsController`); they hold no
+domain state, and the controllers decide every enabled state, a context menu item's per row included
+(`controllers::CommandsOf`). A ui library: the UI-thread bans (`qi/ui_thread_bans.h`) and Semgrep
+`ui-thread-no-blocking` apply to every source. It is the one target allowed to link
+[`ui_native`](../ui_native/README.md).
 
 ## Map
 
@@ -49,7 +50,7 @@ every source. It is the one target allowed to link [`ui_native`](../ui_native/RE
 | [Network tab](docs/network-tab.md) | Columns, marks, status part and commands |
 | [Theme and icons](docs/theme-and-icons.md) | What a Light and Dark switch changes per control; the rendered icons and `IconCache` |
 | [UI task limit](docs/ui-task-limit.md) | What counts as a UI task, stalls and `UiSpan` |
-| [Testing](docs/testing.md) | `GuiTest`, the pixel checks and what each test guards; the [stall check](docs/stall-check.md) and the [GDI and USER counts](docs/gdi-user-counts.md) |
+| [Testing](docs/testing.md) | The `GuiTest` fixture, the [stall check](docs/testing.md#stall-check), the [GDI and USER counts](docs/testing.md#gdi-and-user-counts) and the pixel checks |
 
 ## Threading
 
@@ -65,14 +66,11 @@ queued tasks for at most 30 ms (`kDrainBudget`) and posts another wake for the r
 | `After` | UI timers: the 1 s launch hold, the 8 s notice, `ModalShells` rechecks |
 
 A `Post` whose wake cannot be posted (the 10,000-message quota) closes the dispatcher with one ERROR
-line; a `Defer` in that state runs its task from a timer once the queue is empty, and the first time
-is logged at ERROR then.
+line.
 
 An exception out of a task, a window message or a `chrome_paint` subclass procedure is logged at
 ERROR and the message gets `DefWindowProcW` (`DefSubclassProc`): a throw must not cross user32's
-callback. After a throw, a DPI change keeps the old fonts, a dialog whose `OnClosing` threw still
-closes, and a dialog whose window is destroyed without `Close` still releases its owner and runs
-`OnClosed` (destroying the `Dialog` object first releases the owner only).
+callback.
 
 A UI task must end within 100 ms. Name each task passed to `Post`, `Defer` or `After`: a stall is
 logged under that name ([UI task limit](docs/ui-task-limit.md)).
@@ -99,10 +97,10 @@ Copy commands put the exact text on the clipboard.
 | Not elevated | `Win32Launcher` | `ShellExecuteExW` | `SHOpenFolderAndSelectItems` on an item ID list |
 | Elevated, or its elevation is unknown | `ExplorerLauncher` | The `ShellExecute` method of the desktop's Explorer | The same method: `explorer.exe /select,"<path>"` |
 
-The program that opens a folder or a URL is the user's choice in the registry, which any program of the
-user can change. Never start it from an elevated run: it would be elevated too. `ExplorerLauncher`
-reaches the running Explorer through `IShellWindows` and fails, with the notice of the command, when
-none is there. One that does not answer holds the calling thread
+The program that opens a folder or a URL is the user's choice in the registry, which any program of
+the user can change. Never start it from an elevated run: it would be elevated too.
+`ExplorerLauncher` reaches the running Explorer through `IShellWindows` and fails, with the notice
+of the command, when none is there. One that does not answer holds the calling thread
 ([services](../services/docs/shell-services.md#launcher-calls)). It does not fall back to a start of
 its own.
 
@@ -175,5 +173,5 @@ Strings are in `ui_strings.rc`, a fragment `qinternals.rc` includes with the Abo
 ## Testing
 
 `qi_ui_gui_test` (ctest label `gui`, presets `x64-debug-gui` and `x64-release-gui`) needs an
-interactive desktop; the default presets leave it out. `qi_ui_test` (default lane) opens no window. The fixture and
-what each test guards are in [Testing](docs/testing.md).
+interactive desktop; the default presets leave it out. `qi_ui_test` (default lane) opens no window.
+The fixture and its checks are in [Testing](docs/testing.md).

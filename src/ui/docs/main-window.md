@@ -61,10 +61,7 @@ A view not made yet keeps the rows and state its controller shows and renders th
 
 Find Handle or DLL and the Handles tab's Modules button set the focus in Find from a deferred task,
 `focus Find` (`MainWindow::DeferFocusFind`), since `SetFocus` also activates a window that is not
-active. Selecting another tab, the end of the window or a modal over it drops the task. Windows
-delivers posted messages before input, so a key pressed after the command goes to Find; only where
-`Defer` falls back to its timer does a key come first, and it goes to the control that has the
-focus, if any.
+active. Selecting another tab, the end of the window or a modal over it drops the task.
 
 ## Toolbar
 
@@ -73,20 +70,23 @@ The buttons are icon only: `TBSTYLE_EX_MIXEDBUTTONS` draws no text on a button w
 icon. `BTNS_AUTOSIZE` would size a button to its text. The text stays the button's accessible name.
 
 `ApplyIcons` must run after the buttons and the font are in, since each makes the toolbar measure
-its buttons again. It sets their height, for the DPI `WM_DPICHANGED` carries; the width is
-comctl32's, icon side + 8 for every mixed button whatever the padding or button size (measured at
-100% and 150%).
+its buttons again. It sets their height, for the DPI `WM_DPICHANGED` carries.
 
 ## Banner and status row
 
 An unelevated run shows `ElevationBanner` under the tab strip; Hide removes it for the run, and
 Restart as Administrator is also under File.
 
-The status row holds CPU and Commit, the notice, the Network tab's part while that tab is selected,
-"Paused", the task button and the new-warnings marker, a button that opens Show Log. The task button shows while a task runs (`controllers::RunningTasks`) and
-counts them; hidden, it leaves its room to the notice. Pressed, it opens a menu with each task and its
-figures; choosing one stops it, unless that task ended while the menu was open. The menu's loop is not
-a UI task, so `WM_COMMAND` handles the button before it starts one. CPU and Commit are those of the pair the list
-shows, so both freeze while paused. An unknown or failed figure shows its label alone, a failed one
-with the reason in the part's tooltip. The notice has its whole text as its tooltip and is a live
-region, which a screen reader reads as it changes: the result of Verify Signature can show nowhere else.
+The status row holds:
+
+- CPU and Commit: those of the pair the list shows, so both freeze while paused. An unknown or failed
+  figure shows its label alone, a failed one with the reason in the part's tooltip.
+- The notice: its whole text is its tooltip, and it is a live region, which a screen reader reads as
+  it changes: the result of Verify Signature can show nowhere else.
+- The Network tab's part, while that tab is selected.
+- "Paused".
+- The task button: it shows while a task runs (`controllers::RunningTasks`) and counts them; hidden,
+  it leaves its room to the notice. Pressed, it opens a menu with each task and its figures; choosing
+  one stops it, unless that task ended while the menu was open. The menu's loop is not a UI task, so
+  `WM_COMMAND` handles the button before it starts one.
+- The new-warnings marker, a button that opens Show Log.

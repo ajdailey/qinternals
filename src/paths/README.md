@@ -1,9 +1,9 @@
 # paths
 
-NT path translation, file identity and the paths on a share. `PathMap` turns the NT paths the system reports into the
-drive, UNC and registry forms an operator reads, and back; `Identify` returns the identity that
-`enrich` caches by and `unlock` matches holders by. A core library over `native`; every Win32 call
-is in `native` (`devices.h`, `text.h`).
+NT path translation, file identity and the paths on a share. `PathMap` turns the NT paths the system
+reports into the drive, UNC and registry forms an operator reads, and back; `Identify` returns the
+identity that `enrich` caches by and callers compare files by. A core library over `native`; every
+Win32 call is in `native` (`devices.h`, `text.h`).
 
 ## Path map
 
@@ -49,13 +49,11 @@ A miss during a rebuild waits for it and retries with the new table.
 `FILE_FLAG_BACKUP_SEMANTICS`, so another process's open does not block it and a folder opens too.
 `FileIdentity` holds the volume serial number and 128-bit file ID (`FileIdInfo`; ReFS uses all 128
 bits; on a FAT volume without `FileIdInfo`, the 64-bit file index), the last write time, the change
-time and the size.
-`SameFile` compares volume and file ID: two hard links to one file are the same file, and a file
-replaced by a move over its name is not. `operator==` also compares the times and the size, so a
-cache keyed by it misses after a write in place. FAT keeps the last write time to 2 s (Documented,
-"File Times"), and its change time is Assumed no finer: a write that keeps the size within one 2 s
-step leaves `operator==` true. The change time moves also when `SetFileTime` sets
-the last write time back, and with a rename, a new link or an attribute change, which leave the
+time and the size. `SameFile` compares volume and file ID: two hard links to one file are the same
+file, and a file replaced by a move over its name is not. `operator==` also compares the times and
+the size, so a cache keyed by it misses after a write in place. On FAT, a write that keeps the size
+within 2 s of the last one leaves `operator==` true. The change time moves also when `SetFileTime`
+sets the last write time back, and with a rename, a new link or an attribute change, which leave the
 content as it was.
 
 `Identify` over a `native::OpenFile` reads the identity through that open handle.
@@ -68,9 +66,9 @@ form known to stay on this computer, with or without `\\?\GLOBALROOT` before an 
 
 - `\Device\<name>\...`, `<name>` the device of a fixed, removable, CD-ROM or RAM disk volume Windows
   lists (`LocalDevices`, over `native::QueryVolumeDevices`, read again at most once a second when a
-  name is not found). A redirector of any vendor, a pipe, a mailslot or an unknown device is a share,
-  and so is a disk device outside the volume list, such as a shadow copy or an ImDisk drive: lazy
-  checks leave its files out;
+  name is not found). A redirector of any vendor, a pipe, a mailslot or an unknown device is a
+  share, and so is a disk device outside the volume list, such as a shadow copy: lazy checks leave
+  its files out;
 - `\SystemRoot\...`;
 - a Win32 path `native::OnLocalDrive` accepts, also after `\??\`, `\GLOBAL??\` or `\DosDevices\`.
 
@@ -86,6 +84,6 @@ that exists in the session alone is then not found (assumed; not yet checked on 
 
 | Test | Covers |
 |---|---|
-| `PathMapTest` | Translation both ways over a fixed table and on this system; unknown drives and relative paths refused; the rebuild interval |
-| `FileIdentityTest` | Hard links share an identity, a replaced file gets a new one; a folder; a missing file's error; handle count unchanged |
-| `OnShareTest`, `GlobalDrivePathTest` | Each path form of a share, every spelling of a server or a pipe and an unknown form, local files also through `GLOBAL??`; the drive form alone made global; a volume's device local, the redirectors of five vendors, pipes, mailslots and an unknown device not, one read per interval |
+| `PathMapTest` | Translation both ways over a fixed table and on this system, and the rebuild interval |
+| `FileIdentityTest` | Hard links, a replaced file, a folder, a missing file |
+| `OnShareTest`, `GlobalDrivePathTest` | Every spelling of a server or a pipe and an unknown form as a share; the drive form made global |

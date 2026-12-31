@@ -34,12 +34,8 @@ line; it lives here because it resolves the export at run time.
 
 ## Testing
 
-`qi_ui_native_native_access_test` (ctest label `native-access`), with no window but a
-message-only one:
+`qi_ui_native_native_access_test` (ctest label `native-access`) opens no window but a message-only
+one.
 
-| Test | Covers |
-|---|---|
-| `DarkModeTest` | The ordinals probe available on this build and their calls run; build 17763 and an unknown build report unavailable with calls that do nothing |
-| `MenuBarTest` | Other messages and a null parameter decode to nothing; the two messages themselves arrive only with a menu bar (the GUI lane's menu-bar pixel checks) |
-| `ListRowsTest` | Each sixteenth id is a row; 0, MSAA's ids and the ids between are none. The ids themselves: `UiaNamesTest` in the GUI lane |
-| `CommonControlsTest` | The version reads as `major.minor.build` |
+The menu bar's two messages arrive only with a menu bar and a list's row ids only with a list, so
+the GUI lane's menu-bar pixel checks and `UiaNamesTest` cover them.

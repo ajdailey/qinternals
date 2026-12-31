@@ -13,23 +13,20 @@ are fixed data, as `event_text.h`'s are.
 - Every row's local time uses the one UTC offset the header states, so a change to or from daylight
   saving time during a capture does not repeat or skip an hour.
 - NT paths and key names go through `CsvFormat::path_text`, `paths::PathMap::ToDisplay` in the
-  programs. It is called once in a segment of the store for a path of the Path column, and again after
-  the cache of paths was full, but for each row for a path in Detail. So after a drive letter
-  changes during an export, a row can have the old letter in Path and the new one in Detail.
-- `CsvRows` builds the text of a frame, a path and a process once for a segment, and a row from
-  them.
-- The rows go to a `native::ReplacingFile` in the target's folder, which replaces the target last. A
-  target that cannot be replaced stays, and the file takes a free name beside it (`CsvFile::path`,
-  [native](../../native/docs/files.md)). When another program holds the finished file for
-  5 s, or no name beside the target can be had, it keeps its temporary name (`CsvFile::held`).
-  `Write` takes the file from its caller, or makes it at a path for this user, administrators and SYSTEM alone
-  (`native::Readers::kUserAndAdministrators`). A stop request, looked at every 1,024 rows,
-  before each MiB and before each try of a move, or a failed write leaves the target as it was and
-  deletes the new file.
-- For a loaded capture, `Write` keeps space free on the volume (`CsvSpaceLimits`, `csv_space.h`): 1 GiB,
-  or 5% of a volume under 20 GiB. A file of up to 256 MiB is limited by the disk alone. A recording is
-  written without these limits: its rows are in memory alone, and a refusal would lose them. The size has no limit of its own, since a full store with stacks can give a CSV
-  file of many GiB. Both refusals are `ERROR_FILE_TOO_LARGE` with the sizes:
+  programs.
+- The rows go to a `native::ReplacingFile` in the target's folder, which replaces the target last.
+  `Write` takes the file from its caller, or makes it at a path for this user, administrators and
+  SYSTEM alone (`native::Readers::kUserAndAdministrators`).
+- A target that cannot be replaced stays, and the file takes a free name beside it (`CsvFile::path`,
+  [native](../../native/docs/files.md)). When another program holds the finished file for 5 s, or no
+  name beside the target can be had, it keeps its temporary name (`CsvFile::held`).
+- A stop request, looked at every 1,024 rows, before each MiB and before each try of a move, or a
+  failed write leaves the target as it was and deletes the new file.
+- The size has no limit of its own, since a full store with stacks can give a CSV file of many GiB.
+- For a loaded capture, `Write` keeps space free on the volume (`CsvSpaceLimits`, `csv_space.h`):
+  1 GiB, or 5% of a volume under 20 GiB. A file of up to 256 MiB is limited by the disk alone. A
+  recording is written without these limits: its rows are in memory alone, and a refusal would lose
+  them. Both refusals are `ERROR_FILE_TOO_LARGE` with the sizes:
   - before the first byte, when half the estimated size does not fit. `EstimatedCsvBytes` builds the
     lines of at most 1,024 rows spread over the view, or 64 MiB of lines;
   - before each part, from the space free then (`native::ReplacingFile::Space`).

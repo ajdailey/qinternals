@@ -5,23 +5,23 @@ The Network tab of [`ui`](../README.md): its page, columns, marks and commands.
 `NetworkPage` is the fifth tab's page, made when its tab is first selected, over
 `NetworkController`: the filter row (the edit, Clear, the TCP, UDP and Listening boxes, the row
 count) over an `LVS_OWNERDATA` list. It shows while the tab is selected and the window is not
-minimized (`ShowBoundViews`); hidden, nothing reads the tables and the list does not count. The
-network counters session runs while it or the Processes tab's Network column counts.
-Pause Updates and Update Interval are the Processes tab's, forwarded to the network list, so one
-"Paused" holds both.
+minimized (`ShowBoundViews`); hidden, nothing reads the tables and the list does not count. Pause
+Updates and Update Interval are the Processes tab's, forwarded to the network list, so one "Paused"
+holds both.
 
 `NetworkPage` renders `NetworkController`
 ([controllers](../../controllers/docs/network-controller.md)): the rows (`services::NetworkRows`),
-the names looked up so far, the counts of the counters session and the state. The session is shared
-with the Processes tab's Network column ([Counters](../../services/docs/counters.md)):
-switching between the two tabs keeps it and its counts, and "Counters since" names its start. Every
-cell is a lookup in those while the list paints (`network_cells.h`); nothing loads then.
+the names looked up so far, the counts of the counters session and the state. The session runs while
+this list or the Processes tab's Network column counts
+([Counters](../../services/docs/counters.md)): switching between the two tabs keeps it and its
+counts, and "Counters since" names its start. Every cell is a lookup in those while the list paints
+(`network_cells.h`); nothing loads then.
 
 ## Columns
 
 Process, PID, Service, Protocol, Local, Remote, State, Sent and Received show by default. View >
-Columns on the tab adds Created, Send Rate, Receive Rate, Sent Packets and Received Packets; a header
-drag and a width change are kept. The layout and the sort are saved (`network.columns`,
+Columns on the tab adds Created, Send Rate, Receive Rate, Sent Packets and Received Packets; a
+header drag and a width change are kept. The layout and the sort are saved (`network.columns`,
 `network.order`, [settings README](../../settings/README.md)). The list and its Columns dialog share
 the Processes tab's machinery: `ListColumnsOf` over `snapshot::NetworkLayout` and `ColumnsDialog`
 over the column table `kNetworkColumns`. A header click sorts the rows on the CPU pool, busy; a
@@ -30,7 +30,7 @@ second click on the same column reverses it.
 | Cell | Text |
 |---|---|
 | Process | The name; "(no process)" for PID 0, "(exited)" for a socket whose process has ended |
-| Service | The owner module Windows names for the socket: the service name for a service in a shared `svchost.exe`, the program's file name for another process (`curl.exe`, Observed); blank where the lookup fails |
+| Service | The owner module Windows names for the socket: the service name for a service in a shared `svchost.exe`, the program's file name for another process; blank where the lookup fails |
 | Local | `address:port`, the address as numbers, IPv6 in brackets |
 | Remote | `address:port`, then in parentheses the name Resolve Addresses found; `*:*` for UDP |
 | Ports | The service name from the local services file under Resolve Addresses, else decimal |
@@ -75,8 +75,9 @@ does not start sends `kCountersUnavailable`.
 | Copy Address (context menu) | The remote address and port as numbers; the local ones for a listener and UDP |
 
 Close Connection, Kill Process, Process Properties and Filter Activity to Process are not in the
-menu yet. The selected row stays selected across new rows by its `snapshot::EndpointId`. The page
-tells the controller the remote addresses of the rows on screen after new rows, a scroll and a
-resize, from a deferred task, once per loop turn, and passes none while the window is minimized;
-the controller looks them up only while the list shows, and a restore looks up the rows it last
-got.
+menu yet.
+
+The selected row stays selected across new rows by its `snapshot::EndpointId`. The page tells the
+controller the remote addresses of the rows on screen after new rows, a scroll and a resize, from a
+deferred task, once per loop turn, and passes none while the window is minimized; the controller
+looks them up only while the list shows, and a restore looks up the rows it last got.

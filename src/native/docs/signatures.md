@@ -19,9 +19,8 @@ an MD2 or MD4 hash is refused (`WTD_DISABLE_MD2_MD4`).
   | `kTrustUntrustedRoot` or `kTrustIncompleteChain`, no chain with a revoked or distrusted certificate | Searched, with the same rule. A DLL of a Windows system app has a signature under a root the system does not trust, and a good catalog |
   | Anything else: good, revoked, distrusted, expired, a changed file, a damaged value | Not searched |
 
-- A search finds only the catalogs that list their files by its hash: SHA-256 first, then SHA-1, which
-  older driver packages use. A search that finds no catalog therefore hashes the
-  file twice.
+- A search finds only the catalogs that list their files by its hash: SHA-256 first, then SHA-1,
+  which older driver packages use.
 - Of several catalogs the first that verifies decides, else the first whose signature names a signer.
 - A certificate chain must end in a root the machine trusts. Windows also accepts the roots of the
   current user, a store any program of the user can write, so `AddChain` (`signature_chain.h`) asks
@@ -39,9 +38,9 @@ caller must not read the code alone:
 
 | Code | Also read |
 |---|---|
-| 0 | `revocation_known` and `chain_errors`, from the chains of the signer and of the time stamp: Windows returns 0 also when it has no revocation data (measured on 26300) |
-| `kTrustNoSignature` | `has_signer`: a signature with a damaged value has this code and a signer, an unsigned file none (measured on 26300). `undecoded`: the file has signature data and no signer could be read. `last_error`: a code other than Windows' three for no signature (`SaysNoSignature`) and those for bytes that do not decode (`SaysUndecodable`) is a failure to read |
-| `kCryptBadMessage` | The signature's first bytes are overwritten (measured on 20348 and 26100). One cut short gives `kTrustNoSignature` and no signer |
+| 0 | `revocation_known` and `chain_errors`, from the chains of the signer and of the time stamp: Windows returns 0 also when it has no revocation data |
+| `kTrustNoSignature` | `has_signer`: a signature with a damaged value has this code and a signer, an unsigned file none. `undecoded`: the file has signature data and no signer could be read, such as a signature cut short. `last_error`: a code other than Windows' three for no signature (`SaysNoSignature`) and those for bytes that do not decode (`SaysUndecodable`) is a failure to read |
+| `kCryptBadMessage` | The signature's first bytes are overwritten |
 
 The mode decides what goes to the network:
 
@@ -51,5 +50,4 @@ The mode decides what goes to the network:
 | `kCacheOnly` | No request (`WTD_CACHE_ONLY_URL_RETRIEVAL`; measured on 26300) |
 
 The call cannot be interrupted. Online it can wait 40 s or more for servers that do not answer, so
-it runs on an abandonable thread. The process can end during it. Each check asks for a catalog
-context of its own, which takes about 0.1 ms.
+it runs on an abandonable thread. The process can end during it.
