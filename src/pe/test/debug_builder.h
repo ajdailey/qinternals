@@ -1,5 +1,6 @@
-// Mock CodeView records and MSF 7.00 PDB files for the debug_info tests and the pdb_info seed
-// corpus (PeCorpusTest checks each committed seed against PdbSeeds).
+// Mock CodeView records and MSF 7.00 PDB files for the debug_info tests and the pe_headers and
+// pdb_info seed corpora (PeCorpusTest checks each committed seed against AllHeaderSeeds and
+// PdbSeeds).
 
 #pragma once
 
@@ -159,6 +160,59 @@ inline DebugImage BuildDebugImage(const std::vector<DebugEntry>& entries) {
     image.file.insert(image.file.end(), entries.at(i).record.begin(), entries.at(i).record.end());
   }
   return image;
+}
+
+// Where the two images below hold what they add: past the export names, inside the file data of the
+// first section.
+inline constexpr std::uint32_t kAddedAt = 0x80;
+
+// Points the data directory at `directory` to `size` bytes at kAddedAt.
+inline void PutDirectory(Bytes& image, std::size_t directory, std::uint32_t size) {
+  Put(image, directory, layout::kRdataRva + kAddedAt);
+  Put(image, directory + sizeof(std::uint32_t), size);
+}
+
+// MockImageSpec with one debug directory entry and the RSDS record of mock.pdb after it.
+inline Bytes BuildImageWithRecord() {
+  ImageOffsets offsets;
+  Bytes image = BuildImage(MockImageSpec(), &offsets);
+  const std::size_t entry = offsets.export_directory + kAddedAt;
+  const std::size_t at = entry + kDebugEntrySize;
+  const Bytes record = RsdsRecord(kMockPdbGuid, kMockPdbAge, "C:\\mock\\mock.pdb");
+  PutDirectory(image, offsets.debug, static_cast<std::uint32_t>(kDebugEntrySize));
+  Put(image, entry + debug_layout::kEntryType, DebugEntry{}.type);
+  Put(image, entry + debug_layout::kEntrySizeOfData, static_cast<std::uint32_t>(record.size()));
+  Put(image, entry + debug_layout::kEntryPointerToRawData, static_cast<std::uint32_t>(at));
+  std::memcpy(&image.at(at), record.data(), record.size());
+  return image;
+}
+
+// MockImageSpec with a load configuration that names the function override table after it.
+inline Bytes BuildImageWithOverrides() {
+  constexpr std::size_t kTableOffsetField =
+      0xE0;  // DynamicValueRelocTableOffset, then the section.
+  constexpr std::uint32_t kConfigSize = 0xE8;
+  constexpr std::uint32_t kPage = 0x1000;
+  constexpr std::uint16_t kRel32At40 = 0x1040;
+  constexpr std::uint16_t kBranch26At80 = 0x2080;
+  ImageOffsets offsets;
+  Bytes image = BuildImage(MockImageSpec(), &offsets);
+  const std::size_t config = offsets.export_directory + kAddedAt;
+  const Bytes table = BuildOverrideTable(kPage, {kRel32At40, kBranch26At80});
+  PutDirectory(image, offsets.load_config, kConfigSize);
+  Put(image, config, kConfigSize);
+  Put(image, config + kTableOffsetField, kAddedAt + kConfigSize);  // In the first section.
+  Put(image, config + kTableOffsetField + sizeof(std::uint32_t), std::uint16_t{1});
+  std::memcpy(&image.at(config + kConfigSize), table.data(), table.size());
+  return image;
+}
+
+// The pe_headers seeds: HeaderSeeds and the images above.
+inline std::vector<Seed> AllHeaderSeeds() {
+  std::vector<Seed> seeds = HeaderSeeds();
+  seeds.push_back({.file = "rsds_record.bin", .bytes = BuildImageWithRecord()});
+  seeds.push_back({.file = "function_overrides.bin", .bytes = BuildImageWithOverrides()});
+  return seeds;
 }
 
 // The pdb_info seeds: PDB files, valid and malformed.

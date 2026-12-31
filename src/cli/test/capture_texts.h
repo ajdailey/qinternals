@@ -52,7 +52,9 @@ namespace qi::cli::test {
           .no_memory = L"memory {}",
           .no_file = L"no file {}",
           .load_in_use = L"load open {}",
-          .load_denied = L"load denied {}"};
+          .load_denied = L"load denied {}",
+          .load_elevated = L"no rights needed",
+          .no_space = L"no space: {}"};
 }
 
 }  // namespace qi::cli::test

@@ -25,6 +25,7 @@
 #include "file_text.h"
 #include "qi/common/expected.h"
 #include "qi/native/devices.h"
+#include "qi/native/folders.h"
 #include "qi/native/open_file.h"
 #include "qi/native/replacing_file.h"
 #include "qi/test_support/handle_count_guard.h"
@@ -40,18 +41,23 @@ using test_support::ScopedTempDir;
 
 constexpr std::optional<std::int64_t> kUnchanged = 0;
 
+[[nodiscard]] HeldDirectory Hold(const ScopedTempDir& dir) {
+  return HeldDirectory::Open(dir.path().wstring()).value();
+}
+
 TEST(FilesTest, AppendFileAppendsAndRefusesASecondWriter) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"a.log").wstring();
   const HandleCountGuard guard;
   {
-    Result<AppendFile> file = AppendFile::Open(path);
+    const HeldDirectory folder = Hold(dir);
+    Result<AppendFile> file = AppendFile::Open(folder, L"a.log");
     ASSERT_TRUE(file) << file.error().ToString();
     ASSERT_TRUE(file->Write(Bytes("one\n")));
     ASSERT_TRUE(file->Write(Bytes("two\n")));
     EXPECT_EQ(file->Size().value_or(0), 8U);
 
-    const Result<AppendFile> second = AppendFile::Open(path);
+    const Result<AppendFile> second = AppendFile::Open(folder, L"a.log");
     ASSERT_FALSE(second);
     EXPECT_EQ(second.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
 
@@ -71,8 +77,8 @@ TEST(FilesTest, ReadFileCappedRefusesALargerFileAndTailReadsTheEnd) {
   ASSERT_FALSE(capped);
   EXPECT_EQ(capped.error().code(), static_cast<std::uint32_t>(ERROR_FILE_TOO_LARGE));
   EXPECT_EQ(TextOf(ReadFileCapped(path, 10)), "0123456789");
-  EXPECT_EQ(TextOf(ReadFileTail(path, 3)), "789");
-  EXPECT_EQ(TextOf(ReadFileTail(path, 30)), "0123456789");
+  EXPECT_EQ(TextOf(ReadFileTail(Hold(dir), L"f.txt", 3)), "789");
+  EXPECT_EQ(TextOf(ReadFileTail(Hold(dir), L"f.txt", 30)), "0123456789");
 }
 
 TEST(FilesTest, WriteFileReplacingReplacesAndLeavesNoTemporaryFile) {
@@ -100,11 +106,11 @@ TEST(FilesTest, MoveFailsWhileAReaderLacksDeleteSharing) {
                                                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     ASSERT_TRUE(reader);
-    const Result<void> moved = MoveFileReplacing(from, to);
+    const Result<void> moved = RenameReplacing(Hold(dir), {.from = L"a", .to = L"b"});
     ASSERT_FALSE(moved);
     EXPECT_EQ(moved.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
   }
-  EXPECT_TRUE(MoveFileReplacing(from, to));
+  EXPECT_TRUE(RenameReplacing(Hold(dir), {.from = L"a", .to = L"b"}));
   EXPECT_EQ(test_support::ValueOf(QueryPathKind(from)), PathKind::kMissing);
   EXPECT_EQ(test_support::ValueOf(QueryPathKind(to)), PathKind::kFile);
   EXPECT_EQ(test_support::ValueOf(QueryPathKind(dir.path().wstring())), PathKind::kDirectory);
@@ -118,7 +124,7 @@ TEST(FilesTest, AppendFileRefusesASecondHardLink) {
   const std::wstring link = (dir.path() / L"qi.log").wstring();
   ASSERT_TRUE(WriteFileReplacing(original, Bytes("keep")));
   ASSERT_NE(CreateHardLinkW(link.c_str(), original.c_str(), nullptr), 0);
-  const Result<AppendFile> file = AppendFile::Open(link);
+  const Result<AppendFile> file = AppendFile::Open(Hold(dir), L"qi.log");
   ASSERT_FALSE(file);
   EXPECT_EQ(file.error().code(), static_cast<std::uint32_t>(ERROR_REPARSE_POINT_ENCOUNTERED));
   // The original holds two links until the second is gone, and the reads refuse that too.
@@ -135,19 +141,22 @@ TEST(FilesTest, ReadsRefuseASecondHardLink) {
   const Result<std::vector<std::byte>> read = ReadFileCapped(link, 100);
   ASSERT_FALSE(read);
   EXPECT_EQ(read.error().code(), static_cast<std::uint32_t>(ERROR_REPARSE_POINT_ENCOUNTERED));
-  EXPECT_FALSE(ReadFileTail(link, 100));
+  EXPECT_FALSE(ReadFileTail(Hold(dir), L"qinternals.conf", 100));
 }
 
-TEST(FilesTest, AReplaceNeverWritesThroughALinkAtTheTemporaryName) {
+// A file or a link that has a name like the temporary file's is not taken for it.
+TEST(FilesTest, AReplaceTouchesNoOtherFileInTheFolder) {
   const ScopedTempDir dir;
   const std::wstring original = (dir.path() / L"elsewhere.txt").wstring();
   const std::wstring path = (dir.path() / L"qinternals.conf").wstring();
-  const std::wstring temporary = std::format(L"{}.{}.tmp", path, GetCurrentProcessId());
+  const std::wstring link = std::format(L"{}.{}.tmp", path, GetCurrentProcessId());
   ASSERT_TRUE(WriteFileReplacing(original, Bytes("keep")));
-  ASSERT_NE(CreateHardLinkW(temporary.c_str(), original.c_str(), nullptr), 0);
+  ASSERT_NE(CreateHardLinkW(link.c_str(), original.c_str(), nullptr), 0);
   ASSERT_TRUE(WriteFileReplacing(path, Bytes("new")));
-  EXPECT_EQ(TextOf(ReadFileCapped(original, 100)), "keep");
+  EXPECT_TRUE(std::filesystem::exists(link));
   EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "new");
+  ASSERT_NE(DeleteFileW(link.c_str()), 0);
+  EXPECT_EQ(TextOf(ReadFileCapped(original, 100)), "keep");
 }
 
 // The root asked for and its answer decide; a share is refused without asking.
@@ -234,6 +243,18 @@ TEST(OpenFileTest, AnNtfsFileHasItsOwnId) {
   const Result<bool> entry_place = file->EntryPlaceIds();
   ASSERT_TRUE(entry_place) << entry_place.error().ToString();
   EXPECT_FALSE(*entry_place);
+}
+
+TEST(OpenFileTest, TheFinalNtPathIsOnADevice) {
+  const ScopedTempDir folder;
+  const std::wstring path = (folder.path() / L"mock.bin").wstring();
+  ASSERT_TRUE(WriteFileReplacing(path, Bytes("mock")));
+  const Result<OpenFile> file = OpenFile::Open(path);
+  ASSERT_TRUE(file) << file.error().ToString();
+  const Result<std::wstring> reached = file->FinalNtPath();
+  ASSERT_TRUE(reached) << reached.error().ToString();
+  EXPECT_TRUE(reached->starts_with(LR"(\Device\)")) << *reached;
+  EXPECT_TRUE(reached->ends_with(L"\\mock.bin")) << *reached;
 }
 
 // Fails FileIdInfo with ERROR_INVALID_PARAMETER, as FAT32 does.

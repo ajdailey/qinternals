@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -24,6 +25,7 @@ struct HandleRef {
   bool listed = true;  // The snapshot's process list holds the holder's PID.
   std::uint64_t handle = 0;
   std::uint16_t type_index = 0;
+  std::uint64_t object = 0;  // Its object's address; 0 when withheld.
 };
 
 // A name and the handle it was read from: while it is open, the object stays at its address.
@@ -56,6 +58,8 @@ using AccountNameOf = std::function<std::optional<std::wstring>(const native::Us
 // | Token | `DOMAIN\user:<logon id>`, the SID when the account lookup fails | TokenUser,
 // TokenStatistics | | Any other | NT name; empty for an unnamed object | NameQuery (the terminable
 // worker) |
+//
+// An object whose name query was given up is not queried again through another handle.
 //
 // A reuse of the handle value by an object of the same type is not detected: ResolveHeld gives the
 // duplicate, whose own object a caller can look up. Used by one thread at
@@ -96,6 +100,7 @@ class NameResolver {
   TypeTable types_;
   std::optional<Error> types_error_;
   std::map<ProcessKey, Holder> holders_;
+  std::set<std::uint64_t> pending_;  // The objects whose name query was given up.
 };
 
 }  // namespace qi::names

@@ -1,0 +1,23 @@
+rules:
+  - id: write-opens-refuse-links
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      CreateFileW with CREATE_ALWAYS, OPEN_ALWAYS or TRUNCATE_EXISTING writes to the file a link at
+      the path names. Pass FILE_FLAG_OPEN_REPARSE_POINT and check the opened file, or use
+      native::AppendFile, native::ReplacingFile or native::PrivateFolder.
+    paths:
+      exclude:
+        # Tests write in their own ScopedTempDir.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      # Regexes, since a pattern misses the call in a declaration such as
+      # unique_hfile file(CreateFileW(...)), which can parse as a function's. An argument may hold
+      # parentheses two deep.
+      - pattern-regex: '\bCreateFile[AW]?\s*\((?=(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\b(?:CREATE_ALWAYS|OPEN_ALWAYS|TRUNCATE_EXISTING)\b)(?!(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\bFILE_FLAG_OPEN_REPARSE_POINT\b)'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

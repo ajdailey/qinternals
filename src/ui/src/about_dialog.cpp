@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "qi/common/visible_text.h"
 #include "qi/native/text.h"
 #include "qi/services/about_service.h"
 #include "qi/ui/icons.h"
@@ -138,7 +139,7 @@ void AboutDialog::ShowFacts(const std::vector<std::wstring>& lines) {
   static_cast<void>(SetWindowTextW(title_, lines.front().c_str()));
   std::wstring facts;
   for (const std::wstring& line : std::span(lines).subspan(1)) {
-    facts.append(line).append(L"\r\n");
+    facts.append(VisibleText(line)).append(L"\r\n");
   }
   facts.append(Text(IDS_ABOUT_TOOLKIT)).append(L"\r\n");
   facts.append(Format(IDS_ABOUT_COMMON_CONTROLS, common_controls_));

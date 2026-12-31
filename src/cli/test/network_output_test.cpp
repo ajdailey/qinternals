@@ -1,6 +1,7 @@
-// qi network's rows as text and CSV: names and port names, numeric with -n, the local address as
-// numbers, a UDP row's remote end, an escaped field, the creation time, and the failure lines. The
-// address, endpoint and process text are services' (network_text_test.cpp).
+// qi network's rows as text and CSV: the remote name beside its address, port names, numeric with
+// -n, the local address as numbers, a UDP row's remote end, an escaped field, the creation time,
+// and the failure lines. The address, endpoint and process text are services'
+// (network_text_test.cpp).
 
 #include "qi/cli/network_output.h"
 
@@ -81,7 +82,7 @@ TEST(NetworkOutputTest, ATextRowHasNamesByDefaultAndNumbersWithN) {
   const NetworkNaming named{.names = &names, .ports = &ports, .numeric = false};
   EXPECT_EQ(FormatNetworkRow(Connection(), named, texts),
             L"mockapp.exe              pid: 7710   TCP   192.0.2.10:50312               "
-            L"mock.test:https                ESTABLISHED  ");
+            L"198.51.100.7:https (mock.test) ESTABLISHED  ");
   const NetworkNaming numeric{.names = &names, .ports = &ports, .numeric = true};
   EXPECT_EQ(FormatNetworkRow(Connection(), numeric, texts),
             L"mockapp.exe              pid: 7710   TCP   192.0.2.10:50312               "
@@ -101,7 +102,7 @@ TEST(NetworkOutputTest, AUdpRowHasNoRemoteEnd) {
   EXPECT_EQ(FormatNetworkRow(row, naming, texts),
             L"mockapp.exe              pid: 7710   UDP6  [::1]:50312                    *:*"
             L"                                         MockService");
-  EXPECT_EQ(NetworkCsvRow(row, naming, texts), L"mockapp.exe,7710,UDP6,::1,50312,,,,MockService,");
+  EXPECT_EQ(NetworkCsvRow(row, naming, texts), L"mockapp.exe,7710,UDP6,::1,50312,,,,MockService,,");
 }
 
 TEST(NetworkOutputTest, ACsvRowHasSeparatePortsAndTheCreationTime) {
@@ -110,14 +111,14 @@ TEST(NetworkOutputTest, ACsvRowHasSeparatePortsAndTheCreationTime) {
   const snapshot::PortNames ports = Ports();
   const NetworkNaming named{.names = &names, .ports = &ports, .numeric = false};
   EXPECT_EQ(NetworkCsvRow(Connection(), named, texts),
-            L"mockapp.exe,7710,TCP,192.0.2.10,50312,mock.test,443,ESTABLISHED,,"
-            L"2026-12-18T10:20:30Z");
+            L"mockapp.exe,7710,TCP,192.0.2.10,50312,198.51.100.7,443,ESTABLISHED,,"
+            L"2026-12-18T10:20:30Z,mock.test");
   const NetworkNaming numeric{.names = &names, .ports = &ports, .numeric = true};
   EndpointRow row = Connection();
   row.process_name = L"=mock,app.exe";
   EXPECT_EQ(NetworkCsvRow(row, numeric, texts),
             L"\"'=mock,app.exe\",7710,TCP,192.0.2.10,50312,198.51.100.7,443,ESTABLISHED,,"
-            L"2026-12-18T10:20:30Z");
+            L"2026-12-18T10:20:30Z,");
 }
 
 TEST(NetworkOutputTest, FailureLines) {

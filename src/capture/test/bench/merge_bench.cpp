@@ -4,7 +4,8 @@
 // the given rate (323,000 records a second for 20 s by default) with a producer thread for each
 // channel. Both run the capture's own loop (detail::MergePump). Prints the records per second of
 // the first, and of the second the merge's share of a core, its longest turn in wall and processor
-// time, each channel's deepest queue and what was dropped; of both, the bytes retained.
+// time, each channel's deepest queue and what was dropped; of both, the bytes retained. Then opens
+// and closes of keys, once all at one address: the merge's processor time for a second of them.
 
 #include <algorithm>
 #include <atomic>
@@ -263,6 +264,61 @@ void AtRate(const bench::Records& records, const Load& load) {
   workers.Shutdown(workers::Trigger::kRunEnd);
 }
 
+// Opens and closes keys with a full reorder window, by turns at `addresses` addresses.
+void OpenAndCloseKeys(std::uint64_t addresses) {
+  constexpr std::int64_t kPairs = 10'000;  // An open and a close, each second.
+  constexpr std::int64_t kApart = bench::kFrequency / kPairs;
+  constexpr std::int64_t kFilled = 2 * bench::kFrequency;
+  constexpr std::uint64_t kObjects = 0xFFFF'A000'0000'0000;
+  constexpr std::uint64_t kSpacing = 0x100;
+  constexpr std::int64_t kTurn = 64;  // Pairs.
+  constexpr double kMilliseconds = 1000;
+  EventStore store(Limits());
+  detail::Merger merger(Options(), OpenObjects{}, {}, store);
+  RecordChannel channel(kManifestChannelLimits);
+  struct Use {
+    Operation operation;
+    std::int64_t time;
+    std::uint64_t object;
+  };
+  const auto add = [&](const Use& use) {
+    Draft draft;
+    draft.record.source = Source::kRegistry;
+    draft.record.operation = use.operation;
+    draft.record.flags = record_flag::kHasStatus;
+    draft.record.time = use.time;
+    draft.record.object = use.object;
+    channel.Push(draft);
+    static_cast<void>(channel.TryPop([&](const RawRecord& record, const PartReader& parts) {
+      merger.Add(Channel::kManifest, record, parts);
+    }));
+  };
+  struct Span {
+    std::int64_t from;
+    std::int64_t to;
+  };
+  const auto run = [&](const Span& times) {
+    for (std::int64_t pair = times.from / kApart; pair < times.to / kApart; ++pair) {
+      const std::int64_t time = pair * kApart;
+      const std::uint64_t object =
+          kObjects + ((static_cast<std::uint64_t>(pair) % addresses) * kSpacing);
+      add({.operation = Operation::kRegOpenKey, .time = time, .object = object});
+      add({.operation = Operation::kRegCloseKey, .time = time + (kApart / 2), .object = object});
+      if (pair % kTurn == 0) {
+        static_cast<void>(merger.Advance(time));
+      }
+    }
+  };
+  run({.from = kApart, .to = kFilled});
+  const double cycles_per_second = CyclesPerSecond();
+  const Timer timer;
+  run({.from = kFilled, .to = kFilled + bench::kFrequency});
+  Print(
+      std::format("{} opens and closes of keys a second at {} addresses: {:.0f} ms of processor "
+                  "time a second\n",
+                  kPairs, addresses, kMilliseconds * timer.Processor(cycles_per_second)));
+}
+
 // The first of `arguments`, or `otherwise` without a number there.
 [[nodiscard]] std::uint64_t Number(std::span<char*> arguments, std::uint64_t otherwise) {
   if (arguments.empty()) {
@@ -289,6 +345,9 @@ int main(int argc, char** argv) {
     const qi::capture::bench::Records records;
     qi::capture::FlatOut(records, load);
     qi::capture::AtRate(records, load);
+    constexpr std::uint64_t kManyKeys = 512;
+    qi::capture::OpenAndCloseKeys(1);
+    qi::capture::OpenAndCloseKeys(kManyKeys);
     return EXIT_SUCCESS;
   } catch (const std::exception& error) {
     static_cast<void>(std::fputs(error.what(), stderr));

@@ -58,6 +58,10 @@ constexpr unsigned kHighShift = 32;
   return 0;
 }
 
+// The largest handle table read: 6.7 million handles of 40 bytes. A busy server has some 500,000,
+// and one program can open millions.
+constexpr std::size_t kMostTableBytes = std::size_t{256} << 20U;
+
 }  // namespace
 
 Result<SystemHandleList> QuerySystemHandles(std::size_t initial_buffer) {
@@ -65,14 +69,15 @@ Result<SystemHandleList> QuerySystemHandles(std::size_t initial_buffer) {
   if (query == nullptr) {
     return std::unexpected(Error::Win32(kErrorProcNotFound, L"NtQuerySystemInformation"));
   }
-  const Result<std::vector<std::byte>> buffer =
-      nt::QueryGrowing(initial_buffer, L"NtQuerySystemInformation(SystemExtendedHandleInformation)",
-                       [query](void* data, std::size_t size) {
-                         ULONG needed = 0;
-                         const NTSTATUS status = query(nt::kSystemExtendedHandleInformation, data,
-                                                       static_cast<ULONG>(size), &needed);
-                         return nt::QueryStatus{.status = status, .needed = needed};
-                       });
+  const Result<std::vector<std::byte>> buffer = nt::QueryGrowing(
+      initial_buffer, L"NtQuerySystemInformation(SystemExtendedHandleInformation)",
+      [query](void* data, std::size_t size) {
+        ULONG needed = 0;
+        const NTSTATUS status =
+            query(nt::kSystemExtendedHandleInformation, data, static_cast<ULONG>(size), &needed);
+        return nt::QueryStatus{.status = status, .needed = needed};
+      },
+      kMostTableBytes);
   if (!buffer) {
     return std::unexpected(buffer.error());
   }

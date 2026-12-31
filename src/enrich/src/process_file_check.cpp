@@ -13,10 +13,12 @@
 #include "image_compare.h"
 #include "qi/common/error.h"
 #include "qi/enrich/file_facts.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::enrich::detail {
 namespace {
 
+constexpr std::uint32_t kErrorCancelled = 1223;       // ERROR_CANCELLED
 constexpr std::uint32_t kErrorFileInvalid = 1006;     // ERROR_FILE_INVALID: altered meanwhile.
 constexpr std::uint32_t kErrorSharingViolation = 32;  // ERROR_SHARING_VIOLATION
 
@@ -80,14 +82,22 @@ ProcessFileCheck::ImageFinding ProcessFileCheck::CompareImages(const OpenedFile&
   ImageFinding finding;
   bool compared = false;
   for (const ImageMemory& image : *images) {
-    const Result<std::optional<std::wstring>> difference = opened.file->CompareImage(image);
+    if (stop.stop_requested()) {
+      return {.differs = std::nullopt,
+              .reason = Error::Win32(kErrorCancelled, L"image comparison canceled").ToString()};
+    }
+    finding.partly = finding.partly || image.left_out;
+    const Result<std::optional<std::wstring>> difference =
+        image.not_read ? std::unexpected(*image.not_read) : opened.file->CompareImage(image, stop);
     if (!difference && finding.reason.empty()) {
       finding.reason = difference.error().ToString();
     } else if (difference && *difference) {
       return {.differs = *difference, .reason = {}};
     }
     const bool unmapped = !difference && difference.error().code() == kErrorMappingUnmapped;
-    compared = compared || difference.has_value() || (image.mapped && !unmapped);
+    // A read given up says nothing about the image, wherever its base came from.
+    const bool given_up = !difference && workers::WasGivenUp(difference.error());
+    compared = compared || difference.has_value() || given_up || (image.mapped && !unmapped);
   }
   if (!compared) {
     // The mappings vanish when the process exits: asked after the walk, an ending process is not
@@ -114,6 +124,10 @@ FileFactsDone ProcessFileCheck::WithFinding(FileFactsDone done, ImageFinding fin
                                   .image = *finding.differs};
     } else {
       facts.signature->image = finding.reason;
+      if (finding.partly && SignerKnown(*facts.signature)) {
+        facts.signature->revocation_known = facts.signature->verdict == Verdict::kVerified;
+        facts.signature->verdict = Verdict::kPartlyCompared;
+      }
     }
     inner(std::make_shared<const FileFacts>(std::move(facts)));
   };

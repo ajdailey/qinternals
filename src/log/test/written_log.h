@@ -13,6 +13,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "qi/log/log.h"
@@ -72,11 +73,13 @@ class FakeLogFiles final : public LogFiles {
   FakeLogFiles(Mode mode, std::size_t good_writes)
       : mode_(mode), good_writes_(good_writes), entered_(Event()), released_(Event()) {}
 
-  [[nodiscard]] Result<std::unique_ptr<LogFile>> Open(const std::wstring& /*path*/) override {
+  [[nodiscard]] Result<std::unique_ptr<LogFile>> Open(const native::HeldDirectory& /*folder*/,
+                                                      std::wstring_view /*name*/) override {
     return std::make_unique<File>(*this);
   }
-  [[nodiscard]] Result<void> Move(const std::wstring& from, const std::wstring& /*to*/) override {
-    return std::unexpected(Error::Win32(ERROR_SHARING_VIOLATION, from));
+  [[nodiscard]] Result<void> Move(const native::HeldDirectory& /*folder*/,
+                                  const native::NameChange& names) override {
+    return std::unexpected(Error::Win32(ERROR_SHARING_VIOLATION, std::wstring(names.from)));
   }
 
   // Waits until a write has stalled or parked.

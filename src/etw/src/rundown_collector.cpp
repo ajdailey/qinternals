@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -32,6 +34,11 @@ namespace {
   return {units.begin(), units.end()};
 }
 
+[[nodiscard]] Error TooMany(std::wstring_view what) {
+  constexpr std::uint32_t kErrorNotEnoughQuota = 1816;  // ERROR_NOT_ENOUGH_QUOTA
+  return Error::Win32(kErrorNotEnoughQuota, std::format(L"map-file rundown: too many {}", what));
+}
+
 }  // namespace
 
 void RundownCollector::Fail(const Error& error) {
@@ -41,6 +48,19 @@ void RundownCollector::Fail(const Error& error) {
   }
 }
 
+const std::wstring* RundownCollector::Keep(std::span<const std::byte> bytes) {
+  std::wstring text = Utf16(bytes);
+  if (const auto found = texts_.find(text); found != texts_.end()) {
+    return &*found;
+  }
+  if (text_bytes_ + (text.size() * sizeof(wchar_t)) > kMostNameBytes) {
+    Fail(TooMany(L"names"));
+    return nullptr;
+  }
+  text_bytes_ += text.size() * sizeof(wchar_t);
+  return &*texts_.insert(std::move(text)).first;
+}
+
 void RundownCollector::AddMap(const native::EtwEvent& event) {
   const Result<MapFileFields> map = ReadMapFile(event.payload, event.pointer_size);
   if (!map) {
@@ -48,7 +68,15 @@ void RundownCollector::AddMap(const native::EtwEvent& event) {
     return;
   }
   if (event.opcode == file_io::kMapFileRundownEnd) {
+    if (ended_.size() >= kMostViews) {
+      Fail(TooMany(L"views"));
+      return;
+    }
     ended_.emplace(map->pid, map->view_base, map->file_key);
+    return;
+  }
+  if (views_.size() >= kMostViews) {
+    Fail(TooMany(L"views"));
     return;
   }
   views_.push_back(View{
@@ -68,9 +96,13 @@ void RundownCollector::AddName(const native::EtwEvent& event) {
       (event.opcode == file_io::kFileRundown && !view_keys_.contains(name->file_object))) {
     return;
   }
-  std::wstring& kept = names_[name->file_object];
-  if (!name->name.empty()) {
-    kept = Utf16(name->name);
+  const std::wstring* text = Keep(name->name);
+  if (text == nullptr) {
+    return;
+  }
+  const auto [kept, added] = names_.try_emplace(name->file_object, text);
+  if (!added && !text->empty()) {
+    kept->second = text;
   }
 }
 
@@ -82,7 +114,7 @@ void RundownCollector::DeleteName(const native::EtwEvent& event) {
   }
   const auto kept = names_.find(name->file_object);
   if (kept != names_.end() &&
-      (name->name.empty() || native::EqualsIgnoringCase(kept->second, Utf16(name->name)))) {
+      (name->name.empty() || native::EqualsIgnoringCase(*kept->second, Utf16(name->name)))) {
     names_.erase(kept);
   }
 }
@@ -94,8 +126,14 @@ void RundownCollector::AddImage(const native::EtwEvent& event) {
     Fail(image.error());
     return;
   }
-  images_.try_emplace(std::pair(image->pid, image->base),
-                      LoadedImage{.size = image->size, .name = Utf16(image->name)});
+  if (images_.size() >= kMostViews) {
+    Fail(TooMany(L"images"));
+    return;
+  }
+  if (const std::wstring* name = Keep(image->name); name != nullptr) {
+    images_.try_emplace(std::pair(image->pid, image->base),
+                        LoadedImage{.size = image->size, .name = name});
+  }
 }
 
 void RundownCollector::CountOther(const native::Guid& provider) {
@@ -156,7 +194,7 @@ bool RundownCollector::Ended(const View& view) const {
 std::wstring_view RundownCollector::ImageName(const View& view) const {
   const auto image = images_.find(std::pair(view.pid, view.base));
   return image != images_.end() && image->second.size == view.size
-             ? std::wstring_view(image->second.name)
+             ? std::wstring_view(*image->second.name)
              : std::wstring_view();
 }
 
@@ -180,7 +218,7 @@ std::map<std::uint64_t, RundownCollector::KeyName> RundownCollector::KeyNames() 
   }
   for (auto& [file_key, key] : names) {
     if (const auto event = names_.find(file_key); event != names_.end()) {
-      key.event = event->second;
+      key.event = *event->second;
     }
     key.image_not_event = !key.event.empty() && !key.image.empty() &&
                           !native::EqualsIgnoringCase(key.event, key.image);
@@ -223,11 +261,13 @@ RundownCounts RundownCollector::Counts() const {
   return counts;
 }
 
-std::vector<MappedView> RundownCollector::Views() const {
+std::vector<MappedView> RundownCollector::Views(std::optional<std::uint32_t> pid) const {
   const std::map<std::uint64_t, KeyName> names = KeyNames();
   std::vector<MappedView> views;
-  views.reserve(views_.size());
   for (const View& view : views_) {
+    if (pid && view.pid != *pid) {
+      continue;
+    }
     const KeyName& key = names.at(view.file_key);
     const std::wstring_view name = NameOf(view, key);
     views.push_back(MappedView{.pid = view.pid,

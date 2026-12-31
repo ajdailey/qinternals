@@ -1,0 +1,14 @@
+rules:
+  - id: no-all-access
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Open a process, thread, token or service with the rights the call needs, not with every
+      right (PROCESS_ALL_ACCESS and the like, MAXIMUM_ALLOWED).
+    patterns:
+      - pattern-regex: '\b((PROCESS|THREAD|TOKEN|SERVICE|SC_MANAGER)_ALL_ACCESS|MAXIMUM_ALLOWED)\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

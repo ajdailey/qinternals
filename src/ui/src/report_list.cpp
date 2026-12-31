@@ -11,12 +11,13 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <cwchar>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
+#include "qi/common/visible_text.h"
 #include "qi/ui/strings.h"
 #include "qi/ui/win32_dispatcher.h"
 
@@ -126,11 +127,15 @@ void ListAnchor::Restore(HWND list, int count, const ListRowKeyAt& key_at) {
   searched_ = std::max(searched_, top_ && top >= 0 ? top : count);
 }
 
-void SetItemText(LVITEMW& item, const std::wstring& text) {
-  if (item.pszText != nullptr && item.cchTextMax > 0) {
-    static_cast<void>(wcsncpy_s(item.pszText, static_cast<std::size_t>(item.cchTextMax),
-                                text.c_str(), _TRUNCATE));
+void SetItemText(LVITEMW& item, std::wstring_view text) {
+  if (item.pszText == nullptr || item.cchTextMax <= 0) {
+    return;
   }
+  const std::span<wchar_t> buffer(item.pszText, static_cast<std::size_t>(item.cchTextMax));
+  const std::span<wchar_t> shown = buffer.first(std::min(text.size(), buffer.size() - 1));
+  std::ranges::copy(text.substr(0, shown.size()), shown.begin());
+  MarkHidden(shown);  // Of the shown part only: a list asks for each row while it paints.
+  buffer.subspan(shown.size()).front() = L'\0';
 }
 
 POINT ContextMenuPoint(LPARAM lparam) noexcept {

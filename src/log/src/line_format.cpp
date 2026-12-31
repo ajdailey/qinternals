@@ -4,21 +4,12 @@
 #include <cstdlib>
 #include <format>
 
+#include "qi/common/visible_text.h"
+
 namespace qi::log {
 namespace {
 
 constexpr int kMinutesPerHour = 60;
-
-constexpr wchar_t kFirstPrintable = 0x20;
-constexpr wchar_t kDelete = 0x7F;
-constexpr wchar_t kNextLine = 0x85;
-constexpr wchar_t kLineSeparator = 0x2028;
-constexpr wchar_t kParagraphSeparator = 0x2029;
-
-[[nodiscard]] bool IsControl(wchar_t c) noexcept {
-  return c < kFirstPrintable || c == kDelete || c == kNextLine || c == kLineSeparator ||
-         c == kParagraphSeparator;
-}
 
 [[nodiscard]] wchar_t LowerAscii(wchar_t c) noexcept {
   return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c;
@@ -54,15 +45,11 @@ std::optional<LogLevel> ParseLevel(std::wstring_view name) noexcept {
   return std::nullopt;
 }
 
-void NeutralizeControls(std::wstring& text) noexcept {
-  std::ranges::replace_if(text, IsControl, L'_');
-}
-
 std::wstring FormatLine(const native::LocalTime& time, LogLevel level, std::wstring_view thread,
                         std::wstring_view component, std::wstring_view message) {
   std::wstring fields;
   fields.append(thread).append(L"] ").append(component).append(L" - ").append(message);
-  NeutralizeControls(fields);
+  MarkHidden(fields);
   const int offset = std::abs(time.offset_minutes);
   return std::format(L"{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}{}{:02}:{:02} {:<5} [{}", time.year,
                      time.month, time.day, time.hour, time.minute, time.second, time.millisecond,

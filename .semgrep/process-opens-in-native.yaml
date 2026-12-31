@@ -1,0 +1,27 @@
+rules:
+  - id: process-opens-in-native
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Processes and threads are opened, and handles copied, only in the native-access library
+      (src/native/src). Use native::ProcessHandle with a ProcessAccess, or
+      native::DuplicatedHandle with a DuplicateAccess; a new access right gets an enumerator there.
+    paths:
+      exclude:
+        - "src/native/src/**"
+        # Tests open their own process and children.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      # Regexes, since a pattern misses the call in a declaration such as
+      # unique_handle process(OpenProcess(...)), which can parse as a function's. An argument may hold
+      # parentheses two deep.
+      - pattern-either:
+          # Three arguments, so a function of QInternals' own with the same name and fewer passes.
+          - pattern-regex: '\bOpen(?:Process|Thread)\s*\((?=(?:[^(),]|\((?:[^()]|\([^()]*\))*\))*,(?:[^(),]|\((?:[^()]|\([^()]*\))*\))*,(?:[^(),]|\((?:[^()]|\([^()]*\))*\))*\))'
+          - pattern-regex: '\bDuplicateHandle\s*\('
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

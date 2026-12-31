@@ -32,7 +32,7 @@ inline constexpr std::uint32_t kErrorSharingViolation = 32;        // or open in
 // The errors of a load that a caller tells apart, besides those of an open.
 inline constexpr std::uint32_t kErrorBadFormat = 11;  // Not a capture file.
 inline constexpr std::uint32_t kErrorOutOfMemory = 14;
-inline constexpr std::uint32_t kErrorFileTooLarge = 223;
+inline constexpr std::uint32_t kErrorFileTooLarge = 223;      // Also of an Export.
 inline constexpr std::uint32_t kErrorUnknownRevision = 1305;  // Of another version's format.
 inline constexpr std::uint32_t kErrorFileCorrupt = 1392;
 
@@ -144,8 +144,11 @@ class CaptureService {
   // Busy: writes the rows stored by now to a file at `path`, on the I/O pool: a capture file
   // (capture::QicWriter) when its name ends in .qic, CSV (capture::CsvExporter) otherwise. The
   // capture runs on. `progress` at most every 100 ms, before `done`. A file at `path`
-  // that cannot be replaced stays, and the rows go to a free name beside it. Fails with
-  // ERROR_CANCELLED after Cancel or the file's error; `path` then has what it had.
+  // that cannot be replaced stays, and the rows go to a free name beside it. When the file made at
+  // the start fails, but for a full disk, a new one is written and the progress begins again. Fails
+  // with ERROR_CANCELLED after Cancel, with kErrorFileTooLarge when the CSV file of a loaded
+  // capture would leave too little space free (capture::CsvSpaceLimits), or with the file's error;
+  // `path` then has what it had.
   [[nodiscard]] virtual Ticket Export(std::wstring path, std::uint64_t generation, BusyGuard busy,
                                       Updates<ExportProgress> progress,
                                       Completion<ExportedFile> done) = 0;

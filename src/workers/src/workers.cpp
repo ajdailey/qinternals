@@ -184,10 +184,10 @@ TimerHandle Workers::Every(std::chrono::milliseconds period, Pool pool, std::wst
   return {id == 0 ? nullptr : timer_.get(), id};
 }
 
-TerminableWorker& Workers::Terminable(const std::wstring& role,
-                                      std::chrono::milliseconds deadline) {
-  auto worker =
-      std::make_unique<TerminableWorker>(*registry_, std::format(L"qi-{}", role), deadline, *log_);
+TerminableWorker& Workers::Terminable(const std::wstring& role, std::chrono::milliseconds deadline,
+                                      std::size_t most_running_on) {
+  auto worker = std::make_unique<TerminableWorker>(*registry_, std::format(L"qi-{}", role),
+                                                   deadline, *log_, most_running_on);
   const std::scoped_lock lock(mutex_);
   return *terminables_.emplace_back(std::move(worker));
 }
@@ -197,6 +197,50 @@ void Workers::AddShutdownStep(Phase phase, std::wstring name,
   const std::scoped_lock lock(mutex_);
   if (shutdown_ == ShutdownState::kNotStarted) {
     steps_.push_back({.phase = phase, .name = std::move(name), .run = std::move(step)});
+  }
+}
+
+void Workers::AddReleaseWork(std::wstring role, std::move_only_function<ReleaseWork()> prepare) {
+  const std::scoped_lock lock(mutex_);
+  if (shutdown_ == ShutdownState::kNotStarted) {
+    release_work_.push_back({.role = std::move(role), .prepare = std::move(prepare)});
+  }
+}
+
+void Workers::StartReleaseWork(Release& release) {
+  ReleaseWork work = release.prepare();
+  if (!work) {
+    return;
+  }
+  auto operation = std::make_shared<detail::Operation>(release.role, std::stop_token());
+  static_cast<void>(registry_->Start(
+      std::format(L"qi-{}", release.role),
+      [registry = registry_.get(), log = forward_log_, operation, work = std::move(work)](
+          detail::ThreadEntry& self, const std::stop_token& /*stop*/) mutable {
+        registry->SetTask(&self, operation->name);
+        detail::TaskBody body = [&work, &log](const std::stop_token& /*stop*/) { work(*log); };
+        detail::RunTask(*operation, body, false, detail::StoppedBefore::kRun, *log);
+      },
+      detail::JoinGroup::kReleaseWork));
+}
+
+void Workers::RunReleaseWork() {
+  // release_work_ no longer changes, as steps_.
+  for (Release& release : std::ranges::reverse_view(release_work_)) {
+    try {
+      StartReleaseWork(release);
+    } catch (...) {
+      Log(LogLevel::kError,
+          std::format(L"shutdown step 5 ({}) failed: {}", release.role, CurrentExceptionText()));
+    }
+  }
+  for (const detail::Survivor& survivor :
+       registry_->JoinUntil(std::max(deadline_, std::chrono::steady_clock::now() + release_least_),
+                            detail::JoinGroup::kReleaseWork)) {
+    Log(LogLevel::kInfo,
+        std::format(L"shutdown: {} still running when the time of step 5 was up; left to end with "
+                    L"the process",
+                    survivor.name));
   }
 }
 
@@ -219,8 +263,7 @@ void Workers::RunPhase(Phase phase, std::wstring_view description) {
 }
 
 void Workers::ReportSurvivors(std::chrono::milliseconds bound) {
-  const std::vector<detail::Survivor> survivors =
-      registry_->JoinUntil(std::chrono::steady_clock::now() + bound);
+  const std::vector<detail::Survivor> survivors = registry_->JoinUntil(deadline_ - release_least_);
   if (survivors.empty()) {
     return;
   }
@@ -249,6 +292,7 @@ void Workers::ReportSurvivors(std::chrono::milliseconds bound) {
                                      survivor.name, bound.count(), survivor.task, stack));
   }
   RunPhase(Phase::kStopSessions, L"stop sessions");
+  RunReleaseWork();
   RunPhase(Phase::kRelease, L"release");
   StopAbandonable();
   static_cast<void>(StopUntilRelease());  // Bounded: the log writer drains what it can.
@@ -258,12 +302,13 @@ void Workers::ReportSurvivors(std::chrono::milliseconds bound) {
 void Workers::StopAbandonable() {
   abandon_stop_.request_stop();
   const std::vector<detail::Survivor> survivors = registry_->JoinUntil(
-      std::chrono::steady_clock::now() + config_.release_bound, detail::JoinGroup::kAbandonable);
+      std::min(deadline_, std::chrono::steady_clock::now() + config_.release_bound),
+      detail::JoinGroup::kAbandonable);
   for (const detail::Survivor& survivor : survivors) {
     Log(LogLevel::kInfo,
-        std::format(L"shutdown: {} still running {} ms after step 5, task '{}'; left to end with "
-                    L"the process",
-                    survivor.name, config_.release_bound.count(), survivor.task));
+        std::format(L"shutdown: {} still running after step 5, task '{}'; left to end with the "
+                    L"process",
+                    survivor.name, survivor.task));
   }
   // From here a left thread's lines are dropped: the program's LogSink can be destroyed.
   forward_log_->Detach();
@@ -296,12 +341,12 @@ void Workers::Shutdown(Trigger trigger) {
     }
     shutdown_ = ShutdownState::kRunning;
     shutdown_thread_ = std::this_thread::get_id();
-    // A terminable call blocked at the bound is ended by its caller at its own deadline.
-    for (const std::unique_ptr<TerminableWorker>& terminable : terminables_) {
-      bound = std::max(bound, config_.join_bound + terminable->deadline());
-    }
+    // It holds a terminable call's deadline too: the caller of a blocked one ends it there.
     if (SystemCanEndProcess(trigger)) {
       bound = std::min(bound, config_.system_end_join_bound);
+    }
+    if (!release_work_.empty()) {
+      release_least_ = std::min(config_.release_work_least, bound);
     }
   }
   // Later callers wait for kDone, so it is set on every exit, an exception included.
@@ -312,6 +357,7 @@ void Workers::Shutdown(Trigger trigger) {
     }
     shutdown_done_.notify_all();
   });
+  deadline_ = std::chrono::steady_clock::now() + bound;
   Log(LogLevel::kInfo, std::format(L"shutdown: {}", TriggerName(trigger)));
 
   registry_->Close();
@@ -322,9 +368,10 @@ void Workers::Shutdown(Trigger trigger) {
   RunPhase(Phase::kCancel, L"cancel");
 
   Log(LogLevel::kDebug, L"shutdown step 3: join");
-  ReportSurvivors(bound);
+  ReportSurvivors(bound - release_least_);
 
   RunPhase(Phase::kStopSessions, L"stop sessions");
+  RunReleaseWork();
   RunPhase(Phase::kRelease, L"release");
   StopAbandonable();
   if (!StopUntilRelease()) {

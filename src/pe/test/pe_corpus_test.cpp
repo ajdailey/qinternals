@@ -70,13 +70,16 @@ using Outcome = std::optional<std::uint32_t>;
   return std::nullopt;
 }
 
-[[nodiscard]] Outcome PdbOutcome(std::span<const std::byte> file) {
-  const ReadRange read = [file](FileRange range) -> Result<std::vector<std::byte>> {
+[[nodiscard]] ReadRange Over(std::span<const std::byte> file) {
+  return [file](FileRange range) -> Result<std::vector<std::byte>> {
     const std::span<const std::byte> part =
         file.subspan(static_cast<std::size_t>(range.offset), static_cast<std::size_t>(range.size));
     return std::vector<std::byte>(part.begin(), part.end());
   };
-  if (const auto identity = ReadPdbIdentity(file.size(), read); !identity) {
+}
+
+[[nodiscard]] Outcome PdbOutcome(std::span<const std::byte> file) {
+  if (const auto identity = ReadPdbIdentity(file.size(), Over(file)); !identity) {
     return identity.error().code();
   }
   return std::nullopt;
@@ -121,9 +124,37 @@ TEST(PeCorpusTest, ReplaysTheHeadersCorpus) {
       {"huge_sections.bin", kErrorBadExeFormat},
       {"huge_names.bin", kErrorBadExeFormat},
       {"packed.bin", std::nullopt},
+      {"rsds_record.bin", std::nullopt},
+      {"function_overrides.bin", std::nullopt},
   };
-  Replay(QI_PE_HEADERS_CORPUS, testing::HeaderSeeds(), expected, &fuzz::HeadersOneInput,
+  Replay(QI_PE_HEADERS_CORPUS, testing::AllHeaderSeeds(), expected, &fuzz::HeadersOneInput,
          &ImageOutcome);
+}
+
+// The two seeds hold a record and a table their parsers read to the end.
+TEST(PeCorpusTest, TheRecordAndTheOverridesOfTheSeedsAreRead) {
+  const Bytes with_record = testing::BuildImageWithRecord();
+  const Result<ImageHeaders> headers = ParseHeaders(with_record);
+  ASSERT_TRUE(headers);
+  const Result<PdbReference> pdb =
+      ReadPdbReference(*headers, with_record.size(), Over(with_record));
+  ASSERT_TRUE(pdb) << pdb.error().ToString();
+  EXPECT_EQ(pdb->name, "mock.pdb");
+
+  const Bytes with_overrides = testing::BuildImageWithOverrides();
+  const std::span<const std::byte> image(with_overrides);
+  const Result<ImageHeaders> others = ParseHeaders(image);
+  ASSERT_TRUE(others);
+  const FileRange config =
+      FileRangeOf(*others, others->load_config).value_or(FileRange{.offset = 0, .size = 0});
+  const std::uint64_t table =
+      DynamicRelocationsOffset(*others, image.subspan(static_cast<std::size_t>(config.offset),
+                                                      static_cast<std::size_t>(config.size)))
+          .value_or(0);
+  const Result<std::vector<Relocation>> overrides =
+      FunctionOverrideRelocations(image.subspan(static_cast<std::size_t>(table)), true);
+  ASSERT_TRUE(overrides) << overrides.error().ToString();
+  EXPECT_EQ(overrides->size(), 2U);
 }
 
 TEST(PeCorpusTest, ReplaysTheVersionCorpus) {

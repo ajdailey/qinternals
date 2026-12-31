@@ -33,11 +33,20 @@ struct LoaderEntry {
 enum class LoaderWalkEnd : std::uint8_t {
   kComplete,  // Back at the list head.
   kStopped,   // The caller's visit stopped it.
-  kTooLong,   // The link cap reached before the head.
+  kTooLong,   // LoaderLimits::links entries before the head, or names past name_bytes.
   kCycle,     // A link to an entry already decoded.
   // A link of 0, an entry or name that cannot be read, or a Blink that does not name the entry
   // before it: the list changed during the walk (no loader lock is taken).
   kChanged,
+};
+
+// What a walk decodes before it ends with kTooLong.
+struct LoaderLimits {
+  // Of all names. 500 modules with paths of 200 characters have 0.2 MiB.
+  static constexpr std::size_t kNameBytes = std::size_t{8} << 20U;
+
+  std::size_t links = 0;
+  std::size_t name_bytes = kNameBytes;
 };
 
 struct LoaderList {
@@ -49,12 +58,12 @@ struct LoaderList {
 // (a native process read as WOW64). `process` needs PROCESS_QUERY_LIMITED_INFORMATION.
 [[nodiscard]] Result<std::uint64_t> PebOfWidth(HANDLE process, ProcessWidth width);
 
-// The InLoadOrderModuleList of the process whose PEB is at `peb`, decoded entry by entry, at most
-// `max_links` entries. Fails only when the PEB, PEB.Ldr or the list head cannot be read; a cycle or
+// The InLoadOrderModuleList of the process whose PEB is at `peb`, decoded entry by entry within
+// `limits`. Fails only when the PEB, PEB.Ldr or the list head cannot be read; a cycle or
 // a list that changes during the walk ends it with the entries decoded so far.
 [[nodiscard]] Result<LoaderList> ReadLoaderList(const RemoteMemory& memory, std::uint64_t peb,
                                                 const PebLoaderOffsets& offsets, ProcessWidth width,
-                                                std::size_t max_links);
+                                                const LoaderLimits& limits);
 
 // The first `count` entries, fewer when the list ends: a check of a layout row against a live
 // process, not the loader walk. A cycle or a changed list fails with ERROR_INVALID_DATA.

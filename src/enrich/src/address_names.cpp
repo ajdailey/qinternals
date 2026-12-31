@@ -15,9 +15,13 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "qi/common/utf16.h"
+#include "qi/common/visible_text.h"
+#include "qi/native/character_kind.h"
 #include "qi/workers/operation.h"
 
 namespace qi::enrich {
@@ -43,15 +47,99 @@ struct Entry {
   return {.ipv6 = address.ipv6, .address = address.bytes, .scope_id = address.scope_id, .port = 0};
 }
 
+[[nodiscard]] constexpr bool IsDigit(wchar_t c) noexcept { return c >= L'0' && c <= L'9'; }
+
+[[nodiscard]] constexpr bool IsHexLetter(wchar_t c) noexcept {
+  return (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F');
+}
+
+[[nodiscard]] constexpr bool IsLetter(wchar_t c) noexcept {
+  return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
+}
+
+// Decimal, or hexadecimal after 0x.
+[[nodiscard]] bool IsNumber(std::wstring_view label) noexcept {
+  if (label.starts_with(L"0x") || label.starts_with(L"0X")) {
+    return std::ranges::all_of(label.substr(2),
+                               [](wchar_t c) { return IsDigit(c) || IsHexLetter(c); });
+  }
+  return std::ranges::all_of(label, IsDigit);
+}
+
 }  // namespace
 
-SystemNameLookup::SystemNameLookup() : winsock_(native::Winsock::Start()) {}
+bool IsHostName(std::wstring_view name) noexcept {
+  constexpr std::size_t kMostCharacters = 253;
+  constexpr std::wstring_view kPunctuation = L"-_.";
+  if (name.ends_with(L'.')) {
+    name.remove_suffix(1);  // The root of a full name.
+  }
+  const std::size_t dot = name.rfind(L'.');
+  const std::wstring_view last = dot == std::wstring_view::npos ? name : name.substr(dot + 1);
+  return !last.empty() && name.size() <= kMostCharacters && !IsNumber(last) &&
+         std::ranges::all_of(name, [kPunctuation](wchar_t c) {
+           return IsLetter(c) || IsDigit(c) || kPunctuation.contains(c);
+         });
+}
 
-Result<std::wstring> SystemNameLookup::HostName(const IpAddress& address) {
+bool IsOwnNetworkName(std::wstring_view name) {
+  constexpr std::size_t kMostUnits = 254;  // With the root's dot.
+  constexpr char32_t kFirstOther = 0x80;
+  constexpr wchar_t kAnyLetter = L'm';  // No hexadecimal digit.
+  if (name.size() > kMostUnits || VisibleText(std::wstring(name)) != name) {
+    return false;
+  }
+  std::wstring ascii;  // `name` with an ASCII letter or digit for each other one, without marks.
+  for (std::span<const wchar_t> rest(name); !rest.empty();) {
+    const Utf16Character next = FirstCharacter(rest);
+    rest = rest.subspan(next.units);
+    if (next.value < kFirstOther) {
+      ascii.push_back(static_cast<wchar_t>(next.value));
+      continue;
+    }
+    const native::CharacterFacts facts = native::FactsOf(next.value);
+    switch (facts.kind) {
+      case native::CharacterKind::kLetter:
+        ascii.push_back(kAnyLetter);
+        break;
+      case native::CharacterKind::kDigit:
+        ascii.push_back(static_cast<wchar_t>(L'0' + facts.digit));
+        break;
+      case native::CharacterKind::kMark:
+        break;
+      case native::CharacterKind::kOther:
+        return false;
+    }
+  }
+  return IsHostName(ascii);
+}
+
+OwnNetworkLookup::OwnNetworkLookup() : winsock_(native::Winsock::Start()) {}
+
+Result<std::wstring> OwnNetworkLookup::HostName(const IpAddress& address,
+                                                const std::stop_token& /*stop*/) {
   if (!winsock_) {
     return std::unexpected(winsock_.error());
   }
   return native::LookUpHostName(EndpointOf(address));
+}
+
+Result<std::wstring> DnsLookup::HostName(const IpAddress& address, const std::stop_token& stop) {
+  return native::QueryDnsHostName(EndpointOf(address), kDnsQueryBound, stop);
+}
+
+NameLookupByNetwork::NameLookupByNetwork(std::unique_ptr<NameLookup> own_network,
+                                         std::unique_ptr<NameLookup> other)
+    : own_network_(std::move(own_network)), other_(std::move(other)) {}
+
+Result<std::wstring> NameLookupByNetwork::HostName(const IpAddress& address,
+                                                   const std::stop_token& stop) {
+  return (snapshot::IsOwnNetwork(address) ? own_network_ : other_)->HostName(address, stop);
+}
+
+std::shared_ptr<NameLookup> SystemNameLookups() {
+  return std::make_shared<NameLookupByNetwork>(std::make_unique<OwnNetworkLookup>(),
+                                               std::make_unique<DnsLookup>());
 }
 
 // What the threads share. Lock order: mutex_, then a Wait's mutex. Neither is held across a lookup.
@@ -157,8 +245,9 @@ class AddressNames::State {
       while (const std::optional<IpAddress> address = Next(stop)) {
         AddressName answer{.outcome = NameOutcome::kNoName};
         try {
-          const Result<std::wstring> name = lookup_->HostName(*address);
-          if (name) {
+          const Result<std::wstring> name = lookup_->HostName(*address, stop);
+          if (name &&
+              (snapshot::IsOwnNetwork(*address) ? IsOwnNetworkName(*name) : IsHostName(*name))) {
             answer = AddressName{.outcome = NameOutcome::kNamed, .name = *name};
           }
         } catch (...) {

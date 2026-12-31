@@ -99,7 +99,8 @@ Result<UnlinkedModule> UnlinkedModule::Unlink(std::uint64_t base) {
   if (!lock) {
     return std::unexpected(Error::Win32(ERROR_PROC_NOT_FOUND, L"ntdll!LdrLockLoaderLock"));
   }
-  const ProcessRemoteMemory memory(GetCurrentProcess());
+  const DirectCalls calls;
+  const ProcessRemoteMemory memory(GetCurrentProcess(), calls);
   Result<layouts::LoaderEntry> entry =
       layouts::FindLoaderEntry(memory, access->peb, *access->offsets, ProcessWidth::k64, base);
   if (!entry) {
@@ -134,9 +135,10 @@ Result<void> LinkLastEntryBack(void* process) {
   if (!access) {
     return std::unexpected(access.error());
   }
-  const ProcessRemoteMemory memory(process);
-  Result<layouts::LoaderList> list =
-      layouts::ReadLoaderList(memory, access->peb, *access->offsets, ProcessWidth::k64, kMaxLinks);
+  const DirectCalls calls;
+  const ProcessRemoteMemory memory(process, calls);
+  Result<layouts::LoaderList> list = layouts::ReadLoaderList(
+      memory, access->peb, *access->offsets, ProcessWidth::k64, {.links = kMaxLinks});
   if (!list) {
     return std::unexpected(list.error());
   }

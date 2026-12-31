@@ -14,16 +14,23 @@
 
 namespace qi::native {
 
+class HeldDirectory;
+
+// The calls that take a HeldDirectory and a name work on that name in the held folder, through its
+// handle: no path is resolved, and a name with a separator or a colon is ERROR_INVALID_NAME.
+// Their opens, and ReadFileCapped's, wait about 250 ms at most for another program's opportunistic
+// lock, then fail with ERROR_SHARING_VIOLATION.
+
 // A file opened for appending (FILE_APPEND_DATA): every Write lands at the end of the file. The
-// open shares read and delete access but not write, so a second AppendFile on the same path, in
+// open shares read and delete access but not write, so a second AppendFile on the same file, in
 // this process or another, fails with ERROR_SHARING_VIOLATION while this one is open. A symbolic
 // link or mount point (a name-surrogate reparse tag) or a file with a second hard link is refused
 // (ERROR_REPARSE_POINT_ENCOUNTERED), so a planted link cannot send the writes elsewhere; another
 // reparse tag (a OneDrive file) is written in place.
 class AppendFile {
  public:
-  // Opens `path`, creating it when missing.
-  [[nodiscard]] static Result<AppendFile> Open(const std::wstring& path);
+  // Opens `name` in `folder`, creating it when missing.
+  [[nodiscard]] static Result<AppendFile> Open(const HeldDirectory& folder, std::wstring_view name);
 
   AppendFile(AppendFile&& other) noexcept;
   AppendFile& operator=(AppendFile&& other) noexcept;
@@ -46,14 +53,17 @@ class AppendFile {
 // The whole file when it holds at most `cap` bytes, else ERROR_FILE_TOO_LARGE. The open shares
 // read, write and delete access, so a file another program appends to is readable. A symbolic
 // link or mount point or a file with a second hard link fails with
-// ERROR_REPARSE_POINT_ENCOUNTERED; a folder fails at the open with ERROR_ACCESS_DENIED (no
-// FILE_FLAG_BACKUP_SEMANTICS).
+// ERROR_REPARSE_POINT_ENCOUNTERED; a folder fails at the open with ERROR_ACCESS_DENIED.
 [[nodiscard]] Result<std::vector<std::byte>> ReadFileCapped(const std::wstring& path,
+                                                            std::uint64_t cap);
+[[nodiscard]] Result<std::vector<std::byte>> ReadFileCapped(const HeldDirectory& folder,
+                                                            std::wstring_view name,
                                                             std::uint64_t cap);
 
 // The last `count` bytes of the file, or the whole file when it is shorter; opened as
 // ReadFileCapped.
-[[nodiscard]] Result<std::vector<std::byte>> ReadFileTail(const std::wstring& path,
+[[nodiscard]] Result<std::vector<std::byte>> ReadFileTail(const HeldDirectory& folder,
+                                                          std::wstring_view name,
                                                           std::uint64_t count);
 
 // Up to `count` bytes from the start of the file at `path`, fewer when the file is shorter. The
@@ -95,11 +105,23 @@ using DriveTypeOf = std::function<unsigned int(const std::wstring& root)>;
 [[nodiscard]] Result<void> WriteFileReplacing(const std::wstring& path,
                                               std::span<const std::byte> bytes);
 
-// MoveFileExW with MOVEFILE_REPLACE_EXISTING, one try. Fails with ERROR_SHARING_VIOLATION while
-// another program holds `from` open without delete sharing.
-[[nodiscard]] Result<void> MoveFileReplacing(const std::wstring& from, const std::wstring& to);
+[[nodiscard]] Result<void> WriteFileReplacing(const HeldDirectory& folder, std::wstring_view name,
+                                              std::span<const std::byte> bytes);
 
-[[nodiscard]] Result<void> DeleteFileAt(const std::wstring& path);
+struct NameChange {
+  std::wstring_view from;
+  std::wstring_view to;
+};
+
+// Renames the file `from` in `folder` to `to`, over a file there, one try. Fails with
+// ERROR_SHARING_VIOLATION while another program holds `from` open without delete sharing, with
+// ERROR_ACCESS_DENIED while one holds `to` open, and as ReadFileCapped for a link or a file with a
+// second hard link at `from`.
+[[nodiscard]] Result<void> RenameReplacing(const HeldDirectory& folder, const NameChange& names);
+
+// Deletes the file `name` in `folder`, one try; a link is deleted itself, never what it names.
+// ERROR_SHARING_VIOLATION at once when another program holds an opportunistic lock on it.
+[[nodiscard]] Result<void> RemoveFile(const HeldDirectory& folder, std::wstring_view name);
 
 enum class PathKind : std::uint8_t { kMissing, kFile, kDirectory };
 

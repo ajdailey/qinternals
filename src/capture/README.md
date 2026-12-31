@@ -22,7 +22,7 @@ store are in [docs/merge.md](docs/merge.md). A core library over [`etw`](../etw/
 | `open_objects.h`, `known_process.h` | `OpenObjects`, `OpenKeys`, `KnownProcess`, `RunningCommandLine`, `OpenObjectSource`, `MakeSystemOpenObjects` |
 | `key_block_names.h` | `KeyBlockNames`: the names a key rundown gives |
 | `decoders.h` | `Decoder`, `ManifestDecoders`, `KernelDecoders`, the manifest provider GUIDs |
-| `capture_sink.h` | `CaptureSink`, the consumer callback |
+| `capture_sink.h`, `header_processes.h` | `CaptureSink`, the consumer callback; `HeaderProcesses`, its count of the processes that log the events |
 | `raw_record.h` | `RawRecord`, `Draft`, `Source`, `Operation`, `Part`, `record_flag` |
 | `record_channel.h` | `RecordChannel`, `PartReader`, `ChannelLimits` |
 | `spsc_queue.h`, `byte_ring.h`, `unset_buffer.h` | `SpscQueue<T>`, `ByteRing`, `UnsetBuffer<T>` |
@@ -79,10 +79,15 @@ from a worker.
 | `kEnded` | A session ended by itself. `Stop` leaves it |
 | `kFailed` | The merge failed. `Stop` or `Start` leaves it |
 
-One `MergePump` turn takes at most 8,192 records from each channel, reads at most 8 command lines
-and stores at most 32,768 records, so the merge looks at the queues, the orders and the clock
-between short pieces of work. While a channel is not empty, a turn stores nothing newer than the
+One `MergePump` turn takes at most 8,192 records from each channel, takes the command lines read
+since the last turn and stores at most 32,768 records, so the merge looks at the queues, the orders
+and the clock between short pieces of work. While a channel is not empty, a turn stores nothing newer than the
 last record taken from it.
+
+A command line the kernel cut is read from its process, which can hold the read up. The merge
+therefore asks `CommandLineReads` for it, an I/O task reads one after the other, each with 250 ms,
+and a record that leaves the window before its answer keeps the cut one. A stop waits at most 500 ms
+for the reads still out.
 
 `CaptureView` is immutable. `view()` and `phase()` do not wait for either thread.
 
@@ -204,7 +209,7 @@ requested.
 | | `ReadFiles`: `OpenObjects` | `ReadKeys`: `OpenKeys` |
 |---|---|---|
 | When | Before the sessions | Once the providers are enabled and the merge runs |
-| Name query | On the program's `qi-names` worker, 50 ms each: a handle with a synchronous read pending never answers. Those given up are counted (`given_up`, `CaptureView::open_names_given_up`) and logged once a start | On the calling thread |
+| Name query | On the program's `qi-names` worker, 50 ms each: a handle with a synchronous read pending never answers. Those given up are counted (`given_up`, `CaptureView::open_names_given_up`) and logged once a start, with the handles left unnamed without a query (`not_queried`) | On the calling thread |
 | Address | The listed handle's | That of QInternals' own duplicate |
 | An address used again | The name can be that of a closed file, also in another folder or before the new file has a name ([rule](docs/merge.md#joins)) | Not possible: see below |
 
@@ -258,9 +263,18 @@ fixed data, as `event_text.h`'s are.
 - The rows go to a `native::ReplacingFile` in the target's folder, which replaces the target last. A
   target that cannot be replaced stays, and the file takes a free name beside it (`CsvFile::path`,
   [native](../native/README.md#files-and-folders)). When another program holds the finished file for
-  5 s, it keeps its temporary name (`CsvFile::held`). A stop request, looked at every 1,024 rows,
+  5 s, it keeps its temporary name (`CsvFile::held`). `Write` takes the file from its caller, or makes
+  it at a path for this user, administrators and SYSTEM alone
+  (`native::Readers::kUserAndAdministrators`). A stop request, looked at every 1,024 rows,
   before each MiB and before each try of a move, or a failed write leaves the target as it was and
   deletes the new file.
+- For a loaded capture, `Write` keeps space free on the volume (`CsvSpaceLimits`, `csv_space.h`): 1 GiB,
+  or 5% of a volume under 20 GiB. A file of up to 256 MiB is limited by the disk alone. A recording is
+  written without these limits: its rows are in memory alone, and a refusal would lose them. The size has no limit of its own, since a full store with stacks can give a CSV
+  file of many GiB. Both refusals are `ERROR_FILE_TOO_LARGE` with the sizes:
+  - before the first byte, when half the estimated size does not fit. `EstimatedCsvBytes` builds the
+    lines of at most 1,024 rows spread over the view, or 64 MiB of lines;
+  - before each part, from the space free then (`native::ReplacingFile::Space`).
 
 ## Capture files
 
@@ -359,6 +373,12 @@ consumer wait, with the losses the stop calls returned, which include what was l
 query; the shutdown's stop does not report. `PollLosses` returns those counts until the next start.
 No line is logged per event.
 
+Windows sets the process and thread in an event's header; a provider writes those in its data.
+`HeaderProcesses` compares them for the manifest session and drops nothing: a kernel provider can log
+one process's event in another's context. `Stop` logs the counts at INFO, for each kind of event the
+number logged by the process it names, by System or at idle, and by another. A process start names its
+parent, a file operation its thread; registry events and names carry no process and are not counted.
+
 ## Bounds
 
 | Bound | Value | Past it |
@@ -369,7 +389,7 @@ No line is logged per event.
 | Parts, manifest channel | 64 MiB: 4.0 s at 100,000 a second and 165 bytes a record, provisional | Dropped, with a gap marker |
 | Parts per record | 128 KiB | Counted oversized, not stored |
 | Key rundown at a start | 1 s for its consumer's thread to run, 2 s for it to drain | No names from it, one WARN |
-| Open files, and open keys | 262,144 objects and 10 s for each of the two; 50 ms a file name query | The rest unnamed; `incomplete` says why, or `given_up` counts the queries |
+| Open files, and open keys | 262,144 objects, 256 MiB of names and 10 s for each of the two; 50 ms a file name query, one query an object, and 20 objects given up a process | The rest unnamed; `incomplete` says why, or `given_up` counts the queries and `not_queried` the handles after them |
 | Consumer wait at stop | 7.5 s for both consumers (`stop_bound` less the merge's 2.5 s), without the session lock | The trace is closed, the trailing gap unknown; the thread is joined at shutdown |
 | Reorder window | 2 s, at a start until up to 6 s after the read of the open keys; 1,048,576 records, 256 MiB of parts and joined texts | By time: placed late and counted (`late`). By size: the oldest stored early and counted (`early`) |
 | Key opens and closes that leave the window before the open keys are read | 1,048,576 (16 MiB) | No open key is named |
@@ -380,7 +400,7 @@ No line is logged per event.
 | File renames | 16,384, 8 MiB of names; one object follows at most the last 256 of its file | The oldest goes, counted (`names_evicted`): objects opened before it keep the old name |
 | Renames without a completion | 256, one a file key | The oldest goes, counted (`names_evicted`): its file keeps the old name |
 | Threads in a filter pass | 4,096 | The one silent longest goes, counted (`filter_threads_evicted`): its operation in progress can have a second row |
-| Command lines read per turn | 8 | The next turn reads on; a record stored first keeps the cut text, marked `kCutCommandLine` and `kCutDetail` |
+| Command lines waiting to be read | 4,096; 250 ms a read, and a process whose read was given up not again for 60 s | Not read: the record keeps the cut text, marked `kCutCommandLine` and `kCutDetail` |
 | Process instances | 65,536, 64 MiB of images and command lines | The one ended first goes, then the oldest, counted (`processes_evicted`) |
 | Loaded modules, all processes | 262,144, 64 MiB of paths | The load is not kept, counted (`modules_refused`): its frames have no module |
 | Event store | `StoreLimits::bytes`; by default an eighth of the physical memory, at most 1 GiB; at least 8 MiB | The oldest chunk is released, its rows counted `discarded` |
@@ -442,7 +462,8 @@ seeds to the corpus.
 
 `fuzz/qic_load` loads its input with `QicReader`, as it is and with the hashes corrected
 (`Resealed`), so that a changed byte also reaches the checks behind the hashes, and writes what loads
-as CSV with the names in the file. It checks that each row names only what its segment has. Three
+as CSV with the names in the file. It checks that each row names only what its segment has and that
+each line starts with a time from 1601 on. Three
 changes in four are to the content of one section of a good file (`WithChangedSection`), the rest to
 the file's bytes. The committed corpus holds a file with one row of each kind and what the fuzzer
 found; `QicFuzzTest` replays it and generates compressed files, one of several segments and an empty
@@ -457,7 +478,8 @@ one into `fuzz-seeds/qic_load`.
 | `LossWarningsTest`, `LossCountsTest` | One WARN per reason per capture whatever the counts do after; the losses without a gap marker |
 | `ManifestDecodersTest`, `KernelDecoderTest` | Synthetic events for every operation each decoder reads, manifest and classic; cut payloads, missing fields and versions without a schema fail; other ids decode to nothing without a schema lookup; of the Image events the start rundown, the loads and the unloads are read |
 | `KernelLayoutsTest` | Each kernel event with a built-in layout decodes for both pointer sizes without a lookup |
-| `CaptureSinkTest` | A record with its stack, none for a record that makes no row, and the match id of a stack in two parts for both; a refusal counted, a throw counted and the next event decoded, another provider ignored |
+| `HeaderProcessesTest` | Each kind of event compared by the process or thread its data names; an event that names none is not counted |
+| `CaptureSinkTest` | A record with its stack, none for a record that makes no row, and the match id of a stack in two parts for both; a refusal counted, a throw counted and the next event decoded, another provider ignored; an event logged by another process than it names is kept and counted |
 | `CaptureSessionsTest` | Over a fake backend: the start order and threads; the stop order (sessions, then traces), the stop's own end not kept, `Stop` twice; during the read of the open files a `Stop` returning at once and canceling the start, a second start keeping its capture, also when the first snapshot ends during the second's, a quit; a second start refused, unelevated, a failed second session, a consumer that ends (`kEnded` until `Stop`); one WARN for a kernel layout asked of Windows |
 | `CaptureStopTest` | Over the same backend: a stop right after the start, and one during its session calls, that waits for the consumers to attach, one past the attach bound, and one whose consumer ended; two consumers that outlive the stop sharing one deadline, and the later `Stop` still false, also after a failed start and when the shutdown closed the traces; during the consumer wait a `Start` refused at once, a second `Stop` sharing the first's sequence and either result, the destructor's stop by name at once; the losses taken from the stop, reported by the user's stop, kept until the next start, and not reported by the shutdown's; a session that fails to stop stopped by name; a consumer that fails during the drain reads as not drained, its error kept until the next start |
 | `CaptureStoreTest` | `Capture` over the same backend: a `Clear` during the merge's last turn, and one before and after a stop that the merge outlives; a replaced store freed on the I/O pool, not by the merge, `Clear` or `Start`; `merge_bytes` running and stopped; released channels freed with their losses kept; a stop that ends in its bound beside a merge that does not end, and beside one that runs out of time, in the queue or in the window's last rows, which tells the rows left out |
@@ -466,21 +488,24 @@ one into `fuzz-seeds/qic_load`.
 | `CaptureOpenKeysTest` | The open keys read after the providers are enabled; a stop during the read, a `Clear` during it, a merge and a read that fail; a key named in its row once the window passed and at a stop, and not after a loss, an ended session, a stop that did not drain or without a newer record; a close and an open that come 3 s late with the read's own events, or after the bound; both bounds of the wait under a full queue, and with the losses not readable; events dropped just before a stop; rows stored while a stop drains; the log line; the read's own operations without a row |
 | `MergeContainersTest` | A process whose key by a host's name has a control block below `\REGISTRY\WC`, and those it started, as either session or the start's list tells: its keys have no name after their open, also in rows still held; keys below a certain name keep it, keys below one of its own have none whoever opens them; a copy asked for by its name, another process's key, the next process of its PID; a name read from the key; an evicted process, running or not; the count of marked processes |
 | `MergeKeyBlocksTest`, `KeyBlocksTest` | Names from control blocks: rows before the operation that tells; one open or two agreeing operations; an open by a whole name, two candidates, two blocks; loops on one key and on two, and beside a change of the key; a reused object and a reused block; an open that comes late; a whole name kept, and counted when its block has another, but for a container's and one from before missing records of the manifest session; the last quarter of the window; a gap in each channel and records missing without a marker; the rundown with and without missing records; the bound of objects |
+| `FrontListTest`, `KeyBlocksRetainedTest` | The list whose front goes as records leave the window, without moving the rest; the uses of one key address counted in the merge's memory until they pass |
 | `OperationPairsTest`, `KeyEvidenceTest`, `BlockNamesTest` | The reach of a pair on both sides, two candidates either way, other threads and operations; a loop on one key, the edge of two, an event out of reach, more events than operations, the most events looked at; answers that share events; what is enough and what conflicts; a block's names over time, the rundown against events, a restart, the bounds |
 | `KeyRundownTest` | The rundown over the fake backend: its names and its calls; each loss and a failure give none; a key named in the capture's rows; a loss without a marker, and the next key's block after it; the log's counts; a stop and a shutdown during it |
 | `MergeOpenKeysTest` | The names of the open keys: none stored before they are settled; the read's name over an earlier open's, a whole one from the read's time on; a key closed or opened before the read; an open and a close after it winning, also when stored before the names came; no name before a gap ends, with a gap after the read, with records missing, from a read before the provider ran, from a failed read, or for a late record; the read's own records without a row |
 | `OwnHandlesTest` | A name goes to the object of its own handle, not of the listed one; handles without a row or an address; the keys without a name that are still open |
 | `MergeStacksTest` | A user part next to its operation, inside and past the window, before a late operation, across a gap, of a completion, and of two operations of one thread; one without its operation is counted and makes no row |
 | `MergeCommandLineTest` | Command lines of the lengths each build cuts at, cut, whole and of a process that is gone; one read from its own process only; a terminator and half a surrogate pair at the cut |
+| `CommandLineReadsTest`, `ReadBoundsTest` | Answers in the order asked, a read that throws, the most waiting, a wait that ends; the bounds of a read of the open files or keys |
 | `MergeNamesTest`, `FileRenamesTest`, `UnconfirmedRenamesTest` | A rename seen through the file's other handles and not through a hard link's; a rename without its path or its completion; the name delete that a rename logs, also under another spelling; a name learned since the start over or beside the snapshot's; a reused and a deleted file key |
-| `MergePumpTest` | What a turn takes, stores and reads at most; no late row while one channel is behind; the open keys' names due once the window passed and a newer record came, and not before a trailing gap's marker came |
+| `MergePumpTest` | What a turn takes and stores at most; no late row while one channel is behind; the open keys' names due once the window passed and a newer record came, and not before a trailing gap's marker came; a command line whose read does not return holding no row up |
 | `MergeStackModulesTest` | The same addresses again after a module was loaded, unloaded or replaced there, in another process, after a reused PID, and as a half and a whole stack: each row has the modules of its process and time |
 | `MergeMemoryTest`, `SlotPoolTest`, `LruSlotsTest` | A burst's slots given back while records stay held; what each `MergeBytes` part counts; the text bounds |
 | `HashIndexTest`, `NameTableTest`, `ProcessTrackerTest`, `ModuleListTest` | The merge's tables, their bounds and counters; keys chosen for one slot of an index spread |
 | `EventStoreTest`, `StringPoolTest` | A ring that wraps many times within its limit while a view keeps a released chunk; strings reclaimed; `RetainedBytes` against its formula; a segment that ends at its frames, and the next one's index; readers beside the appender |
-| `StackIndexTest` | Parts told apart by their addresses, modules and length, also those with one hash; the bound |
+| `StackIndexTest` | Parts told apart by their addresses, modules and length, also those with one hash; the bound; addresses chosen for one slot of an index without a seed spread |
 | `EventTextTest` | A name for each kind, results, partial and missing paths, cut command lines, fields no source reports |
-| `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a target that cannot be replaced; a canceled and a failed export leave the target as it was and no other file |
+| `CsvExporterTest` | The bytes of a file over a fixture with a comma, a quote, a line break, non-ASCII text, a gap marker, a partial path and a missing result; more rows than a chunk and a segment; an export while the ring releases its rows; a target that cannot be replaced; a canceled and a failed export, and one refused for want of space before the first byte or at a part, leave the target as it was and no other file; without limits the space not asked |
+| `CsvSpaceTest` | The estimate near the size of 50,000 rows, few rows read when each is megabytes, the end at a stop; the refusals at their limits |
 | `CsvRowsTest`, `TextCacheTest` | Each line against one built field by field with nothing kept (`csv_reference.h`), byte for byte: every operation, names with commas, quotes, line breaks, formulas and non-ASCII text, times and durations, across segments; a lone surrogate, an embedded NUL; paths past the cache's bound; what the cache keeps and clears |
 | `QicWriterTest` | A save loaded again: each field of every kind of row over several segments, half stacks, gap markers and texts, and the CSV byte for byte; a full store whose rows the ring releases during the save; content larger than a section; the names a file has; a save canceled at each step, two of one target, and one the format does not hold; how the recording ended, a capture without rows, control characters in a reason; the reads of the names for network paths |
 | `QicReaderTest` | A file cut at every byte, with every byte changed, and with each field outside its limit under hashes that fit; sections missing, twice and out of order; a decompression bomb, damaged compression; the limits, with the room to grow a table; a stop |

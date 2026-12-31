@@ -1,8 +1,8 @@
 #pragma once
 
 // Builds small PE images and version resources in memory for the pe tests and the fuzz seed
-// corpora (PeCorpusTest checks each committed seed against HeaderSeeds and VersionSeeds). Text is
-// ASCII, one UTF-16 unit per character.
+// corpora (PeCorpusTest checks each committed seed against AllHeaderSeeds, in debug_builder.h, and
+// VersionSeeds). Text is ASCII, one UTF-16 unit per character.
 
 #include <array>
 #include <cstddef>
@@ -44,6 +44,8 @@ inline constexpr std::size_t kPe32Directories = 96;
 inline constexpr std::size_t kDirectorySize = 8;
 inline constexpr std::size_t kResourceDirectory = 2;
 inline constexpr std::size_t kCertificateDirectory = 4;
+inline constexpr std::size_t kDebugDirectory = 6;
+inline constexpr std::size_t kLoadConfigDirectory = 10;
 inline constexpr std::uint32_t kDirectoryCount = 16;
 inline constexpr std::size_t kSectionHeaderSize = 40;
 inline constexpr std::size_t kSectionVirtualSize = 8;
@@ -238,6 +240,8 @@ struct ImageOffsets {
   std::size_t export_directory = 0;
   std::size_t resource_root = 0;
   std::size_t certificate_table = 0;  // The data directory.
+  std::size_t debug = 0;              // As certificate_table,
+  std::size_t load_config = 0;        // and this.
 };
 
 inline std::uint32_t AlignTo(std::size_t value, std::uint32_t alignment) {
@@ -371,7 +375,9 @@ inline Bytes BuildImage(const ImageSpec& spec, ImageOffsets* offsets = nullptr) 
                      .first_section = sections,
                      .export_directory = rdata_raw,
                      .resource_root = rsrc_raw,
-                     .certificate_table = directories + (kCertificateDirectory * kDirectorySize)};
+                     .certificate_table = directories + (kCertificateDirectory * kDirectorySize),
+                     .debug = directories + (kDebugDirectory * kDirectorySize),
+                     .load_config = directories + (kLoadConfigDirectory * kDirectorySize)};
   }
   return image;
 }
@@ -403,7 +409,7 @@ inline Bytes BuildPackedImage() {
 
 inline constexpr std::size_t kTruncatedImage = 0x100;
 
-// The pe_headers seeds: whole images, valid and malformed.
+// The pe_headers seeds that need no more than BuildImage: whole images, valid and malformed.
 inline std::vector<Seed> HeaderSeeds() {
   std::vector<Seed> seeds;
   seeds.push_back({.file = "pe32plus.bin", .bytes = BuildImage(MockImageSpec())});

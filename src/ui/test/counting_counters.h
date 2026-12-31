@@ -13,12 +13,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
 #include "counter_source.h"
 #include "counting.h"
 #include "event_rates.h"
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/log_sink.h"
 #include "qi/etw/kernel_disk.h"
@@ -94,6 +96,7 @@ class ScriptedRun final : public services::detail::CounterRun {
     }
     return script_->lost.load();
   }
+  [[nodiscard]] std::optional<Error> Undecoded() override { return std::nullopt; }
 
  private:
   std::shared_ptr<CounterScript> script_;

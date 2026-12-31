@@ -8,17 +8,19 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <vector>
 
 #include "qi/common/error.h"
-#include "qi/common/one_line.h"
 #include "qi/native/process_image.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::enrich::detail {
 namespace {
 
 constexpr std::uint64_t kChunk = std::uint64_t{1} << 20U;  // Bytes compared at a time.
+constexpr std::uint32_t kErrorCancelled = 1223;            // ERROR_CANCELLED
 constexpr std::uint64_t kMostRelocationBytes = std::uint64_t{16} << 20U;
 
 [[nodiscard]] Error BadImage(std::wstring what) {
@@ -33,7 +35,7 @@ constexpr std::uint64_t kMostRelocationBytes = std::uint64_t{16} << 20U;
     }
     name.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
   }
-  return OneLine(std::move(name));
+  return name;
 }
 
 // Sets `bytes`, which start at `start`, to `from` where they overlap [rva, rva + size).
@@ -173,6 +175,7 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
                                                     std::uint64_t file_size,
                                                     const pe::ReadRange& read,
                                                     const ReadImage& memory, std::uint64_t base,
+                                                    const std::stop_token& stop,
                                                     const CompareOptions& options) {
   struct Part {
     std::wstring name;
@@ -192,6 +195,9 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
   // Each part in chunks: relocated, then the parts the loader writes set to memory's bytes.
   const auto compare = [&](const Part& part) -> Result<std::optional<ImageDifference>> {
     for (std::uint64_t done = 0; done < part.size; done += kChunk) {
+      if (stop.stop_requested()) {
+        return std::unexpected(Error::Win32(kErrorCancelled, L"image comparison canceled"));
+      }
       const std::uint64_t count = std::min(kChunk, part.size - done);
       Result<std::vector<std::byte>> file = read({.offset = part.offset + done, .size = count});
       if (!file) {
@@ -204,6 +210,9 @@ Result<std::optional<ImageDifference>> CompareImage(const pe::ImageHeaders& head
       const Result<std::vector<std::byte>> image =
           memory(static_cast<std::uint32_t>(rva), static_cast<std::uint32_t>(count));
       if (!image) {
+        if (workers::WasGivenUp(image.error())) {
+          return std::unexpected(image.error());
+        }
         return ImageDifference{
             .rva = static_cast<std::uint32_t>(rva), .part = part.name, .unreadable = true};
       }

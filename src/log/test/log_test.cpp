@@ -78,7 +78,10 @@ TEST(LogTest, LineBreaksInAMessageAreNeutralized) {
   log.DiscardPending();
   log.Write(LogLevel::kInfo, L"test", L"a\r\nb\u2028c");
   ASSERT_EQ(log.RecentLines().size(), 1U);
-  EXPECT_TRUE(log.RecentLines().front().ends_with(L"test - a__b_c"));
+  EXPECT_TRUE(
+      log.RecentLines().front().ends_with(L"test - a\xFFFD\xFFFD"
+                                          L"b\xFFFD"
+                                          L"c"));
 }
 
 TEST(LogTest, WarningsAreCountedAndTheListenerRunsForEach) {

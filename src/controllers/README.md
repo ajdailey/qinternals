@@ -48,9 +48,13 @@ Dark and System are disabled, and one notice says so.
 `RestartAsAdministrator` writes the settings first, since the elevated instance reads the file at
 its start, and closes the window only once the new instance's window shows. Both steps are busy, and
 `Stop` cancels either. A failed write starts nothing; while saving is disabled, the next restart
-goes on without the choice ([services README](../services/README.md#settings-flush)). Every failure
+goes on without the choice ([services README](../services/README.md#settings-flush)). While another
+program has the settings file open, each restart is refused with the error. Every failure
 is a notice and keeps the window open; a declined prompt's is not a warning. An unelevated run's
 state shows the banner until `HideBanner`.
+
+A settings save that fails gives one warning notice, `kSettingsUnsaved`, until a save succeeds, which
+clears it; `kSettingsUnsavable` says that nothing is saved for the rest of the run.
 
 `OpenFileLocation` shows a module's file in its folder through `FileService`, busy, one at a time; a
 failure is a warning notice.

@@ -42,6 +42,7 @@
 #include "qi/startup/startup.h"
 #include "qi/startup/usage.h"
 #include "qi/workers/console_dispatcher.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/workers.h"
 
 namespace {
@@ -50,6 +51,8 @@ using qi::app::kComponent;
 using qi::app::kExitFailure;
 using qi::app::kExitOk;
 using qi::app::kStringMissing;
+using qi::app::MessageWriter;
+using qi::app::RowWriter;
 using qi::app::WriteLine;
 using qi::native::StandardStream;
 
@@ -163,11 +166,8 @@ struct HandlesRun {
             L"handles start", [&command_line, &dispatcher, &run, service = std::move(service),
                                words = *std::move(texts)]() mutable {
               run.service = std::move(service);
-              const auto write = [](StandardStream stream) {
-                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
-              };
               run.command.emplace(*command_line.handles, std::move(words),
-                                  write(StandardStream::kOutput), write(StandardStream::kError));
+                                  RowWriter(command_line.handles->csv), MessageWriter());
               run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
             });
         started = true;
@@ -218,23 +218,23 @@ struct ModulesRun {
         }
         run.debug_privilege = qi::startup::EnableDebugPrivilege(log, kComponent);
         run.report = qi::native::RunProbes();
+        const auto reads = std::make_shared<qi::workers::BoundedProcessReads>(
+            workers.Terminable(L"process-reads", qi::workers::BoundedProcessReads::kDeadline));
         run.enricher = std::make_unique<qi::enrich::Enricher>(
-            workers, std::make_shared<qi::enrich::SystemFiles>());
+            workers, std::make_shared<qi::enrich::SystemFiles>(reads));
         std::unique_ptr<qi::services::ModuleService> service =
             qi::services::MakeModuleService({.workers = &workers,
                                              .dispatcher = &dispatcher,
                                              .log = &log,
                                              .report = &run.report,
-                                             .enricher = run.enricher.get()});
+                                             .enricher = run.enricher.get(),
+                                             .reads = reads});
         dispatcher.Post(
             L"modules start", [&command_line, &dispatcher, &run, service = std::move(service),
                                words = *std::move(texts)]() mutable {
               run.service = std::move(service);
-              const auto write = [](StandardStream stream) {
-                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
-              };
               run.command.emplace(*command_line.modules, std::move(words),
-                                  write(StandardStream::kOutput), write(StandardStream::kError));
+                                  RowWriter(command_line.modules->csv), MessageWriter());
               run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
             });
         started = true;
@@ -290,11 +290,8 @@ struct NetworkRun {
             L"network start", [&command_line, &dispatcher, &run, service = std::move(service),
                                words = *std::move(texts)]() mutable {
               run.service = std::move(service);
-              const auto write = [](StandardStream stream) {
-                return [stream](std::wstring line) { return WriteLine(stream, std::move(line)); };
-              };
               run.command.emplace(*command_line.network, std::move(words),
-                                  write(StandardStream::kOutput), write(StandardStream::kError));
+                                  RowWriter(command_line.network->csv), MessageWriter());
               run.command->Start(*run.service, [&dispatcher] { dispatcher.Close(); });
             });
         started = true;

@@ -123,9 +123,18 @@ calls it in its start-up task, `qi.exe` in each command's except `capture --load
 
 ## Schemas and payloads
 
-`SchemaCache` keeps one layout per provider, event id, version and opcode (classic kernel events
-share id 0): `ClassicLayout`'s, else the answer of `TdhGetEventInformation`, a failure included. Look
-up during the event's callback only.
+`SchemaCache` keeps one layout per provider, event id and version, for classic events (id 0) per
+opcode too: `ClassicLayout`'s, else the answer of `TdhGetEventInformation`, a failure included. Look
+up during the event's callback only. An event that brings its own schema (TraceLogging) has a key
+apart from the manifest's event of the same id.
+
+| Call | For an event | Limit |
+|---|---|---|
+| `Find` | Whose id, or classic opcode, the caller reads | None: the caller's ids times their versions |
+| `FindOther` | Of any other id | 1,024 keys, failures included. Past them one in 64 events with a new key is looked up, and a manifest's layout kept; the others fail with `ERROR_NOT_ENOUGH_QUOTA` |
+
+A program can write events under another provider's GUID. Do not call `Find` for an id only the event
+names: its keys would have no limit.
 
 `PayloadReader` locates each top-level field by walking the layout in order, every read
 bounds-checked:
@@ -146,8 +155,7 @@ string without a terminator, or a length or count from a later or non-integer fi
 
 ## Classic kernel events
 
-Classic events share event id 0 and differ by opcode, so `SchemaCache` keys their layouts by
-opcode too.
+Classic events share event id 0 and differ by opcode.
 
 `TdhGetEventInformation` reads a classic event's schema from WMI. The first query of each class and
 version took 190 to 260 ms on a quiet 26300 and 0.3 to 3.0 s under load, on the consumer thread, so
@@ -237,6 +245,10 @@ a `RundownSession`:
    ends the name it gives, unless a later event has replaced it: a rename logs one for the old name,
    then a `FileCreate` for the new.
 
+The run keeps each distinct path once, for at most 1,048,576 views and 64 MiB of paths (26300 has
+some 100,000 views); an event past either counts as not decoded, which makes the run incomplete. The
+views of every process are needed to name those of one, but a run for one process returns only its own.
+
 Unelevated the run fails with `ERROR_ACCESS_DENIED`; a stop ends it with `ERROR_CANCELLED`, a bound
 with `ERROR_TIMEOUT`. The session's start and stop run under the rundown's `SessionLock`; both
 waits run without it. Shutdown step 2 closes the trace through the consumer thread's stop token,
@@ -319,7 +331,7 @@ not verified on other builds or on ARM64.
 | `SessionNameTest` | A name reads back; every name `CleanStale` must leave alone is refused |
 | `StackFilterTest` | A provider whose stack filter is refused is enabled without it and the refusal returned; a failure without the filter stands |
 | `PayloadReaderTest` | Each sizing rule above and each failure, which every later field shares |
-| `SchemaCacheTest` | One lookup per key; a failure kept; no lookup for a built-in key, one for another version of it |
+| `SchemaCacheTest` | One lookup per key; a failure kept; no lookup for a built-in key, one for another version of it; an event with its own schema apart; past the limit of the events no caller reads, those it reads and the built-in ones answered, and one of 64 others looked up |
 | `ClassicLayoutsTest` | Every built-in key has a layout, no other version, opcode, event id or provider does; field offsets for both pointer sizes |
 | `ClassicLayoutsAdminTest` (`admin`, `qi_etw_admin_test`) | Each built-in layout whose event a live kernel session delivers equals TDH's. The test's own file create, key create and child process must arrive in a built-in version, so each class has one compared; a failure for another version carries its TDH layout. Other kinds that did not arrive, or have no built-in layout, are printed. `scripts\native-lane.ps1` runs it too |
 | `KernelNetworkTest` | The eight events with their own ends; a layout or payload that moves a fixed field; other ids and providers, with no schema lookup; one lookup per key |
@@ -328,7 +340,7 @@ not verified on other builds or on ARM64.
 | `ConsumerTest` | On `Workers` over a fake source: `Close` ends the thread without `ConsumerEnded`; a source that returns runs it once; a close with events queued hands the sink none of them, and an end without a close all; `calling` runs before `Process`; `Failure` holds an error other than the session's stop; `Drained` only for an end before any close; `WaitEnded` returns once the task has, and at step 4 for a task skipped after step 2 (`Config::before_dedicated_task` holds the thread); the shutdown closes the source and leaves no `qi-` thread; a start after the shutdown began is refused |
 | `ClassicEventsTest` | Each map event form for both pointer sizes, any other size refused; a name read to its terminator or, without one, to the payload's end, and a payload without a name refused; an Image event for both pointer sizes, every cut before the name refused |
 | `SessionLockTest` | A free lock stops under it; a call held past the bound stops by name with one WARN; two steps share one bound; the step stops only while its owner exists |
-| `RundownCollectorTest`, `RundownCountsTest`, `MapFileRundownTest` | Views named only with an end event of their process, base and key, by an image event or their file key's name event, nameless views kept, every count; without a name event, a System view named by another process's image event, an image without its own view or of another size naming nothing; a key with two image names left unnamed and counted; an image's name kept over a name event that differs, which is counted, the first 8 of them listed, and printed without user names; a deleted name dropped, a renamed file's new one kept; key 0 never named; a `FileRundown` name before its view not kept, a `Name` or `FileCreate` one kept; other Image opcodes left out; each loss alone incomplete, as no map event or no image start event is; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a complete result reused within the caller's period and discarded past it or the cap, an incomplete one not reused |
+| `RundownCollectorTest`, `RundownCountsTest`, `MapFileRundownTest` | Views named only with an end event of their process, base and key, by an image event or their file key's name event, nameless views kept, every count; without a name event, a System view named by another process's image event, an image without its own view or of another size naming nothing; a key with two image names left unnamed and counted; an image's name kept over a name event that differs, which is counted, the first 8 of them listed, and printed without user names; a deleted name dropped, a renamed file's new one kept; key 0 never named; a `FileRundown` name before its view not kept, a `Name` or `FileCreate` one kept; other Image opcodes left out; each loss alone incomplete, as no map event or no image start event is; a caller during a run shares it, a later one starts another, a waiter's stop ends its wait; a complete result reused within the caller's period and discarded past it or the cap, an incomplete one not reused; the views of one process named by the others'; the bound of the paths |
 | `RundownSessionTest` | Over a fake backend: every event and the stop's losses; a run without an event, with and without the need of one; a drain past its bound; a consumer's thread that runs late, or not by its bound, a stop request or the shutdown; a trace that does not attach; a stop request, a failed start, an exception from the caller |
 | `RundownRunTest` | Over a fake backend: the run names the views delivered and stops its session; a view named by its image event with no `FileRundown` event is a complete run; losses from the stop, and views without an image start event, returned with the views and one WARN, as a run without a map event is; a failed stop made by name; a trace closed during the drain cancels the run; a consumer that fails before the first event ends the run at once with its error, and one that fails after it fails the run with no views kept; an exception after the start stops the session |
 | `EtwAdminTest` (`admin`, `qi_etw_admin_test`) | A session starts, lists, reports no loss and stops; a stop after a stop by name reads as not running; a Kernel-Network consumer receives this process's loopback traffic and `Close` ends its thread; a close after the session's stop drops what is queued; `CleanStale` stops real-time and system-logger sessions planted for an ended process, and keeps a running process's and `QInternals-Boot`; the rundown lists System's named views (`System32\ntdll.dll` on every build; on 26300 also `vertdll.dll` under `System32` and `ntdll.dll` under `SysWOW64`), leaves no session, and prints the Windows build, every count, the keys with two names and System's views with their file keys, without user names (`test_support::RundownReport`); two callers share one rundown |

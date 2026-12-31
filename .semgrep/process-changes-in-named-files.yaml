@@ -1,0 +1,27 @@
+rules:
+  - id: process-changes-in-named-files
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Closing another process's handle (DUPLICATE_CLOSE_SOURCE), writing or allocating its memory,
+      starting a thread in it and ending a process or thread belong in the files excluded here. A
+      new one is added after a review that it checks the target just before it acts.
+    paths:
+      exclude:
+        # Ends this process, and a thread of Workers blocked in a name query.
+        - "src/native/src/threads.cpp"
+        # Ends the child it started.
+        - "src/native/src/layouts/wow64_check.cpp"
+        # Writes this process's own loader list for a test.
+        - "src/native/src/testing/unlinked_module.cpp"
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      - pattern-regex: '\b(DUPLICATE_CLOSE_SOURCE|WriteProcessMemory|VirtualAllocEx|CreateRemoteThread(Ex)?|QueueUserAPC2?|Terminate(Process|Thread|JobObject))\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
+      # The bans header's list.
+      - pattern-not-regex: '(?m)^\s*#\s*pragma\s+deprecated\b.*$'

@@ -27,6 +27,7 @@
 #include "qi/snapshot/process_snapshot.h"
 #include "qi/snapshot/sources.h"
 #include "qi/test_support/scoped_temp_dir.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi::snapshot {
 namespace {
@@ -35,14 +36,14 @@ using native::testing::LoadAs;
 using native::testing::LoadedModule;
 
 [[nodiscard]] ModuleSnapshotter MakeSnapshotter() {
-  return ModuleSnapshotter(
-      ModuleSources{.processes = std::make_unique<NtProcessList>(),
-                    .opener = std::make_unique<NativeProcessOpener>(),
-                    .loader = std::make_unique<PebLoaderWalk>(),
-                    .image_flags = std::make_unique<NtImageFlags>(),
-                    .drivers = std::make_unique<NativeKernelDriverList>(),
-                    .headers = std::make_unique<FileHeaderReader>(),
-                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
+  return ModuleSnapshotter(ModuleSources{
+      .processes = std::make_unique<NtProcessList>(),
+      .opener = std::make_unique<NativeProcessOpener>(),
+      .loader = std::make_unique<PebLoaderWalk>(std::make_shared<workers::DirectProcessReads>()),
+      .image_flags = std::make_unique<NtImageFlags>(),
+      .drivers = std::make_unique<NativeKernelDriverList>(),
+      .headers = std::make_unique<FileHeaderReader>(),
+      .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
 }
 
 [[nodiscard]] std::shared_ptr<const ModuleSnapshot> Take(const ModuleScope& scope) {
@@ -110,14 +111,14 @@ TEST(ModuleSnapshotTest, AReusedPidReadsNoOtherProcess) {
   ProcessRow listed;
   listed.key = ProcessKey{.pid = kMockPid, .create_time = kFirstCreate};
   listed.name = L"mock.exe";
-  ModuleSnapshotter snapshotter(
-      ModuleSources{.processes = std::make_unique<ListedProcesses>(std::vector<ProcessRow>{listed}),
-                    .opener = std::make_unique<FakeOpener>(system),
-                    .loader = std::make_unique<PebLoaderWalk>(),
-                    .image_flags = std::make_unique<NtImageFlags>(),
-                    .drivers = std::make_unique<NativeKernelDriverList>(),
-                    .headers = std::make_unique<FileHeaderReader>(),
-                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
+  ModuleSnapshotter snapshotter(ModuleSources{
+      .processes = std::make_unique<ListedProcesses>(std::vector<ProcessRow>{listed}),
+      .opener = std::make_unique<FakeOpener>(system),
+      .loader = std::make_unique<PebLoaderWalk>(std::make_shared<workers::DirectProcessReads>()),
+      .image_flags = std::make_unique<NtImageFlags>(),
+      .drivers = std::make_unique<NativeKernelDriverList>(),
+      .headers = std::make_unique<FileHeaderReader>(),
+      .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   const Result<std::shared_ptr<const ModuleSnapshot>> snapshot =
       snapshotter.TakeModules(ModuleScope{}, std::stop_token());
   ASSERT_TRUE(snapshot) << snapshot.error().ToString();
@@ -174,14 +175,14 @@ TEST(ModuleSnapshotTest, WithheldDriverAddressesFailTheSystemProcess) {
   ProcessRow system;
   system.key = ProcessKey{.pid = kSystemPid, .create_time = kFirstCreate};
   system.name = L"System";
-  ModuleSnapshotter snapshotter(
-      ModuleSources{.processes = std::make_unique<ListedProcesses>(std::vector<ProcessRow>{system}),
-                    .opener = std::make_unique<FakeOpener>(std::make_shared<FakeSystem>()),
-                    .loader = std::make_unique<PebLoaderWalk>(),
-                    .image_flags = std::make_unique<NtImageFlags>(),
-                    .drivers = std::make_unique<WithheldDrivers>(),
-                    .headers = std::make_unique<FileHeaderReader>(),
-                    .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
+  ModuleSnapshotter snapshotter(ModuleSources{
+      .processes = std::make_unique<ListedProcesses>(std::vector<ProcessRow>{system}),
+      .opener = std::make_unique<FakeOpener>(std::make_shared<FakeSystem>()),
+      .loader = std::make_unique<PebLoaderWalk>(std::make_shared<workers::DirectProcessReads>()),
+      .image_flags = std::make_unique<NtImageFlags>(),
+      .drivers = std::make_unique<WithheldDrivers>(),
+      .headers = std::make_unique<FileHeaderReader>(),
+      .system_views = std::make_unique<UnavailableSystemViews>(L"not read here")});
   const Result<std::shared_ptr<const ModuleSnapshot>> snapshot =
       snapshotter.TakeModules(ModuleScope{}, std::stop_token());
   ASSERT_TRUE(snapshot) << snapshot.error().ToString();

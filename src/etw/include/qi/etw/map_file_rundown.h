@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -130,10 +131,16 @@ struct RundownViews {
 // Image start-rundown events and the RT_LostEvent events. Not thread-safe.
 class RundownCollector {
  public:
+  // What it keeps of all processes, whose views name each other's files. An event past a limit
+  // counts as a decode failure: the rundown is not Complete. 1,000 processes with 200 views each
+  // have a fifth of the views, and 20,000 files with 200 characters each an eighth of the names.
+  static constexpr std::size_t kMostViews = std::size_t{1} << 20;
+  static constexpr std::size_t kMostNameBytes = std::size_t{64} << 20;  // Each name once.
+
   void Add(const native::EtwEvent& event);
-  // Every view. One with an end event of its process, base and key has its file key's name; one
-  // without has none, since the key of an unmapped view can name another file by the time the name
-  // events come. A key's name is:
+  // Every view, or those of the process `pid` alone. One with an end event of its process, base and
+  // key has its file key's name; one without has none, since the key of an unmapped view can name
+  // another file by the time the name events come. A key's name is:
   // - the image event's of any view with that key and its own end event: the event with that view's
   //   process, base and size. It stands over a name event that differs (case aside), which is
   //   counted: a hard link gives one file two names;
@@ -141,7 +148,8 @@ class RundownCollector {
   // A key whose images' names differ, and key 0, name nothing. A name event alone can give a former
   // path of the file, moved or replaced since (seen on 26300): a caller that acts on the file must
   // compare its identity first.
-  [[nodiscard]] std::vector<MappedView> Views() const;
+  [[nodiscard]] std::vector<MappedView> Views(
+      std::optional<std::uint32_t> pid = std::nullopt) const;
   // The counts of the events added; the losses and times are the run's to fill.
   [[nodiscard]] RundownCounts Counts() const;
 
@@ -155,9 +163,9 @@ class RundownCollector {
 
   struct LoadedImage {
     std::uint64_t size;
-    std::wstring name;
+    const std::wstring* name;  // In texts_.
   };
-  // What the events name a file key; the texts view names_ and images_.
+  // What the events name a file key; the texts view texts_.
   struct KeyName {
     std::wstring_view event{};
     std::wstring_view image{};
@@ -174,6 +182,8 @@ class RundownCollector {
   // one for the old name, then a FileCreate for the new.
   void DeleteName(const native::EtwEvent& event);
   void AddImage(const native::EtwEvent& event);
+  // `bytes` as text in texts_; null, and a failure counted, past kMostNameBytes.
+  [[nodiscard]] const std::wstring* Keep(std::span<const std::byte> bytes);
   void Fail(const Error& error);
   void CountOther(const native::Guid& provider);
 
@@ -186,13 +196,15 @@ class RundownCollector {
   // The name of `view`, whose file key has the names `key`; empty without one.
   [[nodiscard]] std::wstring_view NameOf(const View& view, const KeyName& key) const;
 
+  std::set<std::wstring, std::less<>> texts_;  // The names, one for all with the same.
+  std::size_t text_bytes_ = 0;
   std::vector<View> views_;
   std::unordered_set<std::uint64_t> view_keys_;
   // The PID, base and file key of each end event.
   std::set<std::tuple<std::uint32_t, std::uint64_t, std::uint64_t>> ended_;
-  // By file key; empty where only empty names came. No key 0, and no FileRundown name of a key no
-  // view has.
-  std::map<std::uint64_t, std::wstring> names_;
+  // By file key, in texts_; the empty text where only empty names came. No key 0, and no
+  // FileRundown name of a key no view has.
+  std::map<std::uint64_t, const std::wstring*> names_;
   std::map<std::pair<std::uint32_t, std::uint64_t>, LoadedImage> images_;  // By PID and base.
   RundownCounts counts_;
 };
@@ -250,8 +262,10 @@ class MapFileRundown {
 // ERROR_ACCESS_DENIED unelevated, ERROR_CANCELLED on `stop` or when the shutdown closes the trace,
 // ERROR_TIMEOUT when a wait does not end, or the consumer's error when it ends other than by the
 // session's stop; a failed run returns no views. A run whose counts are not Complete returns what
-// arrived and logs one WARN with them. The run blocks: call it from a worker.
+// arrived and logs one WARN with them. With `pid` it returns the views of that process alone, named
+// and counted as among all. The run blocks: call it from a worker.
 [[nodiscard]] MapFileRundown::Run MakeMapFileRundownRun(workers::Workers& workers, LogSink& log,
-                                                        std::unique_ptr<SessionBackend> backend);
+                                                        std::unique_ptr<SessionBackend> backend,
+                                                        std::optional<std::uint32_t> pid = {});
 
 }  // namespace qi::etw

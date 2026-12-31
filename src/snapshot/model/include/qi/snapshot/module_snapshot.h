@@ -97,12 +97,14 @@ enum class SystemViewsRead : std::uint8_t {
   kFailed,      // None is listed.
 };
 
-// A process of a module snapshot, with the reason its region walk failed, if it did.
+// A process of a module snapshot, with the reason its region walk failed or was cut short, if it
+// was.
 struct ModuleProcess {
   ProcessKey key{};
   std::wstring name{};  // The image name.
   bool protected_process = false;
-  std::wstring failure{};  // Empty when its regions were read.
+  // Empty when its regions were read whole; with rows, why some are missing.
+  std::wstring failure{};
   // System only: the driver list failed because every driver address is withheld (a token
   // without administrator rights).
   bool drivers_withheld = false;

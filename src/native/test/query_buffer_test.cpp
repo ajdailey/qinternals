@@ -121,6 +121,18 @@ TEST(QueryBufferTest, QueryGrowingTakesANeededSizeNearTheCap) {
   }));
 }
 
+TEST(QueryBufferTest, ACallersLimitTakesTheDefaultsPlace) {
+  const auto query = [](void* /*data*/, std::size_t size) {
+    return QueryStatus{.status = size <= kMaxQueryBuffer ? kStatusInfoLengthMismatch : 0,
+                       .needed = kMaxQueryBuffer + 1};
+  };
+  const Result<std::vector<std::byte>> buffer =
+      QueryGrowing(kSmall, L"mock query", query, kMaxQueryBuffer + 1);
+  ASSERT_TRUE(buffer.has_value());
+  EXPECT_EQ(buffer->size(), kMaxQueryBuffer + 1);
+  EXPECT_FALSE(QueryGrowing(kSmall, L"mock query", query, kMaxQueryBuffer));
+}
+
 TEST(QueryBufferTest, QueryGrowingReturnsOtherFailures) {
   const Result<std::vector<std::byte>> buffer =
       QueryGrowing(kSmall, L"mock query", [](void* /*data*/, std::size_t /*size*/) {

@@ -26,12 +26,15 @@ using ThreadHandle = std::jthread::native_handle_type;
 [[nodiscard]] std::uint32_t CurrentThreadId() noexcept;
 [[nodiscard]] std::uint32_t ThreadIdOf(ThreadHandle thread) noexcept;
 
-// TerminateThread on `thread`, then a wait until it has ended. Its heap blocks and any lock it
+// TerminateThread on `thread`, then a wait of at most `bound` until it has ended; whether it has.
+// One inside a kernel call that cannot be interrupted ends when the call does, and runs no more of
+// its own code: the memory the call writes to must stay until then. Its heap blocks and any lock it
 // holds are never released: end only a thread known to hold no lock and to be outside the
 // loader. Under AddressSanitizer it also unpoisons the thread's stack reservation (read with
 // GetThreadContext and VirtualQuery before the termination): the skipped thread exit is assumed,
 // not measured, to leave that shadow poisoned for the next thread the system gives the range.
-[[nodiscard]] Result<void> TerminateThreadAndWait(ThreadHandle thread);
+[[nodiscard]] Result<bool> TerminateThreadAndWait(ThreadHandle thread,
+                                                  std::chrono::milliseconds bound);
 
 // Whether `thread` has exited (its handle is signaled): a join then returns at once.
 [[nodiscard]] bool ThreadHasExited(ThreadHandle thread) noexcept;

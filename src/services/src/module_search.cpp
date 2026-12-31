@@ -77,7 +77,7 @@ class MappingReader {
                                                                     : std::wstring_view();
 }
 
-// Adds a row per failure to `rows`, which stay by PID: a failed process has no other row.
+// Adds a row per failure to `rows`, which stay by PID, after the rows of a process read in part.
 void AddFailures(std::vector<FoundModule>& rows, const std::vector<ModuleFailure>& failures) {
   const auto found = static_cast<std::ptrdiff_t>(rows.size());
   for (const ModuleFailure& failure : failures) {

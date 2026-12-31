@@ -14,6 +14,7 @@
 #include <expected>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -111,7 +112,7 @@ struct MockImage {
           }
           return std::vector<std::byte>(memory.begin() + rva, memory.begin() + rva + size);
         },
-        base, options);
+        base, {}, options);
   }
 };
 
@@ -270,6 +271,61 @@ TEST(CompareImageTest, MemoryThatCannotBeReadDiffersInAMappingOfTheFile) {
   const ImageDifference patched{.rva = kTextRva, .part = L".text"};
   EXPECT_EQ(DescribeDifference(patched, memory).value_or(std::nullopt), L".text at RVA 0x1000")
       << "a difference read from memory";
+}
+
+// A read given up or not made says nothing about the memory: an error, not a difference.
+TEST(CompareImageTest, AReadGivenUpFailsTheComparison) {
+  constexpr std::uint32_t kErrorTimeout = 1460;
+  constexpr std::uint32_t kErrorNoSystemResources = 1450;
+  const MockImage image;
+  for (const std::uint32_t code : {kErrorTimeout, kErrorNoSystemResources}) {
+    const Result<std::optional<ImageDifference>> found = CompareImage(
+        image.headers, image.file.size(),
+        [&image](pe::FileRange range) -> Result<std::vector<std::byte>> {
+          const auto begin = image.file.begin() + static_cast<std::ptrdiff_t>(range.offset);
+          return std::vector<std::byte>(begin, begin + static_cast<std::ptrdiff_t>(range.size));
+        },
+        [code](std::uint32_t /*rva*/, std::uint32_t /*size*/) -> Result<std::vector<std::byte>> {
+          return std::unexpected(Error::Win32(code, L"mock read"));
+        },
+        kFileBase, {});
+    ASSERT_FALSE(found);
+    EXPECT_EQ(found.error().code(), code);
+  }
+}
+
+// A stop ends the comparison inside a section, before the next part of 1 MiB is read.
+TEST(CompareImageTest, AStopEndsTheComparisonInsideASection) {
+  constexpr std::uint32_t kErrorCancelled = 1223;
+  constexpr std::uint32_t kPart = std::uint32_t{1} << 20U;
+  constexpr std::uint32_t kLargeText = 8 * kPart;
+  MockImage image;
+  image.headers.sections.at(0).virtual_size = kLargeText;
+  image.headers.sections.at(0).raw_size = kLargeText;
+  image.file.resize(kTextOffset + kLargeText);
+  std::stop_source stop;
+  std::uint32_t text_read = 0;
+  const auto part = [&image](std::uint64_t offset, std::uint64_t size) {
+    const auto begin = image.file.begin() + static_cast<std::ptrdiff_t>(offset);
+    return std::vector<std::byte>(begin, begin + static_cast<std::ptrdiff_t>(size));
+  };
+  const Result<std::optional<ImageDifference>> found = CompareImage(
+      image.headers, image.file.size(),
+      [&part](pe::FileRange range) -> Result<std::vector<std::byte>> {
+        return part(range.offset, range.size);
+      },
+      [&](std::uint32_t rva, std::uint32_t size) -> Result<std::vector<std::byte>> {
+        if (rva < kTextRva) {
+          return part(rva, size);
+        }
+        text_read += size;
+        stop.request_stop();
+        return part(kTextOffset + (rva - kTextRva), size);
+      },
+      kFileBase, stop.get_token());
+  ASSERT_FALSE(found);
+  EXPECT_EQ(found.error().code(), kErrorCancelled);
+  EXPECT_EQ(text_read, kPart);
 }
 
 // A mapping gone by the time its read failed is not compared: no image region of its base at the

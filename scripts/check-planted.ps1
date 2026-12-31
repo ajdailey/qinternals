@@ -11,6 +11,8 @@ native-access link check, source extensions), build (NOUSER, qi/ui_thread_bans.h
 Case none must pass every stage. BinSkim must fail case none's Debug test executable on a
 warning. check-tool-config.ps1 must fail a tree with nested .clang-tidy and .clang-format files,
 and check-source-extensions.ps1 a tree with an unlisted, an uppercase and a hidden extension.
+The fuzz step's seed check must fail a corpus without the seeds a build generated, and the copy
+must fill it.
 The Semgrep cases copy test\planted\semgrep to a temporary directory, so the copies sit at
 src\... as product sources would, and scan it with .semgrep and --disable-nosem. Each case names
 the lines its rule must report, no more and no fewer, and every finding must belong to a case.
@@ -33,6 +35,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'format-common.ps1')
+. (Join-Path $PSScriptRoot 'fuzz-common.ps1')
 
 $repo = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $repo 'test\planted'
@@ -68,10 +71,9 @@ $cases = @(
     @{ Name = 'switch'; Stage = 'build'; Pattern = 'C4062' }
 )
 
-# Fires: the rule must report exactly Lines in the file. Silent: the file sits in the rule's
-# excluded directory, and its copy under control/ must report exactly Lines. Ignored: the file
-# sits under a .semgrepignore directory and must not be scanned at all; its copy under control/
-# must report exactly Lines.
+# Fires: the rule must report exactly Lines in the file. Silent: the rule excludes the file. Ignored:
+# the file sits under a .semgrepignore directory and must not be scanned. For both, the file's copy
+# under control/ must report exactly Lines.
 $semgrepCases = @(
     @{ Path = 'src/snapshot/planted_thread.cpp'; Rule = 'threads-through-workers'; Expect = 'fires'
         Lines = 9 },
@@ -111,7 +113,7 @@ $semgrepCases = @(
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'reinterpret-cast-in-native'
         Expect = 'silent'; Lines = 10 },
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'nt-calls-in-native'; Expect = 'silent'
-        Lines = 12 },
+        Lines = 7, 12 },
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'dynamic-loading-in-native'
         Expect = 'silent'; Lines = 11 },
     @{ Path = 'src/native/src/planted_native.cpp'; Rule = 'nt-headers-in-native'; Expect = 'silent'
@@ -124,9 +126,96 @@ $semgrepCases = @(
         Lines = 5 },
     @{ Path = 'src/workers/planted_worker.cpp'; Rule = 'threads-through-workers'; Expect = 'silent'
         Lines = 7 },
+    @{ Path = 'src/snapshot/planted_forms.cpp'; Rule = 'nt-calls-in-native'
+        Expect = 'fires'; Lines = 7, 12 },
+    @{ Path = 'src/snapshot/planted_forms.cpp'; Rule = 'send-message-in-ui'
+        Expect = 'fires'; Lines = 8, 13 },
+    @{ Path = 'src/snapshot/planted_forms.cpp'; Rule = 'reinterpret-cast-in-native'
+        Expect = 'fires'; Lines = 9, 14 },
+    @{ Path = 'src/ui/planted_forms.cpp'; Rule = 'ui-thread-no-blocking'
+        Expect = 'fires'; Lines = 4, 7 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'child-processes-in-named-files'
+        Expect = 'fires'; Lines = 9, 10 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'child-process-image-path'
+        Expect = 'fires'; Lines = 10 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'process-opens-in-native'
+        Expect = 'fires'; Lines = 11 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'no-all-access'
+        Expect = 'fires'; Lines = 12 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'process-changes-in-named-files'
+        Expect = 'fires'; Lines = 13 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'privileges-in-named-files'
+        Expect = 'fires'; Lines = 14 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'write-opens-refuse-links'
+        Expect = 'fires'; Lines = 15 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'no-shared-temp-folder'
+        Expect = 'fires'; Lines = 16 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'registry-writes-in-named-files'
+        Expect = 'fires'; Lines = 17 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'no-message-from-other-programs'
+        Expect = 'fires'; Lines = 18 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'no-ignored-certificate-errors'
+        Expect = 'fires'; Lines = 19 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'object-access-lists'
+        Expect = 'fires'; Lines = 20 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'no-max-path-buffers'
+        Expect = 'fires'; Lines = 21 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'network-in-native'
+        Expect = 'fires'; Lines = 5 },
+    @{ Path = 'src/snapshot/planted_getproc.cpp'; Rule = 'library-load-flags'
+        Expect = 'fires'; Lines = 10 },
+    @{ Path = 'src/native/src/planted_load.cpp'; Rule = 'library-load-flags'
+        Expect = 'fires'; Lines = 6 },
+    @{ Path = 'src/native/src/testing/module_fixtures.cpp'; Rule = 'library-load-flags'
+        Expect = 'silent'; Lines = 6 },
+    @{ Path = 'src/native/src/testing/module_fixtures.cpp'; Rule = 'dynamic-loading-in-native'
+        Expect = 'silent'; Lines = 6 },
+    @{ Path = 'src/native/src/testing/unlinked_module.cpp'; Rule = 'process-changes-in-named-files'
+        Expect = 'silent'; Lines = 7 },
+    @{ Path = 'src/ui/src/win32_launcher.cpp'; Rule = 'child-processes-in-named-files'
+        Expect = 'silent'; Lines = 6 },
+    @{ Path = 'src/ui/src/explorer_launcher.cpp'; Rule = 'child-processes-in-named-files'
+        Expect = 'silent'; Lines = 7 },
+    @{ Path = 'src/native/src/layouts/wow64_check.cpp'; Rule = 'child-processes-in-named-files'
+        Expect = 'silent'; Lines = 9 },
+    @{ Path = 'src/native/src/layouts/wow64_check.cpp'; Rule = 'process-changes-in-named-files'
+        Expect = 'silent'; Lines = 10 },
+    @{ Path = 'src/native/src/layouts/wow64_check.cpp'; Rule = 'child-process-image-path'
+        Expect = 'fires'; Lines = 9 },
+    @{ Path = 'src/native/src/threads.cpp'; Rule = 'process-opens-in-native'
+        Expect = 'silent'; Lines = 8 },
+    @{ Path = 'src/native/src/threads.cpp'; Rule = 'process-changes-in-named-files'
+        Expect = 'silent'; Lines = 9 },
+    @{ Path = 'src/native/src/threads.cpp'; Rule = 'network-in-native'
+        Expect = 'silent'; Lines = 5 },
+    @{ Path = 'src/native/src/scoped_privilege.cpp'; Rule = 'privileges-in-named-files'
+        Expect = 'silent'; Lines = 7 },
+    @{ Path = 'src/startup/src/startup.cpp'; Rule = 'privileges-in-named-files'
+        Expect = 'silent'; Lines = 7 },
+    @{ Path = 'src/native/src/devices.cpp'; Rule = 'no-max-path-buffers'
+        Expect = 'silent'; Lines = 5 },
+    @{ Path = 'src/ui_thread_bans/include/qi/ui_thread_bans.h'; Rule = 'network-in-native'
+        Expect = 'silent'; Lines = 5 },
+    @{ Path = 'src/snapshot/test/planted_exempt.cpp'; Rule = 'no-shared-temp-folder'
+        Expect = 'fires'; Lines = 16 },
+    @{ Path = 'test/support/src/scoped_temp_dir.cpp'; Rule = 'no-shared-temp-folder'
+        Expect = 'silent'; Lines = 16 },
     @{ Path = 'test/planted/planted_ignored.cpp'; Rule = 'threads-through-workers'; Expect = 'ignored'
         Lines = 6 }
 )
+
+# The rules that exclude tests, over the same calls in a component's test and in test\support.
+$testExempt = [ordered]@{
+    'network-in-native' = 4; 'child-processes-in-named-files' = 8; 'child-process-image-path' = 8
+    'process-opens-in-native' = 9; 'process-changes-in-named-files' = 10
+    'privileges-in-named-files' = 11; 'write-opens-refuse-links' = 12
+    'registry-writes-in-named-files' = 13; 'object-access-lists' = 14; 'no-max-path-buffers' = 15
+}
+foreach ($path in 'src/snapshot/test/planted_exempt.cpp', 'test/support/src/scoped_temp_dir.cpp') {
+    foreach ($rule in $testExempt.Keys) {
+        $semgrepCases += @{ Path = $path; Rule = $rule; Expect = 'silent'; Lines = $testExempt[$rule] }
+    }
+}
 
 # Runs a native command and returns its stdout and stderr lines together: CMake writes its
 # configure errors, which the configure patterns match, to stderr. Used by Invoke-Stage only.
@@ -279,6 +368,41 @@ try {
     Remove-Item -LiteralPath $extensionRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# Fuzz seeds: Assert-QiFuzzSeeds must fail an empty corpus while two builds hold generated seeds,
+# and Copy-QiFuzzSeeds must bring them in beside the committed one, and no other target's.
+$seedRoot = Join-Path ([System.IO.Path]::GetTempPath()) "qi-planted-seeds-$([guid]::NewGuid())"
+try {
+    foreach ($file in 'fuzz\planted\corpus\committed.bin', 'build\one\fuzz-seeds\planted\a.bin',
+        'build\two\fuzz-seeds\planted\a.bin', 'build\two\fuzz-seeds\planted\b.bin',
+        'build\two\fuzz-seeds\other\c.bin', 'build\three\bin\planted\d.bin') {
+        $path = Join-Path $seedRoot $file
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+        Set-Content -LiteralPath $path -Value 'planted'
+    }
+    $corpus = Join-Path $seedRoot 'corpus'
+    New-Item -ItemType Directory -Force -Path $corpus | Out-Null
+    $refusal = ''
+    try { Assert-QiFuzzSeeds $seedRoot 'planted' $corpus } catch { $refusal = $_.Exception.Message }
+    if ($refusal -notmatch '^planted starts without 3 generated seeds: ') {
+        $failures += "fuzz-seeds: expected an empty corpus to fail on 3 generated seeds; got '$refusal'"
+    } else {
+        Write-Host "planted fuzz-seeds: an empty corpus fails as planted; matched: $refusal"
+    }
+    $seeds = Copy-QiFuzzSeeds $seedRoot 'planted' $corpus
+    $names = @(Get-ChildItem -LiteralPath $corpus -File | Sort-Object Name | ForEach-Object { $_.Name }) -join ' '
+    if ($names -ne 'a.bin b.bin committed.bin' -or $seeds.Committed -ne 1 -or
+        $seeds.Generated -ne 3 -or $seeds.Corpus -ne 3) {
+        $failures += "fuzz-seeds: the corpus holds '$names' after the copy, counted as $seeds"
+    }
+    try {
+        Assert-QiFuzzSeeds $seedRoot 'planted' $corpus
+    } catch {
+        $failures += "fuzz-seeds: the filled corpus fails: $($_.Exception.Message)"
+    }
+} finally {
+    Remove-Item -LiteralPath $seedRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # Semgrep in a temporary directory outside the repository, with the repository's .semgrepignore
 # and the same targets check-semgrep.ps1 scans (forward-slash file paths, ignored directories
 # dropped), so the planted cases prove the rules' path filters on Windows.
@@ -348,11 +472,11 @@ foreach ($expected in $semgrepCases) {
         'silent' {
             $wrong = Test-Lines $controlHits $expected.Lines
             if ($hits.Count -gt 0) {
-                $failures += "${path}: $rule fired inside its excluded directory: $($hits -join ', ')"
+                $failures += "${path}: $rule fired in a file it excludes: $($hits -join ', ')"
             } elseif ($wrong) {
                 $failures += "${path}: $rule silent, but its control copy reports $wrong"
             } else {
-                Write-Host "planted ${path}: $rule silent (excluded directory); control fires: $($controlHits -join ', ')"
+                Write-Host "planted ${path}: $rule silent (excluded file); control fires: $($controlHits -join ', ')"
             }
         }
         'ignored' {
@@ -373,4 +497,4 @@ if ($failures.Count -gt 0) {
     $failures | ForEach-Object { Write-Host "FAIL planted $_" }
     exit 1
 }
-Write-Host "PASS planted: $($cases.Count) build cases, BinSkim, tool configuration, source extensions, $($semgrepCases.Count) Semgrep cases"
+Write-Host "PASS planted: $($cases.Count) build cases, BinSkim, tool configuration, source extensions, fuzz seeds, $($semgrepCases.Count) Semgrep cases"

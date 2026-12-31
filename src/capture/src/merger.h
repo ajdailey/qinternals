@@ -4,16 +4,16 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
-#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "command_line_reads.h"
 #include "container_processes.h"
 #include "event_names.h"
 #include "filter_passes.h"
@@ -47,9 +47,9 @@ struct MergeOptions {
   std::size_t max_filter_threads = kMaxFilterThreads;
   NameLimits names{};
   TrackerLimits processes{};
-  // The whole command line of a running process, for one the kernel's record cut; nullopt when it
-  // cannot be read. Called by ReadCommandLines.
-  std::function<std::optional<RunningCommandLine>(std::uint32_t pid)> read_command_line{};
+  // Reads the whole command line of a running process, for one the kernel's record cut. Null: none
+  // is read. Outlives the merger.
+  CommandLineReads* command_lines = nullptr;
   // Advance stores nothing until SetOpenKeys' names are settled.
   bool await_open_keys = false;
   // Its registry records until that read's end have no row.
@@ -112,10 +112,9 @@ class Merger {
   [[nodiscard]] std::optional<SettledKeys> TakeSettledKeys() noexcept {
     return std::exchange(settled_, std::nullopt);
   }
-  // Reads the whole command lines of at most `most` held records that have a cut one; whether more
-  // are waiting. A record stored before its turn keeps the cut one. Each read queries the process
-  // and can wait on its memory.
-  bool ReadCommandLines(std::size_t most);
+  // Gives the held records that have a cut command line the whole ones read since the last call. A
+  // record stored before its answer keeps the cut one.
+  void TakeCommandLines();
   // Stores the first `count` held records whatever their time; whether any is left. For the end of
   // a capture, once both channels are empty.
   [[nodiscard]] bool Flush(std::size_t count);
@@ -178,8 +177,10 @@ class Merger {
   std::uint64_t keys_differing_ = 0;         // KeyBlockCounts::differing.
   MergeCounters counters_;
   FilterPasses filter_passes_;
-  std::deque<std::uint32_t> cut_;  // Held records whose command line ReadCommandLines has to read.
-
+  // The held records whose command line is asked for, by slot, with the read's ticket: its lower
+  // half is the slot, its upper one the read's number, since a slot is used again.
+  std::unordered_map<std::uint32_t, std::uint64_t> asked_;
+  std::uint32_t reads_asked_ = 0;
   std::vector<std::uint64_t> addresses_;
 };
 

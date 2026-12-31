@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -76,7 +77,8 @@ class FakeLookup final : public NameLookup {
  public:
   explicit FakeLookup(bool open = true) : open_(open) {}
 
-  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& address) override {
+  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& address,
+                                              const std::stop_token& /*stop*/) override {
     std::unique_lock lock(mutex_);
     ++calls_;
     ++running_;
@@ -163,6 +165,126 @@ class Pending {
 
 [[nodiscard]] AddressName Named(const IpAddress& address) {
   return {.outcome = NameOutcome::kNamed, .name = NameOf(address)};
+}
+
+TEST(HostNameTest, AnAddressAndOtherCharactersAreNoHostName) {
+  for (const std::wstring_view name :
+       {L"mock.test", L"host-7.mock.test.", L"_mock._tcp.test", L"MOCKPC", L"7.mock.test",
+        L"192.0.2.1.test", L"xn--mock-abc.test"}) {
+    EXPECT_TRUE(IsHostName(name)) << std::wstring(name);
+  }
+  for (const std::wstring_view name :
+       {L"", L".", L"192.0.2.1", L"192.0.2.1.", L"192.0.2", L"3221225985", L"0xC0000201",
+        L"mock.0x1", L"2001:db8::1", L"[2001:db8::1]", L"mock test", L"mock.test:443",
+        L"mock.test (x)", L"mock\x202E.test", L"m\x00FC.test"}) {
+    EXPECT_FALSE(IsHostName(name)) << std::wstring(name);
+  }
+  EXPECT_TRUE(IsHostName(std::wstring(253, L'm')));
+  EXPECT_FALSE(IsHostName(std::wstring(254, L'm')));
+}
+
+TEST(HostNameTest, AnOwnNetworkNameHasLettersOfAnyLanguage) {
+  // Latin, combining accent, Greek, Hindi, Thai, Japanese, Chinese past U+FFFF, Arabic digits.
+  for (const std::wstring_view name :
+       {L"MOCK-PC", L"mock.test.", L"MOCK-\u00DC", L"MOCK-U\u0308.test", L"\u03A9mega",
+        L"\u0928\u093E\u092E", L"\u0E01\u0E31\u0E1A", L"\u30B5\u30FC\u30D0", L"\U00020000-1",
+        L"mock\u0661"}) {
+    EXPECT_TRUE(IsOwnNetworkName(name)) << std::wstring(name);
+  }
+  // An address in ASCII, Arabic and full-width digits, and with an accent; characters that are
+  // neither letter nor digit; a direction mark; an accent alone.
+  for (const std::wstring_view name :
+       {L"", L"192.0.2.1", L"\u0661\u0669\u0662.\u0660.\u0662.\u0661", L"192.0.2.\uFF11",
+        L"192.0.2.1\u0308", L"192.0.2.1\uFF0Em", L"mock test", L"mock\u3000test", L"mock\u202Etest",
+        L"mock\u00FC (x)", L"\u0308"}) {
+    EXPECT_FALSE(IsOwnNetworkName(name)) << std::wstring(name);
+  }
+}
+
+// Answers every address with `name`.
+class OneName final : public NameLookup {
+ public:
+  explicit OneName(std::wstring name) : name_(std::move(name)) {}
+  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& /*address*/,
+                                              const std::stop_token& /*stop*/) override {
+    return name_;
+  }
+
+ private:
+  std::wstring name_;
+};
+
+TEST(AddressNamesTest, AnAnswerThatIsNoHostNameIsNoName) {
+  test_support::RecordingLogSink log;
+  workers::Workers workers({}, log);
+  // The owner of the address's reverse zone answers with another address.
+  AddressNames names(workers, std::make_shared<OneName>(L"192.0.2.1"));
+  Pending pending;
+  static_cast<void>(pending.Start(workers, names, {TestNet(kLaterHost)}));
+  EXPECT_EQ(pending.Wait(),
+            (AddressAnswers{{TestNet(kLaterHost), AddressName{.outcome = NameOutcome::kNoName}}}));
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
+// A computer of the own network shows a name in its owner's language; the same answer from a public
+// address's reverse zone is refused, where such a name is written xn--.
+TEST(AddressNamesTest, OnlyTheOwnNetworkHasNamesOutsideAscii) {
+  const std::wstring name = L"MOCK-\u00DC";
+  test_support::RecordingLogSink log;
+  workers::Workers workers({}, log);
+  AddressNames names(workers, std::make_shared<OneName>(name));
+  const IpAddress own{.ipv6 = false, .bytes = {192, 168, 0, 7}};
+  Pending pending;
+  static_cast<void>(pending.Start(workers, names, {own, TestNet(kLaterHost)}));
+  const AddressAnswers answers = pending.Wait().value_or(AddressAnswers{});
+  ASSERT_EQ(answers.size(), 2U);
+  for (const auto& [address, answer] : answers) {
+    EXPECT_EQ(answer, address == own ? (AddressName{.outcome = NameOutcome::kNamed, .name = name})
+                                     : AddressName{.outcome = NameOutcome::kNoName});
+  }
+  workers.Shutdown(workers::Trigger::kRunEnd);
+}
+
+TEST(NameLookupByNetworkTest, OnlyAnOwnNetworkAddressGoesToTheLookupThatCanAskIt) {
+  NameLookupByNetwork lookup(std::make_unique<OneName>(L"own.test"),
+                             std::make_unique<OneName>(L"dns.test"));
+  const auto name_of = [&lookup](const IpAddress& address) {
+    return lookup.HostName(address, std::stop_token()).value_or(std::wstring());
+  };
+  EXPECT_EQ(name_of({.ipv6 = false, .bytes = {192, 168, 0, 7}}), L"own.test");
+  EXPECT_EQ(name_of({.ipv6 = true, .bytes = {0xFE, 0x80}}), L"own.test");
+  EXPECT_EQ(name_of(TestNet(1)), L"dns.test");
+  EXPECT_EQ(name_of({.ipv6 = false, .bytes = {100, 64, 0, 1}}), L"dns.test");
+  EXPECT_EQ(name_of({.ipv6 = true, .bytes = {0x20, 0x01, 0x0D, 0xB8}}), L"dns.test");
+}
+
+// Runs until its stop is requested.
+class UntilStopped final : public NameLookup {
+ public:
+  [[nodiscard]] Result<std::wstring> HostName(const IpAddress& /*address*/,
+                                              const std::stop_token& stop) override {
+    running_ = true;
+    static_cast<void>(WaitUntil([&stop] { return stop.stop_requested(); }));
+    return std::unexpected(Error::Win32(kHostNotFound, L"mock lookup"));
+  }
+  [[nodiscard]] bool running() const { return running_; }
+
+ private:
+  std::atomic<bool> running_ = false;
+};
+
+TEST(AddressNamesTest, TheShutdownStopsALookupThatCanBeCanceled) {
+  test_support::RecordingLogSink log;
+  const auto lookup = std::make_shared<UntilStopped>();
+  {
+    workers::Workers workers({}, log);
+    AddressNames names(workers, lookup, kBound);
+    Pending pending;
+    static_cast<void>(pending.Start(workers, names, {TestNet(1)}));
+    ASSERT_TRUE(WaitUntil([&lookup] { return lookup->running(); }));
+    workers.Shutdown(workers::Trigger::kCtrlC);
+  }
+  EXPECT_EQ(log.Count(L"still running"), 0U);
 }
 
 TEST(AddressNamesTest, AnswersAreKeptForTheRun) {

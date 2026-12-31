@@ -15,6 +15,7 @@
 #include "qi/capture/capture_sessions.h"
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/event.h"
+#include "qi/capture/header_processes.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/record_channel.h"
 #include "qi/common/error.h"
@@ -249,6 +250,7 @@ bool CaptureSessions::Shared::FinishStop(Draining draining) noexcept {
     draining.kernel.reset();
     if (lock.owns_lock()) {
       ReportLossesLocked();
+      ReportHeadersLocked();
     }
     // The result before the state: a Stop that finds kStopped returns it.
     last_drained.store(drained);
@@ -333,6 +335,19 @@ void CaptureSessions::Shared::ReportLossesLocked() noexcept {
     static_cast<void>(LossesLocked());
   } catch (...) {
     return;  // Out of memory in a WARN: the counts stay readable.
+  }
+}
+
+void CaptureSessions::Shared::ReportHeadersLocked() noexcept {
+  try {
+    const std::shared_ptr<HeaderProcesses> counted = std::exchange(headers, nullptr);
+    const std::wstring text = counted ? counted->Text() : std::wstring();
+    if (!text.empty() && log->Enabled(LogLevel::kInfo)) {
+      log->Write(LogLevel::kInfo, L"capture",
+                 L"events logged by the process they name / by System / by another: " + text);
+    }
+  } catch (...) {
+    return;  // Out of memory: the capture is not changed by it.
   }
 }
 

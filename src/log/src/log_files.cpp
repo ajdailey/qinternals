@@ -23,16 +23,18 @@ class NativeLogFile final : public LogFile {
 
 }  // namespace
 
-Result<std::unique_ptr<LogFile>> NativeLogFiles::Open(const std::wstring& path) {
-  Result<native::AppendFile> file = native::AppendFile::Open(path);
+Result<std::unique_ptr<LogFile>> NativeLogFiles::Open(const native::HeldDirectory& folder,
+                                                      std::wstring_view name) {
+  Result<native::AppendFile> file = native::AppendFile::Open(folder, name);
   if (!file) {
     return std::unexpected(file.error());
   }
   return std::make_unique<NativeLogFile>(*std::move(file));
 }
 
-Result<void> NativeLogFiles::Move(const std::wstring& from, const std::wstring& to) {
-  return native::MoveFileReplacing(from, to);
+Result<void> NativeLogFiles::Move(const native::HeldDirectory& folder,
+                                  const native::NameChange& names) {
+  return native::RenameReplacing(folder, names);
 }
 
 }  // namespace qi::log

@@ -58,7 +58,7 @@ constexpr std::size_t kMaxKeyText = 40;           // An age of 8 digits.
 }
 
 // Deletes the PDB of the <name>\<key> folders of `cache`, and the folders left empty. Each level is
-// held as it is read, so no name below the cache folder can be swapped meanwhile.
+// held as it is read, and a file is deleted through its folder's handle.
 void ClearName(std::wstring_view cache, std::wstring_view name, CacheCleared& cleared) {
   const std::wstring path = Joined(cache, name);
   {
@@ -82,9 +82,8 @@ void ClearName(std::wstring_view cache, std::wstring_view name, CacheCleared& cl
         if (!key_folder) {
           continue;
         }
-        const std::wstring file = key_folder->Child(name);
-        if (native::QueryPathKind(file) == native::PathKind::kFile) {
-          ++(native::DeleteFileAt(file) ? cleared.removed : cleared.kept);
+        if (native::QueryPathKind(key_folder->Child(name)) == native::PathKind::kFile) {
+          ++(native::RemoveFile(*key_folder, name) ? cleared.removed : cleared.kept);
         }
       }
       // A folder that still holds a file stays.

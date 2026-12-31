@@ -30,7 +30,8 @@ zeros.
 | `threads.h` | Thread names, listing, start modules, priority, waits and termination, kernel events. Only `src/workers` starts threads |
 | `stack_capture.h` | Another thread's stack ([below](#stack-capture)) |
 | `console_control.h` | Console control events; the handler's destructor waits for running handler calls |
-| `console_output.h` | Text to a console, or UTF-8 to a file or pipe |
+| `console_output.h` | Text to a console, or UTF-8 to a file or pipe ([below](#standard-streams)) |
+| `character_kind.h` | Whether a character is a letter, a mark or a digit of any script (`icu.dll`, loaded on first use) |
 | `text.h` | UTF-8 conversion, strict or with U+FFFD for invalid input, ordinal comparison without case, and the invariant upper-case table of every UTF-16 code unit |
 | `processes.h` | Process list, system counters, `ProcessHandle` and `QueryNtImagePath`, the NT path of the file the kernel created a process from. `AccountNameOfSid` can block on a domain controller |
 | `process_command_line.h` | A running process's command line, through a `ProcessHandle` |
@@ -50,6 +51,7 @@ zeros.
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
 | `compression.h` | `Compressor` and `Decompressor`: XPRESS with Huffman coding through the Compression API's buffer mode (a load-time `cabinet` import, documented since Windows 8, no probe). `Decompress` writes into a buffer of the size the caller expects and refuses any other. Damaged input can give other bytes without an error: compare a hash first |
 | `sha256.h` | `DigestOf`: the SHA-256 of bytes in memory |
+| `known_folder.h` | The user's local application data folder ([below](#files-and-folders)) |
 | `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
@@ -209,17 +211,40 @@ Files and folders refuse only name-surrogate reparse tags (junction, symbolic li
 the rule in `IsLinkReparseTag`. Another tag, such as a OneDrive placeholder, is used in place (not
 verified on a OneDrive folder).
 
+- A call that takes a `HeldDirectory` and a name opens, creates, renames or deletes that name relative
+  to the folder's handle (`NtCreateFile`, `NtSetInformationFile`). No path is resolved, so a folder
+  that was renamed, replaced or made a mount point after it was opened leads nowhere else. A name with
+  a separator or a colon is `ERROR_INVALID_NAME`. Use these calls for every file in the settings and
+  log folders; a held folder does not make a path below it safe.
+- An open does not wait for a program that holds an opportunistic lock and does not give it back: it
+  is tried 10 times 25 ms apart (`FILE_COMPLETE_IF_OPLOCKED`), then fails with
+  `ERROR_SHARING_VIOLATION`. A lock taken between the look at a rename's target and the rename can
+  still hold the rename.
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
-- `ReplacingFile` writes a temporary file in parts, flushes it and moves it over the target; the
-  move is tried 10 times 25 ms apart on a sharing violation or access denied. It flushes every
+- `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target; the
+  rename is tried 10 times 25 ms apart on a sharing violation or access denied. `Commit` fails with
+  `ERROR_SHARING_VIOLATION` when another program has the target open or mapped as an image, and with
+  `ERROR_ACCESS_DENIED` when the user may not replace it. A handle for the attributes alone and a
+  mapped image take no part in the share check, so only the rename finds them (a mapped data view
+  does not stop it): when it is denied
+  although the target, a writable file, opened with `DELETE` access, the target is in use. It flushes every
   16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
-  before each try. The temporary file, `<path>.<pid>.tmp`, is created new, never written through a
-  link, and deleted when the object goes without a move; a process ended first leaves it. The delete
-  has the move's tries, about 280 ms in all (measured on 26300) and not ended by a stop, which fits
-  the shutdown's 3 s join bound. A file that stays is one WARN with its name in the `LogSink` given to `Create`.
-  `WriteFileReplacing` is one write of it, without a log.
-- `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it moves the file to
+  before each try.
+- `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes
+  the temporary file through handles. A folder that this user may add files to but not list is held with
+  `FILE_ADD_FILE` instead of `FILE_LIST_DIRECTORY`. A path to a device is `ERROR_INVALID_NAME`, and so is any
+  other `\\.\` path without a drive letter: a volume is named `\\?\Volume{<GUID>}\`. The
+  file, `<name>.<8 random hexadecimal digits>.tmp`, is created
+  new and shared with nobody; a name that is taken is left alone and another is drawn. It is deleted
+  when the object goes without a commit; a process ended first leaves it. A file that stays is one
+  WARN with its name in `ReplacingOptions::log`, or in the log given to `Discard`. `WriteFileReplacing` is one write of it, without a log.
+- `Readers::kUserAndAdministrators` gives the file, from its creation, an access list of its own: this
+  user, the Administrators group and SYSTEM. When every allow entry of the file it replaces is for one
+  of these, the file gets that list instead, which admits the same accounts or fewer. A volume without
+  access lists takes the file without one. With a list on a server the entry `OWNER RIGHTS` is added,
+  since the server can know the user under another SID (assumed, not run).
+- `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it renames the file to
   the first free name of `<name> (2)<extension>` to `(999)`, never over an existing file, and returns
   the path. When no name is free or that move fails too, it deletes the file and returns the
   replace's error.
@@ -236,21 +261,25 @@ verified on a OneDrive folder).
 | `ERROR_ALREADY_EXISTS`: the temporary file is free, the target stands | The replace again, then the free names |
 | `ERROR_ACCESS_DENIED` | The free names |
 
-- A file kept under its temporary name is deleted by the next `Create` for the same target in a
-  process with the same PID, the same process included.
-- `CheckReplaceable` finds a target that is read-only or that another program has open, with the
-  same tries as the move. It opens the target without sharing: `MoveFileExW` fails with
+- `ReplacingFile::Space` gives the free and total bytes of the target's volume, within the user's
+  quota.
+- `ReplacingFile::CheckTarget` finds a target that is read-only or that another program has open to
+  read, write or delete it, with the same tries as the rename. It opens the target without sharing: `MoveFileExW` fails with
   `ERROR_ACCESS_DENIED` beside a reader that shares delete access too (measured on 26300, NTFS). A
   program that opens the target after the check still makes the replace fail.
 - `HeldDirectory` holds a folder open without delete sharing. `Open` does not follow a reparse point
   and checks the final path; `FinalPath::kFollow` follows a junction, for the executable's own
   folder. `CreateOwnerOnly` creates the folder owner-only, owned by the token's user, with the DACL
-  set on the held handle. It refuses an existing folder of another owner than that user, SYSTEM or
+  set on the held handle. The set changes the folder alone, never what it holds or a link in it
+  names. `OpenIn` opens a folder in a held one, creating it if asked. `CreateOwnerOnly` refuses an existing folder of another owner than that user, SYSTEM or
   the Administrators group.
 
-While held, the folder and the folders above it refuse rename and delete. This protects against
-other users and lower-integrity processes; a process of the same user can still redirect the folder
-(a mount point set on it once emptied).
+While held, the folder and the folders above it refuse rename and delete. A process of the same user
+can still make an empty held folder a mount point, so names in it are used through its handle only.
+
+`LocalAppDataFolder` reads the user's local application data folder from Windows
+(`SHGetKnownFolderPath`, loaded from System32 at the call), not from `%LOCALAPPDATA%`. The user's own
+registry can move that folder.
 
 `OnLocalDrive` accepts `X:\...`, with or without `\\?\`, and `\\?\Volume{...}\...`, on a root
 `GetDriveTypeW` calls fixed, removable, CD-ROM or RAM disk. Every other form is refused unread: Windows reaches a
@@ -271,6 +300,18 @@ identity is on a volume `OpenFile::EntryPlaceIds` marks.
 `IsAtOrUnder` and `PathIsAtOrUnder` compare final paths by whole components, with no answer for a
 DOS name against a volume GUID name. Final paths compare in one form: `\\?\` dropped, `\\?\UNC\` as
 `\\`, `\\?\Volume{guid}\` kept for a volume without a drive letter.
+
+## Standard streams
+
+`WriteStandardLine` writes a line that can hold text QInternals did not choose:
+
+| `LineKind` | Console | File or pipe |
+|---|---|---|
+| `kText` | Hidden characters as marks (`VisibleText`, `common`) | The same |
+| `kCsv` | The same | Exact |
+
+`WriteStandard` writes its text as given, for a line that is already clean. An unpaired surrogate
+becomes U+FFFD in a file or pipe: a file name can hold one, and it must not end the output.
 
 ## Signatures
 
@@ -294,6 +335,14 @@ an MD2 or MD4 hash is refused (`WTD_DISABLE_MD2_MD4`).
   older driver packages use. A search that finds no catalog therefore hashes the
   file twice.
 - Of several catalogs the first that verifies decides, else the first whose signature names a signer.
+- A certificate chain must end in a root the machine trusts. Windows also accepts the roots of the
+  current user, a store any program of the user can write, so `AddChain` (`signature_chain.h`) asks
+  the machine's chain engine (`HCCE_LOCAL_MACHINE`) for the root of each chain, the time stamp's too. A
+  root it does not trust sets `kChainUntrustedRoot`, and `kTrustUntrustedRoot` in place of code 0. The
+  roots of a domain's policy and of an enterprise are in the machine's stores and stay trusted.
+- `RootErrors` judges that root at the time `WinVerifyTrust` checked the signer (`sftVerifyAsOf`).
+  Windows distrusts some expired roots from a date on, and a file stamped before it stays valid. No
+  time makes a root trusted that is not in the machine's stores.
 - For a file without a signature, a catalog search that does not reach its end fails the call, unless
   it has found a signer.
 
@@ -310,7 +359,7 @@ The mode decides what goes to the network:
 
 | `RevocationMode` | Network |
 |---|---|
-| `kOnline` | Windows asks the servers the certificates name for revocation data, and downloads an issuer certificate the signature lacks |
+| `kOnline` | Windows asks the servers the certificates name for revocation data, and downloads an issuer certificate the signature lacks. It can also download an update of the trusted roots from Microsoft |
 | `kCacheOnly` | No request (`WTD_CACHE_ONLY_URL_RETRIEVAL`; measured on 26300) |
 
 The call cannot be interrupted. Online it can wait 40 s or more for servers that do not answer, so
@@ -321,7 +370,7 @@ context of its own, which takes about 0.1 ms.
 
 `ReadEndpointTable` reads one of four tables: `GetExtendedTcpTable` with `TCP_TABLE_OWNER_MODULE_ALL`
 or `GetExtendedUdpTable` with `UDP_TABLE_OWNER_MODULE`, for IPv4 or IPv6. These calls, the owner
-lookups and `GetNameInfoW` are documented: static imports, no probe.
+lookups, `GetNameInfoW` and `DnsQueryEx` are documented: static imports, no probe.
 
 - The buffer is a `std::vector<std::byte>`, whose allocation meets the rows' alignment
   (`static_assert`). On `ERROR_INSUFFICIENT_BUFFER` it grows to the size the call reports plus an
@@ -331,9 +380,21 @@ lookups and `GetNameInfoW` are documented: static imports, no probe.
   header, or whose row count passes its end, fails with `ERROR_INVALID_DATA`.
 - `ReadOwnerModule` rebuilds the row with its `OwningModuleInfo` and calls `GetOwnerModuleFrom*Entry`
   (`TCPIP_OWNER_MODULE_INFO_BASIC`). The two names must end inside the buffer.
-- `LookUpHostName` (`NI_NAMEREQD`) can send a DNS request and cannot be canceled; `PortServiceName`
-  passes no host buffer, so it reads the local services database only (assumed: not measured). Both
-  need a started `Winsock`.
+- `LookUpHostName` (`NI_NAMEREQD`) cannot be canceled and can send a NetBIOS request to the address
+  itself, so callers use it for own-network addresses only. `PortServiceName` passes no host buffer,
+  so it reads the local services database only (assumed: not measured). Both need a started
+  `Winsock`.
+- `QueryDnsHostName` sends one PTR query through `DnsQueryEx` and waits for its callback, a bound or a
+  stop token. After `DnsCancelQuery` it still waits for the callback, since the query writes to the
+  caller's frame until then. Its options:
+
+| Option | Effect |
+|---|---|
+| `DNS_QUERY_NO_NETBT` | No NetBIOS (Documented) |
+| `DNS_QUERY_NO_MULTICAST` | No LLMNR or mDNS (assumed from the name: Microsoft lists the value without a description) |
+| `DNS_QUERY_TREAT_AS_FQDN` | No DNS suffix of this computer is added (Documented) |
+| `DNS_QUERY_DISABLE_IDN_ENCODING` | An `xn--` name is treated as ASCII (Documented); that the answer keeps it is not measured |
+| `DNS_QUERY_NO_HOSTS_FILE` not set | The hosts file is read (Documented); that its entries answer a PTR query is not measured |
 
 ## System totals
 
@@ -471,7 +532,8 @@ The first use of any undocumented interface resolves all of them from `ntdll` wi
 `src/nt/ntdll.h` are written from the System Informer NT headers (phnt, MIT, license in
 `src/nt/LICENSE-phnt.txt`), only those in use. A query whose result varies in size runs through
 `nt::QueryGrowing`, which grows a `std::vector<std::byte>` on `STATUS_INFO_LENGTH_MISMATCH`,
-`STATUS_BUFFER_OVERFLOW` or `STATUS_BUFFER_TOO_SMALL` up to 64 MiB. Results are copied out with
+`STATUS_BUFFER_OVERFLOW` or `STATUS_BUFFER_TOO_SMALL` up to 64 MiB (256 MiB for the system handle
+table). Results are copied out with
 `nt::ReadAt` and `nt::StringInBuffer`, which check bounds and need no alignment.
 
 ### Probes
@@ -586,14 +648,16 @@ system with more than 64 logical processors the per-processor counters cover one
 ### Reading another process
 
 The loader readers read through `RemoteMemory` (`src/remote_memory.h`): `ProcessRemoteMemory`
-calls `ReadProcessMemory`, `BufferRemoteMemory` serves a byte buffer to the tests and the
+calls `ReadProcessMemory` through the `SystemCalls` (`system_calls.h`) its caller gives, which can
+end a read that does not return ([workers README](../workers/README.md#reads-of-other-processes));
+`BufferRemoteMemory` serves a byte buffer to the tests and the
 `loader_walk` fuzz target. `layouts::ReadLoaderList` walks `InLoadOrderModuleList` from a PEB and
 reports where the walk ended (`LoaderWalkEnd`), never a hang:
 
 | End | When |
 |---|---|
 | `kComplete` | Back at the head, whose Blink names the last entry |
-| `kTooLong` | The link cap reached (`kMaxLoaderEntries`, 16,384, for `ReadLoaderLists`) |
+| `kTooLong` | The link cap reached (`kMaxLoaderEntries`, 16,384, for `ReadLoaderLists`), or 8 MiB of names: 500 modules with paths of 200 characters have 0.2 MiB |
 | `kCycle` | A link to an entry already decoded |
 | `kChanged` | A link of 0, an entry or name that cannot be read, or a Blink that does not name the entry before it: the walk takes no loader lock |
 
@@ -601,7 +665,9 @@ reports where the walk ended (`LoaderWalkEnd`), never a hang:
 (`CheckedWow64Rows`), each once more when it ended `kChanged`, and `PEB.ImageBaseAddress`
 (`LoaderLists::image_base`). `ReadMappedRegions` walks
 `VirtualQueryEx` on a `PROCESS_QUERY_LIMITED_INFORMATION` handle, one entry per image or mapped
-allocation, named by `GetMappedFileNameW`. `ReadKernelDrivers` fails with
+allocation, named by `GetMappedFileNameW`, up to 262,144 allocations and 64 MiB of names a process
+(`RegionLimits`; a browser has some 5,000 with 1 MiB); past either the list is marked `cut`.
+`ReadKernelDrivers` fails with
 `ERROR_PRIVILEGE_NOT_HELD` when every base is 0 (withheld from a token without administrator
 rights; measured on 26300), and names only drivers with a nonzero base: the lookup by base would
 give a 0 base whichever driver it meets first.
@@ -630,11 +696,14 @@ The executable is `qi_native_test` where the area names no other.
 | Owners, token state | Owner failure values and handle counts; a scope restores the state it found |
 | `KitsFeedbackTest`, `LocalMachineRedirectTest` | The setting in a private hive: absent, 0, 1, other types, the second key alone. The redirect hides both keys and restores `HKLM`, for another thread and after an exception too |
 | `CallHidingFeedbackTest` | With a mock in place of `SymInitializeW`: the redirect is on during the call and off after it, also when the call fails; when the redirect cannot be set, the call never runs |
+| `HeldNamesTest` | A held folder that is made a mount point leads no call outside it; the owner-only repair changes the folder alone; a new file's access list and whose it takes over; an open of a locked file ends |
 | `PinnedFileTest` | Another content and a link to the right content are refused; a held file cannot be written, replaced, renamed or deleted; a file open for writing is refused |
 | `DevicesTest` (`native-access`) | The Windows folder's volume listed, fixed |
 | `FileIdentityTest` | With `FileIdInfo` failing as on FAT32, a FAT32 volume's ID is the volume serial and file index; an NTFS volume, a failed file system read, a failed `GetFileInformationByHandle` and another `FileIdInfo` error give an error |
-| `OpenFileTest` | Opened with read sharing alone, a file cannot be renamed and another reader still opens it; a replaced file is read as it was opened; a write by another program shows in a second identity, one of the same size with its last write time set back too; a pipe server can only identify the reader |
+| `OpenFileTest` | Opened with read sharing alone, a file cannot be renamed and another reader still opens it; a replaced file is read as it was opened; a write by another program shows in a second identity, one of the same size with its last write time set back too; a pipe server can only identify the reader; the final path as an NT device path |
 | `CatalogSearchTest`, `DecidingSignatureTest` | Over fake searches: SHA-1 after SHA-256, the catalog that decides among several, a search that fails part way; which of the file's own results are searched for, and that only a catalog that verifies replaces one |
+| `SignatureChainTest` | A chain whose root the machine does not trust, made by a chain engine with that root alone: the code of an untrusted root in place of 0, at any time, any other code kept; an expired root judged at its signer's time |
+| `ConsoleOutputTest` | Into a file as stdout: a lone surrogate replaced and the output going on, exact CSV, marked text; marks in every line for a console |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
 | Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, and leaves nothing without one or after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
@@ -648,6 +717,9 @@ The executable is `qi_native_test` where the area names no other.
 | `EndpointDecodersTest` | Each family's row, no rows, a reply shorter than its header, a row count past the reply, bytes past the last row |
 | `EtwCallsTest` | What `OpenRealTimeTrace` asks of `OpenTraceW`: raw event times, and the caller's sink |
 | `EtwStackTest` | The match id and the addresses of a 64-bit and a 32-bit item, of a cut one and of one past the bound; no item, and an item of another type; the bytes of the stack filter |
+| `CharacterKindTest` | Letters, marks and digits of several scripts; punctuation, symbols and hidden characters are neither |
+| `ReverseNameTest`, `DnsNameTest` | The PTR name of an IPv4, IPv4-mapped and IPv6 address; a lookup already stopped sends no query |
+| `DnsNamesOnlineTest` (`online`) | A name over IPv4 and IPv6; an address without one ends before the bound; a query given up at a bound of 0 |
 | `EndpointsTest` | 1,000 loopback listeners of this process in one IPv4 TCP table read from a 64-byte first buffer; the owner module of a listener; a UDP socket; the service names of ports 80/TCP and 53/UDP |
 | `ProcessesTest`, services, system information | Queries against documented calls on this process and system |
 | `DiskCountersTest` | Over scripted disks: a disk failing every read left out without a listing, the listing again after `kDiskRelist`, a failed listing returned and retried on the next read |
@@ -659,7 +731,7 @@ The executable is `qi_native_test` where the area names no other.
 | Probe report (`native-access`) | Every probe is available on a build in `kVerifiedBuilds`; prints the report |
 | `SystemLayoutTest` (`native-access`) | The class 5 check refuses each offset moved by 8 bytes, naming the field. The decoder's 32-bit check refuses the shifted parent when any process on the host runs outside session 0, otherwise the Toolhelp32 comparison does |
 | `SuspendedProcessTest` (`native-access`) | The suspended state read from this build's thread records |
-| `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list; the file mapped at a base, and none at 0 |
+| `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list; the file mapped at a base, and none at 0; a region walk cut at its limits |
 | `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first; `FatVolumeTest`: on a FAT32 VHD that diskpart makes and detaches, a file's ID is the same through its path and an open handle, and is its file index where `FileIdInfo` fails there (skipped where it reads) |
 
 `qi_native_testing` (`testing/include`, sources in `src/testing`) holds the test fixtures:

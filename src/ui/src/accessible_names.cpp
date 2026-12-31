@@ -20,6 +20,7 @@
 #include <string>
 #include <utility>
 
+#include "qi/common/visible_text.h"
 #include "qi/ui_native/list_rows.h"
 
 namespace qi::ui {
@@ -59,7 +60,7 @@ class RowDescriptions final
       return S_OK;  // The list itself, or an id that names no row.
     }
     try {
-      const std::wstring text = describe_(*row);
+      const std::wstring text = VisibleText(describe_(*row));
       if (!text.empty()) {
         const HRESULT made = InitVariantFromString(text.c_str(), answer);
         *found = SUCCEEDED(made) ? TRUE : FALSE;

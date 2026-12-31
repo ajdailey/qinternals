@@ -71,6 +71,7 @@ struct Counting<Kind>::State {
     std::chrono::system_clock::time_point since{};
     std::optional<Error> error;
     std::uint64_t lost = 0;
+    bool undecoded_logged = false;
     std::shared_ptr<Counters> counters;
     std::shared_ptr<FailureSlot> failure;
     std::shared_ptr<const typename Kind::Table> table;
@@ -140,9 +141,20 @@ struct Counting<Kind>::State {
           attempt->lost = *lost;
         }
         attempt->table = attempt->counters->Publish(source->Clock());
+        SetUndecoded(*attempt, attempt->run->Undecoded());
       }
     }
     return attempt->Now();
+  }
+
+  // Unavailable while no event could be decoded, counting again once one is.
+  void SetUndecoded(Attempt& running, std::optional<Error> error) const {
+    if (error && !running.undecoded_logged) {
+      running.undecoded_logged = true;
+      LogUnavailable(*error);
+    }
+    running.status = error ? CounterStatus::kUnavailable : CounterStatus::kCounting;
+    running.error = std::move(error);
   }
 
   // The current attempt's state as last published, for a subscriber joining it.
@@ -179,6 +191,10 @@ struct Counting<Kind>::State {
     failed.status = CounterStatus::kUnavailable;
     failed.error = error;
     failed.table.reset();
+    LogUnavailable(error);
+  }
+
+  void LogUnavailable(const Error& error) const {
     log->Write(LogLevel::kWarn, kComponent,
                std::wstring(Kind::kName) + L" unavailable: " + error.ToString());
   }

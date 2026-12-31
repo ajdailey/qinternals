@@ -4,8 +4,10 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -18,9 +20,13 @@
 #include "qi/capture/event_store.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/qic_writer.h"
+#include "qi/common/error.h"
 #include "qi/common/expected.h"
 #include "qi/common/file_extension.h"
+#include "qi/common/log_sink.h"
 #include "qi/common/version.h"
+#include "qi/native/files.h"
+#include "qi/native/replacing_file.h"
 #include "qi/native/system_info.h"
 #include "qi/native/windows_build.h"
 #include "qi/paths/path_map.h"
@@ -66,6 +72,65 @@ template <typename File>
     return std::unexpected(file.error());
   }
   return ExportedFile{.rows = file->rows, .path = std::move(file->path), .held = file->held};
+}
+
+// Whether writing the rows to another file would help after `error`, one of a file.
+[[nodiscard]] bool IsLost(const Error& error) noexcept {
+  constexpr std::uint32_t kQuotaExceeded = 1295;  // ERROR_DISK_QUOTA_EXCEEDED
+  constexpr std::uint32_t kHandleDiskFull = 39;   // ERROR_HANDLE_DISK_FULL
+  constexpr std::uint32_t kDiskFull = 112;        // ERROR_DISK_FULL
+  // kErrorFileTooLarge: the space CsvExporter leaves free, or the volume's limit on a file.
+  return error.code() != kErrorCancelled && error.code() != kHandleDiskFull &&
+         error.code() != kDiskFull && error.code() != kQuotaExceeded &&
+         error.code() != kErrorFileTooLarge;
+}
+
+// How a file is written: the rows, where to, and who asks.
+struct Saving {
+  const capture::StoreView* rows = nullptr;
+  const std::wstring* path = nullptr;
+  const native::ReplacingOptions* options = nullptr;
+  const std::stop_token* stop = nullptr;
+  const std::function<void(std::uint64_t written, std::uint64_t total)>* progress = nullptr;
+};
+
+template <typename Writer>
+[[nodiscard]] Result<ExportedFile> WriteNew(const Writer& writer, const Saving& saving) {
+  Result<native::ReplacingFile> file = native::ReplacingFile::Create(*saving.path, *saving.options);
+  if (!file) {
+    return std::unexpected(file.error());
+  }
+  return Exported(writer.Write(*saving.rows, *std::move(file), *saving.stop, *saving.progress));
+}
+
+// Writes with `writer`, a CsvExporter or a QicWriter, as SaveCapture describes.
+template <typename Writer>
+[[nodiscard]] Result<ExportedFile> WriteWith(const Writer& writer, const Saving& saving,
+                                             std::optional<native::ReplacingFile> reserved) {
+  if (!reserved) {
+    return WriteNew(writer, saving);
+  }
+  const std::shared_ptr<const bool> file_failed = reserved->failed();
+  Result<ExportedFile> held =
+      Exported(writer.Write(*saving.rows, *std::move(reserved), *saving.stop, *saving.progress));
+  // An error of the rows or of the compressor would come again.
+  if (held || !*file_failed || !IsLost(held.error())) {
+    return held;
+  }
+  const std::wstring first = held.error().ToString();
+  if (saving.options->log != nullptr) {
+    saving.options->log->Write(
+        LogLevel::kWarn, L"capture",
+        L"the file made at the start failed, a new one is written: " + first);
+  }
+  Result<ExportedFile> again = WriteNew(writer, saving);
+  if (again || !IsLost(again.error())) {
+    return again;
+  }
+  constexpr std::uint32_t kWriteFault = 29;  // ERROR_WRITE_FAULT
+  return std::unexpected(Error::Win32(
+      kWriteFault,
+      std::format(L"{}; the file made at the start: {}", again.error().ToString(), first)));
 }
 
 }  // namespace
@@ -121,8 +186,30 @@ PathText PathTextOf(const capture::PathNames& names) {
   return [map](std::wstring_view nt_path) { return map->ToDisplay(nt_path); };
 }
 
+Result<std::optional<ReservedFile>> ReserveFile(const std::wstring& path,
+                                                const native::ReplacingOptions& options) {
+  if (path.empty()) {
+    return std::nullopt;
+  }
+  // Before the create, which takes the folder of the path: a folder can end in a separator.
+  const Result<native::PathKind> kind = native::QueryPathKind(path);
+  if (kind && *kind == native::PathKind::kDirectory) {
+    return std::unexpected(Error::Win32(kErrorDirectoryNotSupported, path));
+  }
+  Result<native::ReplacingFile> file = native::ReplacingFile::Create(path, options);
+  if (!file) {
+    return std::unexpected(file.error());
+  }
+  if (const Result<void> replaceable = file->CheckTarget(); !replaceable) {
+    return std::unexpected(replaceable.error());
+  }
+  return ReservedFile{.path = path, .file = *std::move(file)};
+}
+
 Result<ExportedFile> SaveCapture(
-    const SavedCapture& saved, const std::wstring& path, LogSink* log, const std::stop_token& stop,
+    const SavedCapture& saved, const std::wstring& path,
+    std::optional<native::ReplacingFile> reserved, const native::ReplacingOptions& options,
+    const std::stop_token& stop,
     const std::function<void(std::uint64_t written, std::uint64_t total)>& progress) {
   capture::CaptureFacts facts = saved.facts;
   if (!saved.loaded) {
@@ -130,17 +217,24 @@ Result<ExportedFile> SaveCapture(
     facts.architecture = OsArchitecture();
     facts.offset_minutes = native::LocalTimeAt(facts.clock.system_time).offset_minutes;
   }
+  const Saving saving{.rows = &saved.rows,
+                      .path = &path,
+                      .options = &options,
+                      .stop = &stop,
+                      .progress = &progress};
   if (HasExtension(path, L".qic")) {
     facts.writer = kVersionParts;
-    return Exported(capture::QicWriter(std::move(facts), saved.names, log)
-                        .Write(saved.rows, path, stop, progress));
+    return WriteWith(capture::QicWriter(std::move(facts), saved.names, options.log), saving,
+                     std::move(reserved));
   }
-  return Exported(capture::CsvExporter({.clock = facts.clock,
-                                        .offset_minutes = facts.offset_minutes,
-                                        .stacks = facts.stacks,
-                                        .path_text = saved.path_text},
-                                       log)
-                      .Write(saved.rows, path, stop, progress));
+  return WriteWith(
+      capture::CsvExporter({.clock = facts.clock,
+                            .offset_minutes = facts.offset_minutes,
+                            .stacks = facts.stacks,
+                            .path_text = saved.path_text},
+                           options.log,
+                           saved.loaded ? std::optional(capture::CsvSpaceLimits{}) : std::nullopt),
+      saving, std::move(reserved));
 }
 
 }  // namespace qi::services::detail

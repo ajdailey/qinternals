@@ -37,6 +37,7 @@ class ProcessFileCheck {
   struct ImageFinding {
     std::optional<std::wstring> differs;
     std::wstring reason;
+    bool partly = false;  // Mappings of the file were left out (ImageMemory::left_out).
   };
 
   explicit ProcessFileCheck(FileSource& files) noexcept : files_(&files) {}
@@ -63,14 +64,16 @@ class ProcessFileCheck {
   // decides, a mapping of the file that cannot be read included (SourceFile::
   // CompareImage); else a failure is the reason. When every mapping of the file was unmapped
   // (kErrorMappingUnmapped) or there is none, and the base the PEB names cannot be compared either,
-  // the process runs no image of its file: a difference.
+  // the process runs no image of its file: a difference. Not so after a read that was given up
+  // (workers::WasGivenUp), which says nothing about the image: its error is the reason.
   [[nodiscard]] ImageFinding CompareImages(const OpenedFile& opened, const ProcessKey& process,
                                            const std::wstring& path,
                                            const std::stop_token& stop) const;
 
   // `done` of a request for a process's image, given `finding` with every signature it gets:
-  // kImageDiffers in place of the verdict where the image differs, else the reason in
-  // Signature::image. The facts of the file itself stay as they are kept or shared.
+  // kImageDiffers in place of the verdict where the image differs, kPartlyCompared in place of one
+  // that trusts the file where mappings were left out, else the reason in Signature::image. The
+  // facts of the file itself stay as they are kept or shared.
   [[nodiscard]] static FileFactsDone WithFinding(FileFactsDone done, ImageFinding finding);
 
  private:

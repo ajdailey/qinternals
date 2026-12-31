@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "event_names.h"
+#include "front_list.h"
 #include "name_table.h"
 #include "qi/capture/key_block_names.h"
 
@@ -21,7 +22,7 @@ namespace {
 }
 
 // How many of `lives` were created by `time`.
-[[nodiscard]] std::size_t CreatedBy(const std::vector<BlockNames::Life>& lives, std::int64_t time) {
+[[nodiscard]] std::size_t CreatedBy(const FrontList<BlockNames::Life>& lives, std::int64_t time) {
   return static_cast<std::size_t>(
       std::ranges::upper_bound(lives, time, {}, &BlockNames::Life::created) - lives.begin());
 }
@@ -45,17 +46,19 @@ bool BlockNames::Add(std::uint64_t block, Life life) {
   Lives& lives = known->second;
   // The lives over before anything still asked for.
   while (CreatedBy(lives, pruned_) > 1) {
-    Remove(lives, 0);
+    RemoveFirst(lives);
   }
-  lives.insert(lives.begin() + static_cast<std::ptrdiff_t>(CreatedBy(lives, life.created)),
-               std::move(life));
+  ++places_;
+  const auto after = static_cast<std::ptrdiff_t>(CreatedBy(lives, life.created));
+  lives.Insert(lives.begin() + after, std::move(life));
   return true;
 }
 
-void BlockNames::Remove(Lives& lives, std::size_t at) {
-  const auto place = lives.begin() + static_cast<std::ptrdiff_t>(at);
-  text_bytes_ -= TextBytes(place->name);
-  lives.erase(place);
+void BlockNames::RemoveFirst(Lives& lives) {
+  text_bytes_ -= TextBytes(lives.front().name);
+  places_ -= lives.Places();
+  lives.DropFront();
+  places_ += lives.Places();
 }
 
 void BlockNames::Created(const BlockAt& at, std::wstring name) {
@@ -78,7 +81,7 @@ void BlockNames::Deleted(const BlockAt& at) {
       return;
     }
   } else {
-    Life& life = known->second.at(CreatedBy(known->second, at.time) - 1);
+    Life& life = known->second.At(CreatedBy(known->second, at.time) - 1);
     life.deleted = std::min(life.deleted, at.time);
   }
   deletes_.push_back(at);
@@ -114,6 +117,7 @@ void BlockNames::Restart(std::int64_t time) {
   blocks_ = {};
   deletes_ = {};
   text_bytes_ = 0;
+  places_ = 0;
   from_ = std::max(from_, time);
 }
 
@@ -123,7 +127,7 @@ std::optional<BlockNames::Life> BlockNames::At(const BlockAt& at) const {
   if (created == 0) {
     return std::nullopt;
   }
-  const Life& life = known->second.at(created - 1);
+  const Life& life = known->second.At(created - 1);
   const bool over = life.deleted < at.time - slack_;
   return over || !life.name ? std::nullopt : std::optional<Life>(life);
 }
@@ -140,7 +144,7 @@ void BlockNames::Prune(std::int64_t time) {
     }
     Lives& lives = known->second;
     while (!lives.empty() && lives.front().deleted < pruned_ - slack_) {
-      Remove(lives, 0);
+      RemoveFirst(lives);
     }
     if (lives.empty()) {
       blocks_.erase(known);
@@ -150,8 +154,8 @@ void BlockNames::Prune(std::int64_t time) {
 
 std::size_t BlockNames::RetainedBytes() const noexcept {
   constexpr std::size_t kNode = 48;  // The table's node, and each name's control block and string.
-  return (blocks_.size() * (kNode + sizeof(Lives) + sizeof(Life) + kNode)) + text_bytes_ +
-         (deletes_.size() * sizeof(BlockAt));
+  return (blocks_.size() * (kNode + sizeof(Lives))) + (places_ * (sizeof(Life) + kNode)) +
+         text_bytes_ + (deletes_.size() * sizeof(BlockAt));
 }
 
 }  // namespace qi::capture::detail

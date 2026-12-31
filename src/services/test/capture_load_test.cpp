@@ -183,7 +183,7 @@ TEST_F(CaptureLoadTest, AnOutputThatCannotBeWrittenEndsTheLoadFirst) {
   EXPECT_EQ(service_->Current(), want);
   EXPECT_FALSE(Load(InFolder(L"none.qic"), InFolder(L"mock.csv"))->result.has_value());
   EXPECT_FALSE(service_->Current().file_refused) << "it is the file to read that is missing";
-  EXPECT_EQ(FilesIn(folder_), 1) << "the check leaves nothing";
+  EXPECT_EQ(FilesIn(folder_), 1) << "a load that failed leaves no new file";
 }
 
 TEST_F(CaptureLoadTest, AClearLeavesALoadedCaptureWithoutRows) {

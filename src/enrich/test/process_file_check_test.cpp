@@ -131,6 +131,23 @@ TEST_F(ProcessFileCheckTest, AMappingThatCannotBeComparedKeepsTheReason) {
   EXPECT_TRUE(found.reason.contains(L"mock OpenProcess")) << found.reason;
 }
 
+// No mapping is compared once the check is stopped.
+TEST_F(ProcessFileCheckTest, AStopEndsTheComparisonBetweenTwoMappings) {
+  std::stop_source stop;
+  int compared = 0;
+  files().Set(kPath, {.id = 1, .compare = [&](const ImageMemory& /*memory*/) {
+                        ++compared;
+                        stop.request_stop();
+                        return std::optional<std::wstring>();
+                      }});
+  files().SetImages(kProcess, {{.base = 0, .read = {}}, {.base = 1, .read = {}}});
+  const ProcessFileCheck::ImageFinding found =
+      check().CompareImages(Opened(), kProcess, kPath, stop.get_token());
+  EXPECT_EQ(compared, 1);
+  EXPECT_EQ(found.differs, std::nullopt);
+  EXPECT_TRUE(found.reason.contains(L"canceled")) << found.reason;
+}
+
 // A mapping unmapped before its read is not compared: alone it leaves no mapping of the file, and
 // beside one that matches it is the reason.
 TEST_F(ProcessFileCheckTest, AnUnmappedMappingIsNotCompared) {
@@ -142,6 +159,65 @@ TEST_F(ProcessFileCheckTest, AnUnmappedMappingIsNotCompared) {
   const ProcessFileCheck::ImageFinding found = check().CompareImages(opened, kProcess, kPath, {});
   EXPECT_EQ(found.differs, std::nullopt);
   EXPECT_TRUE(found.reason.contains(L"mock unmapped")) << found.reason;
+}
+
+// A read given up says nothing about the image, at the base the PEB names or of that base itself; a
+// difference found in another image still decides.
+TEST_F(ProcessFileCheckTest, AReadGivenUpIsNoDifference) {
+  constexpr std::uint32_t kErrorTimeout = 1460;
+  constexpr std::uint64_t kSlowImage = 0x50000;
+  const Error given_up = Error::Win32(kErrorTimeout, L"mock read: it did not return");
+  files().Set(
+      kPath,
+      {.id = 1, .compare = [&](const ImageMemory& memory) -> Result<std::optional<std::wstring>> {
+         if (memory.base == kSlowImage) {
+           return std::unexpected(given_up);
+         }
+         return std::optional<std::wstring>(L"mock patch");
+       }});
+  const ProcessFileCheck::OpenedFile opened = Opened();
+  const ImageMemory slow{.base = kSlowImage, .read = {}, .mapped = false};
+  const ImageMemory unknown{.read = {}, .mapped = false, .not_read = given_up};
+  for (const ImageMemory& image : {slow, unknown}) {
+    files().SetImages(kProcess, {image});
+    const ProcessFileCheck::ImageFinding found = check().CompareImages(opened, kProcess, kPath, {});
+    EXPECT_EQ(found.differs, std::nullopt);
+    EXPECT_TRUE(found.reason.contains(L"it did not return")) << found.reason;
+    files().SetImages(kProcess, {image, {.base = 1, .read = {}}});
+    EXPECT_EQ(check().CompareImages(opened, kProcess, kPath, {}).differs, L"mock patch");
+  }
+}
+
+// Mappings left out are never a match: matching ones give a verdict of their own in place of one
+// that trusts the file, any other verdict stays, and a difference in one compared decides.
+TEST_F(ProcessFileCheckTest, MappingsLeftOutAreNotVerified) {
+  constexpr std::uint32_t kErrorNotEnoughQuota = 1816;
+  const ProcessFileCheck::OpenedFile opened = Opened();
+  const ImageMemory left_out{.read = {},
+                             .not_read = Error::Win32(kErrorNotEnoughQuota, L"mock: not all"),
+                             .left_out = true};
+  files().SetImages(kProcess, {{.base = 0, .read = {}}, left_out});
+  const ProcessFileCheck::ImageFinding found = check().CompareImages(opened, kProcess, kPath, {});
+  EXPECT_EQ(found.differs, std::nullopt);
+  EXPECT_TRUE(found.partly);
+  const auto given = [&found](Verdict verdict) {
+    Signature signature;
+    ProcessFileCheck::WithFinding(
+        [&signature](const FileFactsResult& result) {
+          signature = result ? test::SignatureIn(**result) : Signature{};
+        },
+        found)(
+        std::make_shared<const FileFacts>(FileFacts{.signature = Signature{.verdict = verdict}}));
+    return signature;
+  };
+  EXPECT_EQ(given(Verdict::kVerified).verdict, Verdict::kPartlyCompared);
+  EXPECT_TRUE(given(Verdict::kVerified).revocation_known);
+  EXPECT_EQ(given(Verdict::kRevocationUnknown).verdict, Verdict::kPartlyCompared);
+  EXPECT_FALSE(given(Verdict::kRevocationUnknown).revocation_known);
+  EXPECT_EQ(given(Verdict::kUnsigned).verdict, Verdict::kUnsigned);
+
+  files().SetImages(kProcess, {{.base = test::kPatchedImage, .read = {}}, left_out});
+  EXPECT_EQ(check().CompareImages(opened, kProcess, kPath, {}).differs, L"mock patch");
 }
 
 // A process's mappings vanish when it exits. Asked after the walk, an ending process is not read; a

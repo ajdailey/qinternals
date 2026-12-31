@@ -19,8 +19,6 @@ class MergePump {
   static constexpr std::size_t kTurnRecords = kChannelRecords * kChannels;
   // The records a turn stores: more than it takes, so a backlog in the window shrinks.
   static constexpr std::size_t kTurnStores = 2 * kTurnRecords;
-  // The command lines a turn reads: each queries a process.
-  static constexpr std::size_t kTurnReads = 8;
 
   struct Turn {
     std::size_t taken = 0;

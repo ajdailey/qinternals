@@ -11,7 +11,7 @@ namespace qi::cli::test {
   texts.line = L"{0:<24} pid: {1:<6} {2:<5} {3:<30} {4:<30} {5:<12} {6}";
   texts.csv_header =
       L"Process,PID,Protocol,Local address,Local port,Remote address,Remote port,State,Service,"
-      L"Created";
+      L"Created,Remote name";
   texts.failed = L"qi: endpoint list failed: {}";
   texts.table_failed = L"qi: {0} endpoints could not be read: {1}";
   texts.process = {.no_process = L"(no process)", .exited = L"(exited)"};

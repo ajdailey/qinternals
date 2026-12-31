@@ -19,21 +19,32 @@ namespace {
 
 constexpr const wchar_t* kOperation = L"NtQueryInformationProcess(ProcessCommandLineInformation)";
 constexpr std::size_t kFirstBuffer = 4096;
+constexpr NTSTATUS kNotMade = -1;  // Any failure: the call's own error replaces it.
 
 }  // namespace
 
-Result<std::wstring> QueryCommandLine(const ProcessHandle& process) {
+Result<std::wstring> QueryCommandLine(const ProcessHandle& process, const SystemCalls& calls) {
   const nt::NtQueryInformationProcessFn query = nt::Ntdll().query_information_process;
   if (query == nullptr) {
     return std::unexpected(Error::Win32(ERROR_NOT_SUPPORTED, kOperation));
   }
-  const Result<std::vector<std::byte>> buffer =
-      nt::QueryGrowing(kFirstBuffer, kOperation, [query, &process](void* data, std::size_t size) {
+  std::optional<Error> refused;
+  const Result<std::vector<std::byte>> buffer = nt::QueryGrowing(
+      kFirstBuffer, kOperation, [query, &process, &calls, &refused](void* data, std::size_t size) {
         ULONG needed = 0;
-        const NTSTATUS status = query(process.get(), nt::kProcessCommandLineInformation, data,
-                                      static_cast<ULONG>(size), &needed);
+        NTSTATUS status = kNotMade;
+        if (Result<void> made = calls.Run([&] {
+              status = query(process.get(), nt::kProcessCommandLineInformation, data,
+                             static_cast<ULONG>(size), &needed);
+            });
+            !made) {
+          refused = made.error();
+        }
         return nt::QueryStatus{.status = status, .needed = needed};
       });
+  if (refused) {
+    return std::unexpected(*std::move(refused));
+  }
   if (!buffer) {
     return std::unexpected(buffer.error());
   }

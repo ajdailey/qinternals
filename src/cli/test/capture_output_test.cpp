@@ -84,6 +84,7 @@ TEST(CaptureOutputTest, AFileThatIsNotWrittenHasItsProblemOrTheFailedCall) {
   EXPECT_EQ(line(kErrorAccessDenied), L"mock.csv failed: denied 5");
   EXPECT_EQ(line(kErrorHandleDiskFull), L"mock.csv failed: full 39");
   EXPECT_EQ(line(kErrorDiskFull), L"mock.csv failed: full 112");
+  EXPECT_EQ(line(services::kErrorFileTooLarge), L"mock.csv failed: no space: mock call");
   EXPECT_EQ(line(kErrorInvalidName), L"mock.csv failed: mock call");
 }
 

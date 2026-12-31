@@ -1,0 +1,15 @@
+rules:
+  - id: no-message-from-other-programs
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      An elevated window takes no data from other programs' messages: no message filter opened for
+      lower integrity levels, no WM_COPYDATA and no dropped files. An exception is a decision
+      recorded in the plan.
+    patterns:
+      - pattern-regex: '\b(ChangeWindowMessageFilter(Ex)?|WM_COPYDATA|DragAcceptFiles|WM_DROPFILES)\b'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

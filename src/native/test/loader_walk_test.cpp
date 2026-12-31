@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <span>
 #include <vector>
 
@@ -18,6 +19,7 @@
 namespace qi::native {
 namespace {
 
+using layouts::LoaderLimits;
 using layouts::LoaderWalkEnd;
 using layouts::ProcessWidth;
 using testing::FakeLoader;
@@ -32,9 +34,9 @@ constexpr std::uint64_t kOutside = 0xDEAD0000;  // Outside the buffer.
 }
 
 [[nodiscard]] Result<layouts::LoaderList> Walk(const FakeLoader& loader, ProcessWidth width,
-                                               std::size_t max_links = kMaxLinks) {
+                                               const LoaderLimits& limits = {.links = kMaxLinks}) {
   const BufferRemoteMemory memory(FakeLoader::kBase, loader.bytes());
-  return layouts::ReadLoaderList(memory, FakeLoader::kBase, Offsets(width), width, max_links);
+  return layouts::ReadLoaderList(memory, FakeLoader::kBase, Offsets(width), width, limits);
 }
 
 TEST(LoaderWalkTest, ReadsAWholeList) {
@@ -121,17 +123,34 @@ TEST(LoaderWalkTest, AHeadBlinkThatMissesTheLastEntryIsAChange) {
 
 TEST(LoaderWalkTest, TheLinkCapEndsALongList) {
   const FakeLoader loader(Offsets(ProcessWidth::k64), ProcessWidth::k64, kEntries);
-  const Result<layouts::LoaderList> list = Walk(loader, ProcessWidth::k64, 2);
+  const Result<layouts::LoaderList> list = Walk(loader, ProcessWidth::k64, {.links = 2});
   ASSERT_TRUE(list) << list.error().ToString();
   EXPECT_EQ(list->end, LoaderWalkEnd::kTooLong);
   EXPECT_EQ(list->entries.size(), 2U);
+}
+
+TEST(LoaderWalkTest, NamesPastTheirLimitEndTheList) {
+  constexpr std::size_t kNames =
+      std::size(L"C:\\mock\\module.dll") - 1 + std::size(L"module.dll") - 1;
+  constexpr std::size_t kBytes = kEntries * kNames * sizeof(wchar_t);
+  const FakeLoader loader(Offsets(ProcessWidth::k64), ProcessWidth::k64, kEntries);
+  const Result<layouts::LoaderList> whole =
+      Walk(loader, ProcessWidth::k64, {.links = kMaxLinks, .name_bytes = kBytes});
+  ASSERT_TRUE(whole) << whole.error().ToString();
+  EXPECT_EQ(whole->end, LoaderWalkEnd::kComplete);
+  const Result<layouts::LoaderList> cut =
+      Walk(loader, ProcessWidth::k64, {.links = kMaxLinks, .name_bytes = kBytes - 1});
+  ASSERT_TRUE(cut) << cut.error().ToString();
+  EXPECT_EQ(cut->end, LoaderWalkEnd::kTooLong);
+  EXPECT_EQ(cut->entries.size(), kEntries - 1);
 }
 
 TEST(LoaderWalkTest, AnUnreadablePebFails) {
   const FakeLoader loader(Offsets(ProcessWidth::k64), ProcessWidth::k64, kEntries);
   const BufferRemoteMemory memory(FakeLoader::kBase, loader.bytes());
   EXPECT_FALSE(layouts::ReadLoaderList(memory, FakeLoader::kBase - FakeLoader::kSlot,
-                                       Offsets(ProcessWidth::k64), ProcessWidth::k64, kMaxLinks));
+                                       Offsets(ProcessWidth::k64), ProcessWidth::k64,
+                                       {.links = kMaxLinks}));
 }
 
 TEST(LoaderWalkTest, TheFirstEntriesFailOnABrokenList) {

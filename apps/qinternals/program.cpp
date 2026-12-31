@@ -49,11 +49,12 @@
 #include "qi/startup/usage.h"
 #include "qi/ui/app.h"
 #include "qi/ui/color_chooser.h"
+#include "qi/ui/explorer_launcher.h"
 #include "qi/ui/win32_dispatcher.h"
 #include "qi/ui/win32_gui_resources.h"
-#include "qi/ui/win32_launcher.h"
 #include "qi/workers/dispatch_watchdog.h"
 #include "qi/workers/operation.h"
+#include "qi/workers/process_reads.h"
 #include "qi/workers/workers.h"
 
 namespace {
@@ -141,8 +142,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
   if (!command_line) {
     // A GUI program has a stderr only when its parent redirected one.
     for (std::wstring& line : qi::startup::UsageLines(command_line.error())) {
-      line.append(L"\r\n");
-      static_cast<void>(qi::native::WriteStandard(qi::native::StandardStream::kError, line));
+      static_cast<void>(qi::native::WriteStandardLine(
+          qi::native::StandardStream::kError, std::move(line), qi::native::LineKind::kText));
     }
     return qi::log::kUsageExitCode;
   }
@@ -159,7 +160,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
   qi::ui::Win32Dispatcher dispatcher(log);
   workers.AddShutdownStep(qi::workers::Phase::kStopNew, L"dispatcher",
                           [&dispatcher] { dispatcher.Close(); });
-  const auto launcher = std::make_shared<qi::ui::Win32Launcher>();
+  const auto launcher = qi::ui::MakeLauncher(qi::native::QueryElevation().transform(
+      [](const qi::native::Elevation& elevation) { return elevation.elevated; }));
   qi::ui::Win32ColorChooser colors;
   std::shared_ptr<StartedGui> gui;
   std::unique_ptr<qi::ui::App> app;
@@ -271,13 +273,16 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
     qi::native::ProbeReport search_report = report;
     started->handles = qi::services::MakeHandleService(
         {.workers = &workers, .dispatcher = &dispatcher, .log = &log, .report = &search_report});
+    const auto reads = std::make_shared<qi::workers::BoundedProcessReads>(
+        workers.Terminable(L"process-reads", qi::workers::BoundedProcessReads::kDeadline));
     started->enricher = std::make_unique<qi::enrich::Enricher>(
-        workers, std::make_shared<qi::enrich::SystemFiles>());
+        workers, std::make_shared<qi::enrich::SystemFiles>(reads));
     started->modules = qi::services::MakeModuleService({.workers = &workers,
                                                         .dispatcher = &dispatcher,
                                                         .log = &log,
                                                         .report = &search_report,
-                                                        .enricher = started->enricher.get()});
+                                                        .enricher = started->enricher.get(),
+                                                        .reads = reads});
     started->files = qi::services::MakeFileFactsService(*started->enricher, workers, dispatcher);
     // Its own copy: its process list choice notes its source in it once more.
     qi::native::ProbeReport network_report = report;
@@ -287,8 +292,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
         .workers = &workers, .dispatcher = &dispatcher, .log = &log};
     started->counters = qi::services::MakeNetworkCountersService(counters);
     started->disk_counters = qi::services::MakeDiskCountersService(counters);
-    started->dot_net = qi::services::MakeDotNetService(qi::snapshot::MakeDotNetDetector(report),
-                                                       workers, dispatcher);
+    started->dot_net = qi::services::MakeDotNetService(
+        qi::snapshot::MakeDotNetDetector(report, reads), workers, dispatcher);
     started->MakeAmbient(report, workers, log);
     started->probe_report = qi::native::FormatProbeReport(report);
     quit.release();
@@ -318,7 +323,8 @@ int RunProgram(std::span<const std::wstring_view> arguments, int show,
   }
   // The task wrapper logged the start-up's failure; the shutdown has joined its thread.
   const std::wstring reason = startup.failure().value_or(open_failure);
-  static_cast<void>(qi::native::WriteStandard(
-      qi::native::StandardStream::kError, L"qinternals: no window opened: " + reason + L"\r\n"));
+  static_cast<void>(qi::native::WriteStandardLine(qi::native::StandardStream::kError,
+                                                  L"qinternals: no window opened: " + reason,
+                                                  qi::native::LineKind::kText));
   return kExitNoWindow;
 }

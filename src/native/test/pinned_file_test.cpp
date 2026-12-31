@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include "qi/native/files.h"
+#include "qi/native/folders.h"
 #include "qi/test_support/scoped_temp_dir.h"
 
 namespace qi::native {
@@ -47,19 +48,21 @@ TEST(PinnedFileTest, RefusesAnotherContent) {
 TEST(PinnedFileTest, HoldsTheFileUnchanged) {
   const test_support::ScopedTempDir folder;
   const std::wstring path = Write(folder.path() / L"mock.dll", kContent);
-  const std::wstring other = Write(folder.path() / L"other.dll", "planted");
+  static_cast<void>(Write(folder.path() / L"other.dll", "other"));
+  const Result<HeldDirectory> held = HeldDirectory::Open(folder.path().wstring());
+  ASSERT_TRUE(held) << held.error().ToString();
   {
     const Result<PinnedFile> file = PinnedFile::Open(path, kHash);
     ASSERT_TRUE(file) << file.error().ToString();
-    EXPECT_FALSE(MoveFileReplacing(other, path));
-    EXPECT_FALSE(MoveFileReplacing(path, (folder.path() / L"moved.dll").wstring()));
-    EXPECT_FALSE(DeleteFileAt(path));
+    EXPECT_FALSE(RenameReplacing(*held, {.from = L"other.dll", .to = L"mock.dll"}));
+    EXPECT_FALSE(RenameReplacing(*held, {.from = L"mock.dll", .to = L"moved.dll"}));
+    EXPECT_FALSE(RemoveFile(*held, L"mock.dll"));
     const wil::unique_hfile writer(CreateFileW(path.c_str(), GENERIC_WRITE,
                                                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     EXPECT_FALSE(writer);
   }
-  const Result<void> replaced = MoveFileReplacing(other, path);
+  const Result<void> replaced = RenameReplacing(*held, {.from = L"other.dll", .to = L"mock.dll"});
   EXPECT_TRUE(replaced) << replaced.error().ToString();
 }
 

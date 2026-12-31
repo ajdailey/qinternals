@@ -1,5 +1,5 @@
 // ReplacingFile: the target until the commit, what a commit that fails or is canceled leaves, the
-// name of a file that cannot replace its target, and CheckReplaceable.
+// name of a file that cannot replace its target, and CheckTarget.
 
 #include "qi/native/replacing_file.h"
 
@@ -7,6 +7,7 @@
 #include <wil/resource.h>
 #include <windows.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,12 @@ using test_support::ScopedTempDir;
 
 constexpr std::optional<std::int64_t> kUnchanged = 0;
 
+// Whether a file written now could replace `path`.
+[[nodiscard]] Result<void> Check(const std::wstring& path) {
+  return ReplacingFile::Create(path).and_then(
+      [](const ReplacingFile& file) { return file.CheckTarget(); });
+}
+
 // The target stays as it was until the commit, and a file that is not committed leaves nothing.
 TEST(ReplacingFileTest, AFileWrittenInPartsReplacesAtItsCommitOnly) {
   const ScopedTempDir dir;
@@ -57,6 +64,28 @@ TEST(ReplacingFileTest, AFileWrittenInPartsReplacesAtItsCommitOnly) {
     EXPECT_EQ(entries->size(), 1U);
   }
   EXPECT_EQ(guard.Delta(), kUnchanged);
+}
+
+// The volume's space, for a path as given, for one longer than MAX_PATH and in a held folder.
+TEST(ReplacingFileTest, TheSpaceIsThatOfTheFilesVolume) {
+  const ScopedTempDir dir;
+  ULARGE_INTEGER total{};
+  ASSERT_NE(GetDiskFreeSpaceExW(dir.path().c_str(), nullptr, &total, nullptr), FALSE);
+  std::filesystem::path deep = dir.path();
+  constexpr std::size_t kPartLength = 100;
+  for (int i = 0; i < 3; ++i) {
+    deep /= std::wstring(kPartLength, L'd');
+    ASSERT_TRUE(CreateDirectoryW((LR"(\\?\)" + deep.wstring()).c_str(), nullptr));
+  }
+  for (const std::wstring& folder : {dir.path().wstring(), LR"(\\?\)" + deep.wstring()}) {
+    const Result<ReplacingFile> file = ReplacingFile::Create(folder + L"\\rows.csv");
+    ASSERT_TRUE(file) << file.error().ToString();
+    const Result<VolumeSpace> space = file->Space();
+    ASSERT_TRUE(space) << space.error().ToString();
+    EXPECT_EQ(space->total, total.QuadPart);
+    EXPECT_GT(space->free, 0U);
+    EXPECT_LE(space->free, space->total);
+  }
 }
 
 TEST(ReplacingFileTest, ACommitThatFailsLeavesTheTargetAndNoTemporaryFile) {
@@ -199,19 +228,19 @@ TEST(ReplacingFileTest, AFinishedFileInUseTakesItsNameOnceClosedOrStaysWhole) {
   }
 }
 
-// DeleteFileW refuses a read-only file with the error of a file in use.
+// Windows does not delete a read-only file.
 TEST(ReplacingFileTest, ATemporaryFileThatCannotBeDeletedIsLogged) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"rows.csv").wstring();
   RecordingLogSink log;
   {
-    const Result<ReplacingFile> deleted = ReplacingFile::Create(path, &log);
+    const Result<ReplacingFile> deleted = ReplacingFile::Create(path, {.log = &log});
     ASSERT_TRUE(deleted);
   }
   EXPECT_TRUE(log.Lines().empty());
   std::wstring temporary;
   {
-    const Result<ReplacingFile> file = ReplacingFile::Create(path, &log);
+    const Result<ReplacingFile> file = ReplacingFile::Create(path, {.log = &log});
     ASSERT_TRUE(file);
     const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
     ASSERT_TRUE(entries);
@@ -257,7 +286,7 @@ TEST(ReplacingFileTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
   const ScopedTempDir dir;
   const std::wstring path = (dir.path() / L"rows.csv").wstring();
   const auto code = [&path] {
-    const Result<void> checked = CheckReplaceable(path);
+    const Result<void> checked = Check(path);
     return checked ? DWORD{ERROR_SUCCESS} : checked.error().code();
   };
   const HandleCountGuard guard;
@@ -279,6 +308,70 @@ TEST(ReplacingFileTest, ATargetThatCannotBeReplacedIsFoundBeforeTheWrite) {
   EXPECT_EQ(guard.Delta(), kUnchanged);
 }
 
+// Neither the handle nor the image takes part in the share check: the rename alone finds them. The
+// file is in use, which a caller can wait out, and not refused. A mapped data view stops no rename.
+TEST(ReplacingFileTest, ATargetOpenForItsAttributesOrMappedAsAnImageIsInUse) {
+  const ScopedTempDir dir;
+  const std::wstring path = (dir.path() / L"rows.csv").wstring();
+  std::array<wchar_t, MAX_PATH> system{};
+  ASSERT_NE(GetSystemDirectoryW(system.data(), MAX_PATH), 0U);
+  const std::filesystem::path image = std::filesystem::path(system.data()) / L"version.dll";
+  ASSERT_TRUE(std::filesystem::copy_file(image, path));
+  const auto commit = [&path] {
+    Result<ReplacingFile> file = ReplacingFile::Create(path);
+    const Result<void> done = file ? file->Commit() : std::unexpected(file.error());
+    return done ? DWORD{ERROR_SUCCESS} : DWORD{done.error().code()};
+  };
+  {
+    const wil::unique_hfile attributes(CreateFileW(
+        path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    ASSERT_TRUE(attributes);
+    EXPECT_EQ(commit(), DWORD{ERROR_SHARING_VIOLATION});
+  }
+  {
+    wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    ASSERT_TRUE(reader);
+    const wil::unique_handle mapping(
+        CreateFileMappingW(reader.get(), nullptr, PAGE_READONLY | SEC_IMAGE, 0, 0, nullptr));
+    ASSERT_TRUE(mapping);
+    const wil::unique_mapview_ptr<void> view(MapViewOfFile(mapping.get(), FILE_MAP_READ, 0, 0, 0));
+    ASSERT_TRUE(view);
+    reader.reset();
+    EXPECT_EQ(commit(), DWORD{ERROR_SHARING_VIOLATION});
+  }
+  EXPECT_EQ(std::filesystem::file_size(path), std::filesystem::file_size(image));
+  EXPECT_EQ(commit(), DWORD{ERROR_SUCCESS});
+}
+
+// A folder or a read-only file refuses the rename whoever has it open.
+TEST(ReplacingFileTest, ATargetThatRefusesTheRenameIsNotInUse) {
+  const ScopedTempDir dir;
+  const std::filesystem::path folder = dir.path() / L"folder";
+  ASSERT_TRUE(std::filesystem::create_directory(folder));
+  const std::wstring read_only = (dir.path() / L"rows.csv").wstring();
+  ASSERT_TRUE(WriteFileReplacing(read_only, Bytes("old")));
+  ASSERT_NE(SetFileAttributesW(read_only.c_str(), FILE_ATTRIBUTE_READONLY), FALSE);
+  for (const std::wstring& path : {folder.wstring(), read_only}) {
+    Result<ReplacingFile> file = ReplacingFile::Create(path);
+    ASSERT_TRUE(file) << path;
+    const Result<void> done = file->Commit();
+    ASSERT_FALSE(done) << path;
+    EXPECT_EQ(done.error().code(), std::uint32_t{ERROR_ACCESS_DENIED}) << path;
+  }
+  ASSERT_NE(SetFileAttributesW(read_only.c_str(), FILE_ATTRIBUTE_NORMAL), FALSE);
+}
+
+TEST(ReplacingFileTest, ADeviceIsNoFileInAFolder) {
+  for (const wchar_t* path : {L"NUL", LR"(C:\mock\NUL)", LR"(\\.\NUL)", LR"(\\.\pipe\mock)"}) {
+    const Result<ReplacingFile> file = ReplacingFile::Create(path);
+    ASSERT_FALSE(file) << path;
+    EXPECT_EQ(file.error().code(), std::uint32_t{ERROR_INVALID_NAME}) << path;
+  }
+}
+
 // The move fails beside a reader that shares delete access too, and the check tells it first.
 TEST(ReplacingFileTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
   const ScopedTempDir dir;
@@ -289,15 +382,17 @@ TEST(ReplacingFileTest, TheCheckAndTheCommitAgreeOnATargetAnotherHandleReads) {
     const wil::unique_hfile reader(CreateFileW(path.c_str(), GENERIC_READ, sharing, nullptr,
                                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
     ASSERT_TRUE(reader) << sharing;
-    const Result<void> checked = CheckReplaceable(path);
+    const Result<void> checked = Check(path);
     ASSERT_FALSE(checked) << sharing;
     EXPECT_EQ(checked.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
     Result<ReplacingFile> file = ReplacingFile::Create(path);
     ASSERT_TRUE(file);
     EXPECT_TRUE(file->Write(Bytes("new")));
-    EXPECT_FALSE(file->Commit()) << sharing;
+    const Result<void> replaced = file->Commit();
+    ASSERT_FALSE(replaced) << sharing;
+    EXPECT_EQ(replaced.error().code(), static_cast<std::uint32_t>(ERROR_SHARING_VIOLATION));
   }
-  EXPECT_TRUE(CheckReplaceable(path)) << "the readers are closed";
+  EXPECT_TRUE(Check(path)) << "the readers are closed";
   EXPECT_EQ(TextOf(ReadFileCapped(path, 100)), "old");
 }
 

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "qi/common/error.h"
 #include "qi/common/expected.h"
@@ -24,7 +25,7 @@ namespace qi::services::detail {
 // Must not throw.
 template <typename Event>
 using CounterSink = std::function<void(const Event& event, std::int64_t timestamp)>;
-// Once, on the consumer thread, when the session fails: a decode error or the consumer's end.
+// Once, on the consumer thread, when the session fails: the consumer's end, or no memory.
 // Must not throw.
 using CounterEnded = std::function<void(const Error& error)>;
 
@@ -38,8 +39,11 @@ class CounterRun {
   CounterRun& operator=(CounterRun&&) = delete;
   virtual ~CounterRun() = default;
 
-  // EventsLost plus RealTimeBuffersLost so far.
+  // EventsLost plus RealTimeBuffersLost so far, and the events that could not be decoded.
   [[nodiscard]] virtual Result<std::uint64_t> Lost() = 0;
+  // Why nothing is counted: the first event that could not be decoded, while none could. A build
+  // whose events have another layout stays here; one malformed event among others does not.
+  [[nodiscard]] virtual std::optional<Error> Undecoded() = 0;
 };
 
 // Where the counters sessions of one kind of event come from: a provider's session over etw on this

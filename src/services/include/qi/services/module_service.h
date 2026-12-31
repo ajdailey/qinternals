@@ -17,6 +17,7 @@
 #include "qi/services/busy.h"
 #include "qi/services/operation.h"
 #include "qi/snapshot/module_snapshot.h"
+#include "qi/workers/process_reads.h"
 
 namespace qi {
 class LogSink;
@@ -234,7 +235,8 @@ struct ModuleContext {
   LogSink* log = nullptr;
   // The process list choice appends its note to the report (snapshot::ChooseProcessList).
   native::ProbeReport* report = nullptr;
-  enrich::Enricher* enricher = nullptr;  // The program's one, for a query with a check.
+  enrich::Enricher* enricher = nullptr;          // The program's one, for a query with a check.
+  std::shared_ptr<workers::ProcessReads> reads;  // The loader lists' reads.
 };
 
 // The ModuleService over this system, through the sources the probe report allows. Builds the path

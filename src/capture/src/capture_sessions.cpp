@@ -20,6 +20,7 @@
 #include "qi/capture/capture_specs.h"
 #include "qi/capture/decoders.h"
 #include "qi/capture/event.h"
+#include "qi/capture/header_processes.h"
 #include "qi/capture/key_block_names.h"
 #include "qi/capture/losses.h"
 #include "qi/capture/open_objects.h"
@@ -97,6 +98,7 @@ std::uint64_t CaptureSessions::Shared::BeginStartLocked(const CaptureOptions& wi
   flush_warned = false;
   manifest_losses = {};
   kernel_losses = {};
+  headers = std::make_shared<HeaderProcesses>();
   // MarkEnded checks its generation under the same mutex.
   const std::scoped_lock view(view_mutex);
   ended.reset();
@@ -147,9 +149,10 @@ Result<void> CaptureSessions::Shared::StartSessionsLocked(
       }
     };
   };
-  Result<std::shared_ptr<etw::TraceSource>> manifest_source = manifest->Open(
-      std::make_shared<CaptureSink>(ManifestDecoders(), backend->Layouts(), manifest_records,
-                                    on_consumer(&Shared::MarkAttached, Channel::kManifest)));
+  Result<std::shared_ptr<etw::TraceSource>> manifest_source =
+      manifest->Open(std::make_shared<CaptureSink>(
+          ManifestDecoders(), backend->Layouts(), manifest_records,
+          on_consumer(&Shared::MarkAttached, Channel::kManifest), headers));
   if (!manifest_source) {
     return std::unexpected(manifest_source.error());
   }
@@ -245,9 +248,11 @@ Result<void> CaptureSessions::Start(const CaptureOptions& options, const std::st
     return ReadSnapshot(*shared.backend, canceler.get_token());
   }();
   if (open && (*open)->given_up != 0 && shared.log->Enabled(LogLevel::kInfo)) {
-    shared.log->Write(LogLevel::kInfo, L"capture",
-                      std::format(L"open files: {} name queries given up after {} ms",
-                                  (*open)->given_up, kOpenObjectNameWait.count()));
+    shared.log->Write(
+        LogLevel::kInfo, L"capture",
+        std::format(L"open files: {} name queries given up after {} ms, "
+                    L"{} more handles not queried",
+                    (*open)->given_up, kOpenObjectNameWait.count(), (*open)->not_queried));
   }
   const std::unique_lock lock = shared.session_lock.Lock();
   if (!shared.StartIsCurrentLocked(mine)) {

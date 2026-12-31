@@ -61,7 +61,8 @@ ScopedTempDir::ScopedTempDir() {
 ScopedTempDir::~ScopedTempDir() {
   try {
     std::error_code error;
-    std::filesystem::remove_all(path_, error);
+    // The prefix takes a path of any length.
+    std::filesystem::remove_all(LR"(\\?\)" + path_.wstring(), error);
     if (error) {
       ADD_FAILURE() << "cannot remove " << path_.wstring() << ": " << error.message();
     }

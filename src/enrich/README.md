@@ -30,9 +30,10 @@ read leaves the marks of a damaged signature.
 | `kChanged` | The identity of the file differs after the check. The content can be the same: a rename, a new link or an attribute change also moves the change time. For a process, also an image path that changed during the check |
 | `kNotChecked` | A lazy request for a file on a share, or a path a process states in another form than a local drive's |
 | `kImageDiffers` | A process's image in memory differs from its file ([Image in memory](#image-in-memory)); above every other verdict. Never for a process known to be secure, whose memory is not read |
+| `kPartlyCompared` | In place of `kVerified` and `kRevocationUnknown` when a process has more mappings of its file than are compared and none compared differs. `Signature::revocation_known` tells the two apart |
 
 `kRevocationUnknown` must never be shown as plain "verified". The signer's name is proof of nothing
-under another verdict than the first two.
+under another verdict than the first two and `kPartlyCompared` (`SignerKnown`).
 
 ## Version facts
 
@@ -43,12 +44,12 @@ PE image or has no version resource has empty facts.
 The three strings come from one string table, so they never mix languages. `pe::LanguageRank` gives
 the order: US English, another English, no language, then the file's own order. It chooses the
 version resource among one per language, then the first string table in it that holds one of the
-strings; the user's language plays no part. Spaces around a string are left out, and a string of
-spaces is none. The file version is the fixed `a.b.c.d`; without it, the `FileVersion` string of
+strings; the user's language plays no part. Spaces, tabs and line breaks around a string are left
+out, and a string of them is none. The file version is the fixed `a.b.c.d`; without it, the `FileVersion` string of
 that table.
 
-Signer names and version strings are their author's choice, so each control character becomes a
-space.
+Signer names and version strings are their author's choice and stay exact here, hidden characters
+included. The code that shows one marks those (`VisibleText`, `common`).
 
 ## Packer sign
 
@@ -133,8 +134,12 @@ with the file the lock bound (`detail::CompareImage` through `SourceFile::Compar
 are each `MEM_IMAGE` region of the file's name whose mapped file has the checked file's identity
 (`detail::MappingsOf`), and, when none is at it, the base `PEB.ImageBaseAddress` names
 (`FileSource::ProcessImage`, `PROCESS_VM_READ`). A region whose path `paths::OnShare` holds is never
-opened: a process can map a file from a server of its choice. The region walk stops with the check
-(`stop_token`). Each image is compared in this order:
+opened: a process can map a file from a server of its choice. The mappings are taken in address order
+up to 1 GiB together (`detail::kMostMappedBytes`), each counted as 1 MiB at least, and the first
+whatever its size. When some are left out and none compared differs, a verdict that trusts the file
+becomes `kPartlyCompared`. The check's `stop_token` ends the region
+walk, the opens of the mapped files and the comparison, which looks at it before each mapping and each
+1 MiB. Each image is compared in this order:
 
 1. The headers, but `ImageBase`, which the loader sets. They hold no relocation.
 2. A file with `IMAGE_FILE_RELOCS_STRIPPED` loaded at another base: a difference, since the loader
@@ -161,7 +166,9 @@ that fails is followed by a query of the region at that address (`native::QueryR
 A process that cannot be opened for it (a protected process, another user's), or that exited during
 the read, keeps the signature's verdict with the reason in `Signature::image`. A live process in which
 no region maps the file, or each was unmapped, and whose PEB base cannot be compared gives
-`kImageDiffers` with `no mapping of the file`: it runs no image of its file. The comparison is made
+`kImageDiffers` with `no mapping of the file`: it runs no image of its file. A read that was given up
+(`workers::WasGivenUp`), of the PEB or of the image at its base, says nothing about the image: the
+verdict stays, with that error as the reason. The comparison is made
 for each process and given to that check's waiters; the file's facts are still shared and kept
 except on FAT and exFAT, so two processes of one program wait for one signature check.
 
@@ -235,8 +242,8 @@ more. A file of 383 MB took 1.1 to 1.9 s, and a slow disk takes longer. Either c
 - At most 4 checks run at once. `qi modules -s -c` took 13.7 to 17.5 s for about 3,500 files on
   Windows build 26300. The Windows calls alone, measured outside the program on 3,472 files, took 10
   to 12 s on four threads and 31 to 47 s on one.
-- An open waits while another program holds an oplock on the file until that program releases it,
-  holding a thread as a server that does not answer does.
+- An open of a file that another program holds an oplock on fails after about 250 ms with
+  `ERROR_SHARING_VIOLATION` (`native::OpenFile`).
 - At most 3 of the 4 are lazy, so a request the user makes finds a thread while servers that do not
   answer hold the lazy ones. At most 2 of the lazy ones check a signature, so a lazy read of a version
   or of the headers finds one too.
@@ -253,7 +260,7 @@ has an `AddressName`. No other entry point exists.
 | Outcome | When |
 |---|---|
 | `kNotLookedUp` | `snapshot::IsLookedUp` refuses the address: unspecified or loopback. No request |
-| `kNamed`, `kNoName` | A lookup answered, now or in an earlier call. `kNoName` also for a failed lookup |
+| `kNamed`, `kNoName` | A lookup answered, now or in an earlier call. `kNoName` also for a failed lookup, and for an answer that is no host name: an address, or other characters than letters, digits, `-`, `_` and `.`. A public address takes ASCII only (`IsHostName`; a name in another script stays `xn--`), one of the own network letters and digits of any language (`IsOwnNetworkName`) |
 | `kAbandoned` | No answer within `kNameWaitBound` (5 s) of the call; at once when an earlier call abandoned the address and its lookup still runs. Its queued lookup is dropped when no other call waits for it; a running one goes on, and its answer is kept |
 
 - Answers are kept for the object's life, at most 8,192 addresses, the first kept leaving first.
@@ -261,19 +268,23 @@ has an `AddressName`. No other entry point exists.
 - One lookup per address: a call joins the queued or running lookup of an address another call
   asked for.
 - `kNameWaitBound` is set in that one place. On the test host, a lookup of an address with no
-  name takes 4.50 to 4.57 s (`WSAHOST_NOT_FOUND`), of which DNS answers in about 2 ms (Observed;
-  the rest's cause unverified).
+  name through `GetNameInfoW` takes 4.50 to 4.57 s (`WSAHOST_NOT_FOUND`), of which DNS answers in
+  about 2 ms (Observed; the rest's cause unverified).
 - `stop` ends the wait as the bound does: a canceled call drops the lookups queued for it alone.
 
 ### Lookup threads and shutdown
 
-Every lookup runs `NameLookup::HostName` (`SystemNameLookup`: `native::LookUpHostName` with Winsock
-started for its life) on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`), at most 4, which
-take the queued addresses in order. `GetNameInfoW` cannot be canceled, and a DNS server that does
-not answer can hold it past the join bound.
+Every lookup runs `NameLookup::HostName` on a `qi-dns-<n>` thread (`Workers::DedicatedAbandonable`),
+at most 4, which take the queued addresses in order. `NameLookupByNetwork` chooses the lookup by
+`snapshot::IsOwnNetwork`:
 
-- Shutdown step 2 drops every queued lookup and ends the idle threads. A lookup still running is
-  left to end with the process: INFO, no join-expiry WARN, exit code unchanged ([workers
+| Address | Lookup | Who is asked | Ends |
+|---|---|---|---|
+| Own network | `OwnNetworkLookup`: `native::LookUpHostName` (`GetNameInfoW`), Winsock started for its life | The hosts file, DNS, then the address itself over NetBIOS (Documented by Microsoft's Windows SDK team) | Cannot be canceled; a server that does not answer can hold it past the join bound |
+| Public | `DnsLookup`: `native::QueryDnsHostName` (`DnsQueryEx`) | The hosts file and DNS; never the address | Canceled after `kDnsQueryBound` (15 s) and by the thread's stop. A canceled query is a failed lookup, kept as `kNoName` |
+
+- Shutdown step 2 drops every queued lookup and ends the idle threads. A `GetNameInfoW` still running
+  is left to end with the process: INFO, no join-expiry WARN, exit code unchanged ([workers
   README](../workers/README.md#abandonable-threads)).
 - A thread uses only what it shares: the queue, the cache and the waiting calls' answers, all by
   `shared_ptr`. It never uses `Workers` or the `LogSink`.
@@ -368,12 +379,12 @@ lookup. The online checks are
 | `JudgeTest`, `CanKeepTest` | Each verdict from the codes, the last error and every chain error bit, and which are kept |
 | `VersionFactsTest` | The language order among string tables and among version resources, strings of spaces, the fixed version before the string, the size of the reads of an 8 GiB file, files without a version |
 | `FactsCacheTest`, `CheckQueueTest` | The bound, the two modes and the packer sign; the order of the checks, the two lazy limits, joining across files and priorities, and dropping |
-| `EnricherTest`, `EnricherThreadTest` | Over fake files: a shared check, a replaced file, the mode rule, a network failure, a file written meanwhile, a share, a dropped request, a normal request and a version read beside held lazy checks, the packer sign read alone, background mode for the reads alone, no thread for a check or an answer; a stated path in each spelling of a server or a pipe; a request for no fact; a file of an unknown file system read by each request; in `enricher_process_test.cpp`, a process's image and a module's mapped file read anew, a swap between each step of the lock, a lock refused once and twice, two files of one identity told apart by name, the lock in normal mode, a data file without a lock, another file mapped at a base, an image that differs, one that cannot be read and one with no mapping of the file, and a secure process not read, with one whose flag cannot be read compared |
+| `EnricherTest`, `EnricherThreadTest` | Over fake files: a shared check, a replaced file, the mode rule, a network failure, a file written meanwhile, a share, a dropped request, a normal request and a version read beside held lazy checks, the packer sign read alone, background mode for the reads alone, no thread for a check or an answer; a stated path in each spelling of a server or a pipe; a request for no fact; a file of an unknown file system read by each request; in `enricher_process_test.cpp`, a process's image and a module's mapped file read anew, a swap between each step of the lock, a lock refused once and twice, two files of one identity told apart by name, the lock in normal mode, a data file without a lock, another file mapped at a base, an image that differs, one that cannot be read and one with no mapping of the file, a read given up, and a secure process not read, with one whose flag cannot be read compared |
 | `EnricherShutdownTest` | A check held at the shutdown is left behind with no WARN, and its late return touches nothing; an answer refused as the shutdown begins is destroyed with no lock held; idle threads end |
-| `SystemFilesTest` | Cache only: a system program signed in a catalog, the shipped `dbghelp.dll`, copies of it whose certificate table does not decode or is cut short, a copy of the program with a table that does not decode, an unsigned image; a running copy of `cmd.exe` renamed, with an unsigned file put at its path, checked as the process's image; a DLL this process maps checked at its base, then `kChanged` once renamed; a program that swaps its file with a signed copy in a loop while 40 checks run never gets the copy's verdict, swaps having happened; a file held by the lock cannot be renamed; this process's image matches its file, and a byte written into a suspended copy of `cmd.exe` is found; a suspended copy maps its image, and once terminated with its handle held, `ProcessImage` gives `memory: not read, the process has exited`; this process is not secure |
-| `CompareImageTest` | Over a made-up image: a match at its own base and relocated, the import address table and `ImageBase` left out, a patched byte and an unrelocated pointer found, an image without relocations, the headers before a relocation directory past the file, the function override rule on and off, an IL-only image run as 64-bit under `il_only_as_loaded` compared without its headers, unrelocated and with its import address table; memory that cannot be read, a difference in a mapping of the file still there and an error at the PEB's base, after the process exited, for a mapping unmapped before the read, or when the region query fails |
-| `ProcessFileCheckTest` | Over fake files: the lock tried once more after a sharing violation and not after another error, the bound file by identity, name and path, a mapping that cannot be compared keeping the reason, an unmapped mapping alone and beside one that matches, the PEB base alone, a patched image, a process that cannot be opened, mappings gone and a region query failing as the process ends or while it lives, and the finding given to a waiter |
-| `MappingsOfTest` | Over made-up regions: a mapping of the file kept by identity, another name or file left out, no region on a share or a pipe opened |
+| `SystemFilesTest` | Cache only: a system program signed in a catalog, the shipped `dbghelp.dll`, copies of it whose certificate table does not decode or is cut short, a copy of the program with a table that does not decode, an unsigned image; a running copy of `cmd.exe` renamed, with an unsigned file put at its path, checked as the process's image; a DLL this process maps checked at its base, then `kChanged` once renamed; a program that swaps its file with a signed copy in a loop while 40 checks run never gets the copy's verdict, swaps having happened; a file held by the lock cannot be renamed; this process's image matches its file, and a byte written into a suspended copy of `cmd.exe` is found; a suspended copy maps its image, and once terminated with its handle held, `ProcessImage` gives `memory: not read, the process has exited`; this process is not secure; more mappings of its file than are compared end with the entry that says so |
+| `CompareImageTest` | Over a made-up image: a match at its own base and relocated, the import address table and `ImageBase` left out, a patched byte and an unrelocated pointer found, an image without relocations, the headers before a relocation directory past the file, the function override rule on and off, an IL-only image run as 64-bit under `il_only_as_loaded` compared without its headers, unrelocated and with its import address table; memory that cannot be read, a difference in a mapping of the file still there and an error at the PEB's base, after the process exited, for a mapping unmapped before the read, or when the region query fails; a read given up is an error, not a difference; a stop inside a section |
+| `ProcessFileCheckTest` | Over fake files: the lock tried once more after a sharing violation and not after another error, the bound file by identity, name and path, a mapping that cannot be compared keeping the reason, an unmapped mapping alone and beside one that matches, the PEB base alone, a patched image, a process that cannot be opened, mappings gone and a region query failing as the process ends or while it lives, and the finding given to a waiter; a stop between two mappings, and mappings left out as a verdict in place of a trusting one only |
+| `MappingsOfTest` | Over made-up regions: a mapping of the file kept by identity, another name or file left out, no region on a share or a pipe opened, the mappings past the limit on their bytes named as left out, nothing opened after a stop |
 | `TheDllsLoadFromTheProgramFolder` | The folder, the versions and, after a lookup, one loaded copy of each DLL |
 | `ASessionAndALookupNeedNoSymSrv` | The program's folder holds no `symsrv.dll`, a lookup reads the PDB, and no `symsrv.dll` is loaded |
 | `AMissingDllMakesItUnavailable`, `AChangedDllMakesItUnavailable` | Each DLL in turn: the reason names it, and no copy from elsewhere loads |
@@ -388,5 +399,7 @@ lookup. The online checks are
 | `SymbolServerTest` | Each URL and cache folder problem, the key text, the file names refused, reserved device names, the host, the request URL |
 | `SymbolDownloaderTest` | Over a fake transport: the checked PDB kept owner-only and read from the cache after; no request without a server; another PDB, no PDB, a 404 and a failure leave nothing; Cancel and the shutdown during a transfer that never ends; a joined request and one transfer at a time; another PDB in the cache replaced; while the hold of a download, a cache hit or `Cached()` lives, the PDB refuses a rename and a delete and its folders a rename, and once it is released each renames; leftovers, a foreign `.partial` file kept, and Clear Cache. Through WinHTTP, to a listener that never answers: Cancel and the shutdown end the wait; an `http://` URL is refused. The engine fetches the PDB of a copy of the test program and reads the cache on the next lookup; a request made while failures are answered waits (`ARequestMadeWhileFailuresAreAnsweredWaits`) |
 | `SymbolServerOnlineTest` (`online`) | `ntdll.pdb` of this system's `ntdll.dll` from Microsoft's server, checked, kept, and named in a lookup |
-| `AddressNamesTest` | Over a fake lookup: answers kept for the run, a failed lookup and a loopback address, at most 4 lookups at once, the bound abandoning an address whose answer is kept when it comes, a canceled call dropping its queued lookups (a later address takes the freed thread), and a shutdown with a blocked lookup leaving `qi-dns-1` behind with no WARN |
+| `AddressNamesTest` | Over a fake lookup: answers kept for the run, a failed lookup and a loopback address, at most 4 lookups at once, the bound abandoning an address whose answer is kept when it comes, a canceled call dropping its queued lookups (a later address takes the freed thread), and a shutdown with a blocked lookup leaving `qi-dns-1` behind with no WARN, and one that can be canceled leaving no thread |
+| `HostNameTest` | The characters of a name, and an address in the digits of any language refused |
+| `NameLookupByNetworkTest` | Own-network addresses go to one lookup; public ones, 100.64.0.0/10 included, to the other |
 | `HandlesAndModulesReturnToTheirStart` | After the engine is destroyed: no symbol DLL loaded without a lookup, `msdia140.dll` alone after one; after two engines with a lookup, the handle count is unchanged after each of four more and the module count after all |

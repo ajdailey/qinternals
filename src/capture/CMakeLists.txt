@@ -3,15 +3,19 @@ qi_add_core_library(
   src/block_names.cpp
   src/byte_ring.cpp
   src/capture.cpp
+  src/capture_command_lines.cpp
   src/capture_open_keys.cpp
   src/capture_sessions.cpp
   src/capture_sink.cpp
+  src/header_processes.cpp
   src/capture_specs.cpp
   src/capture_stop.cpp
   src/capture_threads.cpp
+  src/command_line_reads.cpp
   src/container_processes.cpp
   src/csv_exporter.cpp
   src/csv_rows.cpp
+  src/csv_space.cpp
   src/decode_support.cpp
   src/event_chunk.cpp
   src/event_names.cpp
@@ -47,6 +51,7 @@ qi_add_core_library(
   src/qic_segment_reader.cpp
   src/qic_segment_writer.cpp
   src/qic_writer.cpp
+  src/read_bounds.cpp
   src/record_channel.cpp
   src/record_text.cpp
   src/registry_records.cpp
@@ -74,13 +79,17 @@ qi_add_test(
   test/capture_open_keys_test.cpp
   test/capture_sessions_test.cpp
   test/capture_sink_test.cpp
+  test/header_processes_test.cpp
   test/capture_stop_test.cpp
   test/capture_store_test.cpp
   test/capture_test.cpp
+  test/command_line_reads_test.cpp
   test/csv_exporter_test.cpp
   test/csv_rows_test.cpp
+  test/csv_space_test.cpp
   test/event_store_test.cpp
   test/event_text_test.cpp
+  test/front_list_test.cpp
   test/fuzz_corpus_test.cpp
   test/kernel_decoder_test.cpp
   test/kernel_layouts_test.cpp
@@ -92,6 +101,7 @@ qi_add_test(
   test/merge_containers_test.cpp
   test/merge_files_test.cpp
   test/merge_images_test.cpp
+  test/key_blocks_test.cpp
   test/merge_key_blocks_test.cpp
   test/merge_memory_test.cpp
   test/merge_names_test.cpp
@@ -112,6 +122,7 @@ qi_add_test(
   test/qic_parts.cpp
   test/qic_reader_test.cpp
   test/qic_writer_test.cpp
+  test/read_bounds_test.cpp
   test/record_channel_test.cpp
   test/spsc_queue_test.cpp
   test/stack_index_test.cpp

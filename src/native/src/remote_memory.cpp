@@ -9,7 +9,7 @@
 namespace qi::native {
 
 Result<void> ProcessRemoteMemory::Read(std::uint64_t address, std::span<std::byte> out) const {
-  return ReadProcessBytes(process_, address, out);
+  return ReadProcessBytes(process_, address, out, *calls_);
 }
 
 Result<void> BufferRemoteMemory::Read(std::uint64_t address, std::span<std::byte> out) const {

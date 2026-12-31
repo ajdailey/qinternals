@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "qi/capture/decoders.h"
+#include "qi/capture/header_processes.h"
 #include "qi/capture/raw_record.h"
 #include "qi/capture/record_channel.h"
 #include "qi/common/expected.h"
@@ -20,11 +21,13 @@
 namespace qi::capture {
 
 CaptureSink::CaptureSink(std::vector<std::unique_ptr<Decoder>> decoders, etw::LayoutLookup lookup,
-                         std::shared_ptr<RecordChannel> channel, std::function<void()> first)
+                         std::shared_ptr<RecordChannel> channel, std::function<void()> first,
+                         std::shared_ptr<HeaderProcesses> headers)
     : decoders_(std::move(decoders)),
       schemas_(std::move(lookup)),
       channel_(std::move(channel)),
-      first_(std::move(first)) {}
+      first_(std::move(first)),
+      headers_(std::move(headers)) {}
 
 void CaptureSink::OnEvent(const native::EtwEvent& event) noexcept {
   try {
@@ -46,6 +49,9 @@ void CaptureSink::OnEvent(const native::EtwEvent& event) noexcept {
       return;
     }
     Draft& draft = **decoded;
+    if (headers_) {
+      headers_->Count(event, draft.record);
+    }
     SetStack(event, draft);
     channel_->Push(draft);
   } catch (...) {

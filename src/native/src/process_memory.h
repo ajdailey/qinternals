@@ -9,14 +9,17 @@
 
 #include "layouts/layout_table.h"
 #include "qi/common/expected.h"
+#include "qi/native/system_calls.h"
 
 namespace qi::native {
 
 // Copies out.size() bytes at `address` of `process`, opened with PROCESS_VM_READ. Fails unless
 // every byte is read. The memory belongs to another process and can change or be freed between
-// reads: every value read is untrusted.
+// reads: every value read is untrusted. The read can wait for a page (SystemCalls). `out` stays
+// until it returns, also in a call that was given up: it is on the heap or on this thread's stack.
 [[nodiscard]] Result<void> ReadProcessBytes(HANDLE process, std::uint64_t address,
-                                            std::span<std::byte> out);
+                                            std::span<std::byte> out,
+                                            const SystemCalls& calls = DirectCalls());
 
 [[nodiscard]] Result<std::uint32_t> ReadProcessUlong(HANDLE process, std::uint64_t address);
 

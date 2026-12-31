@@ -9,6 +9,7 @@
 // aclapi.h needs windows.h first.
 #include <aclapi.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -92,6 +94,28 @@ class ReadOnlyFolder {
 
   fs::path folder_;
 };
+
+// A file at the limit on keys: each change is saved and read back, with one WARN.
+TEST(StoreTest, AChangeIsSavedInAFileAtTheLimitOnKeys) {
+  const ScopedTempDir dir;
+  std::string text;
+  for (std::size_t i = 0; i < kMostSettingsKeys; ++i) {
+    text += std::format("mock.{}=\n", i);
+  }
+  WriteAll(dir.path() / L"qinternals.conf", text);
+  const PortableLocation location(dir.path().wstring());
+  RecordingLogSink log;
+  SettingsStore store(location, log);
+  const Settings changed = store.Load().WithTheme(ThemeSetting::kDark);
+  ASSERT_TRUE(store.Save(changed));
+  ASSERT_TRUE(store.Save(changed.WithLogFile(true)));
+  EXPECT_EQ(log.Count(L"WARN"), 1U);
+  SettingsStore again(location, log);
+  const Settings read = again.Load();
+  EXPECT_EQ(read.theme(), ThemeSetting::kDark);
+  EXPECT_TRUE(read.log_file());
+  EXPECT_EQ(read.values().size(), kMostSettingsKeys);
+}
 
 TEST(StoreTest, AMissingFileLoadsDefaultsAndASaveReadsBack) {
   const ScopedTempDir dir;
@@ -177,25 +201,102 @@ TEST(StoreTest, AFileFromALaterVersionIsNeverOverwritten) {
   EXPECT_EQ(log.Count(L"WARN"), 1U);
 }
 
-TEST(StoreTest, AFileThatCannotBeReadIsKeptAndSavingDisabled) {
+// Another program has the file open, sharing nothing, when the load starts, and closes it after
+// `held_for`. The test's clock moves by the load's pauses alone.
+struct HeldLoad {
+  explicit HeldLoad(std::chrono::milliseconds held_for) {
+    WriteAll(dir.path() / L"qinternals.conf", "log.file=true\n");
+    wil::unique_hfile holder(CreateFileW((dir.path() / L"qinternals.conf").c_str(), GENERIC_READ, 0,
+                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    EXPECT_TRUE(holder);
+    std::chrono::milliseconds waited{0};
+    SettingsStore store(location, log,
+                        {.now = [&waited] { return std::chrono::steady_clock::time_point(waited); },
+                         .pause =
+                             [&waited, &holder, held_for](std::chrono::milliseconds time) {
+                               waited += time;
+                               if (waited >= held_for) {
+                                 holder.reset();
+                               }
+                             }});
+    loaded = store.Load();
+    holder.reset();
+    total = waited;
+    disabled = store.saving_disabled();
+    saved = store.Save(loaded.WithTheme(ThemeSetting::kDark)).has_value();
+  }
+
+  ScopedTempDir dir;
+  PortableLocation location{dir.path().wstring()};
+  RecordingLogSink log;
+  Settings loaded;
+  std::chrono::milliseconds total{0};
+  bool disabled = false;
+  bool saved = false;
+};
+
+TEST(StoreTest, AFileHeldForAMomentIsLoadedOnceItIsFree) {
+  constexpr std::chrono::milliseconds kHeld{100};
+  HeldLoad load(kHeld);
+  EXPECT_TRUE(load.loaded.log_file());
+  EXPECT_EQ(load.total, kHeld);
+  EXPECT_FALSE(load.disabled);
+  EXPECT_TRUE(load.saved);
+  EXPECT_EQ(load.log.Count(L"WARN"), 0U);
+}
+
+// A part of the file that another program locked fails the read itself, not the open.
+TEST(StoreTest, AFileLockedForAMomentIsLoadedOnceItIsFree) {
   const ScopedTempDir dir;
-  const fs::path file = dir.path() / L"qinternals.conf";
-  WriteAll(file, "log.file=true\n");
+  const fs::path path = dir.path() / L"qinternals.conf";
+  WriteAll(path, "log.file=true\n");
   const PortableLocation location(dir.path().wstring());
   RecordingLogSink log;
-  SettingsStore store(location, log);
-  {
-    // Held with no sharing: the read fails with a sharing violation.
-    const wil::unique_hfile holder(CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr,
-                                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    ASSERT_TRUE(holder);
-    EXPECT_EQ(store.Load(), Settings());
-  }
-  EXPECT_TRUE(store.saving_disabled());
-  EXPECT_FALSE(store.Save(Settings()));
-  EXPECT_EQ(ReadAll(file), "log.file=true\n");
-  EXPECT_FALSE(fs::exists(dir.path() / L"qinternals.conf.invalid"));
-  EXPECT_EQ(log.Count(L"WARN"), 1U);
+  wil::unique_hfile holder(CreateFileW(path.c_str(), GENERIC_READ,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  ASSERT_TRUE(holder);
+  OVERLAPPED from_the_start{};
+  ASSERT_NE(LockFileEx(holder.get(), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0,
+                       &from_the_start),
+            FALSE)
+      << GetLastError();
+  int pauses = 0;
+  SettingsStore store(location, log,
+                      {.pause = [&pauses, &holder](std::chrono::milliseconds /*time*/) {
+                        ++pauses;
+                        holder.reset();
+                      }});
+  EXPECT_TRUE(store.Load().log_file());
+  EXPECT_EQ(pauses, 1);
+  EXPECT_FALSE(store.saving_disabled());
+  EXPECT_EQ(log.Count(L"WARN"), 0U);
+}
+
+TEST(StoreTest, ADetachedSaveOutlivesItsStore) {
+  const ScopedTempDir dir;
+  RecordingLogSink log;
+  auto location = std::make_unique<PortableLocation>(dir.path().wstring());
+  auto store = std::make_unique<SettingsStore>(*location, log);
+  auto save = store->DetachedSave(Settings().WithLogFile(true));
+  EXPECT_FALSE(fs::exists(dir.path() / L"qinternals.conf")) << "nothing is written before the call";
+  store.reset();
+  location.reset();
+  RecordingLogSink own;
+  EXPECT_TRUE(save(own));
+  EXPECT_EQ(ReadAll(dir.path() / L"qinternals.conf"), "version=1\nlog.file=true\n");
+}
+
+TEST(StoreTest, AFileHeldLongerIsKeptAndSavingDisabled) {
+  HeldLoad load(std::chrono::hours(1));
+  EXPECT_EQ(load.loaded, Settings());
+  EXPECT_EQ(load.total, std::chrono::milliseconds(250));
+  EXPECT_TRUE(load.disabled);
+  EXPECT_FALSE(load.saved);
+  EXPECT_EQ(ReadAll(load.dir.path() / L"qinternals.conf"), "log.file=true\n");
+  EXPECT_FALSE(fs::exists(load.dir.path() / L"qinternals.conf.invalid"));
+  EXPECT_EQ(load.log.Count(L"another program has the file open"), 1U);
+  EXPECT_EQ(load.log.Count(L"WARN"), 1U);
 }
 
 TEST(StoreTest, AMalformedFileInAReadOnlyFolderDisablesSavingAfterOneError) {
@@ -238,8 +339,8 @@ TEST(StoreTest, AJunctionAsTheSettingsFolderIsNeitherReadNorWritten) {
   fs::remove(local.path() / L"QInternals");  // The junction, not its target.
 }
 
-// %LOCALAPPDATA% set to the executable's folder, or inside it: nothing is read or written there,
-// and saving is disabled with one WARN, as for a junction.
+// Local application data in the executable's folder, or inside it: nothing is read or written
+// there, and saving is disabled with one WARN, as for a junction.
 TEST(StoreTest, InstalledModeNeverWritesIntoTheExecutablesFolder) {
   for (const bool inside : {false, true}) {
     const ScopedTempDir exe;
@@ -259,8 +360,8 @@ TEST(StoreTest, InstalledModeNeverWritesIntoTheExecutablesFolder) {
   }
 }
 
-// %LOCALAPPDATA% naming the executable's parent (C:\Program Files for C:\Program Files\QInternals):
-// nothing is read or written in the executable's folder, one WARN.
+// Local application data that is the executable's parent (C:\Program Files for C:\Program
+// Files\QInternals): nothing is read or written in the executable's folder, one WARN.
 TEST(StoreTest, InstalledModeNeverUsesTheExecutablesFolderAsTheSettingsFolder) {
   const ScopedTempDir root;
   const fs::path exe = root.path() / L"QInternals";

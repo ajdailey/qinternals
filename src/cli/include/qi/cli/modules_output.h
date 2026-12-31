@@ -62,7 +62,8 @@ struct ModuleTexts {
 [[nodiscard]] std::wstring ModuleVerdictText(const services::FoundModule& module,
                                              const ModuleTexts& texts);
 // `line`, the row as FormatModuleRow gives it, with the facts of its file, through
-// ModuleTexts::facts_line.
+// ModuleTexts::facts_line. A '|' in the line or in a fact is kHiddenMark: only the pattern's
+// separate the fields.
 [[nodiscard]] std::wstring WithModuleFacts(std::wstring_view line,
                                            const services::FoundModule& module,
                                            const ModuleTexts& texts);

@@ -115,7 +115,7 @@ std::uint32_t CurrentThreadId() noexcept { return GetCurrentThreadId(); }
 
 std::uint32_t ThreadIdOf(ThreadHandle thread) noexcept { return GetThreadId(thread); }
 
-Result<void> TerminateThreadAndWait(ThreadHandle thread) {
+Result<bool> TerminateThreadAndWait(ThreadHandle thread, std::chrono::milliseconds bound) {
 #if defined(__SANITIZE_ADDRESS__)
   // Read while the thread can no longer move; TerminateThread then never resumes it.
   const bool suspended = SuspendThread(thread) != kSuspendFailed;
@@ -132,7 +132,11 @@ Result<void> TerminateThreadAndWait(ThreadHandle thread) {
 #endif
     return std::unexpected(Error::Win32(error, L"TerminateThread"));
   }
-  if (WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0) {
+  const DWORD waited = WaitForSingleObject(thread, static_cast<DWORD>(bound.count()));
+  if (waited == WAIT_TIMEOUT) {
+    return false;
+  }
+  if (waited != WAIT_OBJECT_0) {
     return std::unexpected(Error::Win32(GetLastError(), L"WaitForSingleObject(thread)"));
   }
 #if defined(__SANITIZE_ADDRESS__)
@@ -140,7 +144,7 @@ Result<void> TerminateThreadAndWait(ThreadHandle thread) {
     __asan_unpoison_memory_region(stack->base, stack->size);
   }
 #endif
-  return {};
+  return true;
 }
 
 bool ThreadHasExited(ThreadHandle thread) noexcept {

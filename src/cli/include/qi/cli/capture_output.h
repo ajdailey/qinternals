@@ -59,6 +59,8 @@ struct CaptureTexts {
   std::wstring no_file;
   std::wstring load_in_use;
   std::wstring load_denied;
+  std::wstring load_elevated;
+  std::wstring no_space;  // {}: the error, with the sizes.
 };
 
 // Every string of CaptureTexts from the running executable; fails with the first that cannot be

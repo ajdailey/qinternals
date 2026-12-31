@@ -36,10 +36,10 @@ enum class LogFileSetting : std::uint8_t { kFollow, kIgnore };
 [[nodiscard]] Started Start(const log::CommandLine& command_line, log::Log& log,
                             std::wstring_view program, LogFileSetting setting);
 
-// Start with the location given, for tests.
+// Start with the location given, or the error of the choice, for tests.
 [[nodiscard]] Started Start(const log::CommandLine& command_line, log::Log& log,
                             std::wstring_view program, LogFileSetting setting,
-                            std::unique_ptr<settings::SettingsLocation> location);
+                            Result<std::unique_ptr<settings::SettingsLocation>> selected);
 
 // SeDebugPrivilege enabled in the process token for the life of the returned scope, so that an
 // elevated run opens the processes whose security descriptor does not admit it; nullopt when the

@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "command_line_reads.h"
 #include "merge_pump.h"
 #include "merger.h"
 #include "qi/capture/capture.h"
@@ -39,6 +40,7 @@ struct Capture::Shared {
     std::shared_ptr<RecordChannel> kernel;
     std::shared_ptr<const OpenObjects> open;
     std::shared_ptr<EventStore> store;
+    std::shared_ptr<detail::CommandLineReads> command_lines;
     native::PerformanceClock clock;
     CaptureThread starter;
     std::size_t open_bytes = 0;  // The open objects' memory, which the sessions hold until
@@ -93,6 +95,12 @@ struct Capture::Shared {
   void LogOpenKeys(detail::Merger& merger) const;
   // Logs what the control blocks gave, once, at the merge's end.
   void LogKeyBlocks(const detail::Merger& merger) const;
+  // A run's command line reads, on the I/O pool; null without a CaptureEnvironment::
+  // read_command_line.
+  [[nodiscard]] std::shared_ptr<detail::CommandLineReads> CommandLines() const;
+  // Gives the merge the command lines asked for before the stop, waiting a moment for the last.
+  void AwaitCommandLines(const Run& run, detail::Merger& merger, const Orders& ordered,
+                         const std::stop_token& stop) const;
   // Stores what is held, then the trailing gaps; false when `deadline` or `stop` came first.
   [[nodiscard]] bool FinishStore(Run& run, detail::Merger& merger, const Orders& ordered,
                                  const std::stop_token& stop) const;

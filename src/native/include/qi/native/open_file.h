@@ -24,7 +24,8 @@ class OpenFile {
     kAll,   // Read, write, rename and delete.
     kRead,  // Read alone: fails with ERROR_SHARING_VIOLATION while a handle may write or delete it.
   };
-  // Follows links. A folder fails with ERROR_ACCESS_DENIED.
+  // Follows links. A folder fails with ERROR_ACCESS_DENIED. One that another program's
+  // opportunistic lock holds up fails after about 250 ms with ERROR_SHARING_VIOLATION.
   [[nodiscard]] static Result<OpenFile> Open(const std::wstring& path,
                                              Sharing sharing = Sharing::kAll);
 
@@ -38,6 +39,11 @@ class OpenFile {
   // The file's name on its volume as the handle reached it (FileNameInfo): "\\x\\a.exe", no
   // volume. Another name of the file, a hard link, gives another one.
   [[nodiscard]] Result<std::wstring> VolumeName() const;
+  // The path the handle reached, links resolved (GetFinalPathNameByHandleW, normalized): the DOS
+  // form, or the volume GUID form for a volume without a drive letter.
+  [[nodiscard]] Result<std::wstring> FinalPath() const;
+  // The same as the NT device path, "\\Device\\x\\a.exe": also for a volume with neither name.
+  [[nodiscard]] Result<std::wstring> FinalNtPath() const;
   // Whether the file's volume identifies a file by the place of its directory entry, which another
   // file can take: FAT and exFAT (GetVolumeInformationByHandleW's file system name).
   [[nodiscard]] Result<bool> EntryPlaceIds() const;

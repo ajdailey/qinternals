@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "qi/common/process_key.h"
 #include "qi/ui/win32_dispatcher.h"
@@ -127,8 +128,9 @@ struct ListCell {
   int subitem = 0;
 };
 
-// Copies `text`, cut to fit, into the buffer an LVN_GETDISPINFO `item` gives for its text.
-void SetItemText(LVITEMW& item, const std::wstring& text);
+// Copies `text`, cut to fit and with its hidden characters as marks (MarkHidden), into the buffer
+// an LVN_GETDISPINFO `item` gives for its text.
+void SetItemText(LVITEMW& item, std::wstring_view text);
 
 // WM_CONTEXTMENU's point, in screen coordinates; (-1, -1) for the keyboard's.
 [[nodiscard]] POINT ContextMenuPoint(LPARAM lparam) noexcept;

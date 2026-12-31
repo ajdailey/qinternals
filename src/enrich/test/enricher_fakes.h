@@ -368,7 +368,7 @@ class FakeFiles final : public FileSource {
     }
     [[nodiscard]] Result<bool> EntryPlaceIds() override { return file_.entry_place_ids; }
     [[nodiscard]] Result<std::optional<std::wstring>> CompareImage(
-        const ImageMemory& memory) override {
+        const ImageMemory& memory, const std::stop_token& /*stop*/) override {
       if (memory.base == kUncomparedImage) {
         constexpr std::uint32_t kErrorPartialCopy = 299;
         return std::unexpected(Error::Win32(kErrorPartialCopy, L"mock memory"));

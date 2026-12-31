@@ -1,8 +1,10 @@
+#include <atomic>
 #include <cstdint>
 #include <exception>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -30,13 +32,26 @@ constexpr std::uint32_t kErrorOutOfMemory = 14;  // ERROR_OUTOFMEMORY: an except
 template <typename Event>
 using Decode = std::function<Result<std::optional<Event>>(const native::EtwEvent& event)>;
 
-// Decodes each event of a session on the consumer thread. The first decode failure ends the
-// counting: `ended` runs once and later events are dropped.
+// What a session's events gave, for its run on another thread.
+struct DecodeResults {
+  std::atomic<std::uint64_t> failed{0};
+  std::atomic<bool> any_decoded{false};
+  std::mutex mutex;
+  std::optional<Error> first_failure;  // Under `mutex`.
+};
+
+// Decodes each event of a session on the consumer thread. One that cannot be decoded is counted and
+// the counting goes on: a program can write a malformed one. An exception ends it: `ended` runs
+// once and later events are dropped.
 template <typename Event>
 class DecodingSink final : public native::EtwEventSink {
  public:
-  DecodingSink(Decode<Event> decode, CounterSink<Event> sink, CounterEnded ended)
-      : decode_(std::move(decode)), sink_(std::move(sink)), ended_(std::move(ended)) {}
+  DecodingSink(Decode<Event> decode, CounterSink<Event> sink, CounterEnded ended,
+               std::shared_ptr<DecodeResults> results)
+      : decode_(std::move(decode)),
+        sink_(std::move(sink)),
+        ended_(std::move(ended)),
+        results_(std::move(results)) {}
 
   void OnEvent(const native::EtwEvent& event) noexcept override {
     if (failed_) {
@@ -45,41 +60,66 @@ class DecodingSink final : public native::EtwEventSink {
     try {
       const Result<std::optional<Event>> decoded = decode_(event);
       if (!decoded) {
-        failed_ = true;
-        ended_(decoded.error());
+        if (results_->failed.fetch_add(1) == 0) {
+          const std::scoped_lock lock(results_->mutex);
+          results_->first_failure = decoded.error();
+        }
       } else if (*decoded) {
         sink_(**decoded, event.timestamp);
+        results_->any_decoded.store(true);
       }
     } catch (const std::exception&) {
       failed_ = true;
-      ended_(Error::Win32(kErrorOutOfMemory, L"counters event: " + CurrentExceptionText()));
+      End();
     }
   }
 
  private:
+  // Reports the exception in flight.
+  void End() noexcept {
+    try {
+      ended_(Error::Win32(kErrorOutOfMemory, L"counters event: " + CurrentExceptionText()));
+    } catch (const std::exception&) {
+      results_->failed.fetch_add(1);  // No memory for the report either: the loss shows.
+    }
+  }
+
   Decode<Event> decode_;
   CounterSink<Event> sink_;
   CounterEnded ended_;
+  std::shared_ptr<DecodeResults> results_;
   bool failed_ = false;  // Touched on the consumer thread only.
 };
 
 // The session, then its consumer: destroyed in reverse, the trace closed before the stop.
 class SystemRun final : public CounterRun {
  public:
-  SystemRun(std::unique_ptr<etw::TraceSession> session, etw::Consumer consumer)
-      : session_(std::move(session)), consumer_(std::move(consumer)) {}
+  SystemRun(std::unique_ptr<etw::TraceSession> session, etw::Consumer consumer,
+            std::shared_ptr<DecodeResults> results)
+      : session_(std::move(session)),
+        consumer_(std::move(consumer)),
+        results_(std::move(results)) {}
 
   Result<std::uint64_t> Lost() override {
     const Result<native::EtwLosses> losses = session_->Losses();
     if (!losses) {
       return std::unexpected(losses.error());
     }
-    return std::uint64_t{losses->events_lost} + losses->real_time_buffers_lost;
+    return std::uint64_t{losses->events_lost} + losses->real_time_buffers_lost +
+           results_->failed.load();
+  }
+  std::optional<Error> Undecoded() override {
+    if (results_->any_decoded.load()) {
+      return std::nullopt;
+    }
+    const std::scoped_lock lock(results_->mutex);
+    return results_->first_failure;
   }
 
  private:
   std::unique_ptr<etw::TraceSession> session_;
   etw::Consumer consumer_;
+  std::shared_ptr<DecodeResults> results_;
 };
 
 // The session of `spec` through `backend`.
@@ -102,8 +142,9 @@ class SystemCounterSource final : public CounterSource<Event> {
     if (!session) {
       return std::unexpected(session.error());
     }
+    auto results = std::make_shared<DecodeResults>();
     Result<std::shared_ptr<etw::TraceSource>> source = (*session)->Open(
-        std::make_shared<DecodingSink<Event>>(make_decode_(), std::move(sink), ended));
+        std::make_shared<DecodingSink<Event>>(make_decode_(), std::move(sink), ended, results));
     if (!source) {
       return std::unexpected(source.error());
     }
@@ -115,7 +156,8 @@ class SystemCounterSource final : public CounterSource<Event> {
     if (const auto enabled = (*session)->EnableProviders(); !enabled) {
       return std::unexpected(enabled.error());
     }
-    return std::make_unique<SystemRun>(*std::move(session), *std::move(consumer));
+    return std::make_unique<SystemRun>(*std::move(session), *std::move(consumer),
+                                       std::move(results));
   }
 
   Result<void> StopByName() override { return backend_->StopByName(spec_); }

@@ -33,13 +33,13 @@ struct NetworkTexts {
 // neighbors (network_text.h), which the Network tab shares.
 using services::NetworkNaming;
 
-// A row as text, through NetworkTexts::line. The local address prints as numbers; a UDP row's
-// remote end is NetworkTexts::any.
+// A row as text, through NetworkTexts::line. Only the remote address has its name beside it; a UDP
+// row's remote end is NetworkTexts::any.
 [[nodiscard]] std::wstring FormatNetworkRow(const snapshot::EndpointRow& row,
                                             const NetworkNaming& naming, const NetworkTexts& texts);
 // A row as CSV (CsvField): process, PID, protocol, local address, local port, remote address,
-// remote port, state, service, created. The local address as numbers, ports in decimal; a UDP
-// row's remote columns are empty.
+// remote port, state, service, created, remote name. The addresses as numbers, ports in decimal; a
+// UDP row's remote columns are empty.
 [[nodiscard]] std::wstring NetworkCsvRow(const snapshot::EndpointRow& row,
                                          const NetworkNaming& naming, const NetworkTexts& texts);
 // A failed snapshot as a line, through NetworkTexts::failed.

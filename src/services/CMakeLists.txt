@@ -17,6 +17,7 @@ qi_add_core_library(
   src/handle_filter.cpp
   src/handle_order.cpp
   src/handle_service.cpp
+  src/launch_calls.cpp
   src/mapped_name.cpp
   src/module_checks.cpp
   src/module_filter.cpp
@@ -34,6 +35,7 @@ qi_add_core_library(
   src/shared_settings.cpp
   src/shell_services.cpp
   src/symbols.cpp
+  src/system_capture_service.cpp
   src/system_counter_source.cpp
   src/time_text.cpp
   src/token_accounts.cpp
@@ -62,6 +64,7 @@ qi_add_test(
   services
   test/abandonable_call_test.cpp
   test/busy_test.cpp
+  test/capture_file_test.cpp
   test/capture_load_test.cpp
   test/capture_rows_test.cpp
   test/capture_service_test.cpp
@@ -73,7 +76,9 @@ qi_add_test(
   test/endpoint_table_report_test.cpp
   test/event_rates_test.cpp
   test/file_facts_service_test.cpp
+  test/found_bytes_test.cpp
   test/handle_service_test.cpp
+  test/held_settings_test.cpp
   test/mapped_name_test.cpp
   test/module_checks_test.cpp
   test/module_search_test.cpp
@@ -95,7 +100,13 @@ qi_add_test(
   test/symbol_service_test.cpp
   test/time_text_test.cpp
   test/token_accounts_test.cpp
-  test/verdict_text_test.cpp)
+  test/verdict_text_test.cpp
+  test/view_settings_corpus_test.cpp
+  ../../fuzz/view_settings/view_settings_fuzz.cpp)
+# The view_settings fuzz target's harness and seeds, for ViewSettingsCorpusTest.
+target_compile_definitions(
+  qi_services_test
+  PRIVATE QI_FUZZ_REPLAY "QI_VIEW_SETTINGS_CORPUS=L\"${PROJECT_SOURCE_DIR}/fuzz/view_settings/corpus\"")
 # enricher_fakes.h and rename_probe.h come from the enrich tests, fake_capture_backend.h from the
 # capture tests, kernel_network_payloads.h from the etw tests, debug_builder.h from the pe tests.
 target_include_directories(qi_services_test PRIVATE src "${PROJECT_SOURCE_DIR}/src/capture/test"

@@ -152,12 +152,15 @@ class FileDecoder final : public Decoder {
                                                          EventName what) {
     const Operation operation =
         event.id == kFileNameDelete ? Operation::kFileNameDelete : Operation::kFileName;
-    if (event.id != kFileNameCreate && event.id != kFileNameDelete) {
+    const bool known = event.id == kFileNameCreate || event.id == kFileNameDelete;
+    const Result<std::shared_ptr<const native::EtwLayout>> layout =
+        known ? schemas.Find(event) : schemas.FindOther(event);
+    if (!layout) {
+      return std::unexpected(Error::Win32(
+          layout.error().code(), std::format(L"{}: {}", what.Text(), layout.error().operation())));
+    }
+    if (!known) {
       // Another id names a file key only in the rundown's shape.
-      const Result<std::shared_ptr<const native::EtwLayout>> layout = schemas.Find(event);
-      if (!layout) {
-        return std::unexpected(layout.error());
-      }
       const auto has = [&layout](std::wstring_view name) {
         return std::ranges::find((*layout)->fields, name, &native::EtwField::name) !=
                (*layout)->fields.end();
@@ -166,7 +169,7 @@ class FileDecoder final : public Decoder {
         return std::nullopt;
       }
     }
-    return WithLayout(event, schemas, what, StartDraft(event, Source::kFile, operation),
+    return WithLayout(event, **layout, what, StartDraft(event, Source::kFile, operation),
                       [](FieldCollector& read, Draft& draft) {
                         draft.record.key = read.Unsigned(L"FileKey");
                         draft.record.object = read.Optional(L"FileObject");
@@ -252,7 +255,7 @@ class RegistryDecoder final : public Decoder {
   [[nodiscard]] static Result<std::optional<Draft>> KeyName(const native::EtwEvent& event,
                                                             etw::SchemaCache& schemas,
                                                             EventName what) {
-    const Result<std::shared_ptr<const native::EtwLayout>> layout = schemas.Find(event);
+    const Result<std::shared_ptr<const native::EtwLayout>> layout = schemas.FindOther(event);
     if (!layout) {
       return std::unexpected(layout.error());
     }
@@ -263,7 +266,7 @@ class RegistryDecoder final : public Decoder {
     if (!has(L"KeyHandle") || !has(L"KeyName") || has(L"Status")) {
       return std::nullopt;
     }
-    return WithLayout(event, schemas, what,
+    return WithLayout(event, **layout, what,
                       StartDraft(event, Source::kRegistry, Operation::kRegKeyName),
                       [](FieldCollector& read, Draft& draft) {
                         draft.record.object = read.Unsigned(L"KeyHandle");

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -19,20 +20,21 @@ constexpr std::wstring_view kComponent = L"startup";
 
 Started Start(const log::CommandLine& command_line, log::Log& log, std::wstring_view program,
               LogFileSetting setting) {
-  Result<std::unique_ptr<settings::SettingsLocation>> location = settings::SelectLocation();
-  if (!location) {
-    log.Write(LogLevel::kError, kComponent,
-              std::format(L"no settings folder, defaults apply{}: {}",
-                          command_line.log_file ? L" and no debug log file" : L"",
-                          location.error().ToString()));
-    log.DiscardPending();
-    return {};
-  }
-  return Start(command_line, log, program, setting, *std::move(location));
+  return Start(command_line, log, program, setting, settings::SelectLocation());
 }
 
 Started Start(const log::CommandLine& command_line, log::Log& log, std::wstring_view program,
-              LogFileSetting setting, std::unique_ptr<settings::SettingsLocation> location) {
+              LogFileSetting setting,
+              Result<std::unique_ptr<settings::SettingsLocation>> selected) {
+  if (!selected) {
+    log.Write(LogLevel::kError, kComponent,
+              std::format(L"no settings folder, defaults apply{}: {}",
+                          command_line.log_file ? L" and no debug log file" : L"",
+                          selected.error().ToString()));
+    log.DiscardPending();
+    return {};
+  }
+  std::unique_ptr<settings::SettingsLocation> location = *std::move(selected);
   Started started;
   started.store = std::make_unique<settings::SettingsStore>(*location, log);
   started.settings = started.store->Load();

@@ -61,7 +61,8 @@ namespace qi::names::test {
   return HandleRef{.process = row->process,
                    .listed = row->listed,
                    .handle = row->handle,
-                   .type_index = row->type_index};
+                   .type_index = row->type_index,
+                   .object = row->object};
 }
 
 // The snapshot's image names, as the service gives them to the resolver.

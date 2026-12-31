@@ -31,7 +31,7 @@ int LoaderWalkOneInput(const std::uint8_t* data, std::size_t size) {
   }
   const BufferRemoteMemory memory(kBase, std::as_bytes(input.subspan(1)));
   const Result<layouts::LoaderList> list =
-      layouts::ReadLoaderList(memory, kBase, row->offsets, width, kMaxLinks);
+      layouts::ReadLoaderList(memory, kBase, row->offsets, width, {.links = kMaxLinks});
   if (list && list->entries.size() > kMaxLinks) {
     std::abort();
   }

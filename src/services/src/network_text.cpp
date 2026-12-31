@@ -35,23 +35,27 @@ std::wstring NetworkProcessText(const snapshot::EndpointRow& row,
   return row.owner_exited ? words.exited : row.process_name;
 }
 
-std::wstring NetworkAddressText(const snapshot::IpAddress& address, const NetworkNaming& naming) {
+std::wstring NetworkNameText(const snapshot::IpAddress& address, const NetworkNaming& naming) {
   if (!naming.numeric && naming.names != nullptr) {
     const auto name = naming.names->find(address);
     if (name != naming.names->end() && name->second.outcome == enrich::NameOutcome::kNamed) {
       return name->second.name;
     }
   }
-  return snapshot::AddressText(address);
+  return {};
 }
 
 std::wstring NetworkEndpointText(const snapshot::IpAddress& address, std::uint16_t port,
                                  snapshot::Protocol protocol, const NetworkNaming& naming) {
-  std::wstring host = NetworkAddressText(address, naming);
-  if (address.ipv6 && host == snapshot::AddressText(address)) {
-    host = L"[" + host + L"]";
+  std::wstring text = snapshot::AddressText(address);
+  if (address.ipv6) {
+    text = L"[" + text + L"]";
   }
-  return host + L":" + PortText(port, protocol, naming);
+  text.append(L":").append(PortText(port, protocol, naming));
+  if (const std::wstring name = NetworkNameText(address, naming); !name.empty()) {
+    text.append(L" (").append(name).append(L")");
+  }
+  return text;
 }
 
 NetworkNaming LocalNaming(const NetworkNaming& naming) noexcept {

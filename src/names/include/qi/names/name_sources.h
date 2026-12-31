@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -133,23 +134,29 @@ class UnavailableDeviceNameFallback final : public DeviceNameFallback {
 // (`deadline` when given and shorter, else the worker's) after entering the query ends the thread
 // and answers kPendingIo. A refusal
 // RefusedByDriver accepts runs `devices` in the same region and under the same deadline, and its
-// device name stands for the name; when it fails too, the name query's error stands. Owns both
-// calls; the worker outlives it.
+// device name stands for the name; when it fails too, the name query's error stands. The worker
+// keeps the calls of an ended thread that has not left the kernel, and a new pair takes their
+// place. The worker outlives it.
 class TerminableNameQuery final : public NameQuery {
  public:
-  TerminableNameQuery(workers::TerminableWorker& worker, std::unique_ptr<ObjectNameCall> names,
-                      std::unique_ptr<DeviceNameFallback> devices,
+  struct Calls {
+    std::unique_ptr<ObjectNameCall> names;
+    std::unique_ptr<DeviceNameFallback> devices;
+  };
+  using MakeCalls = std::move_only_function<Calls()>;
+
+  TerminableNameQuery(workers::TerminableWorker& worker, MakeCalls make,
                       std::optional<std::chrono::milliseconds> deadline = std::nullopt)
       : worker_(&worker),
-        names_(std::move(names)),
-        devices_(std::move(devices)),
+        make_(std::move(make)),
+        calls_(std::make_shared<Calls>(make_())),
         deadline_(deadline) {}
   [[nodiscard]] HandleName Query(void* handle) override;
 
  private:
   workers::TerminableWorker* worker_;
-  std::unique_ptr<ObjectNameCall> names_;
-  std::unique_ptr<DeviceNameFallback> devices_;
+  MakeCalls make_;
+  std::shared_ptr<Calls> calls_;
   std::optional<std::chrono::milliseconds> deadline_;
 };
 

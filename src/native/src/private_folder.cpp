@@ -7,7 +7,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <expected>
 #include <format>
 #include <limits>
@@ -19,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "bounded_open.h"
 #include "file_handles.h"
 #include "folder_security.h"
 #include "nt/ntdll.h"
@@ -30,6 +30,8 @@ namespace {
 
 using detail::CheckNoOtherWriter;
 using detail::CheckOwner;
+using detail::JoinPath;
+using detail::OpenRelative;
 using detail::OwnerOnlyDescriptor;
 using detail::ProcessUser;
 
@@ -41,66 +43,10 @@ constexpr ACCESS_MASK kNewFileAccess =
     FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE;
 constexpr ACCESS_MASK kReadFileAccess =
     FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE;
-constexpr ACCESS_MASK kDeleteAccess = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-constexpr ULONG kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
 [[nodiscard]] Error LastError(const std::wstring& operation) {
   const DWORD error = GetLastError();
   return Error::Win32(error, operation);
-}
-
-[[nodiscard]] std::wstring Joined(std::wstring_view folder, std::wstring_view name) {
-  return folder.ends_with(L'\\') ? std::format(L"{}{}", folder, name)
-                                 : std::format(L"{}\\{}", folder, name);
-}
-
-struct Opening {
-  ACCESS_MASK access = 0;
-  ULONG share = 0;
-  ULONG disposition = 0;
-  ULONG options = 0;
-  SECURITY_DESCRIPTOR* security = nullptr;
-};
-
-// NtCreateFile of `name` relative to `root`, never following a reparse point. A missing name is
-// ERROR_FILE_NOT_FOUND and a taken one ERROR_FILE_EXISTS, so callers compare Win32 codes.
-[[nodiscard]] Result<wil::unique_hfile> OpenRelative(HANDLE root, std::wstring_view name,
-                                                     const std::wstring& path,
-                                                     const Opening& opening) {
-  const nt::NtCreateFileFn create = nt::Ntdll().create_file;
-  if (create == nullptr) {
-    return std::unexpected(Error::Win32(ERROR_PROC_NOT_FOUND, L"ntdll.dll!NtCreateFile"));
-  }
-  constexpr std::size_t kMaxName = std::numeric_limits<USHORT>::max() / sizeof(wchar_t);
-  if (name.empty() || name == L"." || name == L".." || name.size() > kMaxName ||
-      name.find_first_of(L"\\/") != std::wstring::npos) {
-    return std::unexpected(
-        Error::Win32(ERROR_INVALID_NAME, std::format(L"{}: not a plain name", path)));
-  }
-  std::wstring text(name);
-  UNICODE_STRING unicode{.Length = static_cast<USHORT>(text.size() * sizeof(wchar_t)),
-                         .MaximumLength = static_cast<USHORT>(text.size() * sizeof(wchar_t)),
-                         .Buffer = text.data()};
-  OBJECT_ATTRIBUTES attributes{};
-  InitializeObjectAttributes(&attributes, &unicode, OBJ_CASE_INSENSITIVE, root, opening.security);
-  IO_STATUS_BLOCK io{};
-  HANDLE opened = nullptr;
-  const NTSTATUS status = create(
-      &opened, opening.access, &attributes, &io, nullptr, FILE_ATTRIBUTE_NORMAL, opening.share,
-      opening.disposition,
-      opening.options | nt::kFileSynchronousIoNonalert | nt::kFileOpenReparsePoint, nullptr, 0);
-  wil::unique_hfile handle(opened);
-  if (status == nt::kStatusObjectNameNotFound || status == nt::kStatusObjectPathNotFound) {
-    return std::unexpected(
-        Error::Win32(ERROR_FILE_NOT_FOUND, std::format(L"NtCreateFile({})", path)));
-  }
-  if (status == nt::kStatusObjectNameCollision) {
-    return std::unexpected(Error::Win32(ERROR_FILE_EXISTS, std::format(L"NtCreateFile({})", path)));
-  }
-  if (!NT_SUCCESS(status)) {
-    return std::unexpected(Error::NtStatus(status, std::format(L"NtCreateFile({})", path)));
-  }
-  return handle;
 }
 
 // Fails with ERROR_REPARSE_POINT_ENCOUNTERED for a folder that is a junction or link.
@@ -234,7 +180,7 @@ Result<PrivateFolder> PrivateFolder::Open(const std::wstring& path, Create creat
 
 Result<PrivateFolder> PrivateFolder::Child(std::wstring_view name, Create create) const {
   auto state = std::make_unique<State>();
-  state->path = Joined(path(), name);
+  state->path = JoinPath(path(), name);
   std::optional<OwnerOnlyDescriptor> security;
   const Result<ProcessUser> user = ProcessUser::Query();
   if (!user) {
@@ -277,7 +223,7 @@ Result<PrivateFile> PrivateFolder::NewFile(std::wstring_view name) const {
     return std::unexpected(security.error());
   }
   auto state = std::make_unique<PrivateFile::State>();
-  state->path = Joined(path(), name);
+  state->path = JoinPath(path(), name);
   Result<wil::unique_hfile> handle = OpenRelative(state_->handle.get(), name, state->path,
                                                   {.access = kNewFileAccess,
                                                    .share = FILE_SHARE_READ,
@@ -293,7 +239,7 @@ Result<PrivateFile> PrivateFolder::NewFile(std::wstring_view name) const {
 
 Result<PrivateFile> PrivateFolder::ExistingFile(std::wstring_view name) const {
   auto state = std::make_unique<PrivateFile::State>();
-  state->path = Joined(path(), name);
+  state->path = JoinPath(path(), name);
   Result<wil::unique_hfile> handle = OpenRelative(state_->handle.get(), name, state->path,
                                                   {.access = kReadFileAccess,
                                                    .share = FILE_SHARE_READ,
@@ -314,22 +260,7 @@ Result<PrivateFile> PrivateFolder::ExistingFile(std::wstring_view name) const {
 }
 
 Result<void> PrivateFolder::RemoveFile(std::wstring_view name) const {
-  const std::wstring file = Joined(path(), name);
-  const Result<wil::unique_hfile> handle = OpenRelative(state_->handle.get(), name, file,
-                                                        {.access = kDeleteAccess,
-                                                         .share = kShareAll,
-                                                         .disposition = nt::kFileOpen,
-                                                         .options = nt::kFileNonDirectoryFile,
-                                                         .security = nullptr});
-  if (!handle) {
-    return std::unexpected(handle.error());
-  }
-  FILE_DISPOSITION_INFO disposition{.DeleteFile = TRUE};
-  if (SetFileInformationByHandle(handle->get(), FileDispositionInfo, &disposition,
-                                 sizeof(disposition)) == 0) {
-    return std::unexpected(LastError(std::format(L"delete {}", file)));
-  }
-  return {};
+  return detail::RemoveRelative(state_->handle.get(), name, JoinPath(path(), name));
 }
 
 PrivateFile::PrivateFile(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {}
@@ -371,43 +302,22 @@ Result<std::uint64_t> PrivateFile::Size() const {
   return static_cast<std::uint64_t>(size.QuadPart);
 }
 
-// SetFileInformationByHandle(FileRenameInfo) turns a relative FileName into a full DOS path before
-// it calls the kernel, and a full path beside a RootDirectory is ERROR_INVALID_PARAMETER: the
-// rename goes to NtSetInformationFile, which takes the name relative to the folder handle.
 Result<void> PrivateFile::MoveInto(const PrivateFolder& folder, std::wstring_view name) const {
-  const nt::NtSetInformationFileFn set = nt::Ntdll().set_information_file;
-  if (set == nullptr) {
-    return std::unexpected(Error::Win32(ERROR_PROC_NOT_FOUND, L"ntdll.dll!NtSetInformationFile"));
-  }
-  const std::size_t name_bytes = name.size() * sizeof(wchar_t);
-  // FILE_RENAME_INFO has FILE_RENAME_INFORMATION's layout and ends in the first character of the
-  // name; operator new aligns the buffer.
-  std::vector<std::byte> buffer(sizeof(FILE_RENAME_INFO) + name_bytes);
-  auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
-  // ReplaceIfExists, the first member, shares a union with Flags: written as bytes.
-  const BOOLEAN replace = TRUE;
-  std::memcpy(buffer.data(), &replace, sizeof(replace));
-  info->RootDirectory = folder.state_->handle.get();
-  info->FileNameLength = static_cast<DWORD>(name_bytes);
-  std::memcpy(&buffer.at(offsetof(FILE_RENAME_INFO, FileName)), name.data(), name_bytes);
-  IO_STATUS_BLOCK io{};
-  const NTSTATUS status = set(state_->handle.get(), &io, info, static_cast<ULONG>(buffer.size()),
-                              nt::kFileRenameInformation);
+  const std::wstring to = JoinPath(folder.path(), name);
+  const NTSTATUS status = detail::SetName({.file = state_->handle.get(),
+                                           .folder = folder.state_->handle.get(),
+                                           .name = name,
+                                           .replace = true});
   if (!NT_SUCCESS(status)) {
-    return std::unexpected(Error::NtStatus(
-        status, std::format(L"rename {} to {}", state_->path, Joined(folder.path(), name))));
+    return std::unexpected(
+        Error::NtStatus(status, std::format(L"rename {} to {}", state_->path, to)));
   }
-  state_->path = Joined(folder.path(), name);
+  state_->path = to;
   return {};
 }
 
 Result<void> PrivateFile::Delete() const {
-  FILE_DISPOSITION_INFO disposition{.DeleteFile = TRUE};
-  if (SetFileInformationByHandle(state_->handle.get(), FileDispositionInfo, &disposition,
-                                 sizeof(disposition)) == 0) {
-    return std::unexpected(LastError(std::format(L"delete {}", state_->path)));
-  }
-  return {};
+  return detail::DeleteByHandle(state_->handle.get(), state_->path);
 }
 
 }  // namespace qi::native

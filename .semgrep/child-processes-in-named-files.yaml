@@ -1,0 +1,33 @@
+rules:
+  - id: child-processes-in-named-files
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      Only the files excluded here start a program or open something in the shell. Call
+      services::Launcher, or add the new file here after a review of the image path, the arguments
+      and the inherited handles. Never pass text to a command shell (system, _popen, WinExec).
+    paths:
+      exclude:
+        # The two launchers: this program restarted, and the desktop's Explorer.
+        - "src/ui/src/win32_launcher.cpp"
+        - "src/ui/src/explorer_launcher.cpp"
+        # Starts the 32-bit cmd.exe once, to check a layout.
+        - "src/native/src/layouts/wow64_check.cpp"
+        # Tests start fixtures, and mklink through the shell.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      - pattern-either:
+          # The names with or without a call: &ShellExecuteExW passes the function on.
+          - pattern-regex: '\b(CreateProcess(AsUser|WithToken|WithLogon)?[AW]?|ShellExecute(Ex)?[AW]?|WinExec|_wsystem|_w?popen|_w?(spawn|exec)[lv]p?e?)\b'
+          # A call of system with an argument, ended as a statement, a comparison or a condition: a
+          # member initializer or an accessor of that name passes. A regex, since a call pattern
+          # makes Semgrep parse every file with the word, and it cannot parse them all.
+          - pattern-regex: '(?<![\w.>])system\s*\((?!\s*\))(?=(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*(?:;|==|!=|\)))'
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'
+      # The bans header's list.
+      - pattern-not-regex: '(?m)^\s*#\s*pragma\s+deprecated\b.*$'

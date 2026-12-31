@@ -1,5 +1,6 @@
 #include "qi/cli/modules_output.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -12,6 +13,7 @@
 #include "format_text.h"
 #include "qi/cli/cli_resource_ids.h"
 #include "qi/common/csv.h"
+#include "qi/common/visible_text.h"
 
 namespace qi::cli {
 namespace {
@@ -64,6 +66,13 @@ template <typename Enum, std::size_t N>
   return module.facts && module.facts->version
              ? module.facts->version->value_or(enrich::VersionFacts{})
              : enrich::VersionFacts{};
+}
+
+// `text` as a field of a line whose fields a '|' separates: its own ones are marks, as a hidden
+// character is, so a path or a signer cannot add a field.
+[[nodiscard]] std::wstring BetweenBars(std::wstring text) {
+  std::ranges::replace(text, L'|', kHiddenMark);
+  return text;
 }
 
 }  // namespace
@@ -140,8 +149,10 @@ std::wstring ModuleVerdictText(const services::FoundModule& module, const Module
 std::wstring WithModuleFacts(std::wstring_view line, const services::FoundModule& module,
                              const ModuleTexts& texts) {
   const enrich::VersionFacts version = VersionOf(module);
-  return FormatText(texts.facts_line, line, ModuleVerdictText(module, texts), SignerOf(module),
-                    version.company, version.description, version.file_version);
+  return FormatText(texts.facts_line, BetweenBars(std::wstring(line)),
+                    BetweenBars(ModuleVerdictText(module, texts)), BetweenBars(SignerOf(module)),
+                    BetweenBars(version.company), BetweenBars(version.description),
+                    BetweenBars(version.file_version));
 }
 
 std::wstring WithModuleFactsCsv(std::wstring_view line, const services::FoundModule& module,

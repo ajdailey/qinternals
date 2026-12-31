@@ -3,7 +3,7 @@
 Asynchronous adapters between the controllers and the components: each method starts a component
 call on the right `Workers` pool and delivers the result to the controller thread through the
 `Dispatcher`. A core library; the threads it asks `Workers` for are `qi-elevate` ([Elevated
-restart](#elevated-restart)), `qi-file-location` ([Open File Location](#open-file-location)),
+restart](#elevated-restart)), `qi-launch` ([Launcher calls](#launcher-calls)),
 `qi-names` and `qi-token-sid` ([HandleService](#handleservice)), and `qi-capture-names`
 ([CaptureService](docs/capture.md)). The program's `Enricher`, which the
 services are given, starts `qi-verify-<n>` for a check of a file,
@@ -78,6 +78,7 @@ Every task a service posts to the Dispatcher carries a name, which `Win32Dispatc
 | `<site> result` | A `Delivery`: the result of the submission site of that name in the [busy coverage table](#busy-coverage), such as `handle search result` |
 | `process watch` | `ProcessService::Watch` |
 | `warnings watch` | `LogService::WatchWarnings` |
+| `saves watch` | `SettingsService::WatchSaves` |
 | `handle batch` | `HandleService::Search`: a batch of rows |
 | `file facts answers` | A `FileFactsFeed`: the answers since the last delivery |
 | `module check progress` | `ModuleService::Search` with a check: the files checked so far |
@@ -130,7 +131,9 @@ display form of the NT name, which `nt_name` keeps. The pattern is a substring (
 without case) or a `query::Regex` over the upper-case table, matched against both forms. A row
 without a name, with or without a reason, shows only with `HandleQuery::unnamed`, and the pattern
 does not filter it. A refused pattern fails with `ERROR_INVALID_PARAMETER`; a canceled search with
-`ERROR_CANCELLED`, after any batch already posted.
+`ERROR_CANCELLED`, after any batch already posted. One whose rows take more than 1 GiB (500,000
+handles take some 300 MiB) ends with `ERROR_NOT_ENOUGH_QUOTA` and a text that asks for a narrower
+search; the rows found until then stay.
 
 The pattern compiles once per search, and one `query::Regex::Workspace` serves every name the search
 matches.
@@ -166,7 +169,7 @@ its filters (`ModuleFilter`) show:
 | `mapped_file` | The mapped file's display form when `path` names another file ([Mapped file](#mapped-file)), else empty |
 | `file` | The mapped file as a drive or UNC path, for Open File Location: from the NT path, else the loader path; empty without one |
 | `facts` | The signature and version of the file, for a query with a `check`; null for a row without a file |
-| `failure` | Why the process's modules could not be read. Such a row stands for its process under `failed_processes`, while neither a pattern nor `relocated_only` filters the rows |
+| `failure` | Why the process's modules could not be read, or why some are missing. Such a row stands for its process under `failed_processes`, while neither a pattern nor `relocated_only` filters the rows |
 
 `ModuleSearchResult::system_views` states what the rows leave out of the files mapped into the
 System process: that the views could not be read, with the error, that some may be missing, that
@@ -278,9 +281,9 @@ can show closed while the other stays unmarked, equal creation times included (e
 failed in either snapshot is neither new nor closed.
 
 `network_text.h` forms what both presentations show of a row without words of their own, which
-each passes in: the process column (`NetworkProcessText`), an address with its name or numbers and
-an endpoint with its port name, IPv6 numbers in brackets (`NetworkEndpointText`), the local end in
-numbers (`LocalNaming`), the creation time in UTC (`CreatedText`, `qi network`) and in local time
+each passes in: the process column (`NetworkProcessText`), an endpoint with its port name and the
+host name in parentheses after it, IPv6 addresses in brackets (`NetworkEndpointText`), the host name
+alone (`NetworkNameText`), the local end without one (`LocalNaming`), the creation time in UTC (`CreatedText`, `qi network`) and in local time
 (`CreatedLocalText`, the Network tab), and what a counter cell shows for a counter status
 (`CounterCellOf`: blank for a TCP listener and before a session; its status-only form for the
 Processes tab's Network and Disk columns). `CreatedLocalText` is blank before 1970 and otherwise
@@ -314,7 +317,7 @@ a read of its headers and exports. Its time is not measured.
 ## Shell services
 
 `MakeShellServices` builds the six shell services over a `ShellContext` (Workers, Dispatcher, Log,
-Launcher, the settings location and store, the symbol downloader and engine, the program name, the
+`Launcher` ([ui](../ui/README.md#launchers)), the settings location and store, the symbol downloader and engine, the program name, the
 probe report, the run's arguments).
 They share one settings value: each change saves on the I/O pool, one save at a time, also when the
 program closes before the save ran, and a change during a save is saved by the running task. Without
@@ -338,6 +341,7 @@ failed read of the About strings (not logged), a failed attach (logged at ERROR 
 | `SettingsService::SaveTheme` | I/O | Continuous | Nothing: saves `view.theme` |
 | `SettingsService::SaveSignatureOptions` | I/O | Continuous | Nothing: saves the `signatures.` keys |
 | `SettingsService::SaveProcessesView` | I/O | Continuous | Nothing: saves the `processes.` keys ([settings README](../settings/README.md)) |
+| `SettingsService::WatchSaves` | The saving thread | Continuous | The first of several failed saves, a failure that turns out to last for the run, and the save that ends them, coalesced; at once a load that left saving disabled |
 | `SettingsService::Flush` | I/O | Busy | Whether the choices are in the file ([Settings flush](#settings-flush)) |
 | `RestartService::Restart` | I/O | Busy | Success once the elevated instance's window shows ([Elevated restart](#elevated-restart)) |
 | `SymbolService::Test` | I/O | Busy | The name of `NtClose` in this system's `ntdll.dll`, from its PDB found in the cache or downloaded ([Symbols](#symbols)) |
@@ -355,16 +359,25 @@ file yet. Its result does not depend on whether a queued save or the flush meets
 | A choice not saved, saving enabled | Writes, and completes with the write's result; a failure leaves the choice for the next flush to write |
 | A choice not saved, saving disabled, by this write or before it ([settings README](../settings/README.md#load-and-save)) | Fails once, then succeeds: a folder that refuses writes stops Restart as Administrator only once per unsaved choice |
 
-### Open File Location
+A choice whose save fails while saving stays enabled, such as with the file open in another program,
+is kept. `SharedSettings` tries again 3 times, 10 s apart, after each failed save of a choice or
+flush, and then ends its timer. Later the next choice, a `Flush` or the end of the program saves it:
+`ExitSave` gives the shutdown one more save as release work (`qi-settings-exit`, [workers
+README](../workers/README.md#release-work)). One that does not end in time is left behind, and the
+file stays as it was.
 
-`OpenFileLocation` runs `Launcher::ShowInFolder` on a thread of its own, `qi-file-location`
-(`Workers::DedicatedAbandonable`): a path on a server that does not answer holds the call, which
-cannot be canceled. An I/O worker keeps the `Delivery` and waits for the answer as in [Elevated
-restart](#elevated-restart).
+### Launcher calls
 
-At most one such thread is alive: a call while one is, also after its operation was canceled, fails
-with `ERROR_BUSY`. `ShellController` sends none, since the command stays disabled until the answer.
-A failure is logged at WARN, unless the operation was canceled.
+`LaunchCalls` makes each `Launcher::Open` and `ShowInFolder` on a thread of its own, `qi-launch`
+(`Workers::DedicatedAbandonable`): an Explorer or a server that does not answer holds the call,
+which cannot be canceled. A `Dedicated` thread, `qi-open-<what>`, prepares the
+folder, keeps the `Delivery` and waits for the answer as in [Elevated restart](#elevated-restart), so an
+Explorer that does not answer takes no thread of the I/O pool.
+
+`LogService`, `AboutService`, `FileService` and `SymbolService` share one `LaunchCalls`, with at most
+one `qi-launch` alive: a call while one is, also after its operation was canceled, fails with
+`ERROR_BUSY`. Each command stays disabled until its own answer, so there are at most four waiting
+threads. A failure is logged at WARN, unless the operation was canceled.
 
 ### Symbols
 
@@ -450,6 +463,8 @@ states none: a component's own timer or thread holds no busy guard.
 | `loaded capture release` | Continuous | `CaptureService::Clear` of a loaded capture |
 | `capture updates` | Continuous | `CaptureService`'s 100 ms timer while a capture runs |
 | `capture-names` | Continuous | `CaptureService`'s terminable `qi-capture-names` thread |
+| `capture-reads` | Continuous | `CaptureService`'s terminable `qi-capture-reads` thread: the command lines of other processes |
+| `capture command lines` | Continuous | `capture::Capture`: the task that asks for them |
 | `handle search` | Busy | `HandleService::Search` with a busy guard: Search, Refresh |
 | `handle refresh` | Continuous | `HandleService::Search` without one: Auto-refresh, the lower pane |
 | `handle sort` | Busy | `HandleService::Sort` with a busy guard: a header click, Show NT Paths |
@@ -472,27 +487,29 @@ states none: a component's own timer or thread holds no busy guard.
 | `symbol download` | Continuous | `enrich::SymbolDownloader::Fetch`: one transfer, then the next |
 | `symbol test` | Busy | `SymbolService::Test` |
 | `clear symbol cache` | Busy | `SymbolService::ClearCache` |
-| `open symbol cache` | Busy | `SymbolService::OpenCache` |
+| `open-symbol-cache` | Busy | `SymbolService::OpenCache` |
 | `verify-{}` | Continuous | `enrich::Enricher`'s `qi-verify-<n>` threads: one file's signature and version at a time |
 | `file facts` | Continuous | `enrich::Enricher`: the answers of one check |
 | `qi log` | Continuous | `qi.exe`'s log writer thread |
 | `qi startup` | Continuous | `qi --version`: `startup::Start` and the About facts |
 | `qi handles startup` | Continuous | `qi handles`: `startup::Start`, the probes and `MakeHandleService` |
 | `qi modules startup` | Continuous | `qi modules`: `startup::Start`, the probes and `MakeModuleService` |
+| `qi process-reads`, `qinternals process-reads` | Continuous | The program's terminable `qi-process-reads` thread: reads of other processes' memory |
 | `qinternals log` | Continuous | `qinternals.exe`'s log writer thread |
 | `qinternals startup` | Continuous | `qinternals.exe`'s start-up before any window ([startup README](../startup/README.md#start)) |
 | `icon cache` | Continuous | `MainWindow::RequestIcons`: the UI icons for a new DPI |
 | `image icon` | Continuous | `ui::ImageIconCache`: one program's icon, for a row on screen |
 | `recent lines` | Busy | `LogService::ReadRecentLines` |
 | `debug log file` | Busy | `LogService::SetDebugLogFile` |
-| `open log folder` | Busy | `LogService::OpenLogFolder` |
+| `open-log-folder` | Busy | `LogService::OpenLogFolder` |
 | `save diagnostics` | Busy | `LogService::SaveDiagnostics` |
 | `about` | Busy | `AboutService::ReadAbout` |
-| `open link` | Busy | `AboutService::OpenProjectPage` |
-| `open file location` | Busy | `FileService::OpenFileLocation` |
-| `file-location` | Continuous | The `qi-file-location` thread of `FileService::OpenFileLocation`, held by a server that does not answer |
+| `open-link` | Busy | `AboutService::OpenProjectPage` |
+| `open-file-location` | Busy | `FileService::OpenFileLocation` |
+| `launch` | Continuous | The `qi-launch` threads of `LaunchCalls`: Open Log Folder, the project page, Open File Location and the symbol cache, held by an Explorer or a server that does not answer |
 | `app mode` | Continuous | `SettingsService::ReadAppMode` |
 | `save settings` | Continuous | The shared settings' one save at a time |
+| `retry settings save` | Continuous | The shared settings' tries after a save that failed |
 | `flush settings` | Busy | `SettingsService::Flush` |
 | `restart elevated` | Busy | `RestartService::Restart` |
 | `elevate` | Continuous | The `qi-elevate` thread of `RestartService::Restart`, held by the administrator prompt |
@@ -519,18 +536,22 @@ states none: a component's own timer or thread holds no busy guard.
 
 | Test | Covers |
 |---|---|
+| `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk, a used-up quota and an error of the rows not tried again; a loaded capture's CSV file the disk has no room for neither begun nor tried again, a recording's written |
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
 | `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
 | `SymbolServiceTest` | Each refused choice, a hand-edited value read as its default, the keys `Apply` saves, the bundle's bytes without the URL (after the save is in the file) and without an empty withheld line, Test without an engine, a stopped Test keeping the PDB held until its lookup ends, Open creating the cache owner-only and Clear Cache emptying the layout |
-| `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location is blocked, stays within the join bound; a second file location refused meanwhile |
+| `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location, the log folder, the project page or the symbol cache is opening without an answer, stays within the join bound; meanwhile the only I/O thread is free and a second open is refused, whichever service has it |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
+| `HeldSettingsTest` | With the settings file open in another handle: a choice kept and written by the next one, by a flush, by a try of the timer or at the exit; one WARN and one report for all failures; the tries end; an exit with the file still held leaves it whole |
+| `ExitSaveTest` | A save at the exit that does not end is left behind within the shutdown's bound, with the file whole, and ends after its store is destroyed |
 | `AbandonableCallTest` | The answer, also after the waiting task gave up (its process is closed); no call after a stop; what the call holds released before the answer |
 | `HandleServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's named event found by pattern, type and process, a regular expression over both forms, batches before one completion, the busy count back to 0, a refused pattern and a cancel |
 | `HandleFilterTest` | The process prefix, type, pattern and unnamed rules |
+| `FoundBytesTest` | The memory limit of the rows found |
 | `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, one with a check and its progress, a loaded DLL renamed behind its path, the timer; the two `ntdll.dll` files of a 32-bit child |
 | `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks; what is missing of System's mapped files, and nothing for a query that leaves them out |
-| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest`, `CaptureLoadTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file; a loaded capture's state, its CSV and its second save, a failed and a canceled load, a clear and a start after one, the facts in a recording's file |
+| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest`, `CaptureLoadTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; the file made at the start, whose folder keeps its name until the export and which goes when no export writes it; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file; a loaded capture's state, its CSV and its second save, a failed and a canceled load, a clear and a start after one, the facts in a recording's file |
 | `FileFactsServiceTest` | A feed's answers in few deliveries, dropped requests and an ended feed, which answers last, a mapped file on a share by itself and asked for, a loader path there never, a held check with a cancel and the shutdown |
 | `ProcessFileTest` | On this system: a program that renamed its running file after a snapshot read its path is checked by the file it runs |
 | `MappedNamesTest` | When the path of a row names another file than the mapped one; no path that can lead to a server or a pipe is opened; on shares, server, share and path decide |
@@ -547,9 +568,14 @@ states none: a component's own timer or thread holds no busy guard.
 | `NetworkServiceTest` | On `Workers` with this system's sources and a `ManualDispatcher`: this process's loopback listener with its owner, busy, with the busy count back to 0; the watch until stopped, and a snapshot read across a stop reaching no later watch (a gated `EndpointSource`); `Arrange`; a loopback address answered without a lookup |
 | `EventRatesTest` | Planted time stamps and arrivals: a steady stream in batches 1.1 to 2.1 s late at one rate in every update, each byte in one interval, slice edges included, an event later than the wait in no rate, an update that closes no slice, slices out of order, the first interval from the session's start |
 | `NetworkCountersTest` | Over Kernel-Network payloads built and decoded as the consumer decodes them, 100,000 events: sums per key, packets without the zero-size events, one connection's counts under its ESTABLISHED and TIME_WAIT rows, a UDP socket on any address, an IPv4-mapped row, the rates by event time, unknown before the first interval, the key limit; the sums and rates per PID, TCP and UDP, no rate for a process that began after the rate's first byte, the PID limit; 127.0.0.1, 127.255.255.254, `::1` and `::ffff:127.0.0.1` counted by key and not per PID, 10.0.0.1 and an IPv6 address of another host per PID |
-| `DiskCountersTest`, `DiskCountingTest` | Over planted events: the sums and rates per PID, read and write; one start over 50 hides and shows of the Processes tab; unelevated, no start; an unknown event layout ending the counting once, unavailable with one WARN; the WARN and each task name the disk counters; a PID used again starts at 0; a clock set back keeps a running process's rate |
+| `DiskCountersTest`, `DiskCountingTest` | Over planted events: the sums and rates per PID, read and write; one start over 50 hides and shows of the Processes tab; unelevated, no start; an event that does not decode counted as lost while the others count, and unavailable with one WARN while none decodes; the WARN and each task name the disk counters; a PID used again starts at 0; a clock set back keeps a running process's rate |
 | `NetworkOrderTest`, `NetworkTextTest`, `NetworkViewSettingTest` | The arrangement's sort either way with equal rows in key order and a counter column from the request's counts; the shared endpoint text and each counter status's cell; the `network.` keys read back, the defaults written as no key, an unknown column and a bad sort left out |
 | `NetworkCountingTest` | On `Workers` with a fake source: unelevated, no start; a failed start unavailable with one WARN and tried again after a stop; events in the table; a consumer that ends stops the session; the last `Stop` after its task and step 4 stop it; a second `Count` keeps it; a start of an earlier show delivers nothing to the next; a start that hangs leaves the stop to go by name within the bound; two subscribers on one session, a hide of one keeping it; a hand-over before the drain keeping it and its counts; a `Stop` after the Dispatcher closed leaving the stop to step 4; each task names the network counters |
 | `NetworkCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's session: the bytes of known loopback transfers, TCP and UDP over IPv4 and IPv6, equal each way per connection, and none in this process's traffic; one session, started once, across a hand-over; no session of this process after the last `Stop`'s task, the shutdown, a failed consumer, and no `qi-etw-network` thread; a shutdown during the start, in a child process with a 500 ms join bound: the survivor WARN, one stop by name with its WARN, and no session after (a session the child left is stopped by name and fails the test) |
 | `DiskCountersAdminTest` (`admin`, `qi_services_admin_test`) | This system's Kernel-Disk session: an unbuffered 16 MiB read of a temporary file counts its bytes for this process, with at most 1 MiB of the process's own reads beside them and no WARN; the network session beside it, each ending on its own; a shutdown during the start, in a child process, stopping the session by its name; no session of this process and no `qi-etw-disk` thread after the last `Stop`'s task, the shutdown and a failed consumer |
+| `ViewSettingsCorpusTest` | The seeds of the `view_settings` fuzz target through its harness; column sets past the limit left out |
 | `ProcessesViewSettingTest` | The Processes tab's choices read back from the settings file; an unreadable value gives its default; the default layout writes no key and reads back with Memory %, Network and Disk, each saved by name; a layout saved without Disk stays without it |
+
+The `view_settings` fuzz target (`fuzz/view_settings`) reads the Processes and Network tabs' choices
+from any settings file that parses. It checks the limits on columns, widths and column sets, and that
+the choices written to a file and read back are the same.

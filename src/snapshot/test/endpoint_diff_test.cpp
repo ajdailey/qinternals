@@ -1,6 +1,6 @@
 // Endpoint snapshots without the system: the diff key, an active close, state changes, a socket
 // replaced under its key, two sockets under one key, UDP rows, failed tables, the owner join, and
-// the address text, lookup and loopback rules.
+// the address text, lookup, own-network and loopback rules.
 
 #include <gtest/gtest.h>
 
@@ -133,6 +133,25 @@ TEST(EndpointDiffTest, AListenerAndAUdpSocketKeepTheirPidInTheKey) {
   EXPECT_EQ(diff.added, std::vector<EndpointId>{IdOf(other_listener)});
   EXPECT_EQ(diff.closed, std::vector<EndpointId>{IdOf(listener)});
   EXPECT_TRUE(diff.changed.empty());
+}
+
+// Sockets sharing one address and port: known times pair with their equals, then unknown ones in
+// order.
+TEST(EndpointDiffTest, ManySocketsOfOneKeyPairInOrder) {
+  constexpr std::uint64_t kSockets = 100'000;
+  std::vector<EndpointRow> old_rows;
+  std::vector<EndpointRow> new_rows;
+  for (std::uint64_t i = 1; i <= kSockets; ++i) {
+    old_rows.push_back(CreatedAt(Udp(kLocalPort), i));
+    new_rows.push_back(CreatedAt(Udp(kLocalPort), i + 1));
+  }
+  const EndpointDiff moved = Diff(SnapshotOf(old_rows), SnapshotOf(new_rows));
+  EXPECT_EQ(moved.added, std::vector<EndpointId>{IdOf(new_rows.back())});
+  EXPECT_EQ(moved.closed, std::vector<EndpointId>{IdOf(old_rows.front())});
+  new_rows.push_back(CreatedAt(Udp(kLocalPort), 0));
+  const EndpointDiff unknown = Diff(SnapshotOf(old_rows), SnapshotOf(new_rows));
+  EXPECT_EQ(unknown.added, moved.added) << "the unknown time takes the row that was left";
+  EXPECT_TRUE(unknown.closed.empty());
 }
 
 // A connection's TIME_WAIT row reads PID 0 and creation time 0. Windows refuses a connection on a
@@ -333,6 +352,44 @@ TEST(EndpointAddressTest, UnspecifiedAndLoopbackAddressesAreNeverLookedUp) {
   EXPECT_FALSE(IsLookedUp(V6({0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1})));
   EXPECT_TRUE(IsLookedUp(V6({0, 0, 0, 0, 0, 0xFFFF, 0xC000, 0x0201})));
   EXPECT_TRUE(IsLookedUp(V6({0x2001, 0xDB8, 0, 0, 0, 0, 0, 2})));
+}
+
+// Each range at its first and last address, and the addresses beside it.
+TEST(EndpointAddressTest, TheOwnNetworkIsThePrivateAndLinkLocalRanges) {
+  constexpr std::uint16_t kMax = 0xFFFF;
+  for (const IpAddress& own :
+       {V4({10, 0, 0, 0}), V4({10, 255, 255, 255}), V4({172, 16, 0, 0}), V4({172, 31, 255, 255}),
+        V4({192, 168, 0, 0}), V4({192, 168, 255, 255}), V4({169, 254, 0, 0}),
+        V4({169, 254, 255, 255}), V6({0xFC00, 0, 0, 0, 0, 0, 0, 0}),
+        V6({0xFDFF, kMax, kMax, kMax, kMax, kMax, kMax, kMax}),
+        V6({0xFE80, 0, 0, 0, 0, 0, 0, 0}, kMockScope),
+        V6({0xFEBF, kMax, kMax, kMax, kMax, kMax, kMax, kMax})}) {
+    EXPECT_TRUE(IsOwnNetwork(own)) << AddressText(own);
+  }
+  for (const IpAddress& other :
+       {V4({9, 255, 255, 255}), V4({11, 0, 0, 0}), V4({172, 15, 255, 255}), V4({172, 32, 0, 0}),
+        V4({192, 167, 255, 255}), V4({192, 169, 0, 0}), V4({169, 253, 255, 255}),
+        V4({169, 255, 0, 0}), V6({0xFBFF, kMax, kMax, kMax, kMax, kMax, kMax, kMax}),
+        V6({0xFE00, 0, 0, 0, 0, 0, 0, 0}), V6({0xFE7F, kMax, kMax, kMax, kMax, kMax, kMax, kMax}),
+        V6({0xFEC0, 0, 0, 0, 0, 0, 0, 0}), V6({0x2001, 0xDB8, 0, 0, 0, 0, 0, 2})}) {
+    EXPECT_FALSE(IsOwnNetwork(other)) << AddressText(other);
+  }
+}
+
+TEST(EndpointAddressTest, SharedAddressSpaceIsNotTheOwnNetwork) {
+  for (const IpAddress& address : {V4({100, 63, 255, 255}), V4({100, 64, 0, 0}),
+                                   V4({100, 127, 255, 255}), V4({100, 128, 0, 0})}) {
+    EXPECT_FALSE(IsOwnNetwork(address)) << AddressText(address);
+  }
+}
+
+TEST(EndpointAddressTest, AnIpv4MappedAddressIsJudgedByItsIpv4Part) {
+  EXPECT_TRUE(IsOwnNetwork(V6({0, 0, 0, 0, 0, 0xFFFF, 0x0A00, 0})));
+  EXPECT_TRUE(IsOwnNetwork(V6({0, 0, 0, 0, 0, 0xFFFF, 0x0AFF, 0xFFFF})));
+  EXPECT_FALSE(IsOwnNetwork(V6({0, 0, 0, 0, 0, 0xFFFF, 0x0B00, 0})));
+  EXPECT_FALSE(IsOwnNetwork(V6({0, 0, 0, 0, 0, 0xFFFF, 0xC000, 0x0201})));
+  // The same last words without the mapping's prefix.
+  EXPECT_FALSE(IsOwnNetwork(V6({0, 0, 0, 0, 0, 0, 0x0A00, 1})));
 }
 
 TEST(EndpointAddressTest, LoopbackIsTheIpv4LoopbackNetAndColonColonOne) {

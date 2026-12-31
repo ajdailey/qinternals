@@ -11,6 +11,7 @@
 
 #include "block_names.h"
 #include "container_processes.h"
+#include "front_list.h"
 #include "key_evidence.h"
 #include "name_table.h"
 #include "operation_pairs.h"
@@ -118,7 +119,7 @@ class KeyBlocks {
     bool paired = false;
     bool taken = false;
   };
-  using Epochs = std::vector<Epoch>;  // In time order.
+  using Epochs = FrontList<Epoch>;  // In time order.
   struct Change {
     std::uint64_t object = 0;
     std::int64_t time = 0;
@@ -126,6 +127,8 @@ class KeyBlocks {
 
   void Changed(const HeldRecord& held);
   void Pair(Use& use, ContainerProcesses& containers);
+  // The epochs of `object`, one of any time when it is new.
+  [[nodiscard]] Epochs& EpochsOf(std::uint64_t object);
   [[nodiscard]] Use* UseOf(const HeldRecord& held);
   [[nodiscard]] static Epoch StartingAt(const MergeOrder& order);
   // The epoch of `epochs` that `order` is in; null when it is before them all.
@@ -142,6 +145,7 @@ class KeyBlocks {
   OperationPairs pairs_;
   BlockNames blocks_;
   std::unordered_map<std::uint64_t, Epochs> objects_;
+  std::size_t epochs_ = 0;       // The places of all objects' epochs.
   std::deque<Change> idle_;      // Objects to drop from objects_ if they stay idle.
   std::deque<Use> uses_;         // In arrival order.
   std::uint64_t first_use_ = 1;  // The number of its first one.
