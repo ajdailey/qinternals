@@ -24,6 +24,7 @@
 #include "qi/enrich/symbol_engine.h"
 #include "qi/enrich/symbol_server.h"
 #include "qi/log/log.h"
+#include "qi/native/private_folder.h"
 #include "qi/native/symbols.h"
 #include "qi/settings/location.h"
 #include "qi/settings/settings.h"
@@ -88,6 +89,8 @@ class Awaited {
   }
   return Error::Win32(error.code(), std::move(operation));
 }
+
+static_assert(kErrorCacheNotCreated == native::PrivateFolder::kCannotMake);
 
 // Worker: the PDB of ntdll.dll fetched with `choice`, and NtClose named from it.
 [[nodiscard]] Result<SymbolTestResult> RunTest(enrich::SymbolDownloader& downloader,

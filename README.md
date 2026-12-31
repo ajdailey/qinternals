@@ -89,7 +89,7 @@ which stays while the same file is mapped there.
 | `(could not be read: ...)` | The error |
 | `(changed during the check)` | The file's content, name, links or attributes changed during the check |
 | `image in memory differs from its file (...)` | A process's main image runs code its file does not contain |
-| `image in memory not fully compared` | The file has a trusted signature, but the process maps it too many times to compare each mapping. The compared ones match the file. With `, revocation unknown`, the revocation status is unknown too |
+| `image in memory not fully compared` | The file has a trusted signature, but the process maps it too many times to compare each mapping. No difference was found in the compared ones. With `, revocation unknown`, the revocation status is unknown too. An error in parentheses is the reason one of the compared ones could not be read or compared in full |
 | `(not checked: on a share)` | An automatic check (Auto-refresh, or **Options > Verify Signatures**) skipped a file on a network share, or the process reports a path that is not on a local drive |
 | `(no file)` | The row has no path |
 
@@ -174,6 +174,22 @@ code 2.
 | `--version` | Prints the version, the Windows build, the process architecture and elevation, the settings folder and the symbol DLLs |
 | `-d <level>` | Writes log messages at `<level>` and above to stderr: `error`, `warn` (the default), `info`, `debug` or `trace` |
 | `-l` | Also writes the debug log file, in the `logs` folder of the settings folder: `%LOCALAPPDATA%\QInternals`, or the folder of `qi.exe` when that folder holds `portable.txt` or `qinternals.conf` |
+
+### Settings folder as administrator
+
+When `qi.exe` or `qinternals.exe` runs as administrator, it uses `%LOCALAPPDATA%\QInternals` only in
+these cases:
+
+- Your local application data folder is inside your user profile folder. This is the Windows default.
+- Your user account owns the local application data folder. Ownership by the Administrators group does
+  not count.
+
+In other cases, and when the folder cannot be opened, the run uses the default settings and saves no settings and no log file. `qi` prints the
+reason to stderr, and QInternals shows a message in the status bar. To keep settings, do one of the
+following:
+
+- Move your local application data folder back into your user profile folder.
+- Use a portable copy: create an empty file named `portable.txt` beside `qinternals.exe`.
 
 ### qi handles
 
@@ -324,8 +340,8 @@ The file is complete when `qi` prints the number of rows written.
 
 The events of a recording are those of every user of the computer. A new CSV or capture file can
 therefore be opened only by you, by administrators and by Windows itself, whatever the folder allows.
-When the file replaces one that already admits fewer of these accounts, it keeps that file's
-permissions. To give the file to another user, copy it or change its permissions. A drive without
+When the file replaces one that admits fewer of these accounts and that you can read, it keeps that
+file's permissions. To give the file to another user, copy it or change its permissions. A drive without
 file permissions, such as a FAT32 or exFAT USB stick, does not restrict who can open it.
 
 While `qi` records, the folder holds an empty file such as `mock.csv.1a2b3c4d.tmp`, and the folder
@@ -344,13 +360,17 @@ a CSV file over 256 MB, it leaves 1 GB of the disk free, or 5% of a disk smaller
 file does not fit, `qi` prints the sizes, deletes what it wrote and leaves an existing file as it was.
 The exit code is 1.
 
-A new recording has no such limit: `qi` writes until the disk is full. If the disk becomes full, the
-recording is lost. For a large recording, choose `.qic` and convert it when there is enough space.
+A new recording has no such limit: `qi` writes until the disk is full or the file has the largest
+size the disk allows, which is 4 GB on a FAT32 disk. The recording is then lost. For a large
+recording, choose `.qic` and convert it when there is enough space.
 
-If another program, for example a virus scanner, has the new file open when `qi` completes it, `qi`
-waits up to 5 seconds. If the file is still open then, it keeps a temporary name such as
-`mock.csv.1a2b3c4d.tmp`, which `qi` prints. The file is complete and the exit code is 0. When the other
-program has closed the file, rename it to the name you gave.
+The new file keeps a temporary name such as `mock.csv.1a2b3c4d.tmp`, which `qi` prints, in two cases:
+
+- Another program, for example a virus scanner, has the new file open when `qi` completes it, and does
+  not close it within 5 seconds.
+- `qi` cannot replace the existing file and cannot use a name from `mock (2).csv` to `mock (999).csv`.
+
+The file is complete and the exit code is 0. When no other program uses the file, rename it.
 
 | Option | Effect |
 |---|---|
@@ -458,7 +478,8 @@ To set a server:
    enter `https://msdl.microsoft.com/download/symbols`.
 3. Optional: in **Cache folder**, enter or browse to the folder for downloaded files. The default
    is the `Symbols` folder in the settings folder (`%LOCALAPPDATA%\QInternals\Symbols`, or beside
-   `qinternals.exe` for a portable copy).
+   `qinternals.exe` for a portable copy). If QInternals cannot use the settings folder, there is no
+   default, and you must enter a folder.
 4. Select **Test**. QInternals downloads the PDB file of this computer's `ntdll.dll` and resolves
    one address in it. The result line names the address, the PDB file and its size, and states
    `downloaded` or `found in the cache`. **Stop** or **Cancel** ends the download at once.
@@ -468,9 +489,17 @@ If the dialog rejects the URL or the cache folder, it states the reason. The req
 
 - The URL must start with `https://` and must not contain a user name, password, query, fragment,
   space, backslash or control character.
-- The cache folder must be a full path on a drive, without `;` or a control character. QInternals creates a missing folder readable by
-  your account only. It uses an existing folder only when no other account owns it or can write to
-  it, and a folder you choose only when no other account can rename a folder above it.
+- The cache folder must be a full path on a drive, without `;` or a control character. QInternals
+  creates a missing folder readable by your account only. It uses an existing folder only when no
+  other account owns it or can write to it, and a folder you choose only when no other account can
+  rename a folder above it.
+- When QInternals runs as administrator, it creates a missing folder that you choose only inside your
+  user profile folder or in a folder that your user account owns. For another place, select **Open**
+  once when QInternals runs without administrator rights, or choose a folder in your user profile. The
+  dialog tells you when this is necessary.
+- When QInternals runs as administrator and you choose an existing folder that is not yours, such as a
+  shared cache, the PDB files and folders that it adds get the access rights of that folder. If those
+  rights let another account change them, QInternals adds nothing and states the reason.
 
 Requests go through the proxy Windows is set to use. A request carries the PDB file name and its
 key (GUID and age) in the URL and the user agent `QInternals/<version>`; nothing in it identifies

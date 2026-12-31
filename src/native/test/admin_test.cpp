@@ -17,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -243,7 +244,9 @@ class LogsFolder {
  public:
   explicit LogsFolder(const std::filesystem::path& folder) {
     const std::wstring path = (folder / L"logs").wstring();
-    EXPECT_TRUE(CreateDirectoryIfMissing(path));
+    std::error_code failed;  // None for a folder that exists.
+    std::filesystem::create_directory(path, failed);
+    EXPECT_FALSE(failed);
     handle_.reset(CreateFileW(path.c_str(), READ_CONTROL | WRITE_DAC | WRITE_OWNER,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                               OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
@@ -357,6 +360,19 @@ TEST(AdminTest, AnOwnerOnlyFolderOfAdministratorsOrSystemIsTaken) {
     EXPECT_FALSE(error) << (error ? error->ToString() : std::wstring());
     EXPECT_TRUE(HasOwnerOnlyAcl((dir.path() / L"logs").wstring()).value_or(false));
     EXPECT_EQ(logs.Read().second, owner);
+  }
+}
+
+TEST(AdminTest, AFolderOfAGroupDoesNotBelongToTheUser) {
+  for (const wchar_t* owner : {kAdministrators, kSystem}) {
+    const ScopedTempDir dir;
+    LogsFolder logs(dir.path());
+    ASSERT_TRUE(logs.SetOwner(owner));
+    const Result<HeldDirectory> held = HeldDirectory::Open((dir.path() / L"logs").wstring());
+    ASSERT_TRUE(held) << held.error().ToString();
+    const Result<bool> belongs = held->BelongsToUser();
+    ASSERT_TRUE(belongs) << belongs.error().ToString();
+    EXPECT_FALSE(*belongs) << owner;
   }
 }
 

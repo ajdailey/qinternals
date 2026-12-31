@@ -49,11 +49,14 @@ TEST_F(VerdictTextTest, TheImageComparisonIsNamed) {
   signature = {.verdict = Verdict::kVerified, .signer = L"Mock Signer", .image = L"mock denied"};
   EXPECT_EQ(SignerText(signature, words()),
             L"verified (image not compared: mock denied): Mock Signer");
-  signature = {.verdict = Verdict::kPartlyCompared, .signer = L"Mock Signer", .image = L"mock"};
+  signature = {.verdict = Verdict::kPartlyCompared, .signer = L"Mock Signer"};
   EXPECT_EQ(SignerText(signature, words()), L"image in memory not fully compared: Mock Signer");
   signature.revocation_known = false;
   EXPECT_EQ(VerdictText(signature, words()),
             L"image in memory not fully compared, revocation unknown");
+  signature.image = L"mock error";
+  EXPECT_EQ(SignerText(signature, words()),
+            L"image in memory not fully compared, revocation unknown (mock error): Mock Signer");
 }
 
 // The name stands only beside a verdict that trusts it, and a missing revocation status is said.

@@ -108,6 +108,14 @@ Result<wil::unique_hfile> OpenRelative(HANDLE folder, std::wstring_view name,
   return opened;
 }
 
+Result<wil::unique_hfile> OpenAgain(HANDLE folder, const std::wstring& path,
+                                    const FileOpening& opening) {
+  UNICODE_STRING none{};  // No name below `folder`: the folder itself.
+  OBJECT_ATTRIBUTES attributes{};
+  InitializeObjectAttributes(&attributes, &none, nt::kObjDontReparse, folder, nullptr);
+  return OpenName(attributes, path, opening);
+}
+
 Result<wil::unique_hfile> OpenByPath(const std::wstring& path, const FileOpening& opening) {
   const Result<std::wstring> full = FullPathOf(path);
   if (!full) {
@@ -211,8 +219,8 @@ std::uint32_t RenameWithin(const Renaming& renaming) {
   const NTSTATUS status =
       SetName({.file = renaming.file, .name = renaming.name, .replace = renaming.replace});
   const std::uint32_t error = NT_SUCCESS(status) ? DWORD{ERROR_SUCCESS} : Win32Of(status);
-  // Nothing about the target refuses the rename: another program has it open for its attributes
-  // alone, which no share check sees, or mapped.
+  // Nothing about the target itself refuses the rename. Another program can have it open for its
+  // attributes alone, which no share check sees, or mapped as an image.
   return error == ERROR_ACCESS_DENIED && replaceable ? renaming.in_use : error;
 }
 

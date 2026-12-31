@@ -40,30 +40,49 @@ constexpr ULONG kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELE
          IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0;
 }
 
+// The file rights in an entry's `mask`, generic ones mapped.
+[[nodiscard]] ACCESS_MASK RightsOf(ACCESS_MASK mask) noexcept {
+  GENERIC_MAPPING mapping{.GenericRead = FILE_GENERIC_READ,
+                          .GenericWrite = FILE_GENERIC_WRITE,
+                          .GenericExecute = FILE_GENERIC_EXECUTE,
+                          .GenericAll = FILE_ALL_ACCESS};
+  MapGenericMask(&mask, &mapping);
+  return mask;
+}
+
 // Makes the DACL of `descriptor` a new file's own: protected, no entry marked as inherited. False
-// for a DACL with an entry for another account or of another type, without an allow entry, or none.
+// for no DACL, one with an entry for another account or of another type, and one that does not let
+// `user` read: the user's own entries must give it, since a program that does not run as
+// administrator has no use of the Administrators group's, and an entry that denies reading counts
+// for whichever account it is.
 [[nodiscard]] bool TakeOver(PSECURITY_DESCRIPTOR descriptor, PACL dacl, PSID user) noexcept {
   if (dacl == nullptr) {
     return false;  // Everyone has full access.
   }
-  bool allows = false;
+  ACCESS_MASK missing = FILE_GENERIC_READ;  // The rights to read that no entry gives `user` yet.
   for (DWORD i = 0; i < dacl->AceCount; ++i) {
     void* entry = nullptr;
     if (GetAce(dacl, i, &entry) == 0 || entry == nullptr) {
       return false;
     }
     auto* header = static_cast<ACE_HEADER*>(entry);
+    const bool applies = (header->AceFlags & INHERIT_ONLY_ACE) == 0;
     if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-      if (!MayRead(&static_cast<ACCESS_ALLOWED_ACE*>(entry)->SidStart, user)) {
+      auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(entry);
+      if (!MayRead(&allowed->SidStart, user)) {
         return false;
       }
-      allows = true;
-    } else if (header->AceType != ACCESS_DENIED_ACE_TYPE) {
+      if (applies && EqualSid(&allowed->SidStart, user) != 0) {
+        missing &= ~RightsOf(allowed->Mask);
+      }
+    } else if (header->AceType != ACCESS_DENIED_ACE_TYPE ||
+               (applies && (RightsOf(static_cast<ACCESS_DENIED_ACE*>(entry)->Mask) &
+                            FILE_GENERIC_READ) != 0)) {
       return false;
     }
     header->AceFlags &= static_cast<BYTE>(~INHERITED_ACE);
   }
-  return allows &&
+  return missing == 0 &&
          SetSecurityDescriptorControl(descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED) != 0;
 }
 

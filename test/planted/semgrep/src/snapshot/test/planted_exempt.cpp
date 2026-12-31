@@ -14,4 +14,5 @@ void PlantedExempt(HANDLE process, HKEY key, STARTUPINFOW& start) {
   SetSecurityDescriptorDacl(nullptr, TRUE, nullptr, FALSE);
   std::array<wchar_t, MAX_PATH> name{};
   GetTempPathW(0, nullptr);
+  RemoveDirectoryW(L"mock");
 }

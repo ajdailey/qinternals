@@ -12,6 +12,7 @@
 #include <wil/resource.h>
 // clang-format on
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -37,7 +38,10 @@
 #include "qi/native/folders.h"
 #include "qi/native/https_get.h"
 #include "qi/native/kits_feedback.h"
+#include "qi/native/run_user.h"
 #include "qi/native/symbols.h"
+#include "qi/test_support/fake_run_user.h"
+#include "qi/test_support/folder_dacl.h"
 #include "qi/test_support/recording_log_sink.h"
 #include "qi/test_support/scoped_temp_dir.h"
 #include "qi/workers/workers.h"
@@ -168,10 +172,38 @@ TEST(SymbolDownloaderTest, OldPartialFilesAreLeftoversAndClearCacheKeepsOtherFil
   EXPECT_EQ(cleared->removed, 1U);
   EXPECT_EQ(cleared->kept, 0U);
   EXPECT_FALSE(downloads.downloader().Cached(MockKey()));
+  EXPECT_FALSE(fs::exists(cache / L"mock.pdb" / MockKey().key)) << "left empty";
   std::vector<fs::path> left = downloads.Files();
   std::ranges::sort(left);
   EXPECT_EQ(left, (std::vector<fs::path>{L"mock.pdb\\readme.txt", L"qi-download-4-1.partial",
                                          L"report.partial"}));
+}
+
+// A key folder another program has open stays with the name folder above it; the next clear removes
+// both.
+TEST(SymbolDownloaderTest, ClearCacheLeavesAFolderInUse) {
+  const auto server = ServingMockPdb();
+  Downloads downloads(std::make_unique<FakeTransport>(server));
+  Answer answer;
+  static_cast<void>(downloads.downloader().Fetch(MockKey(), downloads.config(), answer.Done()));
+  ASSERT_TRUE(answer.Wait());
+  ASSERT_TRUE(answer.result) << answer.result.error().ToString();
+  answer.result->hold.reset();
+  const std::wstring cache = downloads.cache().wstring();
+  const fs::path name = downloads.cache() / L"mock.pdb";
+  {
+    const wil::unique_hfile reader(
+        CreateFileW((name / MockKey().key).c_str(), GENERIC_READ,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    ASSERT_TRUE(reader);
+    const Result<CacheCleared> cleared = ClearSymbolCache(cache, false, {});
+    ASSERT_TRUE(cleared) << cleared.error().ToString();
+    EXPECT_EQ(cleared->removed, 1U);
+  }
+  EXPECT_TRUE(fs::is_empty(name / MockKey().key));
+  EXPECT_TRUE(ClearSymbolCache(cache, false, {}));
+  EXPECT_FALSE(fs::exists(name));
 }
 
 TEST(SymbolDownloaderTest, ACacheFolderIsRefusedWithItsReason) {
@@ -182,9 +214,11 @@ TEST(SymbolDownloaderTest, ACacheFolderIsRefusedWithItsReason) {
   }
 }
 
-// The engine with a downloader: a copy of this program without its PDB names the function once the
-// PDB is fetched into the cache, and the next lookup reads the cache without asking again.
-TEST(SymbolDownloaderTest, TheEngineFetchesAMissingPdbAndReadsItFromTheCache) {
+// The engine with a downloader for `user` whose cache is `cache`: a copy of this program without
+// its PDB names the function once the PDB is fetched into the cache, and the next lookup reads the
+// cache without asking again.
+void FetchThenReadTheCache(const fs::path& cache, bool chosen,
+                           std::shared_ptr<const native::RunUser> user) {
   const auto server = std::make_shared<Server>();
   const fs::path program = ValueOf(native::ExecutablePath()).value_or(std::wstring());
   server->body = ReadAll(fs::path(program).replace_extension(L".pdb"));
@@ -196,10 +230,10 @@ TEST(SymbolDownloaderTest, TheEngineFetchesAMissingPdbAndReadsItFromTheCache) {
 
   test_support::RecordingLogSink log;
   workers::Workers workers({}, log);
-  const test_support::ScopedTempDir cache;
   SymbolDownloader downloader(
       workers, log, std::make_unique<FakeTransport>(server),
-      {.server = std::wstring(kServer), .cache = (cache.path() / L"Symbols").wstring()});
+      {.server = std::wstring(kServer), .cache = cache.wstring(), .chosen = chosen},
+      std::move(user));
   const std::unique_ptr<SymbolEngine> engine = MakeSymbolEngine(
       native::SymbolSession::Open(ProgramFolder().wstring(), native::QueryKitsFeedback()), workers,
       log, &downloader);
@@ -224,9 +258,32 @@ TEST(SymbolDownloaderTest, TheEngineFetchesAMissingPdbAndReadsItFromTheCache) {
     ASSERT_TRUE(found) << found.error().ToString();
     EXPECT_EQ(found->source, native::SymbolSource::kPdb);
     EXPECT_EQ(found->name, kTargetName);
-    EXPECT_TRUE(fs::path(found->pdb).wstring().starts_with(cache.path().wstring())) << found->pdb;
+    EXPECT_TRUE(fs::path(found->pdb).wstring().starts_with(cache.wstring())) << found->pdb;
   }
   EXPECT_EQ(server->urls.size(), 1U);
+}
+
+TEST(SymbolDownloaderTest, TheEngineFetchesAMissingPdbAndReadsItFromTheCache) {
+  const test_support::ScopedTempDir dir;
+  FetchThenReadTheCache(dir.path() / L"Symbols", false, nullptr);
+}
+
+// A shared cache folder that is not the user's, in a run as administrator.
+TEST(SymbolDownloaderTest, TheEngineUsesAChosenCacheThatIsNotTheUsers) {
+  const test_support::ScopedTempDir dir;
+  const fs::path cache = dir.path() / L"Symbols";
+  fs::create_directory(cache);
+  auto user = std::make_shared<test_support::FakeRunUser>();
+  user->elevated = true;
+  FetchThenReadTheCache(cache, true, user);
+  std::size_t made = 0;
+  for (const auto& entry : fs::recursive_directory_iterator(cache)) {
+    ++made;
+    const std::vector<test_support::AclEntry> entries = test_support::EntriesOf(entry.path());
+    EXPECT_FALSE(entries.empty()) << entry.path();
+    EXPECT_TRUE(std::ranges::all_of(entries, &test_support::AclEntry::inherited)) << entry.path();
+  }
+  EXPECT_EQ(made, 3U) << "<name>, <key> and the PDB";
 }
 
 // A failed thread start answers the requests waiting then, once each; one that a `done` makes

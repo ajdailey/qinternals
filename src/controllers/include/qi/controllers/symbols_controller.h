@@ -30,12 +30,13 @@ using SymbolsEnablement = Enablement<SymbolsCommand, kSymbolsCommandCount>;
 enum class SymbolsOutcomeKind : std::uint8_t {
   kNone,
   kTesting,
-  kTested,       // test
-  kTestFailed,   // error
-  kCleared,      // cleared
-  kClearFailed,  // error
-  kOpenFailed,   // error
-  kRefused,      // problem: OK, Test, Clear Cache or Open with a choice the dialog refuses.
+  kTested,           // test
+  kTestFailed,       // error
+  kCleared,          // cleared
+  kClearFailed,      // error
+  kOpenFailed,       // error
+  kCacheNotCreated,  // Test or Open: services::kErrorCacheNotCreated.
+  kRefused,          // problem: OK, Test, Clear Cache or Open with a choice the dialog refuses.
 };
 
 struct SymbolsOutcome {

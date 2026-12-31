@@ -31,7 +31,15 @@ writes nothing outside the executable's folder.
   the portable marker for every user of that copy. A local application data folder at or inside the executable's
   folder is refused before anything is created; one naming the executable's parent, once the folder
   is held. Final paths are compared, the executable's folder followed through any junction; two in
-  different forms (a DOS name and a volume GUID name) count as inside.
+  different forms (a DOS name and a volume GUID name) count as inside;
+- in a run as administrator, a local application data folder that is neither in the user's profile
+  folder nor owned by the user (`native::CheckFolderOfUser`,
+  [native](../native/README.md#files-and-folders)), since the user's registry chooses that folder.
+  `Hold` checks this each time, before it creates anything.
+
+`ChooseLocation` runs the last check too, also when the folder cannot be opened, so such a run gets no
+location (`NoLocation::unusable_folder`, with `not_of_user` for the reason): no settings file, no
+`logs` folder and no default symbol cache. A run without administrator rights and portable mode skip it.
 
 The folder comes from Windows (`native::LocalAppDataFolder`), not from the environment, which the
 program that starts QInternals sets. When Windows names none, installed mode fails and both programs
@@ -55,9 +63,17 @@ UTF-8 `key=value` lines, as `ParseSettings` reads them:
 1,000 keys.
 `Settings` keeps keys this version does not read, so a save preserves them. When a change would make
 the file too large or give it too many keys, `SettingsStore::Save` leaves keys out until it fits
-(`detail::MakeRoom`), with one WARN for the run: first keys this version does not read, then column
-sets and highlight choices. Every other key it reads stays, so another program cannot stop the
-saves by filling the file.
+(`detail::MakeRoom`), with one WARN for the run:
+
+1. Keys this version does not read, from the last. `LongestValueOf` names those it reads: under
+   `processes.column_sets.` only `0` to `19`, under `processes.highlight.` only the categories and
+   their colors.
+2. Keys it reads whose value is longer than any it writes: 32,767 characters for the `symbols.` keys,
+   4,096 for the others. A column set keeps its key with an empty value, which is no set, as a
+   missing number ends the list.
+
+What is left always fits, so another program cannot stop the saves or push out a choice by filling
+the file.
 
 | Key | Values | Default |
 |---|---|---|
@@ -126,8 +142,8 @@ would replace them.
 | Test | Guards |
 |---|---|
 | `SettingsFileTest` | The format and each refusal, the cap, the limit on keys, and `view.theme`; replays the `settings` fuzz seeds |
-| `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes; `%LOCALAPPDATA%` changes nothing |
-| `MakeRoomTest` | The keys a save leaves out over the limits on keys and bytes, and those it keeps |
+| `LocationTest` | The choice of folder and what `Hold` refuses; an executable folder reached through a junction works in both modes; an elevated run uses a folder in the profile or of the user only, at each `Hold`, and creates nothing in another; `%LOCALAPPDATA%` changes nothing |
+| `MakeRoomTest` | The keys a save leaves out over the limits on keys and bytes, and those it keeps: a choice stays beside junk under its family's name, an overlong value of a key that is read goes, and the column sets after an overlong one stay. In services, `SettingKeysTest` checks that `LongestValueOf` covers every key the program writes, and that the user's column sets outlive a save beside an overlong one |
 | `StoreTest` | The file is never lost, a change is saved in a file at the limit on keys, and a folder or file that cannot be used logs one WARN or ERROR, not one per save; the executable's folder is never written in installed mode |
 
 The `settings` fuzz target (`fuzz/settings`) checks that what parses serializes and parses back to

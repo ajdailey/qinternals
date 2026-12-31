@@ -160,6 +160,8 @@ $semgrepCases = @(
         Expect = 'fires'; Lines = 20 },
     @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'no-max-path-buffers'
         Expect = 'fires'; Lines = 21 },
+    @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'folders-and-moves-by-handle'
+        Expect = 'fires'; Lines = 22 },
     @{ Path = 'src/snapshot/planted_system.cpp'; Rule = 'network-in-native'
         Expect = 'fires'; Lines = 5 },
     @{ Path = 'src/snapshot/planted_getproc.cpp'; Rule = 'library-load-flags'
@@ -210,6 +212,7 @@ $testExempt = [ordered]@{
     'process-opens-in-native' = 9; 'process-changes-in-named-files' = 10
     'privileges-in-named-files' = 11; 'write-opens-refuse-links' = 12
     'registry-writes-in-named-files' = 13; 'object-access-lists' = 14; 'no-max-path-buffers' = 15
+    'folders-and-moves-by-handle' = 17
 }
 foreach ($path in 'src/snapshot/test/planted_exempt.cpp', 'test/support/src/scoped_temp_dir.cpp') {
     foreach ($rule in $testExempt.Keys) {

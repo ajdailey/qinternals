@@ -118,6 +118,7 @@ struct FakeCounts {
   std::atomic<int> holding{0};  // WhileLocked calls running their `held`.
   std::atomic<int> locked_in_background{0};
   std::atomic<int> images_compared{0};  // ProcessImage calls.
+  std::atomic<int> images_ended{0};     // SourceFile::EndImages calls.
   // Calls for an open, an identity, a signature or a version, by the mode of their thread.
   std::atomic<int> in_background{0};
   std::atomic<int> in_foreground{0};
@@ -381,6 +382,7 @@ class FakeFiles final : public FileSource {
       }
       return file_.compare ? file_.compare(memory) : file_.image_differs;
     }
+    void EndImages() noexcept override { ++counts_->images_ended; }
     [[nodiscard]] Result<std::optional<PackedSign>> Packed() override {
       counts_->AddCall();
       return file_.packed;

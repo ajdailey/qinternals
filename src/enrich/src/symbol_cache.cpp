@@ -18,6 +18,7 @@
 #include "qi/native/files.h"
 #include "qi/native/folders.h"
 #include "qi/native/private_folder.h"
+#include "qi/native/run_user.h"
 #include "qi/pe/debug_info.h"
 #include "qi/pe/pe_image.h"
 
@@ -30,11 +31,6 @@ constexpr std::uint32_t kErrorInvalidData = 13;   // ERROR_INVALID_DATA
 constexpr std::uint32_t kErrorBadPathname = 161;  // ERROR_BAD_PATHNAME
 constexpr std::size_t kMinKeyText = 33;           // 32 GUID digits and one of the age.
 constexpr std::size_t kMaxKeyText = 40;           // An age of 8 digits.
-
-[[nodiscard]] std::wstring Joined(std::wstring_view folder, std::wstring_view name) {
-  return folder.ends_with(L'\\') ? std::format(L"{}{}", folder, name)
-                                 : std::format(L"{}\\{}", folder, name);
-}
 
 [[nodiscard]] bool IsKeyText(std::wstring_view text) noexcept {
   return text.size() >= kMinKeyText && text.size() <= kMaxKeyText &&
@@ -59,15 +55,14 @@ constexpr std::size_t kMaxKeyText = 40;           // An age of 8 digits.
 
 // Deletes the PDB of the <name>\<key> folders of `cache`, and the folders left empty. Each level is
 // held as it is read, and a file is deleted through its folder's handle.
-void ClearName(std::wstring_view cache, std::wstring_view name, CacheCleared& cleared) {
-  const std::wstring path = Joined(cache, name);
+void ClearName(const native::HeldDirectory& cache, std::wstring_view name, CacheCleared& cleared) {
   {
     const Result<native::HeldDirectory> held =
-        native::HeldDirectory::Open(path, native::FinalPath::kMustMatch);
+        native::HeldDirectory::OpenIn(cache, name, native::IfMissing::kFail);
     if (!held) {
       return;  // A junction or link, or gone.
     }
-    const Result<std::vector<native::DirectoryEntry>> keys = native::ListDirectory(held->path());
+    const Result<std::vector<native::DirectoryEntry>> keys = native::ListDirectory(*held);
     if (!keys) {
       return;
     }
@@ -75,10 +70,9 @@ void ClearName(std::wstring_view cache, std::wstring_view name, CacheCleared& cl
       if (!key.directory || !IsKeyText(key.name)) {
         continue;
       }
-      const std::wstring key_path = held->Child(key.name);
       {
         const Result<native::HeldDirectory> key_folder =
-            native::HeldDirectory::Open(key_path, native::FinalPath::kMustMatch);
+            native::HeldDirectory::OpenIn(*held, key.name, native::IfMissing::kFail);
         if (!key_folder) {
           continue;
         }
@@ -86,11 +80,31 @@ void ClearName(std::wstring_view cache, std::wstring_view name, CacheCleared& cl
           ++(native::RemoveFile(*key_folder, name) ? cleared.removed : cleared.kept);
         }
       }
-      // A folder that still holds a file stays.
-      [[maybe_unused]] const Result<void> removed = native::RemoveEmptyDirectory(key_path);
+      // A folder that still holds a file, or that another program has open, stays.
+      [[maybe_unused]] const Result<void> removed = native::RemoveEmptyFolder(*held, key.name);
     }
   }
-  [[maybe_unused]] const Result<void> removed = native::RemoveEmptyDirectory(path);
+  [[maybe_unused]] const Result<void> removed = native::RemoveEmptyFolder(cache, name);
+}
+
+// The entries of `cache` and a handle of its own to it: threads that share `cache` can list it at
+// the same time.
+struct ListedCache {
+  native::HeldDirectory folder;
+  std::vector<native::DirectoryEntry> entries;
+};
+
+[[nodiscard]] Result<ListedCache> ListCache(const native::PrivateFolder& cache) {
+  Result<native::HeldDirectory> folder =
+      native::HeldDirectory::Open(cache.path(), native::FinalPath::kMustMatch);
+  if (!folder) {
+    return std::unexpected(folder.error());
+  }
+  Result<std::vector<native::DirectoryEntry>> entries = native::ListDirectory(*folder);
+  if (!entries) {
+    return std::unexpected(entries.error());
+  }
+  return ListedCache{.folder = *std::move(folder), .entries = *std::move(entries)};
 }
 
 }  // namespace
@@ -119,7 +133,8 @@ bool IsPartialName(std::wstring_view name) noexcept {
 }
 
 Result<native::PrivateFolder> OpenCache(const std::wstring& folder,
-                                        native::PrivateFolder::Create create, bool chosen) {
+                                        native::PrivateFolder::Create create, bool chosen,
+                                        const native::RunUser& user) {
   std::wstring path = folder;
   while (path.size() > 3 && path.ends_with(L'\\')) {
     path.pop_back();
@@ -131,7 +146,8 @@ Result<native::PrivateFolder> OpenCache(const std::wstring& folder,
   }
   return native::PrivateFolder::Open(path, create,
                                      chosen ? native::PrivateFolder::Ancestors::kChecked
-                                            : native::PrivateFolder::Ancestors::kTrusted);
+                                            : native::PrivateFolder::Ancestors::kTrusted,
+                                     user);
 }
 
 Result<void> CheckPdb(const native::PrivateFile& file, const PdbKey& pdb) {
@@ -201,12 +217,12 @@ Result<std::optional<FetchedPdb>> FindCached(
 }
 
 std::size_t RemoveLeftovers(const native::PrivateFolder& cache) {
-  const Result<std::vector<native::DirectoryEntry>> entries = native::ListDirectory(cache.path());
-  if (!entries) {
+  const Result<ListedCache> listed = ListCache(cache);
+  if (!listed) {
     return 0;
   }
   std::size_t removed = 0;
-  for (const native::DirectoryEntry& entry : *entries) {
+  for (const native::DirectoryEntry& entry : listed->entries) {
     if (IsLeftover(entry) && cache.RemoveFile(entry.name)) {
       ++removed;
     }
@@ -215,19 +231,19 @@ std::size_t RemoveLeftovers(const native::PrivateFolder& cache) {
 }
 
 Result<CacheCleared> ClearCache(const native::PrivateFolder& cache, const std::stop_token& stop) {
-  const Result<std::vector<native::DirectoryEntry>> entries = native::ListDirectory(cache.path());
-  if (!entries) {
-    return std::unexpected(entries.error());
+  const Result<ListedCache> listed = ListCache(cache);
+  if (!listed) {
+    return std::unexpected(listed.error());
   }
   CacheCleared cleared;
-  for (const native::DirectoryEntry& entry : *entries) {
+  for (const native::DirectoryEntry& entry : listed->entries) {
     if (stop.stop_requested()) {
       return std::unexpected(Error::Win32(kErrorCancelled, L"clear symbol cache canceled"));
     }
     if (IsLeftover(entry)) {
       ++(cache.RemoveFile(entry.name) ? cleared.removed : cleared.kept);
     } else if (entry.directory && IsPlainFileName(entry.name)) {
-      ClearName(cache.path(), entry.name, cleared);
+      ClearName(listed->folder, entry.name, cleared);
     }
   }
   return cleared;

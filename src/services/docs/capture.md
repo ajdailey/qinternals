@@ -65,12 +65,13 @@ file](../../capture/docs/qic-format.md) when the name ends in `.qic`, in any cas
 [CSV](../../capture/README.md#csv-export) otherwise. So a running capture, a clear and a stop leave
 its rows as they were. When the target cannot be replaced, the file is kept beside it as
 `<name> (2).csv` or the next free name, and `ExportedFile::path` has that name. When another program holds
-the finished file for 5 s, it stays under its temporary name, `<file>.<8 digits>.tmp`, with
-`ExportedFile::held` set.
+the finished file for 5 s, or no name up to `<name> (999).csv` can be had, it stays under its temporary
+name, `<file>.<8 digits>.tmp`, with `ExportedFile::held` set.
 
 This user, the Administrators group and SYSTEM can open the file, whatever its folder allows, since it
-holds the activity of all users. A file that replaces one whose list admits only some of them takes
-over that list. A volume without access lists (FAT, exFAT, some shares) restricts nobody.
+holds the activity of all users. A file that replaces one whose list admits only some of them, but
+lets this user read, takes over that list. A volume without access lists (FAT, exFAT, some shares)
+restricts nobody.
 
 When a write to the start's file or its rename fails, but for a cancel, a full disk or a used-up quota, `Export` logs a
 WARN and writes the rows once more, from the first, to a new file at the same path with the same

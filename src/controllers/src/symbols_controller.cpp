@@ -65,6 +65,9 @@ constexpr std::array<Rule, kSymbolsCommandCount> kRules{{
 static_assert(RulesFollowTheCommands(), "one rule per SymbolsCommand, in order");
 
 [[nodiscard]] SymbolsOutcome Failure(SymbolsOutcomeKind kind, const Error& error) {
+  if (error.kind() == ErrorKind::kWin32 && error.code() == services::kErrorCacheNotCreated) {
+    return {.kind = SymbolsOutcomeKind::kCacheNotCreated};
+  }
   return {.kind = kind, .error = error.ToString()};
 }
 

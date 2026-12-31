@@ -249,6 +249,28 @@ TEST(ShellServicesTest, ALoadThatDisabledSavingIsDeliveredToTheWatchOnce) {
   EXPECT_EQ(for_the_run, std::vector<bool>{true}) << "the choice's save tells nothing new";
 }
 
+TEST(ShellServicesTest, ASettingsFolderTheRunMayNotUseIsDeliveredToTheWatch) {
+  Harness harness(false);
+  workers::Workers workers({}, harness.log());
+  const ShellServices services = MakeShellServices({.workers = &workers,
+                                                    .dispatcher = &harness.dispatcher(),
+                                                    .log = &harness.log(),
+                                                    .unusable_folder = L"C:\\mock local",
+                                                    .program = L"mock",
+                                                    .probe_report = {}},
+                                                   settings::Settings());
+  std::vector<std::wstring> folders;
+  services.settings->WatchSaves(kGeneration, [&folders](std::uint64_t, const SaveState& state) {
+    folders.push_back(state.unusable_folder);
+    EXPECT_TRUE(state.for_the_run);
+  });
+  services.settings->SaveTheme(ThemeChoice::kDark);
+  EXPECT_TRUE(services.symbols->default_cache().empty()) << "it would be under that folder";
+  workers.Shutdown(workers::Trigger::kRunEnd);
+  static_cast<void>(harness.dispatcher().Drain());
+  EXPECT_EQ(folders, std::vector<std::wstring>{L"C:\\mock local"});
+}
+
 // The flush's completion finds the newest choice in the file, whatever save was queued before it.
 TEST(ShellServicesTest, FlushCompletesWithTheNewestSettingsWritten) {
   Harness harness;

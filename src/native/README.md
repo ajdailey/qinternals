@@ -51,8 +51,9 @@ zeros.
 | `signatures.h` | What Windows reports of a file's signature ([below](#signatures)) |
 | `compression.h` | `Compressor` and `Decompressor`: XPRESS with Huffman coding through the Compression API's buffer mode (a load-time `cabinet` import, documented since Windows 8, no probe). `Decompress` writes into a buffer of the size the caller expects and refuses any other. Damaged input can give other bytes without an error: compare a hash first |
 | `sha256.h` | `DigestOf`: the SHA-256 of bytes in memory |
-| `known_folder.h` | The user's local application data folder ([below](#files-and-folders)) |
-| `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)); `RemoveEmptyDirectory` removes a link itself, never what it names |
+| `known_folder.h` | The user's local application data folder and profile folder ([below](#files-and-folders)) |
+| `run_user.h` | `RunUser`, `ProcessRunUser`, `CheckFolderOfUser`: where a run as administrator may create a folder ([below](#files-and-folders)) |
+| `files.h`, `folders.h`, `replacing_file.h` | File and folder access, with the links its opens refuse ([below](#files-and-folders)) |
 | `endpoints.h` | The TCP and UDP endpoint tables, owner modules, the `Winsock` owner and the name lookups ([below](#endpoint-tables)) |
 | `system_totals.h` | The physical disks' performance counters and the network interfaces' octet counters ([below](#system-totals)) |
 
@@ -185,12 +186,33 @@ folder above it up to the drive root must have a trusted owner and let no other 
 delete what it holds or change its security (`CheckNoOtherRenamer`), since such an account could
 rename the folder away and put another in its place; `DELETE` on the drive root itself is not
 counted, as a root cannot be renamed. The check runs before anything is made, and a missing parent
-is then made owner-only, so a refusal leaves no folder behind. Below it nothing is resolved by path:
+is then made owner-only, so a refusal leaves no folder behind. With `Ancestors::kTrusted` a missing
+parent takes the security of the folder above it. Either way it is made through the handle of that
+folder, which must exist and be no junction.
+
+With `Ancestors::kChecked`, `CheckFolderOfUser` (`run_user.h`) decides on that same handle whether the
+run may make the missing folder or two: with administrator rights, or when these cannot be read, only
+below a folder in the user's profile or owned by the user. Otherwise `Open` fails with
+`ERROR_CANNOT_MAKE` and makes nothing.
+
+`Open` asks `CheckFolderOfUser` once more, on the opened folder itself under `Ancestors::kChecked`. The
+answer stays with the `PrivateFolder` and every `Child` of it, and decides the security of each new
+folder and file:
+
+| Folder | New folders and files |
+|---|---|
+| Passes: the user's, or any in a run without administrator rights | Owner-only |
+| Does not pass, such as a shared cache in a run as administrator | The entries of the folder they are made in, and the Administrators group as owner, since an owner can change the access list. Where that folder has no entries for children: full access for Administrators and SYSTEM. `ERROR_ACCESS_DENIED`, and nothing made, when the entries let another account write (`CheckNoOtherHeir`) |
+
+A subfolder that is there keeps its access list, and what is made in it takes that subfolder's
+entries. `MoveInto` leaves a file the entries it was made with.
+
+Below a private folder nothing is resolved by path:
 
 | Call | Does |
 |---|---|
-| `Child` | Opens or creates a subfolder with `NtCreateFile` relative to the folder's handle (`FILE_OPEN_REPARSE_POINT`); a junction or link is refused, and the subfolder is checked as the folder was |
-| `NewFile` | A new owner-only file (`FILE_CREATE`): a name taken fails, never appends |
+| `Child` | Opens or creates a subfolder with `NtCreateFile` relative to the folder's handle (`FILE_OPEN_REPARSE_POINT`); a junction or link is refused, and the subfolder is checked as the folder was. A new one gets the security above |
+| `NewFile` | A new file (`FILE_CREATE`) with the security above: a name taken fails, never appends |
 | `ExistingFile` | A file for reading, shared for read only, so nobody writes, renames, replaces or deletes it while it is open; a link, a second hard link or a file another account can write is refused |
 | `RemoveFile` | Deletes by handle (`FileDispositionInfo`); a link goes itself |
 | `PrivateFile::MoveInto` | Renames by handle into another `PrivateFolder`: `NtSetInformationFile` with `FileRenameInformation` and the folder as its root directory. `SetFileInformationByHandle` cannot do it: it makes a relative name a full path first, and a full path beside a root directory is `ERROR_INVALID_PARAMETER`. A target held open fails the rename and stays as it was |
@@ -204,6 +226,9 @@ it could replace `dbghelp.dll`. A swap of a folder above while a lookup reads th
 to the held handles. One level of that is measured: `FoldersTest.AHeldFolderAndItsParentCannotBeRenamed`
 asserts that the parent of a held folder cannot be renamed; the grandparent and above are not
 measured.
+
+In a shared cache whose read entry for users covers that folder alone, a file that an elevated run
+adds cannot be read by the same user's later unelevated run: access denied.
 
 ## Files and folders
 
@@ -220,15 +245,18 @@ verified on a OneDrive folder).
   is tried 10 times 25 ms apart (`FILE_COMPLETE_IF_OPLOCKED`), then fails with
   `ERROR_SHARING_VIOLATION`. A lock taken between the look at a rename's target and the rename can
   still hold the rename.
+- `ListDirectory` lists a held folder through its handle. `RemoveEmptyFolder` deletes an empty folder
+  in a held one and refuses a junction or link. It opens the folder without sharing, so a folder
+  another program has open stays, and a lock on it does not hold the call.
 - `AppendFile` opens with append access and no write sharing. It and the reads refuse a symbolic
   link or a second hard link.
 - `ReplacingFile` writes a temporary file in parts, flushes it and renames it to the target; the
   rename is tried 10 times 25 ms apart on a sharing violation or access denied. `Commit` fails with
   `ERROR_SHARING_VIOLATION` when another program has the target open or mapped as an image, and with
   `ERROR_ACCESS_DENIED` when the user may not replace it. A handle for the attributes alone and a
-  mapped image take no part in the share check, so only the rename finds them (a mapped data view
-  does not stop it): when it is denied
-  although the target, a writable file, opened with `DELETE` access, the target is in use. It flushes every
+  mapped image take no part in the share check, so only the rename finds them: when it is denied
+  although the target, a writable file, opened with `DELETE` access, the target is in use. Whether a
+  mapped data view denies the rename is not tested; a denial has the same error. It flushes every
   16 MiB, so the last flush is short, and `Commit` looks at its stop token after that flush and
   before each try.
 - `ReplacingFile` holds the target's folder from `Create` to its end, and creates, renames and deletes
@@ -241,13 +269,15 @@ verified on a OneDrive folder).
   WARN with its name in `ReplacingOptions::log`, or in the log given to `Discard`. `WriteFileReplacing` is one write of it, without a log.
 - `Readers::kUserAndAdministrators` gives the file, from its creation, an access list of its own: this
   user, the Administrators group and SYSTEM. When every allow entry of the file it replaces is for one
-  of these, the file gets that list instead, which admits the same accounts or fewer. A volume without
+  of these and the user's own entries allow reading, the file gets that list instead, which admits the
+  same accounts or fewer. A list with an entry that denies reading is not taken over. A volume without
   access lists takes the file without one. With a list on a server the entry `OWNER RIGHTS` is added,
   since the server can know the user under another SID (assumed, not run).
 - `ReplacingFile::CommitOrKeep` keeps a file whose target cannot be replaced: it renames the file to
   the first free name of `<name> (2)<extension>` to `(999)`, never over an existing file, and returns
-  the path. When no name is free or that move fails too, it deletes the file and returns the
-  replace's error.
+  the path. When each name is taken, or one is refused with `ERROR_ACCESS_DENIED`, the file stays
+  under its temporary name (`PlacedFile::held`). When that move fails for another reason, such as a full
+  disk, it deletes the file and returns the replace's error.
 - After `Commit`'s tries, `CommitOrKeep` makes a move to the target's own name that replaces nothing,
   because the replace fails alike when the temporary file is the one in use, for example by a virus
   scanner. Each move has `Commit`'s tries, but on `ERROR_SHARING_VIOLATION` a move that replaces
@@ -279,7 +309,20 @@ can still make an empty held folder a mount point, so names in it are used throu
 
 `LocalAppDataFolder` reads the user's local application data folder from Windows
 (`SHGetKnownFolderPath`, loaded from System32 at the call), not from `%LOCALAPPDATA%`. The user's own
-registry can move that folder.
+registry can move that folder. `UserProfileFolder` (`GetUserProfileDirectoryW`, loaded alike) comes
+from the computer's list of profiles, which only an administrator can change.
+`HeldDirectory::BelongsToUser` reads the owner of a held folder through its handle; a group is never
+the user.
+
+`CheckFolderOfUser(folder, user)` decides whether the run may create something in a held folder whose
+path the user's settings or registry chose. `RunUser` gives its facts, `ProcessRunUser` those of the
+process:
+
+| Run | Passes |
+|---|---|
+| Without administrator rights | Every folder, unasked |
+| With them, or when the elevation cannot be read | A folder in the profile folder, or one the user owns. A fact that cannot be read counts against the folder (`kFolderNotOfUser`) |
+
 
 `OnLocalDrive` accepts `X:\...`, with or without `\\?\`, and `\\?\Volume{...}\...`, on a root
 `GetDriveTypeW` calls fixed, removable, CD-ROM or RAM disk. Every other form is refused unread: Windows reaches a
@@ -706,9 +749,11 @@ The executable is `qi_native_test` where the area names no other.
 | `ConsoleOutputTest` | Into a file as stdout: a lone surrogate replaced and the output going on, exact CSV, marked text; marks in every line for a console |
 | `SignaturesTest` | Cache only: an unsigned file, a signature in a catalog and one in the file, both also through the NT path, a changed copy of each, a changed signature value; the handle count after repeated checks |
 | `SignaturesOnlineTest` (`online`) | The servers give the revocation status of the shipped `dbghelp.dll` |
-| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, and leaves nothing without one or after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
-| `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
-| `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back |
+| Files | Links and second hard links are refused; the replace leaves no temporary file and changes the `FileStamp`; a file that cannot replace its target takes the first free name, keeps its temporary name without one, and leaves nothing after a stop at any move; a file held by another program takes its own name once let go, keeps its temporary name past 5 s of a test clock and is canceled by a stop at any move, and the errors of `MoveFileExW` that tell which file is held; a temporary file that stays is logged; only a failure of a file in use is tried again, up to the bound and not past a stop; `OnLocalDrive` over each form, a share and a pipe in each spelling |
+| `ListDirectoryTest`, `EmptyFolderTest` | A folder of more names than one read returns, listed twice; an empty folder removed by its name in the held folder; one that holds a file, a mount point and one another program has open or locks stay |
+| `InheritedSecurityTest` | In a chosen folder that is not the user's, an elevated run's new folders and file have inherited entries only, at each level; in the user's own, or unelevated, they are owner-only; entries that would let another account write leave nothing made; a subfolder that is there keeps its access list |
+| `PrivateFolderTest` | Folders and files made, moved, read and deleted by handle, owner-only; a missing parent made with the security of the folder above, never through a junction; under `kChecked` an elevated run makes one or two missing folders below a folder of the user only, and uses an existing one; a folder Everyone can write refused at the root and below, naming the SID; a folder above that Everyone can delete refused under `kChecked` only, leaving nothing made, and `DELETE` counted except on a volume root; a held file neither replaced nor deleted; a junction, a second hard link, `..` and a separator refused |
+| `FoldersTest` | Files and junctions are refused, also in an earlier component; a OneDrive or deduplication tag is not a link; a held folder and its parent cannot be renamed, and the folder can be once released; the owner-only DACL is created, repaired and read back; the user's own folder told from another account's; the environment does not choose the profile folder |
 | Restart event | Each way the wait ends, and the names it refuses |
 | Layout readers, query buffers | Row lookup, parameter blocks in both forms and the WOW64 check cache, which keeps no canceled check |
 | `LoaderWalkTest` | Over a buffer: whole 64-bit and WOW64 lists, an empty list, each `LoaderWalkEnd`, an unreadable PEB, buffer reads outside the bytes |
@@ -732,7 +777,7 @@ The executable is `qi_native_test` where the area names no other.
 | `SystemLayoutTest` (`native-access`) | The class 5 check refuses each offset moved by 8 bytes, naming the field. The decoder's 32-bit check refuses the shifted parent when any process on the host runs outside session 0, otherwise the Toolhelp32 comparison does |
 | `SuspendedProcessTest` (`native-access`) | The suspended state read from this build's thread records |
 | `ModulesTest` (`native-access`) | This process's loader list (ntdll above 4 GiB); the region walk with a data view whose handles are closed; an image-resource mapping not executable; a module unlinked from the load-order list present in the regions only; a cycle written into an idle child's list reported `kCycle`; a WOW64 child's two lists sharing its executable; the driver list; the file mapped at a base, and none at 0; a region walk cut at its limits |
-| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first; `FatVolumeTest`: on a FAT32 VHD that diskpart makes and detaches, a file's ID is the same through its path and an open handle, and is its file index where `FileIdInfo` fails there (skipped where it reads) |
+| `qi_native_admin_test` | `SeDebugPrivilege`, ETW session stop and trace close, a file symbolic link refused by the reads and the append, the owner `CreateOwnerOnly` sets and accepts, and, with `SeDebugPrivilege` enabled, the drivers' bases and the kernel first; `FatVolumeTest`: on a FAT32 VHD that diskpart makes and detaches, a file's ID is the same through its path and an open handle, and is its file index where `FileIdInfo` fails there (skipped where it reads); `InheritedSecurityAdminTest`: in a folder of Administrators and SYSTEM, new folders and a file belong to Administrators and give the user nothing |
 
 `qi_native_testing` (`testing/include`, sources in `src/testing`) holds the test fixtures:
 

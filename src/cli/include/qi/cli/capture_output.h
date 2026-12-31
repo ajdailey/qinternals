@@ -60,7 +60,9 @@ struct CaptureTexts {
   std::wstring load_in_use;
   std::wstring load_denied;
   std::wstring load_elevated;
-  std::wstring no_space;  // {}: the error, with the sizes.
+  // {}: the error. The sizes are in one for want of free space, and not in Windows' own for a
+  // volume that takes no file this large.
+  std::wstring no_space;
 };
 
 // Every string of CaptureTexts from the running executable; fails with the first that cannot be

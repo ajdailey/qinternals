@@ -7,6 +7,7 @@ qi_add_core_library(
   src/console_control.cpp
   src/console_output.cpp
   src/devices.cpp
+  src/directory_listing.cpp
   src/disk_counters.cpp
   src/dns_names.cpp
   src/elevation.cpp
@@ -52,6 +53,7 @@ qi_add_core_library(
   src/replacing_file.cpp
   src/restart_event.cpp
   src/restricted_descriptor.cpp
+  src/run_user.cpp
   src/reverse_name.cpp
   src/scoped_impersonation.cpp
   src/scoped_privilege.cpp
@@ -100,6 +102,7 @@ qi_add_test(
   test/compression_test.cpp
   test/console_output_test.cpp
   test/disk_counters_test.cpp
+  test/empty_folder_test.cpp
   test/elevation_test.cpp
   test/endpoint_decoders_test.cpp
   test/endpoints_test.cpp
@@ -110,6 +113,7 @@ qi_add_test(
   test/fuzz_corpus_test.cpp
   test/handles_test.cpp
   test/held_names_test.cpp
+  test/inherited_security_test.cpp
   test/kits_feedback_test.cpp
   test/layout_check_test.cpp
   test/layout_table_test.cpp
@@ -154,8 +158,9 @@ qi_add_test(
   test/suspended_process_test.cpp
   test/system_layout_test.cpp
   test/wow64_check_test.cpp)
-# Elevated: SeDebugPrivilege, ETW sessions, a FAT32 VHD.
-qi_add_test(native LANE admin test/admin_test.cpp test/fat_volume_test.cpp)
+# Elevated: SeDebugPrivilege, ETW sessions, a FAT32 VHD, a folder of the Administrators group.
+qi_add_test(native LANE admin test/admin_test.cpp test/fat_volume_test.cpp
+            test/inherited_security_admin_test.cpp)
 # The Internet: revocation data from the certificates' servers, and DNS.
 qi_add_test(native LANE online test/dns_names_online_test.cpp test/signatures_online_test.cpp)
 # The signature tests read the signed dbghelp.dll beside the executable and build unsigned images.

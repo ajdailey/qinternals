@@ -211,6 +211,21 @@ TEST(SymbolsControllerTest, ClearCacheAndOpenAreBusyAndReport) {
   EXPECT_TRUE(rig.On(SymbolsCommand::kOpenCache));
 }
 
+TEST(SymbolsControllerTest, ACacheFolderNotCreatedHasItsOwnOutcome) {
+  Rig rig;
+  rig.controller.Open();
+  const Error refused = Error::Win32(services::kErrorCacheNotCreated, L"mock folder");
+  rig.controller.OpenCache(rig.choice);
+  ASSERT_TRUE(rig.service.open().Complete(rig.dispatcher, std::unexpected(refused)));
+  rig.Drain();
+  EXPECT_EQ(rig.view.last().outcome.kind, SymbolsOutcomeKind::kCacheNotCreated);
+  rig.controller.Test(rig.choice);
+  EXPECT_EQ(rig.view.last().outcome.kind, SymbolsOutcomeKind::kTesting);
+  ASSERT_TRUE(rig.service.test().Complete(rig.dispatcher, std::unexpected(refused)));
+  rig.Drain();
+  EXPECT_EQ(rig.view.last().outcome.kind, SymbolsOutcomeKind::kCacheNotCreated);
+}
+
 TEST(SymbolsControllerTest, TheFirstServerSetGivesANotice) {
   Rig rig;
   rig.controller.Open();

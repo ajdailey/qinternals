@@ -7,7 +7,9 @@
 #include <windows.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <set>
 #include <stop_token>
@@ -171,6 +173,46 @@ TEST(MoveOrKeepTest, AFileHeldAgainAtAFreeNameIsKeptToo) {
   };
   EXPECT_EQ(folder.Put().value_or(PlacedFile{}), StillHeld());
   EXPECT_EQ(folder.elapsed, kHeldBound);
+}
+
+// The target and every name beside it are taken: the file is whole, so it stays, without a wait for
+// each name.
+TEST(MoveOrKeepTest, AFileWithoutAFreeNameKeepsItsTemporaryName) {
+  constexpr int kNames = 999;
+  MockFolder folder{.open_until = kAlways, .names = {L"mock.csv"}};
+  for (int number = 2; number <= kNames; ++number) {
+    folder.names.insert(std::format(L"mock ({}).csv", number));
+  }
+  EXPECT_EQ(folder.Put().value_or(PlacedFile{}), StillHeld());
+  EXPECT_EQ(folder.names.size(), std::size_t{kNames});
+  EXPECT_EQ(folder.elapsed, 2 * (kReplaceTries - 1) * kRetryPause);
+}
+
+// A name beside the target that is refused keeps the file. Any other error does not, nor does a
+// stop at the last name.
+TEST(MoveOrKeepTest, AFreeNameThatFailsKeepsTheFileOnlyWhenItIsRefused) {
+  const auto put = [](std::uint32_t error, std::stop_source stop) {
+    return MoveOrKeep(
+        Finished([error, stop](const std::wstring& to, bool replace) mutable -> std::uint32_t {
+          if (to == L"mock.csv") {
+            return replace ? std::uint32_t{ERROR_ACCESS_DENIED}
+                           : std::uint32_t{ERROR_ALREADY_EXISTS};
+          }
+          if (to == L"mock (999).csv") {
+            stop.request_stop();
+          }
+          return error;
+        }),
+        L"mock.csv", stop.get_token(), {.pause = [] {}});
+  };
+  const std::stop_source never(std::nostopstate);
+  EXPECT_EQ(put(ERROR_ACCESS_DENIED, never).value_or(PlacedFile{}), StillHeld());
+  const Result<PlacedFile> full = put(ERROR_DISK_FULL, never);
+  ASSERT_FALSE(full);
+  EXPECT_EQ(full.error().code(), std::uint32_t{ERROR_ACCESS_DENIED}) << "the replace's error";
+  const Result<PlacedFile> stopped = put(ERROR_ALREADY_EXISTS, std::stop_source());
+  ASSERT_FALSE(stopped);
+  EXPECT_EQ(stopped.error().code(), std::uint32_t{ERROR_CANCELLED});
 }
 
 // The tries of a refused name are counted without those of the held file before them.

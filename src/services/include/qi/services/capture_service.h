@@ -103,7 +103,7 @@ struct ExportProgress {
 struct ExportedFile {
   std::uint64_t rows = 0;
   std::wstring path{};  // Another than the one asked for when that name could not be had.
-  bool held = false;  // Another program has the file open: it is complete, under a temporary name.
+  bool held = false;    // The file is complete, under a temporary name: native::PlacedFile::held.
 
   friend bool operator==(const ExportedFile&, const ExportedFile&) = default;
 };

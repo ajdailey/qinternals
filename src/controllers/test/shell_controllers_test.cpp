@@ -208,6 +208,16 @@ TEST_F(ShellControllersTest, AFailedSaveIsANoticeThatTheNextSaveClears) {
 
   EXPECT_EQ(after({.error = Denied(), .for_the_run = true}).value_or(Notice{}).kind,
             NoticeKind::kSettingsUnsavable);
+  const Notice unusable =
+      after({.for_the_run = true, .unusable_folder = L"C:\\mock local"}).value_or(Notice{});
+  EXPECT_EQ(unusable.kind, NoticeKind::kSettingsFolderUnusable);
+  EXPECT_TRUE(unusable.warning);
+  EXPECT_EQ(unusable.detail, L"C:\\mock local");
+  const Notice not_opened =
+      after({.error = Denied(), .for_the_run = true, .unusable_folder = L"C:\\mock local"})
+          .value_or(Notice{});
+  EXPECT_EQ(not_opened.kind, NoticeKind::kSettingsFolderNotOpened);
+  EXPECT_EQ(not_opened.detail, Denied().ToString());
   controller.Notify(NoticeKind::kLogFolderFailed, L"mock error", true);
   EXPECT_EQ(after({}).value_or(Notice{}).kind, NoticeKind::kLogFolderFailed)
       << "another notice stays";

@@ -25,6 +25,7 @@
 #include "qi/native/folders.h"
 #include "qi/native/https_get.h"
 #include "qi/native/private_folder.h"
+#include "qi/native/run_user.h"
 #include "qi/native/system_info.h"
 #include "qi/native/text.h"
 #include "qi/pe/debug_info.h"
@@ -130,10 +131,12 @@ Result<CacheCleared> ClearSymbolCache(const std::wstring& cache, bool chosen,
 
 SymbolDownloader::SymbolDownloader(workers::Workers& workers, LogSink& log,
                                    std::unique_ptr<SymbolTransport> transport,
-                                   SymbolServerConfig config)
+                                   SymbolServerConfig config,
+                                   std::shared_ptr<const native::RunUser> user)
     : workers_(&workers),
       log_(&log),
       transport_(std::move(transport)),
+      user_(user ? std::move(user) : std::make_shared<const native::ProcessRunUser>()),
       config_(std::move(config)) {}
 
 SymbolDownloader::~SymbolDownloader() = default;
@@ -151,7 +154,7 @@ SymbolServerConfig SymbolDownloader::config() const {
 std::optional<FetchedPdb> SymbolDownloader::Cached(const PdbKey& pdb) const {
   const SymbolServerConfig current = config();
   Result<native::PrivateFolder> cache =
-      detail::OpenCache(current.cache, native::PrivateFolder::Create::kNo, current.chosen);
+      detail::OpenCache(current.cache, native::PrivateFolder::Create::kNo, current.chosen, *user_);
   if (!cache) {
     return std::nullopt;
   }
@@ -236,7 +239,7 @@ void SymbolDownloader::Cancel(std::uint64_t id) {
 void SymbolDownloader::RemoveLeftovers(const SymbolServerConfig& config) {
   // A cache folder that does not exist yet is not made here.
   const Result<native::PrivateFolder> folder =
-      detail::OpenCache(config.cache, native::PrivateFolder::Create::kNo, config.chosen);
+      detail::OpenCache(config.cache, native::PrivateFolder::Create::kNo, config.chosen, *user_);
   if (!folder) {
     return;
   }
@@ -328,7 +331,7 @@ Result<FetchedPdb> SymbolDownloader::Work(const Job& job, const std::stop_token&
     return std::unexpected(Cancelled());
   }
   Result<native::PrivateFolder> opened = detail::OpenCache(
-      job.config.cache, native::PrivateFolder::Create::kIfMissing, job.config.chosen);
+      job.config.cache, native::PrivateFolder::Create::kIfMissing, job.config.chosen, *user_);
   if (!opened) {
     return std::unexpected(opened.error());
   }

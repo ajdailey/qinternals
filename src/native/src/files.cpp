@@ -26,7 +26,6 @@ namespace {
 using detail::HeldDirectoryAccess;
 
 constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-constexpr unsigned kFileTimeHighShift = 32;
 
 [[nodiscard]] Error LastError(const std::wstring& operation) {
   const DWORD error = GetLastError();
@@ -302,37 +301,6 @@ Result<PathKind> QueryPathKind(const std::wstring& path) {
     return std::unexpected(Error::Win32(error, std::format(L"GetFileAttributesW({})", path)));
   }
   return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? PathKind::kDirectory : PathKind::kFile;
-}
-
-Result<std::vector<DirectoryEntry>> ListDirectory(const std::wstring& folder) {
-  const std::wstring pattern = folder + L"\\*";
-  WIN32_FIND_DATAW data{};
-  const wil::unique_hfind find(
-      FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, 0));
-  if (!find) {
-    return std::unexpected(LastError(std::format(L"FindFirstFileExW({})", pattern)));
-  }
-  std::vector<DirectoryEntry> entries;
-  for (bool more = true; more; more = FindNextFileW(find.get(), &data) != 0) {
-    const std::wstring_view name(static_cast<const wchar_t*>(data.cFileName));
-    if (name == L"." || name == L"..") {
-      continue;
-    }
-    const std::uint64_t ticks =
-        (std::uint64_t{data.ftLastWriteTime.dwHighDateTime} << kFileTimeHighShift) |
-        data.ftLastWriteTime.dwLowDateTime;
-    // MSVC's file_clock counts FILETIME units (100 ns since 1601).
-    entries.push_back(
-        DirectoryEntry{.name = std::wstring(name),
-                       .directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
-                       .last_write = std::chrono::file_clock::time_point(
-                           std::chrono::file_clock::duration(static_cast<std::int64_t>(ticks)))});
-  }
-  const DWORD error = GetLastError();
-  if (error != ERROR_NO_MORE_FILES) {
-    return std::unexpected(Error::Win32(error, std::format(L"FindNextFileW({})", pattern)));
-  }
-  return entries;
 }
 
 Result<void> CheckSingleFile(HANDLE file, const std::wstring& path) {

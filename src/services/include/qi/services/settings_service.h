@@ -66,6 +66,9 @@ struct SaveState {
   // The error lasts for the run: no choice is saved. Otherwise the choices are kept and a later
   // save writes them.
   bool for_the_run = false;
+  // Not empty: the run has no settings folder and saves nothing, because it runs as administrator
+  // and this folder could not be opened (`error`) or is not confirmed to be the user's (no error).
+  std::wstring unusable_folder{};
 };
 
 // The settings the controllers change, and Windows' app mode. Called on the controller thread.

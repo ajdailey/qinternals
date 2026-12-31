@@ -1,0 +1,20 @@
+rules:
+  - id: folders-and-moves-by-handle
+    languages: [cpp]
+    severity: ERROR
+    message: >-
+      A path can lead elsewhere between a check and a create, delete or move at it. Hold the folder
+      and use a name in it: native::HeldDirectory::OpenIn or CreateOwnerOnly, native::RemoveEmptyFolder,
+      native::RemoveFile, native::RenameReplacing, native::ReplacingFile or native::PrivateFolder.
+    paths:
+      exclude:
+        # Tests write in their own ScopedTempDir.
+        - "src/*/test/**"
+        - "test/**"
+    patterns:
+      - pattern-regex: '\b(CreateDirectory(Ex|Transacted)?|RemoveDirectory(Transacted)?|DeleteFile(Transacted)?|MoveFile(Ex|Transacted|WithProgress)?|CopyFile(Ex|Transacted)?|ReplaceFile)[AW]?\s*\(|\b(CreateDirectory2|RemoveDirectory2|DeleteFile2|CopyFile2)[AW]?\s*\('
+      # A comment line, a trailing comment with no quote or */ after the slashes, or a string
+      # literal.
+      - pattern-not-regex: '(?m)^\s*//.*$'
+      - pattern-not-regex: '(?m)//(?:(?!\*/)[^"\n])*$'
+      - pattern-not-regex: '(?<!'')"(?:[^"\\\n]|\\.)*"'

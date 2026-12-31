@@ -126,6 +126,10 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
         saves_(*context().dispatcher, L"saves watch") {
     if (context().store != nullptr && context().store->disabled()) {
       unsavable_ = {.error = context().store->disabled(), .for_the_run = true};
+    } else if (!context().unusable_folder.empty()) {
+      unsavable_ = {.error = context().folder_error,
+                    .for_the_run = true,
+                    .unusable_folder = context().unusable_folder};
     }
     shared_->SetSaveListener([watch = saves_](const SaveState& state) { watch.Offer(state); });
   }
@@ -196,7 +200,7 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
 
   void WatchSaves(std::uint64_t generation, Updates<SaveState> updates) override {
     saves_.Watch(generation, std::move(updates));
-    if (unsavable_.error) {
+    if (unsavable_.for_the_run) {
       saves_.Offer(unsavable_);
     }
   }
@@ -223,7 +227,7 @@ class ShellSettingsService final : public SettingsService, ServiceBase {
  private:
   std::shared_ptr<SharedSettings> shared_;
   detail::CoalescedWatch<SaveState> saves_;
-  SaveState unsavable_;  // Without an error, unless the load left saving disabled.
+  SaveState unsavable_;  // for_the_run when the start left no way to save.
 };
 
 // The About lines as text, one fact per line.

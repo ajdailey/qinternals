@@ -44,6 +44,11 @@ struct FileOpening {
                                                      const std::wstring& path,
                                                      const FileOpening& opening);
 
+// Opens the folder behind the handle `folder` once more, for access that handle does not have.
+// Names no path, so it is the same folder. `path` is for the error.
+[[nodiscard]] Result<wil::unique_hfile> OpenAgain(HANDLE folder, const std::wstring& path,
+                                                  const FileOpening& opening);
+
 // OpenRelative for a whole path, as CreateFileW reads it; follows links unless `opening.options`
 // has FILE_OPEN_REPARSE_POINT. A server behind a pipe's name can identify this program, not act as
 // it.
@@ -89,6 +94,8 @@ struct Renaming {
 // The handle a HeldDirectory owns. Defined in folders.cpp.
 struct HeldDirectoryAccess {
   [[nodiscard]] static HANDLE HandleOf(const HeldDirectory& folder) noexcept;
+  // Holds the open `folder` once more (OpenAgain); `path` is its final path.
+  [[nodiscard]] static Result<HeldDirectory> HoldAgain(HANDLE folder, const std::wstring& path);
 };
 
 }  // namespace qi::native::detail

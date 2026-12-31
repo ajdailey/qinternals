@@ -325,6 +325,39 @@ HeldDirectory::~HeldDirectory() = default;
 
 const std::wstring& HeldDirectory::path() const noexcept { return state_->path; }
 
+Result<bool> HeldDirectory::BelongsToUser() const {
+  const Result<ProcessUser> user = ProcessUser::Query();
+  if (!user) {
+    return std::unexpected(user.error());
+  }
+  // The held handle has no READ_CONTROL: a folder can be used without it.
+  const Result<wil::unique_hfile> readable =
+      detail::OpenAgain(state_->handle.get(), state_->path,
+                        {.access = READ_CONTROL,
+                         .share = kHeldShare,
+                         .options = nt::kFileDirectoryFile | nt::kFileOpenForBackupIntent});
+  if (!readable) {
+    return std::unexpected(readable.error());
+  }
+  return detail::OwnedBy(readable->get(), state_->path, user->sid());
+}
+
+Result<HeldDirectory> detail::HeldDirectoryAccess::HoldAgain(HANDLE folder,
+                                                             const std::wstring& path) {
+  Result<wil::unique_hfile> handle =
+      OpenAgain(folder, path,
+                {.access = kHeldAccess,
+                 .share = kHeldShare,
+                 .options = nt::kFileDirectoryFile | nt::kFileOpenForBackupIntent});
+  if (!handle) {
+    return std::unexpected(handle.error());
+  }
+  auto state = std::make_unique<HeldDirectory::State>();
+  state->path = path;
+  state->handle = *std::move(handle);
+  return HeldDirectory(std::move(state));
+}
+
 std::optional<bool> HeldDirectory::IsAtOrUnder(const HeldDirectory& folder) const {
   return PathIsAtOrUnder(state_->path, folder.state_->path);
 }
@@ -333,22 +366,19 @@ std::wstring HeldDirectory::Child(std::wstring_view name) const {
   return detail::JoinPath(state_->path, name);
 }
 
-Result<void> CreateDirectoryIfMissing(const std::wstring& folder) {
-  if (CreateDirectoryW(folder.c_str(), nullptr) == 0) {
-    const DWORD error = GetLastError();
-    if (error != ERROR_ALREADY_EXISTS) {
-      return std::unexpected(Error::Win32(error, std::format(L"CreateDirectoryW({})", folder)));
-    }
+Result<void> RemoveEmptyFolder(const HeldDirectory& parent, std::wstring_view name) {
+  const std::wstring path = parent.Child(name);
+  // Without sharing: the delete can wait for a program that holds an opportunistic lock on the
+  // folder. Its handle refuses this open instead, and no other opens the folder before the delete.
+  const Result<wil::unique_hfile> folder = detail::OpenRelative(
+      detail::HeldDirectoryAccess::HandleOf(parent), name, path,
+      {.access = DELETE, .options = nt::kFileDirectoryFile, .wait_for_oplock = false});
+  if (!folder) {
+    return std::unexpected(folder.error());
   }
-  return {};
-}
-
-Result<void> RemoveEmptyDirectory(const std::wstring& folder) {
-  if (RemoveDirectoryW(folder.c_str()) == 0) {
-    const DWORD error = GetLastError();
-    return std::unexpected(Error::Win32(error, std::format(L"RemoveDirectoryW({})", folder)));
-  }
-  return {};
+  return CheckFolder(folder->get(), path, true).and_then([&folder, &path] {
+    return detail::DeleteByHandle(folder->get(), path);
+  });
 }
 
 Result<bool> HasOwnerOnlyAcl(const std::wstring& folder) {

@@ -66,6 +66,10 @@ class ProcessUser {
 // The accounts the checks below trust: `user`, SYSTEM, the Administrators group and
 // TrustedInstaller, which owns the system's folders.
 
+// Whether the owner of `object`, open with READ_CONTROL, is `user` itself: no group, no other
+// trusted account.
+[[nodiscard]] Result<bool> OwnedBy(HANDLE object, const std::wstring& name, PSID user);
+
 // Fails with ERROR_INVALID_OWNER when `object` belongs to an account the checks do not trust: an
 // owner can open the object again whatever its DACL says.
 [[nodiscard]] Result<void> CheckOwner(HANDLE object, const std::wstring& name, PSID user);
@@ -75,6 +79,10 @@ class ProcessUser {
 // and for an allow entry of a type this check does not read. Entries that apply to children only
 // are passed over.
 [[nodiscard]] Result<void> CheckNoOtherWriter(HANDLE object, const std::wstring& name, PSID user);
+
+// CheckNoOtherWriter for what will be made in `folder` with the security it inherits: the entries
+// that apply to children. CREATOR OWNER is passed over, since it stands for the new object's owner.
+[[nodiscard]] Result<void> CheckNoOtherHeir(HANDLE folder, const std::wstring& name, PSID user);
 
 // Fails with ERROR_ACCESS_DENIED, naming the account, when the DACL of `object` lets an untrusted
 // account delete it or what it holds (DELETE, FILE_DELETE_CHILD) or change its security: the
@@ -105,6 +113,25 @@ class OwnerOnlyDescriptor {
  private:
   OwnerOnlyDescriptor() = default;
   std::vector<std::byte> acl_;
+  SECURITY_DESCRIPTOR descriptor_{};
+};
+
+// A security descriptor for a new file or folder that takes the entries its folder gives it, and
+// full access for Administrators and SYSTEM where the folder gives none (a defaulted DACL). Its
+// owner is the Administrators group: an owner can change the DACL, so the user must not be it. A
+// process without that group and without administrator rights leaves the owner to Windows, since it
+// can make nothing the user could not.
+class InheritedDescriptor {
+ public:
+  // Fails with ERROR_INVALID_OWNER in a process that has administrator rights, or whose rights
+  // cannot be read, and not the Administrators group.
+  [[nodiscard]] static Result<InheritedDescriptor> Make();
+
+  [[nodiscard]] SECURITY_DESCRIPTOR* get() noexcept { return &descriptor_; }
+
+ private:
+  InheritedDescriptor() = default;
+  wil::unique_hlocal_security_descriptor source_;  // Holds the SID and DACL descriptor_ points at.
   SECURITY_DESCRIPTOR descriptor_{};
 };
 

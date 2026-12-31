@@ -74,6 +74,20 @@ template <typename Column, std::size_t N>
   return text;
 }
 
+// The length of ColumnsText for every column of `names` at the widest.
+template <typename Column, std::size_t N>
+[[nodiscard]] consteval std::size_t LongestColumnsText(const std::array<Named<Column>, N>& names) {
+  constexpr int kBase = 10;
+  std::size_t length = 0;
+  for (const auto& [name, column] : names) {
+    length += name.size() + 2;  // ":" and ",".
+    for (int width = snapshot::kWidestColumn; width > 0; width /= kBase) {
+      ++length;
+    }
+  }
+  return length;
+}
+
 // The columns of ColumnsText's form; a column this version does not know is left out.
 template <typename Column, std::size_t N>
 [[nodiscard]] std::vector<snapshot::ShownColumnOf<Column>> ColumnsOfText(

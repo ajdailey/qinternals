@@ -155,8 +155,8 @@ Result<std::wstring> WriteDiagnostics(const native::HeldDirectory& settings_fold
     return std::unexpected(zip.error());
   }
   const std::wstring name =
-      std::format(L"qinternals-diagnostics-{:04}{:02}{:02}-{:02}{:02}{:02}.zip", now.year,
-                  now.month, now.day, now.hour, now.minute, now.second);
+      std::format(L"qinternals-diagnostics-{:04}{:02}{:02}-{:02}{:02}{:02}-{}.zip", now.year,
+                  now.month, now.day, now.hour, now.minute, now.second, native::CurrentProcessId());
   if (const Result<void> written = native::WriteFileReplacing(settings_folder, name, *zip);
       !written) {
     return std::unexpected(written.error());

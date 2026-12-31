@@ -322,7 +322,8 @@ probe report, the run's arguments).
 They share one settings value: each change saves on the I/O pool, one save at a time, also when the
 program closes before the save ran, and a change during a save is saved by the running task. Without
 a settings folder, saving is skipped, and attaching the debug log file, Open Log Folder and Save
-Diagnostics fail with ERROR_PATH_NOT_FOUND. A failure is logged at WARN, with three exceptions: a
+Diagnostics fail with ERROR_PATH_NOT_FOUND. `WatchSaves` then delivers `ShellContext::unusable_folder`
+once, when a run as administrator may not use that folder. A failure is logged at WARN, with three exceptions: a
 failed read of the About strings (not logged), a failed attach (logged at ERROR by the log,
 `ERROR_BUSY` not at all) and a failed app-mode read (logged at DEBUG). The services, like
 `ProcessService`, must outlive the join of `Workers::Shutdown`.
@@ -393,8 +394,9 @@ worker waits for each answer; a cancel or the shutdown cancels the download and 
 while a lookup already in DbgHelp runs to its end. A failure is logged at WARN without the server,
 then given the server's host for the dialog. Without a downloader and engine (the GUI tests' App)
 it fails with `ERROR_NOT_SUPPORTED`. A cache folder another account owns or can write fails Test,
-Clear Cache and Open with the reason ([native](../native/README.md#private-folders)); a cache other
-than the default one also when another account can rename a folder above it.
+Clear Cache and Open with the reason ([native](../native/README.md#private-folders)); a missing one
+that a run as administrator does not create fails Test and Open with `kErrorCacheNotCreated`. A cache
+other than the default one fails also when another account can rename a folder above it.
 
 Save Diagnostics adds `Symbol server: set` or `none` and the cache folder to `windows.txt`, and its
 copy of `qinternals.conf` reads `symbols.server=<set>` ([log README](../log/README.md)): the bundle
@@ -539,7 +541,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `CaptureFileTest` | The file made at the start failing at its first write, in the middle and at the rename: the rows in a new file at the same path, for both formats; both failing, with one error that names both; a full disk, a used-up quota and an error of the rows not tried again; a loaded capture's CSV file the disk has no room for neither begun nor tried again, a recording's written |
 | `BusyGuardTest` | A guard raises its counts and lowers them once, also after a move |
 | `DeliveryTest` | Exactly one completion, after the guard is released; a closed Dispatcher still releases the guard; a guard of the wrong kind throws |
-| `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder |
+| `ShellServicesTest` | The shell services on `Workers` with a real `Log`, a `ManualDispatcher` and a fake launcher, also with no settings folder, and with one the run may not use |
 | `SymbolServiceTest` | Each refused choice, a hand-edited value read as its default, the keys `Apply` saves, the bundle's bytes without the URL (after the save is in the file) and without an empty withheld line, Test without an engine, a stopped Test keeping the PDB held until its lookup ends, Open creating the cache owner-only and Clear Cache emptying the layout |
 | `ShellLaunchTest` | Open File Location and Restart through the same harness: their answers; a shutdown while the administrator prompt is open, or while a file location, the log folder, the project page or the symbol cache is opening without an answer, stays within the join bound; meanwhile the only I/O thread is free and a second open is refused, whichever service has it |
 | `SharedSettingsTest`, `SharedSettingsShutdownTest`, `SharedSettingsThrowTest` | The flush table above, with the queued save running before the flush and after it; a choice made at the shutdown or after a save that threw is written |
@@ -551,7 +553,7 @@ states none: a component's own timer or thread holds no busy guard.
 | `FoundBytesTest` | The memory limit of the rows found |
 | `ModuleServiceTest` | On `Workers` with this system's sources: this process's `ntdll.dll` from the loader list, one completion, the busy count back to 0, a refused pattern, a search that arrives sorted, one with a check and its progress, a loaded DLL renamed behind its path, the timer; the two `ntdll.dll` files of a 32-bit child |
 | `ModuleSearchTest` | Over fake sources: the headers of a file on a share are read, and files checked, only for a query that asks; what is missing of System's mapped files, and nothing for a query that leaves them out |
-| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest`, `CaptureLoadTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; the file made at the start, whose folder keeps its name until the export and which goes when no export writes it; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file; a loaded capture's state, its CSV and its second save, a failed and a canceled load, a clear and a start after one, the facts in a recording's file |
+| `CaptureServiceTest`, `CaptureStartTest`, `CaptureRowsTest`, `CaptureLoadTest` | On `Workers` over capture's fake sessions and a `ManualDispatcher`, one completion each and the busy count back to 0: the updates from a start to its stop's result and none after, a stop that fails, a capture that ends by itself, a shutdown while running; the file made at the start, whose folder keeps its name until the export and which goes when no export writes it; the free space asked for by the CSV file of a loaded capture only; a start with a file that cannot be written or replaced, unelevated, whose merge fails or canceled during the snapshot, the costly option's reason; a clear, an export beside a clear, a canceled export without a file; a loaded capture's state, its CSV and its second save, a failed and a canceled load, a clear and a start after one, the facts in a recording's file |
 | `FileFactsServiceTest` | A feed's answers in few deliveries, dropped requests and an ended feed, which answers last, a mapped file on a share by itself and asked for, a loader path there never, a held check with a cancel and the shutdown |
 | `ProcessFileTest` | On this system: a program that renamed its running file after a snapshot read its path is checked by the file it runs |
 | `MappedNamesTest` | When the path of a row names another file than the mapped one; no path that can lead to a server or a pipe is opened; on shares, server, share and path decide |

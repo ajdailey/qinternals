@@ -10,6 +10,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 
@@ -131,6 +132,34 @@ TEST_F(ProcessFileCheckTest, AMappingThatCannotBeComparedKeepsTheReason) {
   EXPECT_TRUE(found.reason.contains(L"mock OpenProcess")) << found.reason;
 }
 
+// What the comparison keeps of the file is freed at each of its ends, before the signature check.
+TEST_F(ProcessFileCheckTest, EveryEndOfTheComparisonFreesWhatItKeeps) {
+  constexpr ProcessKey kPatched{.pid = 300, .create_time = 300};
+  constexpr ProcessKey kDenied{.pid = 400, .create_time = 400};
+  constexpr std::uint32_t kErrorAccessDenied = 5;
+  files().SetImagePatched(kPatched);
+  files().SetImageUnreadable(kDenied, Error::Win32(kErrorAccessDenied, L"mock OpenProcess"));
+  const ProcessFileCheck::OpenedFile opened = Opened();
+  int ended = 0;
+  for (const ProcessKey& process : {kProcess, kPatched, kDenied}) {
+    static_cast<void>(check().CompareImages(opened, process, kPath, {}));
+    EXPECT_EQ(files().counts().images_ended, ++ended) << process.pid;
+  }
+  std::stop_source stop;
+  stop.request_stop();
+  static_cast<void>(check().CompareImages(opened, kProcess, kPath, stop.get_token()));
+  EXPECT_EQ(files().counts().images_ended, ++ended) << "canceled";
+
+  files().Set(kPath,
+              {.id = 1,
+               .compare = [](const ImageMemory& /*memory*/) -> Result<std::optional<std::wstring>> {
+                 throw std::runtime_error("mock comparison");
+               }});
+  EXPECT_THROW(static_cast<void>(check().CompareImages(Opened(), kProcess, kPath, {})),
+               std::runtime_error);
+  EXPECT_EQ(files().counts().images_ended, ++ended) << "an exception";
+}
+
 // No mapping is compared once the check is stopped.
 TEST_F(ProcessFileCheckTest, AStopEndsTheComparisonBetweenTwoMappings) {
   std::stop_source stop;
@@ -199,22 +228,33 @@ TEST_F(ProcessFileCheckTest, MappingsLeftOutAreNotVerified) {
   files().SetImages(kProcess, {{.base = 0, .read = {}}, left_out});
   const ProcessFileCheck::ImageFinding found = check().CompareImages(opened, kProcess, kPath, {});
   EXPECT_EQ(found.differs, std::nullopt);
-  EXPECT_TRUE(found.partly);
-  const auto given = [&found](Verdict verdict) {
+  EXPECT_EQ(found.reason, L"") << "every mapping compared matched";
+  const auto give = [](const ProcessFileCheck::ImageFinding& finding, Verdict verdict) {
     Signature signature;
     ProcessFileCheck::WithFinding(
         [&signature](const FileFactsResult& result) {
           signature = result ? test::SignatureIn(**result) : Signature{};
         },
-        found)(
+        finding)(
         std::make_shared<const FileFacts>(FileFacts{.signature = Signature{.verdict = verdict}}));
     return signature;
   };
+  const auto given = [&](Verdict verdict) { return give(found, verdict); };
   EXPECT_EQ(given(Verdict::kVerified).verdict, Verdict::kPartlyCompared);
+  EXPECT_EQ(given(Verdict::kVerified).image, L"") << "the verdict says it";
   EXPECT_TRUE(given(Verdict::kVerified).revocation_known);
   EXPECT_EQ(given(Verdict::kRevocationUnknown).verdict, Verdict::kPartlyCompared);
   EXPECT_FALSE(given(Verdict::kRevocationUnknown).revocation_known);
   EXPECT_EQ(given(Verdict::kUnsigned).verdict, Verdict::kUnsigned);
+  EXPECT_TRUE(given(Verdict::kUnsigned).image.contains(L"mock: not all"));
+
+  // One of the mappings that are compared fails: its error stands beside the verdict.
+  files().SetImages(kProcess, {{.base = test::kUncomparedImage, .read = {}}, left_out});
+  const Signature failed =
+      give(check().CompareImages(opened, kProcess, kPath, {}), Verdict::kVerified);
+  EXPECT_EQ(failed.verdict, Verdict::kPartlyCompared);
+  EXPECT_FALSE(failed.image.empty());
+  EXPECT_FALSE(failed.image.contains(L"mock: not all")) << failed.image;
 
   files().SetImages(kProcess, {{.base = test::kPatchedImage, .read = {}}, left_out});
   EXPECT_EQ(check().CompareImages(opened, kProcess, kPath, {}).differs, L"mock patch");

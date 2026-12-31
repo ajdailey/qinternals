@@ -26,6 +26,7 @@ struct CaptureParts {
   capture::PathNameSource names{};                                     // For a capture file.
   // native::ReplacingOptions::before_step of each file made. Set by tests only.
   std::function<std::uint32_t(native::ReplacingStep step)> before_file_step{};
+  std::function<native::VolumeSpace()> file_space{};  // Its `space`. Set by tests only.
 };
 
 [[nodiscard]] std::unique_ptr<CaptureService> MakeCaptureService(const CaptureContext& context,

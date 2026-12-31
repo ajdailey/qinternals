@@ -32,6 +32,7 @@
 #define IDS_FACTS_MAPPED_FILE 407         // {0} the path the process gives, {1} the file it mapped.
 #define IDS_FACTS_IMAGE_NOT_COMPARED 408  // {0} the verdict, {1} why the image was not compared.
 #define IDS_FACTS_PARTLY_NO_REVOCATION 409  // kPartlyCompared without a revocation status.
+#define IDS_FACTS_PARTLY_REASON 410         // {0} that verdict, {1} why a mapping was not compared.
 // NOLINTEND(cppcoreguidelines-macro-usage)
 // NOLINTEND(modernize-macro-to-enum)
 // NOLINTEND(cppcoreguidelines-macro-to-enum)

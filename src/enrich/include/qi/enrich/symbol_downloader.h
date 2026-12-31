@@ -20,6 +20,7 @@
 
 namespace qi::native {
 class PrivateFolder;
+class RunUser;
 }  // namespace qi::native
 
 namespace qi::enrich {
@@ -94,9 +95,11 @@ using FetchDone = std::move_only_function<void(Result<FetchedPdb>)>;
 // the request names one.
 class SymbolDownloader {
  public:
-  // `workers`, `log` outlive the downloader.
+  // `workers`, `log` outlive the downloader. `user` decides how a chosen cache is used
+  // (native::PrivateFolder::Open); null: the process's user.
   SymbolDownloader(workers::Workers& workers, LogSink& log,
-                   std::unique_ptr<SymbolTransport> transport, SymbolServerConfig config);
+                   std::unique_ptr<SymbolTransport> transport, SymbolServerConfig config,
+                   std::shared_ptr<const native::RunUser> user = nullptr);
   SymbolDownloader(const SymbolDownloader&) = delete;
   SymbolDownloader& operator=(const SymbolDownloader&) = delete;
   SymbolDownloader(SymbolDownloader&&) = delete;
@@ -150,7 +153,8 @@ class SymbolDownloader {
   workers::Workers* workers_;
   LogSink* log_;
   std::unique_ptr<SymbolTransport> transport_;  // Used by the one running task only.
-  mutable std::mutex mutex_;                    // Guards the members below.
+  std::shared_ptr<const native::RunUser> user_;
+  mutable std::mutex mutex_;  // Guards the members below.
   SymbolServerConfig config_;
   std::deque<std::shared_ptr<Job>> jobs_;
   std::uint64_t next_id_ = 1;

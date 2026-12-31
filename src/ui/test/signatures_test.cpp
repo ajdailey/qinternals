@@ -41,6 +41,7 @@
 #include "qi/ui/modules_page.h"
 #include "qi/ui/modules_pane.h"
 #include "search_tab_fixture.h"
+#include "window_text.h"
 
 namespace qi::ui::test {
 namespace {
@@ -68,14 +69,6 @@ constexpr const wchar_t* kSigned = L"verified: Mock Signer";
   tool.lpszText = text.data();
   static_cast<void>(SendMessageW(tip, TTM_GETTEXTW, kLength, std::bit_cast<LPARAM>(&tool)));
   text.resize(std::wcslen(text.c_str()));
-  return text;
-}
-
-[[nodiscard]] std::wstring TextOf(HWND window) {
-  constexpr std::size_t kLength = 512;
-  std::wstring text(kLength, L'\0');
-  text.resize(
-      static_cast<std::size_t>(GetWindowTextW(window, text.data(), static_cast<int>(kLength))));
   return text;
 }
 

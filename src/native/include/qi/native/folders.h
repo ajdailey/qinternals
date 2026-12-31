@@ -69,6 +69,9 @@ class HeldDirectory {
   ~HeldDirectory();
 
   [[nodiscard]] const std::wstring& path() const noexcept;
+  // Whether the folder's owner, read through the handle, is this process's user. A folder that
+  // belongs to the Administrators group does not count, though an administrator made it.
+  [[nodiscard]] Result<bool> BelongsToUser() const;
   // PathIsAtOrUnder for the two final paths: nullopt when they are in different forms.
   [[nodiscard]] std::optional<bool> IsAtOrUnder(const HeldDirectory& folder) const;
   // path()\name, for a message or a call that has no form with a HeldDirectory.
@@ -82,14 +85,11 @@ class HeldDirectory {
   std::unique_ptr<State> state_;
 };
 
-// Creates `folder` with the security its parent gives it; succeeds when it exists. The parent
-// must exist.
-[[nodiscard]] Result<void> CreateDirectoryIfMissing(const std::wstring& folder);
-
-// Removes the empty folder `folder` (RemoveDirectoryW): a junction or symbolic link there is
-// removed itself, never what it names. Fails with ERROR_DIR_NOT_EMPTY for a folder that holds
-// anything.
-[[nodiscard]] Result<void> RemoveEmptyDirectory(const std::wstring& folder);
+// Deletes the empty folder `name` in `parent` through its handle, one try. Fails with
+// ERROR_DIR_NOT_EMPTY for a folder that holds anything, ERROR_REPARSE_POINT_ENCOUNTERED for a
+// junction or link, which stays, and ERROR_SHARING_VIOLATION at once for a folder another program
+// has open, with an opportunistic lock or without.
+[[nodiscard]] Result<void> RemoveEmptyFolder(const HeldDirectory& parent, std::wstring_view name);
 
 // Whether `path` is `folder` or below it, comparing whole components with case ignored; nullopt
 // when one is a \\?\Volume{guid} name and the other a DOS name, which cannot be compared. A

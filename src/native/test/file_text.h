@@ -1,6 +1,6 @@
 #pragma once
 
-// A file's bytes as text, for the tests of the file calls.
+// A file's bytes as text and a folder's entries, for the tests of the file calls.
 
 #include <algorithm>
 #include <cstddef>
@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "qi/common/expected.h"
+#include "qi/native/files.h"
+#include "qi/native/folders.h"
 #include "qi/test_support/result_value.h"
 
 namespace qi::native {
@@ -28,6 +30,13 @@ namespace qi::native {
 // The text `read` holds; a failed read is a test failure with its error, and an empty text.
 [[nodiscard]] inline std::string TextOf(Result<std::vector<std::byte>> read) {
   return Text(test_support::ValueOf(std::move(read)).value_or(std::vector<std::byte>{}));
+}
+
+// The entries of the folder at `path`.
+[[nodiscard]] inline Result<std::vector<DirectoryEntry>> ListDirectory(const std::wstring& path) {
+  return HeldDirectory::Open(path, FinalPath::kAccept).and_then([](const HeldDirectory& folder) {
+    return ListDirectory(folder);
+  });
 }
 
 }  // namespace qi::native

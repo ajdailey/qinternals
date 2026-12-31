@@ -165,6 +165,8 @@
 #define IDS_NOTICE_RESTART_FAILED 2282
 #define IDS_NOTICE_SETTINGS_UNSAVED 2283
 #define IDS_NOTICE_SETTINGS_UNSAVABLE 2284
+#define IDS_NOTICE_SETTINGS_FOLDER 2285
+#define IDS_NOTICE_SETTINGS_FOLDER_ERROR 2286
 // The state words, in snapshot::HighlightCategory order.
 #define IDS_STATE_EXITING 2580
 #define IDS_STATE_NEW 2581
@@ -523,6 +525,7 @@
 #define IDS_SYMBOLS_URL_CHARACTER 2729
 #define IDS_SYMBOLS_CACHE_NOT_LOCAL 2730
 #define IDS_SYMBOLS_CACHE_CHARACTER 2731
+#define IDS_SYMBOLS_CACHE_NOT_CREATED 2733
 #define IDS_NOTICE_SYMBOL_SERVER 2732
 
 // The Network tab: its controls and words, the column heads in snapshot::NetworkColumn order, the

@@ -58,6 +58,13 @@ TEST(ProcessArrangementTest, TheSignerColumnPutsTheUntrustedFilesFirst) {
   EXPECT_EQ(Pids(request), (std::vector{kUntrusted.pid, kTrusted.pid, kUnchecked.pid}));
   request.order.direction = SortDirection::kDescending;
   EXPECT_EQ(Pids(request), (std::vector{kTrusted.pid, kUntrusted.pid, kUnchecked.pid}));
+
+  // An image not fully compared is not among the trusted ones, whatever its signer.
+  request.order.direction = SortDirection::kAscending;
+  request.sort_files = std::make_shared<const FileFactsMap>(
+      FileFactsMap{{{.process = kTrusted}, Signed(enrich::Verdict::kVerified, L"mock a")},
+                   {{.process = kUntrusted}, Signed(enrich::Verdict::kPartlyCompared, L"mock b")}});
+  EXPECT_EQ(Pids(request), (std::vector{kUntrusted.pid, kTrusted.pid, kUnchecked.pid}));
 }
 
 }  // namespace

@@ -91,6 +91,8 @@ void Enable(HWND control, bool enabled, HWND next) {
       return Format(IDS_SYMBOLS_CLEAR_FAILED, outcome.error);
     case SymbolsOutcomeKind::kOpenFailed:
       return Format(IDS_SYMBOLS_OPEN_FAILED, outcome.error);
+    case SymbolsOutcomeKind::kCacheNotCreated:
+      return Text(IDS_SYMBOLS_CACHE_NOT_CREATED);
     case SymbolsOutcomeKind::kRefused:
       return outcome.problem ? Text(ProblemText(*outcome.problem)) : std::wstring();
   }

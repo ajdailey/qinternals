@@ -111,8 +111,9 @@ The zip has the settings folder's permissions, not the owner-only ones of `logs`
 every account that can read the executable's folder can read the copy of the log in it. QInternals
 never deletes a bundle, and sends it nowhere: delete it after use.
 
-`WriteDiagnostics` writes `qinternals-diagnostics-<yyyyMMdd-HHmmss>.zip` to the settings folder,
-which the caller holds. It holds `logs` itself while it reads the log file, since the writer
+`WriteDiagnostics` writes `qinternals-diagnostics-<yyyyMMdd-HHmmss>-<pid>.zip` to the settings
+folder, which the caller holds. With the process ID, two programs that save in the same second write two
+files. It holds `logs` itself while it reads the log file, since the writer
 releases its hold when the file detaches. A file that is a link is refused. The zip holds these
 entries only, stored without compression:
 

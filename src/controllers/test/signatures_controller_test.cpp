@@ -127,6 +127,13 @@ TEST_F(SignaturesControllerTest, ACheckIsBusyAndItsResultANotice) {
   EXPECT_EQ(
       notices().notices().back(),
       (Notice{.kind = NoticeKind::kSignature, .detail = L"b.exe: mock verdict", .warning = true}));
+  // Trusted signature, but not every mapping of the image compared.
+  enrich::FileFacts partly;
+  partly.signature = enrich::Signature{.verdict = enrich::Verdict::kPartlyCompared};
+  static_cast<void>(
+      controller().Verify(file(), L"c.exe", [](const services::FileFactsPointer&) {}));
+  Complete(std::make_shared<const enrich::FileFacts>(partly));
+  EXPECT_TRUE(notices().notices().back().warning);
   EXPECT_FALSE(controller().Verify({}, L"none", [](const services::FileFactsPointer&) {}));
 }
 

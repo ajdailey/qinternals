@@ -16,6 +16,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "file_text.h"
@@ -253,8 +254,8 @@ TEST(ReplacingFileTest, ATemporaryFileThatCannotBeDeletedIsLogged) {
   EXPECT_EQ(log.Count(temporary), 1U);
 }
 
-// Every name is taken, and a stop requested before the commit: the file is deleted.
-TEST(ReplacingFileTest, AFileThatFindsNoFreeNameOrIsCanceledLeavesNothing) {
+// Every name is taken: the file stays whole under its temporary name. After a stop it is deleted.
+TEST(ReplacingFileTest, AFileThatFindsNoFreeNameStaysAndACanceledOneLeavesNothing) {
   constexpr std::size_t kNames = 999;  // The target and (2) to (999).
   const ScopedTempDir dir;
   const std::filesystem::path path = dir.path() / L"rows.csv";
@@ -262,10 +263,13 @@ TEST(ReplacingFileTest, AFileThatFindsNoFreeNameOrIsCanceledLeavesNothing) {
     ASSERT_TRUE(std::filesystem::create_directory(
         number == 1 ? path : dir.path() / std::format(L"rows ({}).csv", number)));
   }
-  for (const bool canceled : {false, true}) {
-    if (canceled) {
-      ASSERT_TRUE(std::filesystem::remove(dir.path() / L"rows (2).csv"));
-    }
+  // First canceled with a free name, then with none, then not canceled.
+  for (const auto& [canceled, free] :
+       {std::pair(true, true), std::pair(true, false), std::pair(false, false)}) {
+    const std::filesystem::path second = dir.path() / L"rows (2).csv";
+    ASSERT_TRUE(free
+                    ? std::filesystem::remove(second)
+                    : std::filesystem::exists(second) || std::filesystem::create_directory(second));
     Result<ReplacingFile> file = ReplacingFile::Create(path.wstring());
     ASSERT_TRUE(file);
     EXPECT_TRUE(file->Write(Bytes("new")));
@@ -274,11 +278,18 @@ TEST(ReplacingFileTest, AFileThatFindsNoFreeNameOrIsCanceledLeavesNothing) {
       stop.request_stop();
     }
     const Result<PlacedFile> kept = file->CommitOrKeep(stop.get_token());
-    ASSERT_FALSE(kept) << canceled;
-    EXPECT_EQ(kept.error().code(), canceled ? DWORD{ERROR_CANCELLED} : DWORD{ERROR_ACCESS_DENIED});
+    EXPECT_EQ(kept.has_value(), !canceled);
+    if (kept) {
+      EXPECT_TRUE(kept->held);
+      EXPECT_TRUE(kept->path.starts_with(path.wstring() + L'.')) << kept->path;
+      EXPECT_TRUE(kept->path.ends_with(L".tmp")) << kept->path;
+      EXPECT_EQ(TextOf(ReadFileCapped(kept->path, 100)), "new");
+    } else {
+      EXPECT_EQ(kept.error().code(), DWORD{ERROR_CANCELLED});
+    }
     const Result<std::vector<DirectoryEntry>> entries = ListDirectory(dir.path().wstring());
     ASSERT_TRUE(entries);
-    EXPECT_EQ(entries->size(), kNames - (canceled ? 1U : 0U));
+    EXPECT_EQ(entries->size(), kNames - (free ? 1U : 0U) + (canceled ? 0U : 1U));
   }
 }
 
