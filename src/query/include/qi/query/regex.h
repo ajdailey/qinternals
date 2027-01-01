@@ -64,6 +64,8 @@ class Regex {
                             Workspace& workspace) const;
 
   [[nodiscard]] std::size_t instructions() const noexcept { return program_.size(); }
+  // Bracket expressions and class escapes, 8 KiB each, also of a part repeated {0} times.
+  [[nodiscard]] std::size_t classes() const noexcept { return classes_.size(); }
 
   // The program's instruction, public for the compiler in regex.cpp.
   enum class Op : std::uint8_t { kChar, kAny, kClass, kSplit, kJump, kBegin, kEnd, kMatch };

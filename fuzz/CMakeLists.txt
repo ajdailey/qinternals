@@ -28,6 +28,11 @@ target_link_libraries(qi_fuzz_pdb_info PRIVATE qi::pe)
 qi_add_fuzz_target(regex regex/regex_fuzz.cpp)
 target_link_libraries(qi_fuzz_regex PRIVATE qi::query)
 
+# The filter box, the stored rules and both evaluated over a row (FilterCorpusTest replays the
+# corpus).
+qi_add_fuzz_target(filter_expr filter_expr/filter_expr_fuzz.cpp)
+target_link_libraries(qi_fuzz_filter_expr PRIVATE qi::query)
+
 # The loader walk over a buffer (FuzzCorpusTest replays the corpus). It reads the native-access
 # library's private headers.
 qi_add_fuzz_target(loader_walk loader_walk/loader_walk_fuzz.cpp)

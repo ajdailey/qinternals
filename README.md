@@ -98,7 +98,7 @@ The first release is planned as a portable archive and an installer for each arc
 | [`src/settings/`](src/settings/README.md) | Settings file and its location |
 | [`src/startup/`](src/startup/README.md) | The start-up sequence both programs share |
 | [`src/pe/`](src/pe/README.md) | PE header, export and version resource parsers, and the signs of a packed image |
-| [`src/query/`](src/query/README.md) | The linear-time regular expression engine searches use |
+| [`src/query/`](src/query/README.md) | The row filter and the linear-time regular expression engine searches use |
 | [`src/paths/`](src/paths/README.md) | NT path translation, file identity and the paths on a share |
 | [`src/etw/`](src/etw/README.md) | Real-time and system-logger ETW sessions, their consumer threads, the event payload reader, the Kernel-Network and Kernel-Disk decoders, the map-file rundown and the cleanup of stale sessions |
 | [`src/snapshot/`](src/snapshot/README.md) | Process, system, handle, module and endpoint snapshots, with the process handle cache |
